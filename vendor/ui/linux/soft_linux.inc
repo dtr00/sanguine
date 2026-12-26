@@ -31,6 +31,11 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
 #define SOFT_MAX_DIM    16384u
 // A window that has drawn nothing new for this long rests (ui_gpu_rest).
 #define REST_AFTER_NS   10000000000uLL
+// A frame that changes less than this share of the window, as the level meter, the song's progress and its clock do
+// while music plays, is no sign of use: it neither keeps the window from resting nor wakes it.
+#define SMALL_PART      16u
+// The places a frame that moves only lines and pulsing boxes draws again (see draw_spots).
+#define MAX_SPOTS       16
 
 typedef float V4 __attribute__((vector_size(16), aligned(16)));
 typedef struct { float x, y; } V2;
@@ -69,6 +74,7 @@ typedef struct { int x0, y0, x1, y1, bx0, by0, bx1, by1, dx, dy; float x, y; uin
 typedef struct { uint32_t *px; float x, y; uint64_t hash; } Sheet;
 
 typedef struct { uint64_t key; uint32_t pol; bool set; float t[256]; } InkLut;
+typedef struct { int x0, y0, x1, y1; } Spot;
 
 struct UiGpu {
     UiSurfaceKind        kind;
@@ -86,6 +92,7 @@ struct UiGpu {
     SoftBuf              bufs[MAX_BUFS];
     int                  front;
     uint64_t            *want, *shown;
+    uint64_t            *listed;     // want as the last frame listed it, before the layers were mixed into it
     SoftImage            images[MAX_IMAGES + UI_MAX_EXTERNAL];
     uint64_t             image_gen, atlas_gen;
     UiText              *text;
@@ -98,6 +105,7 @@ struct UiGpu {
     Cmd                 *cmds;   uint32_t cmd_n, cmd_cap;
     StrokeInst          *lines;  uint32_t line_cap, line_base, line_over; // see lines_moved
     uint64_t             sig, moves;
+    Spot                 spots[MAX_SPOTS]; uint32_t spot_n; // see draw_spots
     Layer                layers[MAX_LAYERS]; uint32_t layer_n, layer_w, layer_h;
     Sheet                sheets[MAX_LAYERS];
     uint32_t            *under;      // the window without the layers, kept where they are
@@ -231,10 +239,11 @@ static bool configure_targets(UiGpu *g) {
     g->ptx = g->fit_w ? 1.0f / g->scale : (float)g->width_pt / (float)pw; g->pty = g->fit_h ? 1.0f / g->scale : (float)g->height_pt / (float)ph;
     if (g->px_w == pw && g->px_h == ph && g->want) return true;
     uint32_t cols = (pw + TILE - 1u) / TILE, rows = (ph + TILE - 1u) / TILE;
-    uint64_t *want = calloc((size_t)cols * rows, 8), *shown = calloc((size_t)cols * rows, 8);
-    if (!want || !shown) { free(want); free(shown); return false; }
-    free(g->want); free(g->shown);
-    g->want = want; g->shown = shown; g->cols = cols; g->rows = rows; g->px_w = pw; g->px_h = ph;
+    uint64_t *want = calloc((size_t)cols * rows, 8), *shown = calloc((size_t)cols * rows, 8), *listed = calloc((size_t)cols * rows, 8);
+    if (!want || !shown || !listed) { free(want); free(shown); free(listed); return false; }
+    free(g->want); free(g->shown); free(g->listed);
+    g->want = want; g->shown = shown; g->listed = listed; g->cols = cols; g->rows = rows; g->px_w = pw; g->px_h = ph;
+    g->sig = 0u;
     return true;
 }
 
@@ -313,7 +322,7 @@ void ui_gpu_destroy(UiGpu *g) {
     if (g->xgc) xcb_free_gc(g->xc, g->xgc);
     free(g->quads); free(g->tris); free(g->strokes); free(g->imgs);
     ui_pages_free(g->glyphs, MAX_GLYPHS * sizeof(GlyphInst)); ui_pages_free(g->clips, MAX_CLIPS * sizeof(ClipRect));
-    free(g->cmds); free(g->want); free(g->shown); free(g->xtmp);
+    free(g->cmds); free(g->want); free(g->shown); free(g->listed); free(g->xtmp);
     drop_layers(g);
     drop_roll(&g->roll_spare);
     free(g->lines);
@@ -506,13 +515,71 @@ static uint64_t scene_sig(
     return h ? h : 1u;
 }
 
-// Marks the tiles that what 'c' draws lies on as changed.
-static void touch(UiGpu *g, const Cmd *c) {
-    for (int ty = c->y0 / TILE; ty <= (c->y1 - 1) / TILE; ty++)
-        for (int tx = c->x0 / TILE; tx <= (c->x1 - 1) / TILE; tx++) {
+// Marks the tiles of this part of what 'c' draws as changed, and notes the place for draw_spots. What belongs to a fading
+// layer changes the layer's picture, which is drawn again whole (prepare_layers).
+static void touch_part(UiGpu *g, const Cmd *c, int x0, int y0, int x1, int y1) {
+    if (c->layer) {
+        Layer *l = &g->layers[c->layer - 1];
+        l->hash = mix64(l->hash, g->moves);
+        return;
+    }
+    x0 = maxi(x0, c->x0); y0 = maxi(y0, c->y0); x1 = mini(x1, c->x1); y1 = mini(y1, c->y1);
+    if (x0 >= x1 || y0 >= y1) return;
+    if (g->spot_n < MAX_SPOTS) g->spots[g->spot_n] = (Spot){ x0, y0, x1, y1 };
+    g->spot_n++;
+    for (int ty = y0 / TILE; ty <= (y1 - 1) / TILE; ty++)
+        for (int tx = x0 / TILE; tx <= (x1 - 1) / TILE; tx++) {
             uint64_t *t = &g->want[(uint32_t)ty * g->cols + (uint32_t)tx];
             *t = mix64(*t, g->moves);
         }
+}
+static void touch(UiGpu *g, const Cmd *c) { touch_part(g, c, c->x0, c->y0, c->x1, c->y1); }
+
+// A straight line that shows another part of itself changes only between where each of its ends was and is: a song's
+// progress by a pixel, where it would be drawn again all along. Whatever lies between the ends showed and still does;
+// so does what lies outside them, or didn't and still doesn't. Lines that fade toward an end change all along.
+static void touch_line(UiGpu *g, const Cmd *c, const StrokeInst *was, const StrokeInst *now) {
+    if (!straight(now) || (float)now->arc[2] > 0.01f || was->arc[2] != now->arc[2] || was->arc[3] != now->arc[3]) { touch(g, c); return; }
+    for (int end = 0; end < 2; end++) {
+        if (was->arc[end] == now->arc[end]) continue;
+        int x0, y0, x1, y1;
+        line_part(g, now, (float)was->arc[end], (float)now->arc[end], &x0, &y0, &x1, &y1);
+        touch_part(g, c, x0, y0, x1, y1);
+    }
+}
+
+// Whether 'b' holds the last frame wherever touch noted a place, none of them under a fading layer: then draw_spots can
+// draw only those places. Asked before g->listed takes this frame's tiles.
+static bool spots_fit(const UiGpu *g, const SoftBuf *b) {
+    if (!g->spot_n || g->spot_n > MAX_SPOTS) return false;
+    for (uint32_t i = 0; i < g->spot_n; i++) {
+        const Spot *s = &g->spots[i];
+        for (int ty = s->y0 / TILE; ty <= (s->y1 - 1) / TILE; ty++)
+            for (int tx = s->x0 / TILE; tx <= (s->x1 - 1) / TILE; tx++) {
+                size_t t = (size_t)ty * g->cols + (size_t)tx;
+                if (b->hash[t] != g->listed[t] || tile_layered(g, (uint32_t)ty, (uint32_t)tx)) return false;
+            }
+    }
+    return true;
+}
+
+// Draws again only the places touch noted instead of the whole tiles they lie on: the level meter's bars are a few
+// pixels wide in a tile of a thousand. Each of those tiles then counts as drawn. Pixels come out the same whatever
+// rectangle is asked for, so the picture is the same as each_changed's.
+static uint32_t draw_spots(UiGpu *g, SoftBuf *b) {
+    for (uint32_t i = 0; i < g->spot_n; i++) {
+        const Spot *s = &g->spots[i];
+        raster_rect(g, b->px, s->x0, s->y0, s->x1, s->y1);
+    }
+    for (uint32_t i = 0; i < g->spot_n; i++) {
+        const Spot *s = &g->spots[i];
+        for (int ty = s->y0 / TILE; ty <= (s->y1 - 1) / TILE; ty++)
+            for (int tx = s->x0 / TILE; tx <= (s->x1 - 1) / TILE; tx++) {
+                size_t t = (size_t)ty * g->cols + (size_t)tx;
+                b->hash[t] = g->want[t];
+            }
+    }
+    return g->spot_n;
 }
 
 // Gives the boxes that pulse in the last frame's list the strength they have in 'quads', which is the same for all of them.
@@ -553,11 +620,12 @@ static bool lines_moved(UiGpu *g, const StrokeInst *strokes, uint32_t stroke_cou
     g->moves++;
     for (uint32_t i = 0; i < base + over; i++) {
         if (memcmp(&g->lines[i].arc, &g->strokes[i].arc, sizeof(strokes->arc)) == 0) continue;
+        StrokeInst was = g->strokes[i];
         g->strokes[i].arc = g->lines[i].arc;
         for (uint32_t k = 0; k < g->cmd_n; k++) {
             const Cmd *c = &g->cmds[k];
             if (c->type != C_STROKE || c->ix != i) continue;
-            touch(g, c);
+            touch_line(g, c, &was, &g->strokes[i]);
             break;
         }
     }
@@ -591,7 +659,10 @@ uint64_t ui_gpu_render_scene(
     size_t tiles = (size_t)g->rows * g->cols;
     uint32_t held_clips = clips ? (clip_count < MAX_CLIPS ? clip_count : MAX_CLIPS) : 0u;
     uint64_t sig = scene_sig(g, tris, tri_count, quads, quad_count, runs, run_count, text_bytes, text_len, images, image_count, clips, clip_count, ic_prefix, sidebar_w_pt);
-    bool moved = sig == g->sig && !g->layer_n && lines_moved(g, strokes, stroke_count, held_clips);
+    // The tiles as listed, without the layers mixed into them: prepare_layers mixes them in again.
+    g->spot_n = 0u;
+    if (sig == g->sig) memcpy(g->want, g->listed, tiles * 8u);
+    bool moved = sig == g->sig && lines_moved(g, strokes, stroke_count, held_clips);
     // Until the list is whole again, there is none to go by.
     g->sig = 0u;
     if (moved) { boxes_pulsed(g, quads, quad_count); goto listed; }
@@ -661,18 +732,23 @@ uint64_t ui_gpu_render_scene(
 listed:
     g->sig = sig;
     SoftBuf *last = &g->bufs[g->front], *b = take_buf(g);
-    if (!b) return 0;
+    if (!b) { g->sig = 0u; return 0; }
     // The desktop may be reading the last picture, and so may this.
     if (!last->used || last->w != b->w || last->h != b->h) last = b;
     uint64_t t1 = now_ns();
+    bool spots = moved && spots_fit(g, b);
+    memcpy(g->listed, g->want, tiles * 8u);
     prepare_layers(g);
     par_begin(g);
-    g->rolled = roll_frame(g, b->px, b->hash, &b->roll, last->px, &last->roll);
-    uint32_t changed = g->rolled ? 1u : each_changed(g, b->hash, g->layer_n ? layered_rect : raster_rect, b->px);
+    g->rolled = roll_frame(g, b->px, b->hash, &b->roll, last->px, &last->roll, moved);
+    uint32_t changed = spots ? draw_spots(g, b) : 0u;
+    changed += g->rolled ? 1u : each_changed(g, b->hash, g->layer_n ? layered_rect : raster_rect, b->px);
     par_end(g, b->px);
     if (soft_check()) check_frame(g, b->px);
     memcpy(b->hash, g->want, tiles * 8u);
     uint64_t t2 = now_ns();
+    uint32_t differ = 0;
+    for (size_t t = 0; t < tiles; t++) differ += g->want[t] != g->shown[t];
     if (g->kind == UI_SURFACE_WAYLAND) {
         wl_surface_attach(g->surf, b->wl, 0, 0);
         changed += each_changed(g, g->shown, damage_rect, b);
@@ -684,10 +760,11 @@ listed:
         xcb_flush(g->xc);
     }
     memcpy(g->shown, g->want, tiles * 8u);
-    if (soft_trace()) fprintf(stderr, "frame: list %5.2f ms, draw %5.2f ms, send %5.2f ms, %u items\n", (double)(t1 - t0) / 1e6, (double)(t2 - t1) / 1e6, (double)(now_ns() - t2) / 1e6, g->cmd_n);
+    if (soft_trace()) fprintf(stderr, "frame: list %5.2f ms, draw %5.2f ms, send %5.2f ms, %u items, %u tiles%s\n", (double)(t1 - t0) / 1e6, (double)(t2 - t1) / 1e6, (double)(now_ns() - t2) / 1e6, g->cmd_n, differ, spots ? ", in spots" : moved ? ", moved" : "");
     uint64_t us = (now_ns() - t0) / 1000uLL;
-    // A frame the same as the last is no sign of life: an app may send those for as long as it runs.
-    if (changed) {
+    // A frame the same as the last is no sign of life: an app may send those for as long as it runs. Nor is one that
+    // changes only a little of the window (SMALL_PART), unless the window had put its picture away.
+    if (changed && ((size_t)differ * SMALL_PART >= tiles || g->away)) {
         g->drawn_ns = t0;
         g->resting = false;
 #if UI_LINUX_HAS_TEXT

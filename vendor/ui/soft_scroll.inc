@@ -299,13 +299,15 @@ static bool roll_move(UiGpu *g, uint32_t *px, const Roll *own, const uint32_t *f
 
 // Brings a picture up to date by what it and the last one drawn, `from`, have already: `have` are the fingerprints of its tiles,
 // `roll` and `was` those of the rows of both. False when its changed tiles are still to be drawn. Either way `roll` is then true of it.
-static bool roll_frame(UiGpu *g, uint32_t *px, const uint64_t *have, Roll *roll, const uint32_t *from, const Roll *was) {
+// With 'still', nothing has scrolled: only lines and pulsing boxes moved (lines_moved), and the fingerprints of the rows
+// they lie on are only forgotten.
+static bool roll_frame(UiGpu *g, uint32_t *px, const uint64_t *have, Roll *roll, const uint32_t *from, const Roll *was, bool still) {
     uint32_t differ = 0;
     for (size_t t = 0; t < (size_t)g->rows * g->cols; t++) differ += g->want[t] != have[t];
     if (!differ) return false;
     int exp;
     // Between whole pixels, as at most zooms, a part comes out a little different from row to row.
-    if (differ < ROLL_TILES || g->layer_n || frexpf(g->pty, &exp) != 0.5f) {
+    if (still || differ < ROLL_TILES || g->layer_n || frexpf(g->pty, &exp) != 0.5f) {
         for (uint32_t r = 0; roll->v && r < g->rows; r++) for (uint32_t c = 0; c < g->cols; c++) {
             size_t t = (size_t)r * g->cols + c;
             if (g->want[t] == have[t]) continue;
