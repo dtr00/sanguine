@@ -1,5 +1,7 @@
 // Checks vendor/ui/soft_scroll.inc: that a picture brought up to date by moving what scrolled is, to the pixel, the one
 // drawn afresh. Run with scripts/tests/scroll. Made-up windows scroll at random under all that can lie over a list.
+// So is one where only a few lines sway, as the level meter's do (lines_moved and draw_spots in soft_linux.inc), and a
+// window whose lines keep swaying still rests.
 #include "../../vendor/ui/linux/wgpu_linux.c"
 
 static uint32_t dice = 1;
@@ -86,18 +88,37 @@ static void make(const Scene *s) {
         if (s->whole) { q->flags |= UI_FLAG_WHOLE; q->border[3] = (_Float16)s->fade; }
         for (int i = 0; i < 5; i++) words_at(all, px + 134, py + 100 + (float)i * 38, "Add to queue");
     }
+    // A song's progress and a level meter: straight lines, of which only a part shows.
+    float bar = s->h - 30;
+    strokes[sn++] = (StrokeInst){ .ctrl = { px + 40, bar, px + pw / 2, bar }, .end_w = { px + pw - 40, bar, 2.5f, pw - 80 }, .arc = { 0, 0.3f }, .ink = { 0.9f16, 0.9f16, 0.9f16, 1 }, .meta = { all, 0, 1, 0 } };
+    for (int i = 0; i < 3; i++) {
+        float x = px + 20 + (float)i * 5;
+        strokes[sn++] = (StrokeInst){ .ctrl = { x, bar - 6, x, bar }, .end_w = { x, bar + 6, 1, 12 }, .arc = { 0.2f, 0.8f }, .ink = { 0.2f16, 0.8f16, 0.3f16, 1 }, .meta = { all, 0, 1, 0 } };
+    }
     // The window under a dialog, dimmed.
     if (s->menu == 2) { quad(all, 0, 0, s->w, s->h, 0, 0, 0.5f); quad(all, 260, 120, 300, 200, 14, 0.1f, 1.0f); words_at(all, 280, 140, "Settings"); }
 }
 
 static UiGpu *gpu;
-static uint64_t frames, moved_frames, wrong;
+static uint64_t frames, moved_frames, swayed_frames, wrong;
 
 static void show(void) {
     if (!ui_gpu_render_scene(gpu, tris, tn, quads, qn, runs, rn, (const uint8_t *)words, wn, strokes, sn, images, in, clips, cn, 0.0f)) { printf("FAIL no frame\n"); exit(1); }
     frames++;
     if (gpu->rolled) moved_frames++;
+    if (gpu->spot_n) swayed_frames++;
     wrong += check_frame(gpu, gpu->bufs[gpu->front].px) != 0;
+}
+
+// Lines that show another part of themselves and nothing else, as the level meter's do 30 times a second: the last four
+// are straight, a song's progress and the meter.
+static void sway(int lines) {
+    for (int i = 0; i < lines && sn; i++) {
+        StrokeInst *st = &strokes[roll(2) ? sn - 1u - (uint32_t)roll(mini(4, (int)sn)) : (uint32_t)roll((int)sn)];
+        if (roll(3) == 0) st->arc[0] = (_Float16)((float)roll(50) / 100.0f - 0.1f);
+        st->arc[1] = (_Float16)(0.2f + (float)roll(90) / 100.0f);
+    }
+    show();
 }
 
 static void upload(uint32_t id, int hue) {
@@ -136,8 +157,9 @@ static void run(const char *what, uint32_t w, uint32_t h, float scale, int lag, 
         s.fade = s.fade >= 1.0f ? (roll(6) ? 1.0f : 0.1f) : minf(s.fade + 0.15f, 1.0f);
         make(&s);
         show();
-        // Now and then a small change with nothing scrolled, or a rest.
+        // Now and then a small change with nothing scrolled, a few lines that sway, or a rest.
         if (roll(5) == 0) { s.hover = (int)(s.list / 49) + roll(10); make(&s); show(); }
+        if (roll(4) == 0) for (int k = roll(4); k >= 0; k--) sway(1 + roll(roll(8) ? 3 : 30));
         if (roll(60) == 0) ui_gpu_rest(gpu, roll(2));
         // The desktop lets go of the oldest one.
         gpu->bufs[gpu->front].busy = lag > 0;
@@ -164,6 +186,47 @@ int main(int argc, char **argv) {
     }
     uint64_t can = moved_frames;
     if (half != 1) run("110%, where nothing is moved", 1000, 680, 1.1f, 1, 100);
+    // A window whose lines keep swaying, as while music plays, rests ten seconds after the last frame that changed more.
+    gpu = ui_gpu_create(NULL, 700, 440, 1.0f);
+    for (uint32_t i = 1; i <= 3; i++) upload(i, (int)i * 3);
+    upload_light();
+    Scene still = { .w = 700, .h = 440, .fade = 1, .hover = -1 };
+    make(&still); show();
+    gpu->drawn_ns -= REST_AFTER_NS + 1u;
+    uint64_t swayed_before = swayed_frames;
+    for (int i = 0; i < 20; i++) sway(3);
+    uint64_t only = swayed_frames - swayed_before;
+    bool rests = ui_gpu_rest_due(gpu, false) == 0, kept = only >= 18;
+    ui_gpu_rest(gpu, false);
+    for (int i = 0; i < 5; i++) sway(3);
+    bool stays = gpu->resting && ui_gpu_rest_due(gpu, false) == -1;
+    still.hover = 2; make(&still); show();
+    bool wakes = !gpu->resting && ui_gpu_rest_due(gpu, false) > 0;
+    ui_gpu_destroy(gpu);
+    if (!rests || !kept || !stays || !wakes) {
+        printf("FAIL: swaying lines: due to rest %d, %llu of 20 frames only swayed, stays at rest %d, wakes for more %d\n", rests, (unsigned long long)only, stays, wakes);
+        return 1;
+    }
+    if (half != 1) printf("%-34s rests, and wakes for more\n", "lines that keep swaying");
+    // Boxes that pulse and lie over each other, large enough that helpers draw them: no two may draw the same pixels at once.
+    gpu = ui_gpu_create(NULL, 900, 600, 1.0f);
+    qn = in = sn = tn = rn = cn = wn = 0;
+    uint32_t all = clip(0, 0, 0, 0, 0);
+    quad(all, 0, 0, 900, 600, 0, 0.01f, 1.0f);
+    for (int i = 0; i < 2; i++) {
+        QuadInst *q = quad(all, 100 + (float)i * 10, 100 + (float)i * 10, 500, 350, 0, 0.5f, 0.5f);
+        q->flags |= UI_FLAG_PULSE;
+        q->second_ink = (blood_f16x4){ 0.1f16, 0.4f16, 0.2f16, 0 };
+        q->shadow = (blood_f16x4){ 0.4f16, 0.1f16, 0.3f16, 0 };
+    }
+    uint64_t steady = wrong, pulsed = swayed_frames;
+    for (int i = 0; i < 100; i++) {
+        for (uint32_t k = 1; k < qn; k++) quads[k].border[3] = (_Float16)((float)(i % 20) / 20.0f);
+        show();
+    }
+    pulsed = swayed_frames - pulsed;
+    ui_gpu_destroy(gpu);
+    if (wrong != steady || pulsed < 90) { printf("FAIL: pulsing boxes over each other: %llu of 100 frames wrong, %llu only pulsed\n", (unsigned long long)(wrong - steady), (unsigned long long)pulsed); return 1; }
     // That it would be seen if a row were moved wrongly.
     gpu = ui_gpu_create(NULL, 700, 440, 1.0f);
     Scene s = { .w = 700, .h = 440, .fade = 1, .hover = -1 };
@@ -183,7 +246,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "one wrong pixel, made on purpose: ");
     bool seen = check_frame(gpu, gpu->bufs[gpu->front].px) == 1;
     ui_gpu_destroy(gpu);
-    if (before || !seen || can < 80) { printf("FAIL: %llu frames wrong, %llu moved, a wrong pixel %s\n", (unsigned long long)before, (unsigned long long)can, seen ? "seen" : "missed"); return 1; }
-    printf("scroll ok: %llu frames, %llu of them moved\n", (unsigned long long)frames, (unsigned long long)moved_frames);
+    if (before || !seen || can < 80 || swayed_frames < 40) { printf("FAIL: %llu frames wrong, %llu moved, a wrong pixel %s\n", (unsigned long long)before, (unsigned long long)can, seen ? "seen" : "missed"); return 1; }
+    printf("scroll ok: %llu frames, %llu of them moved, %llu only swayed\n", (unsigned long long)frames, (unsigned long long)moved_frames, (unsigned long long)swayed_frames);
     return 0;
 }

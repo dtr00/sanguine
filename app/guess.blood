@@ -6,8 +6,10 @@ namespace sanguine
 /// How long the pointer rests on a link before its page is asked for. Someone who crosses a list is on each row for less.
 pub const REST_MS: i64 = 50
 
-/// Pages held that were never opened.
+/// Pages held that were never opened, and for how long, in ms. One that wasn't opened by then isn't about to be: the engine
+/// still has it saved, and the page and its covers are let go, unless the pointer is still on its link.
 const MOST_READY: u64 = 6
+const READY_FOR: u64 = 30_000
 
 /// What a link leads to. `words` say so beside one that is only a name.
 @derive(Eq, Show)
@@ -257,6 +259,24 @@ fn App.ready_at(s: App, id: str) -> Option<u64> {
 fn App.asked_since(s: App, id: str) -> u64 {
     if s.ready_at(id) is .Some(i) { s.guesses.ready[i].at } else { s.now_ms }
 }
+
+/// When the first page held too long is let go, in ms on `now_ms`.
+pub fn App.guesses_due(s: App) -> Option<u64> {
+    let due: Option<u64> = .None
+    for r in s.guesses.ready { if !s.pointed_at(r.link.id) { due = .Some(std.num.min(due ?? (r.at + READY_FOR), r.at + READY_FOR)) } }
+    due
+}
+
+/// Lets go of the pages held too long.
+pub fn App.forget_guesses(mut s: App) {
+    let i = s.guesses.ready.len()
+    while i > 0 {
+        i -= 1
+        if s.guesses.ready[i].at + READY_FOR <= s.now_ms && !s.pointed_at(s.guesses.ready[i].link.id) { let _ = s.let_go(i) }
+    }
+}
+
+fn App.pointed_at(s: App, id: str) -> bool { s.guesses.link is .Some(l) && l.id == id }
 
 fn App.let_go(mut s: App, i: u64) -> Option<Ready> {
     s.guesses.rev += 1

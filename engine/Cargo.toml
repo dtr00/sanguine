@@ -16,11 +16,9 @@ env_logger = { version = "0.11", default-features = false }
 # Debug and info messages are left out of a release build: only warnings and errors are ever shown there.
 log = { version = "0.4", features = ["release_max_level_warn"] }
 # Reading a playlist's songs in batches, Soloist's pairing, and plain web requests. All already built for librespot.
-futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
-# Listening to what Spotify says by itself, and for the other devices. Already built for librespot.
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 base64 = "0.22"
-# Checking that Soloist's control socket answered as a WebSocket should.
+# Checking that Soloist's control socket and Spotify's dealer answered as a WebSocket should.
 sha1 = "0.10"
 bytes = "1"
 # The table the known songs are kept in. Already built for librespot.
@@ -40,6 +38,8 @@ ctr = "0.9"
 hmac = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 rand = { version = "0.9", default-features = false, features = ["thread_rng"] }
+# The computer's root certificates, for the line Spotify tells of changes on. Already built for librespot.
+rustls-native-certs = "0.8"
 # The secrets of a login.
 sha2 = "0.10"
 getrandom = "0.3"

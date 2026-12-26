@@ -1,16 +1,17 @@
-//! A WebSocket client for Soloist's control socket, which listens on this computer only: plain `ws://`, one
-//! connection, text messages of JSON. Written out here (RFC 6455) rather than taken from a library made for
-//! every kind of socket, of which only this much was used.
+//! A WebSocket client for Soloist's control socket, which listens on this computer only, and for Spotify's dealer,
+//! which tells of changes: text messages of JSON. Written out here (RFC 6455) rather than taken from a library made
+//! for every kind of socket, of which only this much was used.
 
 use std::io;
 
 use base64::Engine as _;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
-/// Nothing Soloist says comes near this.
+/// Nothing Soloist or Spotify says comes near this.
 const BIGGEST: usize = 16 << 20;
+/// What is kept for reading while nothing big comes in.
+const HELD: usize = 4096;
 const ACCEPT_SALT: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 /// What the other end said.
@@ -27,13 +28,19 @@ pub enum Frame {
 pub async fn connect(port: u16) -> io::Result<(Heard, Talk)> {
     let stream = TcpStream::connect(("127.0.0.1", port)).await?;
     stream.set_nodelay(true)?;
-    let (read, mut write) = stream.into_split();
+    let (read, write) = stream.into_split();
+    over(Box::new(read), Box::new(write), &format!("127.0.0.1:{port}"), "/").await
+}
+
+/// The same over a connection that is open already, to `host` (with its port) and at `path`.
+pub async fn over(read: Box<dyn AsyncRead + Send + Unpin>, mut write: Box<dyn AsyncWrite + Send + Unpin>, host: &str, path: &str) -> io::Result<(Heard, Talk)> {
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(io::Error::other)?;
     let key = base64::engine::general_purpose::STANDARD.encode(nonce);
-    let ask = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n");
+    let ask = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n");
     write.write_all(ask.as_bytes()).await?;
-    let mut heard = Heard { read, held: Vec::with_capacity(4096), message: Vec::new(), text: None };
+    write.flush().await?;
+    let mut heard = Heard { read, held: Vec::with_capacity(HELD), message: Vec::new(), text: None };
     let head = heard.head().await?;
     upgraded(&head, &key)?;
     Ok((heard, Talk { write }))
@@ -58,7 +65,7 @@ fn upgraded(head: &str, key: &str) -> io::Result<()> {
 
 /// The half of the socket things are heard from.
 pub struct Heard {
-    read: OwnedReadHalf,
+    read: Box<dyn AsyncRead + Send + Unpin>,
     /// Bytes read and not yet made sense of.
     held: Vec<u8>,
     /// A message coming in several frames, and whether it is text.
@@ -130,6 +137,10 @@ impl Heard {
         }
         let mut body: Vec<u8> = held[at..end].to_vec();
         self.held.drain(..end);
+        // A big message leaves room for another behind it, for as long as the socket is open.
+        if self.held.capacity() > 4 * HELD && self.held.len() <= HELD {
+            self.held.shrink_to(HELD);
+        }
         if let Some(key) = mask {
             body.iter_mut().enumerate().for_each(|(i, b)| *b ^= key[i % 4]);
         }
@@ -171,7 +182,7 @@ enum Taken {
 
 /// The half of the socket things are said on.
 pub struct Talk {
-    write: OwnedWriteHalf,
+    write: Box<dyn AsyncWrite + Send + Unpin>,
 }
 
 impl Talk {
@@ -183,11 +194,23 @@ impl Talk {
         self.send(0xa, body).await
     }
 
+    /// Asks the other end to answer, which it does with a pong.
+    pub async fn ping(&mut self) -> io::Result<()> {
+        self.send(0x9, &[]).await
+    }
+
+    /// Says that this end is done. The other answers in kind and closes the connection.
+    pub async fn close(&mut self) -> io::Result<()> {
+        self.send(0x8, &[]).await
+    }
+
     /// One whole frame, masked as a client's must be.
     async fn send(&mut self, code: u8, body: &[u8]) -> io::Result<()> {
         let mut key = [0u8; 4];
         getrandom::fill(&mut key).map_err(io::Error::other)?;
-        self.write.write_all(&frame(code, body, key)).await
+        self.write.write_all(&frame(code, body, key)).await?;
+        // Over TLS what is written may wait to be sent.
+        self.write.flush().await
     }
 }
 
@@ -241,7 +264,7 @@ mod tests {
     }
 
     /// Reads one frame a client sent: its code and unmasked body. Clients must mask.
-    async fn client_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
+    async fn client_frame(stream: &mut (impl AsyncRead + Unpin)) -> (u8, Vec<u8>) {
         let mut head = [0u8; 2];
         stream.read_exact(&mut head).await.unwrap();
         assert!(head[0] & 0x80 != 0 && head[1] & 0x80 != 0, "whole and masked");
@@ -393,5 +416,38 @@ mod tests {
         let (mut heard, _talk) = connect(port).await.unwrap();
         assert!(heard.next().await.unwrap().is_err());
         assert_eq!(frame(1, b"hi", [0; 4]), [0x81, 0x82, 0, 0, 0, 0, b'h', b'i']);
+    }
+
+    /// Over a connection opened elsewhere, as Spotify's dealer is over TLS: its host and path are asked for, pings and the
+    /// end are said, and a big message leaves no big room behind it.
+    #[tokio::test]
+    async fn a_line_opened_elsewhere_is_spoken_on_the_same() {
+        let (ours, mut theirs) = tokio::io::duplex(1 << 20);
+        let big = "x".repeat(70_000);
+        let said = big.clone();
+        let server = tokio::spawn(async move {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(theirs.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap();
+            assert!(head.starts_with("GET /?access_token=t HTTP/1.1\r\n") && head.contains("\r\nHost: dealer.example:443\r\n"), "{head}");
+            let key = head.lines().find_map(|l| l.strip_prefix("Sec-WebSocket-Key: ")).unwrap();
+            use sha1::Digest as _;
+            let accept = base64::engine::general_purpose::STANDARD.encode(sha1::Sha1::new().chain_update(key).chain_update(ACCEPT_SALT).finalize());
+            let mut answer = format!("HTTP/1.1 101 Switching Protocols\r\nsec-websocket-accept: {accept}\r\n\r\n").into_bytes();
+            answer.extend(server(1, true, said.as_bytes(), None));
+            answer.extend(server(1, true, b"small", None));
+            theirs.write_all(&answer).await.unwrap();
+            [client_frame(&mut theirs).await, client_frame(&mut theirs).await]
+        });
+        let (read, write) = tokio::io::split(ours);
+        let (mut heard, mut talk) = over(Box::new(read), Box::new(write), "dealer.example:443", "/?access_token=t").await.unwrap();
+        assert_eq!(heard.next().await.unwrap().unwrap(), Frame::Text(big));
+        assert_eq!(heard.next().await.unwrap().unwrap(), Frame::Text("small".into()));
+        assert!(heard.held.capacity() <= 4 * HELD, "{}", heard.held.capacity());
+        talk.ping().await.unwrap();
+        talk.close().await.unwrap();
+        assert_eq!(server.await.unwrap(), [(9, Vec::new()), (8, Vec::new())]);
     }
 }

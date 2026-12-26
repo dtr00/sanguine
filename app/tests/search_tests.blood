@@ -189,6 +189,17 @@ test "only so many searches are remembered, those used last" {
     assert words.contains("w0") && !words.contains("w1") && words.contains("more")
 }
 
+test "the searches a step back or forward leads to are known, and an ended one isn't" {
+    let s = someone()
+    on(mut s, .Search("daft "))
+    assert s.searches_back().len() == 0
+    on(mut s, .Visit { id: "spotify:artist:daft punk", name: "Daft Punk", cover: "" })
+    assert s.searches_back() == ["daft"]
+    on(mut s, .Search("low"))
+    on(mut s, .ClearSearch)
+    assert s.searches_back() == ["daft"]
+}
+
 test "the rest of a kind is asked for once, when all of it is looked at" {
     let s = someone()
     on(mut s, .Search("daft"))

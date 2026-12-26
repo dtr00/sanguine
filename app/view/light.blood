@@ -19,8 +19,7 @@ fn page_light(mut v: ui.View<Msg>, s: App, tall: f32, art: f32) {
 /// How much of `light` has come up.
 fn App.light_part(s: App, mut v: ui.View<Msg>, light: Light) -> f32 {
     if light.at == 0 || !v.until(light.at + LIGHT_NS) { return 1.0 }
-    let part = ui.clamp01(v.now_ns.saturating_sub(light.at).to_f32() / LIGHT_NS.to_f32())
-    1.0 - (1.0 - part) * (1.0 - part)
+    light_rise(v.now_ns.saturating_sub(light.at))
 }
 
 /// `k` for the shapes in a lit header: they stand out from the light as they do from the page.

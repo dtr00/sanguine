@@ -779,7 +779,32 @@ static void stroke_bounds(const UiGpu *g, const StrokeInst *s, int *x0, int *y0,
     }
     *x0 = first_px(lx, g->ptx); *x1 = end_px(hx, g->ptx); *y0 = first_px(ly, g->pty); *y1 = end_px(hy, g->pty);
 }
+// Whether a stroke is a straight line, whose middle point lies halfway between its ends. Its part from 0 to 1 is then
+// told by where it lies on the line, not by its length as along a curve.
+static bool straight(const StrokeInst *s) {
+    if (s->meta[3] == 2u) return false;
+    V2 ba = { s->ctrl[2] - s->ctrl[0], s->ctrl[3] - s->ctrl[1] }, bb = { s->ctrl[0] - 2.0f * s->ctrl[2] + s->end_w[0], s->ctrl[1] - 2.0f * s->ctrl[3] + s->end_w[1] };
+    return bb.x * bb.x + bb.y * bb.y <= 1e-4f * (ba.x * ba.x + ba.y * ba.y);
+}
+// The pixels that the part of a straight line between t0 and t1 can reach, its round ends and soft edges included: the
+// box around that part of the curve, which lies between its two ends and the point where their tangents meet, as far
+// out as the line is thick.
+static void line_part(const UiGpu *g, const StrokeInst *s, float t0, float t1, int *x0, int *y0, int *x1, int *y1) {
+    float lo = minf(t0, t1), hi = maxf(t0, t1), pad = s->end_w[2] + 0.75f / g->scale + 0.5f;
+    V2 a = bez(s, lo), b = bez(s, hi), ba = { s->ctrl[2] - s->ctrl[0], s->ctrl[3] - s->ctrl[1] };
+    V2 bb = { s->ctrl[0] - 2.0f * s->ctrl[2] + s->end_w[0], s->ctrl[1] - 2.0f * s->ctrl[3] + s->end_w[1] };
+    V2 m = { a.x + (hi - lo) * (ba.x + lo * bb.x), a.y + (hi - lo) * (ba.y + lo * bb.y) };
+    *x0 = first_px(minf(a.x, minf(b.x, m.x)) - pad, g->ptx); *x1 = end_px(maxf(a.x, maxf(b.x, m.x)) + pad, g->ptx);
+    *y0 = first_px(minf(a.y, minf(b.y, m.y)) - pad, g->pty); *y1 = end_px(maxf(a.y, maxf(b.y, m.y)) + pad, g->pty);
+}
 static void draw_stroke(UiGpu *g, uint32_t *fb, const StrokeInst *s, int x0, int y0, int x1, int y1) {
+    // Of a straight line that shows only a part of itself, as a song's progress does, only that part is gone through.
+    if (straight(s) && ((float)s->arc[0] > 0.0f || (float)s->arc[1] < 1.0f)) {
+        int a, b, d, e;
+        line_part(g, s, (float)s->arc[0], (float)s->arc[1], &a, &b, &d, &e);
+        x0 = maxi(x0, a); y0 = maxi(y0, b); x1 = mini(x1, d); y1 = mini(y1, e);
+        if (x0 >= x1 || y0 >= y1) return;
+    }
     Clip c = s->meta[0] == UI_NO_CLIP ? (Clip){ .none = true } : clip_slot(g, s->meta[0], false);
     if (!clip_box(g, &c, &x0, &y0, &x1, &y1)) return;
     V4 arc = v4(s->arc), ink = v4(s->ink);

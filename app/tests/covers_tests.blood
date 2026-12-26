@@ -92,6 +92,75 @@ test "the room is given back after a while without anything new, or once nobody 
     assert f.rest_due(due) is .None
 }
 
+test "the room is kept only from the last time something new could be on show" {
+    let f = having(["a", "b", "c"], 1_000_000)
+    f.want(["a", "b"], 5)
+    assert f.rest_due(6) == .Some(ROOM_FOR)
+    // Something new keeps it longer.
+    f.want(["a", "b", "d"], 7)
+    assert f.rest_due(8) == .Some(7 + ROOM_FOR)
+    // What only goes, or comes in another order, doesn't.
+    f.want(["d", "a"], ROOM_FOR)
+    assert f.rest_due(ROOM_FOR) == .Some(7 + ROOM_FOR) && f.room(7 + ROOM_FOR, false) == ROOM_AT_REST
+}
+
+test "addresses without a file are forgotten past a point, and asked of the engine again" {
+    let f = Pictures {}
+    for i in 0..MOST_FILES { f.none_here("c$i") }
+    assert f.away.len() == MOST_FILES
+    f.none_here("new")
+    assert f.away.len() == 1
+    f.want(["c0", "new"], 0)
+    let back = f.next()
+    assert back.len() == 2 && back[0].from == .Engine && back[1].from == .Spotify
+}
+
+test "the covers that never came are forgotten past a point" {
+    let s = App.signed_in()
+    for i in 0..MOST_FILES { s.note_far("c$i", i == 0) }
+    assert s.far.len() == MOST_FILES && s.gone.len() == 1
+    s.note_far("${SMALL}new", true)
+    assert s.far.len() == 1 && s.far.contains("new") && s.gone.contains("new") && s.gone.contains("c0")
+}
+
+/// Wants `keys`, for a search of `words` when there is one, at `now`, and has them.
+priv fn shown_for(mut f: Pictures, keys: Vec<str>, words: str, back: Vec<str>, now: u64) {
+    f.search(words, back)
+    f.want(keys.clone(), now)
+    for key in keys { if !f.held.contains(key) { f.put(key, "/c/$key", 1_000) } }
+}
+
+test "a search's covers that were only passed while typing go at once, and those looked at stay with the room" {
+    let f = Pictures {}
+    shown_for(mut f, ["home"], "", [], 0)
+    shown_for(mut f, ["l1", "both"], "l", [], 1_000)
+    shown_for(mut f, ["lo1", "both"], "lo", [], 1_000 + GLANCE / 2)
+    let gone = f.excess(ROOM, 960)
+    assert gone == ["l1"] && f.held.contains("home") && f.held.contains("both")
+    // Looked at for long enough, they stay for going back a letter.
+    shown_for(mut f, ["love1"], "love", [], 1_000 + 2 * GLANCE)
+    assert f.excess(ROOM, 960).len() == 0 && f.held.contains("lo1") && f.held.contains("both")
+}
+
+test "the covers of a search that was left go at once, unless a step back leads to it" {
+    let f = Pictures {}
+    shown_for(mut f, ["home"], "", [], 0)
+    shown_for(mut f, ["love1"], "love", [], 1_000)
+    // A result was opened: the search is a step back.
+    shown_for(mut f, ["album"], "", ["love"], 10 * GLANCE)
+    assert f.excess(ROOM, 960).len() == 0
+    shown_for(mut f, ["love1"], "love", [], 11 * GLANCE)
+    // The search was ended, so only typing its words again leads to it.
+    shown_for(mut f, ["home"], "", [], 12 * GLANCE)
+    assert f.excess(ROOM, 960) == ["love1"] && f.held.contains("album") && f.excess(ROOM, 960).len() == 0
+    // Wanted again before it went, it stays.
+    shown_for(mut f, ["l1"], "l", [], 13 * GLANCE)
+    shown_for(mut f, ["l1"], "", [], 14 * GLANCE)
+    shown_for(mut f, ["home"], "", [], 14 * GLANCE)
+    shown_for(mut f, ["l1"], "", [], 14 * GLANCE)
+    assert f.excess(ROOM, 960).len() == 0 && f.held.contains("l1")
+}
+
 test "covers are made ready where the list moves to, and further the faster it does" {
     let s = long(1000)
     s.view_h = OPEN_H

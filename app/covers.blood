@@ -1,8 +1,11 @@
 /// The pictures the window holds: which to ask for next, which stay once they leave the screen, and which are let go.
 namespace sanguine
 
-/// A picture the window holds: how many bytes it takes, and the turn it was last wanted in.
-priv struct Kept { bytes: u64, seen: u64 }
+/// A picture the window holds: how many bytes it takes, the turn it was last wanted in, and whether it goes at once.
+priv struct Kept { bytes: u64, seen: u64, going: bool = false }
+
+/// A picture that could be on show: the words of the search it came with, "" when none, and since when, on the host's clock.
+priv struct Came { words: str, since: u64 }
 
 /// A picture to get, and how: read from its file, or else the engine is asked whether it has one, and then to download it.
 pub struct Need { pub key: str, pub from: Source }
@@ -24,6 +27,13 @@ pub struct Pictures {
     away: Set<str> = Set.new()
     /// Those that couldn't be had, until something else is on show.
     lost: Set<str> = Set.new()
+    /// Each of `wanted`, as it came.
+    shown: Map<str, Came> = Map.new()
+    /// The words of the search on show, "" when none is, and of those that can be gone back or forward to.
+    words: str = ""
+    back: Vec<str> = []
+    /// Whether any of `held` go at once.
+    going: bool = false
     /// How often `wanted` was worked out, and when that last was, on the host's clock.
     turn: u64 = 0
     at: u64 = 0
@@ -45,18 +55,56 @@ pub const ROOM_FOR: u64 = 60_000_000_000
 /// How much more than needed is let go at once, for that to be worked out seldom.
 const ROOM_SPARE: u64 = 200_000
 
-/// Files remembered. Past this many, all are forgotten and the engine is asked again.
+/// A search's pictures that were on show for less than this, in ns, were only passed on the way to other words.
+const GLANCE: u64 = 2_000_000_000
+
+/// Files remembered, and addresses without one. Past this many, all are forgotten and the engine is asked again.
 const MOST_FILES: u64 = 1_000
 
-/// Takes in what could be on show now.
+/// Notes that the picture `key` wasn't on this computer, so that it fades in when it comes, and whether it couldn't be had
+/// at all. Those that never came are forgotten all at once past `MOST_FILES`: a page browsed long ago leaves them behind.
+pub fn App.note_far(mut s: App, key: str, lost: bool) {
+    if s.far.len() >= MOST_FILES { s.far = Set.new() }
+    let _ = s.far.insert(address(key))
+    if !lost { return }
+    if s.gone.len() >= MOST_FILES { s.gone = Set.new() }
+    let _ = s.gone.insert(address(key))
+}
+
+/// Takes in what could be on show now. The room is kept for `ROOM_FOR` from the last time that had something new in it: what
+/// only goes, such as a menu that closes or a page that was guessed and let go, doesn't keep it.
 pub fn Pictures.want(mut f: Pictures, move wanted: Vec<str>, now: u64) {
     f.turn += 1
-    f.at = now
     f.due = true
     f.fits = .None
-    for key in wanted { if f.held.lookup(key) is .Some(k) { f.held.insert(key.clone(), Kept { seen: f.turn, ..k }) } }
+    let shown: Map<str, Came> = Map.new()
+    for key in wanted {
+        match f.shown.lookup(key) {
+            .Some(was) => shown.insert(key.clone(), was.clone())
+            .None => { f.at = now; shown.insert(key.clone(), Came { words: f.words.clone(), since: now }) }
+        }
+        if f.held.lookup(key) is .Some(k) { f.held.insert(key.clone(), Kept { seen: f.turn, going: false, ..k }) }
+    }
+    for key in f.wanted {
+        if shown.contains(key) { continue }
+        if f.shown.lookup(key) is .Some(was) && f.passed(was, now) && f.held.lookup(key) is .Some(k) { f.held.insert(key.clone(), Kept { going: true, ..k }); f.going = true }
+    }
+    f.shown = move shown
     f.wanted = move wanted
     f.lost = Set.new()
+}
+
+/// Notes the words of the search the pictures wanted next are for, "" when none shows, and those of the searches that can be
+/// gone back or forward to.
+pub fn Pictures.search(mut f: Pictures, words: str, back: Vec<str>) {
+    f.words = words.clone()
+    f.back = back.clone()
+}
+
+/// Whether a picture that came as `was` and isn't wanted any more is of a search that can't be had again but by typing its
+/// words anew, and that was only passed on the way to other words or was left: it goes at once, and not with the room.
+fn Pictures.passed(f: Pictures, was: Came, now: u64) -> bool {
+    was.words != "" && was.words != f.words && !f.back.contains(was.words) && (f.words == "" || now.saturating_sub(was.since) < GLANCE)
 }
 
 /// What to get now. Only a few are downloaded at once: the engine does that in the order it is asked, and what shows next must
@@ -94,6 +142,7 @@ pub fn Pictures.told(mut f: Pictures, key: str) -> bool {
 pub fn Pictures.none_here(mut f: Pictures, key: str) {
     let _ = f.asked.remove(key)
     f.due = true
+    if f.away.len() >= MOST_FILES { f.away = Set.new() }
     let _ = f.away.insert(address(key))
 }
 
@@ -134,17 +183,19 @@ pub fn Pictures.rest_due(f: Pictures, now: u64) -> Option<u64> { if f.bytes > RO
 pub fn Pictures.excess(mut f: Pictures, room: u64, most: u64) -> Vec<str> {
     if f.fits == .Some(room) { return [] }
     f.fits = .Some(room)
-    if f.bytes <= room && f.held.len() <= most { return [] }
-    let off: Vec<(u64, u64, str)> = []
+    if f.bytes <= room && f.held.len() <= most && !f.going { return [] }
+    let off: Vec<(bool, u64, u64, str)> = []
     let spare: u64 = 0
-    f.held.for_each { key, k => if k.seen != f.turn { off.push((k.seen, k.bytes, key.clone())); spare += k.bytes } }
+    f.held.for_each { key, k => if k.seen != f.turn { off.push((!k.going, k.seen, k.bytes, key.clone())); spare += k.bytes } }
     let count = f.held.len()
-    if spare <= room && count <= most { return [] }
-    off.sort_by { a, b => a.0.cmp(b.0) }
+    let going = std.mem.replace(mut f.going, false)
+    if spare <= room && count <= most && !going { return [] }
+    // Those that go at once first, then those seen longest ago.
+    off.sort_by { a, b => if a.0 != b.0 { if a.0 { .Greater } else { .Less } } else { a.1.cmp(b.1) } }
     let out: Vec<str> = []
     let enough = room - std.num.min(room, ROOM_SPARE)
-    for (_, bytes, key) in off {
-        if spare <= enough && count <= most { break }
+    for (stays, _, bytes, key) in off {
+        if stays && spare <= enough && count <= most { break }
         spare -= bytes
         count -= 1
         f.bytes -= bytes

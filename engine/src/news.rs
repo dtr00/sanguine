@@ -12,16 +12,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
-use futures_util::{SinkExt, StreamExt};
 use librespot_core::Session;
 use librespot_protocol::playlist4_external::{PlaylistModificationInfo, RootlistModificationInfo};
 use protobuf::Message as _;
 use serde_json::Value;
 use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::Message;
 
-use crate::library::{self, Fail, in_time};
+use crate::library::{self, Fail};
 use crate::protocol::Ask;
+use crate::ws::Frame;
 use crate::{Shared, ahead, cache, holders, lock, now_ms, quality, sync, tuning};
 
 /// Something that isn't as it was.
@@ -224,21 +223,11 @@ pub async fn stay(shared: Arc<Shared>) {
     }
 }
 
-pub type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-pub async fn open(session: &Session) -> Result<Socket, Fail> {
-    let (host, port) = in_time(session.apresolver().resolve("dealer")).await.map_err(|_| "no address to listen at")?;
-    let token = in_time(session.login5().auth_token()).await.map_err(|e| format!("no token: {:?}", e.kind))?.access_token;
-    // Nothing of an error's own words: the address has the token in it.
-    let opened = tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::connect_async(format!("wss://{host}:{port}/?access_token={token}"))).await;
-    Ok(opened.map_err(|_| "listening took too long to begin")?.map_err(|_| "listening was refused")?.0)
-}
-
 /// Listens until the line breaks, and answers why it did. `again` when there was one before, since which something may
 /// have been missed.
 async fn hear(shared: &Shared, session: &Session, again: bool, live: &mut bool) -> Fail {
-    let mut socket = match open(session).await {
-        Ok(socket) => socket,
+    let (mut heard, mut talk) = match crate::net::dealer(session).await {
+        Ok(line) => line,
         Err(e) => return e,
     };
     let mut ping = tokio::time::interval_at(Instant::now() + PING, PING);
@@ -254,7 +243,7 @@ async fn hear(shared: &Shared, session: &Session, again: bool, live: &mut bool) 
                     return "the line went quiet".into();
                 }
                 pinged = now_ms();
-                if socket.send(Message::Ping(Default::default())).await.is_err() {
+                if talk.ping().await.is_err() {
                     return "the line broke".into();
                 }
             }
@@ -262,12 +251,16 @@ async fn hear(shared: &Shared, session: &Session, again: bool, live: &mut bool) 
                 since = None;
                 due.drain(..).for_each(|change| pass_on(shared, change));
             }
-            said = socket.next() => {
+            said = heard.next() => {
                 answered = true;
                 let text = match said {
-                    Some(Ok(Message::Text(text))) => text,
-                    Some(Ok(Message::Close(_))) | None => return "Spotify closed the line".into(),
-                    Some(Ok(_)) => continue,
+                    Some(Ok(Frame::Text(text))) => text,
+                    Some(Ok(Frame::Ping(body))) => match talk.pong(&body).await {
+                        Ok(()) => continue,
+                        Err(_) => return "the line broke".into(),
+                    },
+                    None => return "Spotify closed the line".into(),
+                    Some(Ok(Frame::Other)) => continue,
                     Some(Err(_)) => return "the line broke".into(),
                 };
                 let Ok(said) = serde_json::from_str::<Said>(&text) else {
@@ -663,17 +656,17 @@ mod on_the_account {
         let login = std::fs::read(std::path::Path::new(&folder).join("credentials.json"));
         let Some(login) = login.ok().and_then(|l| serde_json::from_slice(&l).ok()) else { return println!("no login there") };
         let session = Session::new(librespot_core::SessionConfig::default(), None);
-        if in_time(session.connect(login, false)).await.is_err() {
+        if library::in_time(session.connect(login, false)).await.is_err() {
             return println!("couldn't connect");
         }
-        let mut socket = match open(&session).await {
-            Ok(socket) => socket,
+        let (mut heard, _talk) = match crate::net::dealer(&session).await {
+            Ok(line) => line,
             Err(e) => return println!("{e}"),
         };
         let seconds = std::env::var("SANGUINE_LISTEN").ok().and_then(|s| s.parse().ok()).unwrap_or(15);
         let (end, began) = (Instant::now() + Duration::from_secs(seconds), Instant::now());
-        while let Ok(Some(Ok(message))) = tokio::time::timeout_at(end, socket.next()).await {
-            let Message::Text(text) = message else { continue };
+        while let Ok(Some(Ok(message))) = tokio::time::timeout_at(end, heard.next()).await {
+            let Frame::Text(text) = message else { continue };
             let Ok(said) = serde_json::from_str::<Said>(&text) else { continue };
             let what = if said.uri.starts_with("hm://pusher/v1/connections/") { "listening".into() } else { meant(&said).map_or_else(|| format!("{} passed over", kind(&said.uri)), |c| c.word()) };
             println!("{:4} s  {what}", began.elapsed().as_secs());

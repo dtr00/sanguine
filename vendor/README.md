@@ -41,7 +41,9 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   X11's changed rows are packed into for sending (kept from frame to frame while it draws), and when nobody sees it (hidden, taken
   off the screen on X11, or on Wayland shown none of its frames, as when minimized) it also lets go of its pictures of the window, its kept shadows and
   Fontconfig's list of fonts (`ui_fonts_rest` in `ui/linux/letters_linux.c`), which every search for a font now loads
-  if need be. Seen again it draws all of itself once. A frame the same as the last one doesn't count as drawing.
+  if need be. Seen again it draws all of itself once. A frame the same as the last one doesn't count as drawing, nor does
+  one that changes less than a sixteenth of the window (`SMALL_PART`), as the level meter, the song's progress and its
+  clock do while music plays: a window that plays music rests too.
   A window holds up to 1,024 pictures instead of 256 (`MAX_IMAGES`), each in pages of its own that go back to the system when it
   is let go. One without see-through pixels, as every cover is, is kept as three bytes a pixel instead of four,
   and as one and a half from 128 pixels square up, with the color of four pixels in one place (`halve_image`)
@@ -66,7 +68,14 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
 - A frame that differs from the last one only in which part of themselves its lines show, as the level meter's
   do 30 times a second, is not listed again: `lines_moved` in `ui/linux/soft_linux.inc` takes the lines over and
   marks their tiles as changed, when `scene_sig` says that all else is the same. A frame the same as the last
-  one is not listed again either.
+  one is not listed again either. Of a straight line only the stretch between where each end was and is counts as
+  changed (`touch_line`), and only those places are drawn again, not the tiles they lie on (`draw_spots`), where the
+  picture drawn on holds the last frame, with those that overlap joined into one: a song's progress costs a few pixels
+  a frame instead of its whole length.
+  It works with fading layers too (`g->listed` keeps the tiles as listed, before the layers are mixed in); a line in a
+  layer has the layer's picture drawn again.
+- `draw_stroke` in `ui/soft_raster.inc` goes through only the part of a straight line that shows (`line_part`), where
+  Blood's copy looks at every pixel of the whole line. The pictures are the same to the byte.
 - `ui.canvas.Drift.Sway` is a line that keeps growing and shrinking at 30 frames a second, for the level
   meter. When nothing else moves, `Window.sway` (`ui/window/run.blood`, called from `ui/app/runner.blood`)
   moves such lines in the frame already made instead of making a new one. It stops when none can be seen.
