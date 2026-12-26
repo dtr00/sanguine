@@ -1,0 +1,124 @@
+/// Radios: the playlist Spotify makes to go with a song, an artist or an album. Its page
+/// opens at once under an address of our own, and gets its real one when the engine has found it.
+namespace sanguine
+
+/// What starts the address of a radio that isn't known yet. What it goes with follows.
+const RADIO: str = "radio:"
+
+/// The choice that opens the radio of `of`, which is called `name`. Spotify has none for a playlist.
+fn radio_choice(of: str, name: str) -> Vec<Choice> {
+    let kinds: Vec<(str, str)> = [("track", "song"), ("artist", "artist"), ("album", "album")]
+    if link_of(of) is .None { return [] }
+    for (kind, word) in kinds {
+        if of.starts_with("spotify:$kind:") { return [choice(.Radio, "Go to $word radio", .Visit { id: "${RADIO}$of", name: "$name Radio", cover: "" })] }
+    }
+    []
+}
+
+/// The radio of `of`, if it was opened before.
+fn App.radio_of(s: App, of: str) -> Option<u64> {
+    for i in 0..s.library.playlists.len() { if s.library.playlists[i].radio_of == of { return .Some(i) } }
+    .None
+}
+
+/// The engine found the radio of `of`. The page that waits for it goes on as that playlist's.
+pub fn App.radio_found(mut s: App, of: str, list: sanguine.library.Playlist) {
+    let waiting = "${RADIO}$of"
+    let .Some(at) = s.library.find(waiting) else { return }
+    let (shows, shaped) = (s.open == at, s.open == at && s.query == "" && s.songs_part() == .Bones)
+    if shows && list.cover != "" && s.shapes_show() { s.land(.Cover, 0) }
+    if s.library.find(list.id) is .Some(i) {
+        // It has a page already, in the library or from an earlier visit.
+        s.library.playlists[i].radio_of = of.clone()
+        s.forget_page(at)
+    } else {
+        s.library.playlists[at].id = list.id.clone()
+        s.library.playlists[at].state = .Waiting
+        s.library.playlists[at].mine = list.mine
+        s.library.playlists[at].cover = list.cover.clone()
+        if list.name != "" { s.library.playlists[at].name = list.name.clone() }
+    }
+    for p in mut s.trail { if p.id == waiting { p.id = list.id.clone() } }
+    for p in mut s.ahead { if p.id == waiting { p.id = list.id.clone() } }
+    let .Some(i) = s.library.find(list.id) else { return }
+    if s.play_next == waiting { s.play_list(list.id) }
+    if !shows { s.tidy_steps(); return }
+    s.open = i
+    s.tidy_steps()
+    s.open_guessed()
+    s.refresh_rows()
+    if shaped && s.rows.len() > 0 { s.land(.Songs, 0) }
+    s.ask_maker()
+    s.load_list(i)
+}
+
+/// There is no radio of `of` to be had. Its page goes, and the one before it is back.
+pub fn App.no_radio(mut s: App, of: str, why: str, fix: str) {
+    let waiting = "${RADIO}$of"
+    let .Some(at) = s.library.find(waiting) else { return }
+    let shows = s.open == at
+    if s.play_next == waiting { s.play_next = "" }
+    let page = s.library.playlists[at].clone()
+    if why == UNREACHED { s.offline = true } else { s.say_failed(why, fix, if fix == "Try again" { .Some(.Visit { id: page.id.clone(), name: page.name.clone(), cover: page.cover.clone() }) } else { .None }) }
+    s.forget_page(at)
+    if shows {
+        let typed = s.query != ""
+        s.trail = [p.clone() for p in s.trail if p.id != waiting]
+        let back = (try s.trail.pop()).ok()
+        if typed {
+            // The search goes on, over the page before.
+            s.open = if back is .Some(p) { s.library.find(p.id) ?? 0 } else { 0 }
+            if back is .Some(p) { s.trail.push(p.clone()) }
+        } else if move back is .Some(p) {
+            s.return_to(p)
+        } else {
+            s.go(0)
+        }
+    }
+    s.tidy_steps()
+}
+
+/// Takes page `at` out of those that can be reached, leaving the open one open.
+fn App.forget_page(mut s: App, at: u64) {
+    let _ = s.library.playlists.remove(at) ?? sanguine.library.Playlist { name: "" }
+    if s.open > at { s.open -= 1 } else if s.open == at { s.open = 0 }
+}
+
+/// Whether playlist `i` can be put in the library, or taken out of it, from here. One of your own is deleted instead.
+fn App.keepable(s: App, i: u64) -> bool {
+    let p = s.library.playlists[i]
+    p.id.starts_with("spotify:playlist:") && !p.mine && !p.adding
+}
+
+/// Whether playlist `i` is a radio: one opened from what it goes with, or one Spotify offers, whose addresses start alike.
+fn App.is_radio(s: App, i: u64) -> bool {
+    let p = s.library.playlists[i]
+    p.radio_of != "" || p.id.starts_with("spotify:playlist:37i9dQZF1E4") || p.id.starts_with("spotify:playlist:37i9dQZF1E8")
+}
+
+/// Whether playlist `i` is offered to the library. A radio is only to listen to; one that is in the library can still be taken out.
+fn App.addable(s: App, i: u64) -> bool { s.library.playlists[i].visiting && s.keepable(i) && !s.is_radio(i) }
+
+/// Puts playlist `id` in the library or takes it out. It stays open either way. One put in joins the others when the
+/// engine sends them, which it also does when it couldn't.
+fn App.keep_list(mut s: App, move id: str, on: bool) {
+    let .Some(i) = s.library.find(id) else { return }
+    if !s.keepable(i) || s.library.playlists[i].visiting != on { return }
+    let ask = sanguine.player.Ask.Keep { id: id.clone(), on }
+    if on {
+        s.library.playlists[i].adding = true
+        s.keeping.push(id.clone())
+    } else {
+        let before = s.own_id((s.own_place(id) ?? 0) + 1)
+        s.bringing.retain { b => b.list.id != id }
+        let list = s.library.playlists[i].clone()
+        let (were, sight) = (s.list_rows(), s.sight(.Lists, s.side_row()))
+        s.library.playlists[i].visiting = true
+        s.note_change(id, .Gone)
+        s.library.rev += 1
+        s.follow_lists(were, sight)
+        s.card_changed()
+        s.say_done("Playlist removed from library", "playlists removed from library", ask, .Some(.Dropped { list, before }))
+    }
+    s.ask(move ask)
+}

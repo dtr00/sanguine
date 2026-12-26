@@ -1,0 +1,416 @@
+/// What is on the home page: what was played here, what Spotify makes for the person, and what their liked
+/// songs say. `view/home.blood` draws it.
+///
+/// Home is an entry of `Library.playlists` that is only visited, so going back and forward, searching and
+/// where it was scrolled to work as for any page. A shelf shown whole is a page of its own, `home:` and its key.
+namespace sanguine
+
+pub const HOME: str = "home"
+
+/// What starts the address of a shelf shown whole. Its key follows.
+const SHELF: str = "home:"
+
+/// A playlist, album or artist with its cover, and the quiet line under its name, which for an album can lead to who made it.
+@derive(Eq, Show)
+pub struct Thing { pub id: str, pub name: str, pub by: str = "", pub cover: str = "", pub by_uri: str = "" }
+
+/// Something that was played here.
+@derive(Eq, Show)
+pub struct Play {
+    pub thing: Thing
+    /// When it was last heard, in Unix ms, and how often.
+    pub at: u64
+    pub times: u64
+    /// Whether it was started itself, rather than being the album or the artist of a song in something else.
+    pub started: bool
+}
+
+/// A row of covers under a heading.
+@derive(Eq, Show)
+pub struct Shelf { pub key: str, pub title: str, pub things: Vec<Thing> }
+
+pub struct Home {
+    /// What the page was filled with, and what shows of that: all but deleted playlists.
+    pub all_shortcuts: Vec<Thing> = []
+    pub all_shelves: Vec<Shelf> = []
+    pub shortcuts: Vec<Thing> = []
+    pub shelves: Vec<Shelf> = []
+    /// Whether the library was here when the page was last filled. What comes after that goes under what is there.
+    pub settled: bool = false
+    /// Goes up whenever something on the page changes.
+    pub rev: u64 = 0
+}
+
+const MOST_SHORTCUTS: u64 = 8
+
+/// The key of Spotify's own shortcuts among its shelves.
+const SHORTCUTS: str = "shortcuts"
+const RECENT: str = "recent"
+const MOST_SHELVES: u64 = 12
+
+/// The most on one shelf.
+const MOST_THINGS: u64 = 30
+
+/// A song counts as heard once this much of it has played, so that skipping through a list says nothing.
+pub const HEARD_MS: u64 = 30_000
+
+/// Whether Home itself is on screen, and not one of its shelves.
+fn App.on_home(s: App) -> bool { s.query == "" && page_kind(s.open_id()) == .Home }
+
+/// Makes Home the page on screen, with nothing to go back to.
+fn App.begin_at_home(mut s: App) { s.open = s.reach(HOME, "Home", "") }
+
+fn App.go_home(mut s: App) {
+    let i = s.reach(HOME, "Home", "")
+    s.open_new(i)
+}
+
+/// The shelf the page on screen shows whole, or the playlists of the person whose profile it is.
+fn App.whole_shelf(s: App) -> Option<Shelf> {
+    let id = s.open_id()
+    if s.query != "" { return .None }
+    if id == ME { return if s.lists_here { .Some(Shelf { key: id.clone(), title: "", things: [s.pictured(list_thing(p)) for p in s.library.playlists if p.on_profile()] }) } else { .None } }
+    if page_kind(id) == .Person { return if s.library.people.lookup(id) is .Some(them) { .Some(Shelf { key: id.clone(), title: "", things: s.still(them.lists) }) } else { .None } }
+    if page_kind(id) != .Shelf { return .None }
+    for shelf in s.home.shelves { if shelf.key == id[SHELF.len()..] { return .Some(shelf.clone()) } }
+    .None
+}
+
+/// Someone's public playlists, and how many there are: of very many only some come.
+pub struct Profile { pub lists: Vec<Thing>, pub total: u64 }
+
+/// `t` with the picture Spotify's profile has of it, where the library has none.
+fn App.pictured(s: App, t: Thing) -> Thing {
+    if t.cover == "" && s.library.people.lookup(ME) is .Some(me) { for old in me.lists { if old.id == t.id { return Thing { cover: old.cover.clone(), ..t.clone() } } } }
+    t.clone()
+}
+
+/// How many public playlists the person whose profile is open has, once that is known.
+fn App.public_lists(s: App) -> Option<u64> {
+    if s.open_id() == ME { return if s.whole_shelf() is .Some(own) { .Some(own.things.len()) } else { .None } }
+    if s.library.people.lookup(s.open_id()) is .Some(them) { .Some(them.total - (them.lists.len() - s.still(them.lists).len())) } else { .None }
+}
+
+/// The account's name and picture came. Its profile shows them too, where that was opened.
+pub fn App.set_me(mut s: App, name: str, cover: str) {
+    s.me_name = name.clone()
+    s.me_cover = cover.clone()
+    if s.library.find(ME) is .Some(i) { s.library.playlists[i].name = name.clone(); s.library.playlists[i].cover = cover.clone() }
+}
+
+/// Someone's profile came. Of the account's own only the name and the picture count: its playlists are the library's, which
+/// knows of a change before Spotify's profile does, and only a picture it lacks is taken from here.
+pub fn App.set_person(mut s: App, id: str, name: str, cover: str, move lists: Vec<Thing>, total: u64) {
+    if id == ME { s.set_me(if name != "" { name } else { s.me_name.clone() }, if cover != "" { cover } else { s.me_cover.clone() }) }
+    if id == s.open_id() && s.lists_due() && s.shapes_show() { s.land(.Lists, 0) }
+    s.library.people.insert(id.clone(), Profile { lists: move lists, total })
+    s.home.rev += 1
+    if id == ME { return }
+    // Their playlists say who made them.
+    if name != "" { for p in mut s.library.playlists { if p.by_uri == id { p.by = name.clone() } } }
+    if cover != "" { s.library.photos.insert(id.clone(), cover.clone()) }
+    let .Some(i) = s.library.find(id) else { return }
+    if name != "" { s.library.playlists[i].name = name.clone() }
+    if cover != "" { s.library.playlists[i].cover = cover.clone() }
+    if i == s.open { s.scroll_to(s.scroll) }
+}
+
+/// Whether there is nothing to show for someone whose library is here.
+fn App.home_empty(s: App) -> bool { s.home.settled && s.home.shelves.len() == 0 && s.home.shortcuts.len() == 0 }
+
+/// Fills the page afresh, for someone who comes to it.
+fn App.fill_home(mut s: App) {
+    let (shortcuts, shelves) = (s.shortcuts(), s.shelves())
+    s.home.all_shortcuts = move shortcuts
+    s.home.all_shelves = move shelves
+    s.home.settled = s.library_here()
+    s.sift_home()
+}
+
+fn App.library_here(s: App) -> bool { s.lists_here && s.library.find(sanguine.library.LIKED) is .Some(i) && (s.library.playlists[i].state is .Done) }
+
+/// Something the page is made of has come. While someone looks, what is there stays where it is and new
+/// shelves go under it; the rest is put in its place the next time the page is opened.
+fn App.home_news(mut s: App) {
+    if !s.on_home() { return }
+    if !s.home.settled || s.home_empty() { s.fill_home(); return }
+    let had = s.home.all_shelves.len()
+    for shelf in s.shelves() { put_shelf(mut s.home.all_shelves, shelf) }
+    if s.home.all_shelves.len() != had { s.sift_home() }
+}
+
+/// Puts `shelf` under the others, unless it is empty, there is one like it, or there are enough.
+fn put_shelf(mut shelves: Vec<Shelf>, shelf: Shelf) {
+    if shelf.things.len() == 0 || shelves.len() == MOST_SHELVES { return }
+    for old in shelves { if old.key == shelf.key { return } }
+    let things = shelf.things.clone()
+    things.truncate(MOST_THINGS)
+    shelves.push(Shelf { things: move things, ..shelf.clone() })
+}
+
+/// The shelves with nothing called `id` on them, and none that is empty.
+fn without(shelves: Vec<Shelf>, id: str) -> Vec<Shelf> {
+    let out: Vec<Shelf> = []
+    for shelf in shelves {
+        let things = [t.clone() for t in shelf.things if t.id != id]
+        if things.len() > 0 { out.push(Shelf { things: move things, ..shelf.clone() }) }
+    }
+    out
+}
+
+pub fn App.set_plays(mut s: App, move plays: Vec<Play>) {
+    s.plays = move plays
+    s.home_news()
+}
+
+/// The shelves of Spotify's own home, as the engine sorted them out.
+pub fn App.set_theirs(mut s: App, shelves: Vec<Shelf>) {
+    // Those from last time are as good until the page is opened again. The first ever take the place of our own, as long
+    // as nobody is about to press anything: the pointer is elsewhere and the page is at its top.
+    let first = s.theirs.len() == 0
+    let untouched = s.on_home() && (s.frame.unseen || first && s.scroll == 0.0 && s.over != .Some(.Songs) && !s.menu.open)
+    // Spotify's DJ has no songs to play here.
+    s.theirs = without(shelves, sanguine.library.DJ)
+    s.theirs_at = s.now_ms
+    if untouched { s.fill_home() } else { s.home_news() }
+}
+
+/// What is known now about something that was played: a playlist can have another name or picture since.
+fn App.known_thing(s: App, t: Thing) -> Thing {
+    if is_artist(t.id) { return Thing { cover: s.artist_face(t.id, t.cover), ..t.clone() } }
+    if s.library.find(t.id) is .Some(i) && !s.library.playlists[i].visiting { list_thing(s.library.playlists[i]) } else { t.clone() }
+}
+
+fn list_thing(p: sanguine.library.Playlist) -> Thing { Thing { id: p.id.clone(), name: p.name.clone(), by: "Playlist", cover: p.cover.clone() } }
+
+/// The album a song is from.
+fn sanguine.library.Song.album_thing(song: sanguine.library.Song) -> Thing { Thing { id: song.album_uri.clone(), name: song.album.clone(), by: first_name(song.artist), cover: song.cover.clone(), by_uri: song.artist_uri.clone() } }
+
+/// Up to eight things that show, with the deleted ones among them for when they come back. What was played last is first: here
+/// since Spotify was asked, then in Spotify's order, which knows of other devices, then here before that. Spotify's own choice
+/// fills the rest, or the library's first playlists without one.
+fn App.shortcuts(s: App) -> Vec<Thing> {
+    let out: Vec<Thing> = []
+    let taken: Set<str> = Set.new()
+    let here = [p.clone() for p in s.plays if p.started]
+    here.sort_by({ a, b => b.at.cmp(a.at) })
+    for p in here { if p.at >= s.theirs_at { s.put_shortcut(mut out, mut taken, p.thing) } }
+    for shelf in s.theirs { if shelf.key == RECENT { for t in shelf.things { s.put_shortcut(mut out, mut taken, t) } } }
+    for p in here { s.put_shortcut(mut out, mut taken, p.thing) }
+    for shelf in s.theirs { if shelf.key == SHORTCUTS { for t in shelf.things { s.put_shortcut(mut out, mut taken, t) }; return out } }
+    for i in s.own_lists() {
+        let p = s.library.playlists[i]
+        // Liked Songs without a song leads nowhere.
+        if p.id == sanguine.library.LIKED && p.songs.len() == 0 { continue }
+        s.put_shortcut(mut out, mut taken, list_thing(p))
+    }
+    out
+}
+
+fn App.put_shortcut(s: App, mut out: Vec<Thing>, mut taken: Set<str>, t: Thing) { if s.still(out).len() < MOST_SHORTCUTS && taken.insert(t.id.clone()) { out.push(s.known_thing(t)) } }
+
+const DAY: u64 = 86_400_000
+
+/// The plays worth most first: each time counts, and less the longer ago the last one was.
+fn ranked(plays: Vec<Play>, now: u64) -> Vec<Play> {
+    let out = plays.clone()
+    out.sort_by({ a, b => b.worth(now).cmp(a.worth(now)) })
+    out
+}
+
+fn Play.worth(p: Play, now: u64) -> u64 {
+    let days = now.saturating_sub(p.at) / DAY
+    std.num.min(p.times, 50) * 1_000 / (days + 2)
+}
+
+/// The shelves in their order, each only if it has something in it: Spotify's own, then ours that it has none like.
+fn App.shelves(s: App) -> Vec<Shelf> {
+    let all: Vec<Shelf> = []
+    for shelf in s.theirs { if shelf.key != SHORTCUTS { put_shelf(mut all, shelf) } }
+    let recent: Vec<Thing> = []
+    let last = s.plays.clone()
+    last.sort_by({ a, b => b.at.cmp(a.at) })
+    for p in last { if p.started { recent.push(s.known_thing(p.thing)) } }
+    let again = [s.known_thing(p.thing) for p in ranked(s.plays, s.now_ms) if !p.started && p.times > 1]
+    let made: Vec<Thing> = []
+    for i in s.own_lists() { if s.library.playlists[i].for_you { made.push(Thing { by: "Made by Spotify", ..list_thing(s.library.playlists[i]) }) } }
+    put_shelf(mut all, Shelf { key: "again", title: "Jump back in", things: move again })
+    put_shelf(mut all, Shelf { key: "recent", title: "Recently played", things: move recent })
+    put_shelf(mut all, Shelf { key: "made", title: "Made for you", things: move made })
+    if s.library.find(sanguine.library.LIKED) is .Some(i) {
+        let songs = s.library.playlists[i].songs
+        put_shelf(mut all, Shelf { key: "artists", title: "Your top artists", things: [Thing { id: a.id.clone(), name: a.name.clone(), by: "Artist", cover: s.artist_face(a.id, a.cover) } for a in s.top_artists(songs, MOST_THINGS)] })
+        put_shelf(mut all, Shelf { key: "albums", title: "Albums featuring songs you like", things: s.liked_albums(songs) })
+    }
+    all
+}
+
+/// The albums most of `songs` are from.
+fn App.liked_albums(s: App, songs: Vec<u64>) -> Vec<Thing> {
+    let out: Vec<Thing> = []
+    for (spot, _) in s.library.most_of(songs, .Album, MOST_THINGS) {
+        out.push(s.library.song(spot).album_thing())
+    }
+    out
+}
+
+/// Notes what is being heard, once enough of the song has played: its album and its artist.
+pub fn App.note_heard(mut s: App) {
+    // What the player says just after a log out is still about the account that left.
+    if !s.can_play() { return }
+    let song = s.player.track.clone()
+    // Another song came between, however shortly.
+    if song.uri != s.heard_uri { s.heard_uri = "" }
+    if !(s.player.status is .Playing) || song.uri == "" || song.uri == s.heard_uri || s.player.position_at(s.now_ms) < HEARD_MS { return }
+    s.heard_uri = song.uri.clone()
+    if song.album_uri != "" { s.ask(.Played { thing: song.album_thing(), started: false }) }
+    if song.artist_uri != "" { s.ask(.Played { thing: Thing { id: song.artist_uri.clone(), name: first_name(song.artist), by: "Artist", cover: s.artist_face(song.artist_uri, song.cover) }, started: false }) }
+}
+
+/// Whether a song is playing that `note_heard` has yet to note.
+pub fn App.unheard(s: App) -> bool {
+    (s.player.status is .Playing) && s.player.track.uri != "" && s.player.track.uri != s.heard_uri
+}
+
+/// Notes that list `id` was started, and that it is what plays now.
+fn App.note_started(mut s: App, id: str) {
+    s.playing_from = id.clone()
+    // A radio that is still looked for has no address to come back to.
+    if id.starts_with(RADIO) { return }
+    let .Some(i) = s.library.find(id) else { return }
+    let p = s.library.playlists[i]
+    let (by, cover) = match page_kind(id) {
+        .Artist => ("Artist", s.artist_face(id, p.cover))
+        // Who made it may not be known yet, but its songs are here.
+        .Album => (if p.by == "" && p.songs.len() > 0 { first_name(s.library.artist(p.songs[0])) } else { first_name(p.by) }, p.cover.clone())
+        .Likes => ("Liked Songs", p.cover.clone())
+        _ => ("Playlist", p.cover.clone())
+    }
+    s.ask(.Played { thing: Thing { id: id.clone(), name: p.name.clone(), by, cover, by_uri: if page_kind(id) != .Album { "" } else if p.by_uri == "" && p.songs.len() > 0 { s.library.song(p.songs[0]).artist_uri.clone() } else { p.by_uri.clone() } }, started: true })
+}
+
+/// The player says what page it plays from. Only a change of that counts: right after a press it still tells of the one before.
+fn App.heard_from(mut s: App, context: str) {
+    if context == s.heard_context { return }
+    // Songs handed over by themselves have none. Then what it told of before is over, and what was started here stays.
+    let told = s.playing_from == s.heard_context
+    s.heard_context = context.clone()
+    if context != "" || told { s.playing_from = context.clone() }
+}
+
+/// Where the cover of the song playing leads: to the page it plays from, or to its album when it was found by a search or the
+/// player names something that has no page here. None without either.
+fn App.source(s: App) -> Option<Link> {
+    let t = s.player.track
+    if t.uri == "" { return .None }
+    let id = s.playing_from
+    let known = s.library.find(id)
+    if id != "" && (known is .Some(_) || page_kind(id) is .Artist | .Album || id.starts_with("spotify:playlist:")) {
+        return .Some(Link { id: id.clone(), cover: if known is .Some(i) { s.library.playlists[i].cover.clone() } else if page_kind(id) == .Playlist { "" } else { t.cover.clone() }, words: match page_kind(id) { .Artist => "View artist", .Album => "View album", .Playlist => if id == sanguine.library.LIKED { "View Liked Songs" } else if id.starts_with(RADIO) { "View radio" } else { "View playlist" }, _ => "View Liked Songs" } })
+    }
+    if t.album_uri == "" { return .None }
+    .Some(Link { id: t.album_uri.clone(), cover: t.cover.clone(), words: "View album" })
+}
+
+/// What page `id` is called, as far as the library or the song playing knows.
+fn App.source_name(s: App, id: str) -> str {
+    if s.library.find(id) is .Some(i) { return s.library.playlists[i].name.clone() }
+    let t = s.player.track
+    if id == t.album_uri { t.album.clone() } else if id == t.artist_uri { first_name(t.artist) } else { "" }
+}
+
+/// Whether song `uri` is the one that plays, and page `id` where it plays from. The same song elsewhere isn't.
+fn App.plays_here(s: App, uri: str, id: str) -> bool { uri != "" && uri == s.player.track.uri && s.playing_from == id }
+
+/// Whether list `id` is what is heard now.
+fn App.plays_now(s: App, id: str) -> bool { s.playing_from == id && s.player.busy() }
+
+/// A greeting for the time of day where the computer is.
+fn App.greeting(s: App) -> str {
+    let minutes = s.now_ms.to_i64() / 60_000 + s.computer.offset
+    let hour = minutes / 60 % 24
+    if hour >= 5 && hour < 12 { "Good morning" } else if hour >= 12 && hour < 18 { "Good afternoon" } else { "Good evening" }
+}
+
+/// The tiles in row `r` of the page: the start of a shelf, or the next part of the one shown whole.
+fn App.home_row(s: App, r: u64, across: u64) -> Vec<Thing> {
+    let (things, from): (Vec<Thing>, u64) = if s.whole_shelf() is .Some(shelf) { (shelf.things, r * across) } else { (s.home.shelves[r].things.clone(), 0) }
+    [s.now_thing(things[i]) for i in from..std.num.min(from + across, things.len())]
+}
+
+/// The covers of the page: the small ones of its shortcuts, then those of the rows on screen and the next one.
+fn App.home_covers(s: App) -> Vec<str> {
+    if s.showing() != .Home { return [] }
+    let across = tiles_across(s.page_width(s.view_w))
+    let (first, end) = s.home_rows(s.view_w, s.view_h)
+    let out: Vec<str> = []
+    if s.on_home() { for old in s.home.shortcuts { let t = s.now_thing(old); if t.cover != "" { out.push("${SMALL}${t.cover}") } } }
+    let (over, under) = s.tiles_ready()
+    for r in first.saturating_sub(over)..std.num.min(end + under, s.home_grid(s.view_w).0) { for t in s.home_row(r, across) { out.push(t.cover.clone()) } }
+    out
+}
+
+/// Where the part `id` of the page leads, if it is a shortcut or a tile.
+fn App.home_link_at(s: App, id: ui.Id) -> Option<Link> {
+    let list = ui.key("root").child("body").child("page").child("home_area").child("home")
+    let width = s.page_width(s.view_w)
+    if s.on_home() {
+        let across = shortcuts_across(width)
+        for i in 0..s.shortcuts_shown(width) { if id == list.index(0).child("shortcuts").index(i / across).index(i) { return .Some(s.now_thing(s.home.shortcuts[i]).link()) } }
+    }
+    let (first, end) = s.home_rows(s.view_w, s.view_h)
+    for r in first..end {
+        let things = s.home_row(r, tiles_across(width))
+        for i in 0..things.len() { if things[i].link_in(list.index(r + 1).child("tiles").index(i), id) is .Some(link) { return .Some(link) } }
+    }
+    .None
+}
+
+/// What part `id` of the tile `tile` leads to: the thing itself, or who made it.
+fn Thing.link_in(t: Thing, tile: ui.Id, id: ui.Id) -> Option<Link> {
+    if id == tile { return .Some(t.link()) }
+    if t.by_uri != "" && id == tile.child("words").child("by") { .Some(Link { id: t.by_uri.clone(), cover: t.cover.clone(), words: "View artist" }) } else { .None }
+}
+
+/// An artist with many liked songs, and how many.
+@derive(Eq, Show)
+pub struct TopArtist { pub id: str, pub name: str, pub cover: str, pub songs: u64 }
+
+/// Fewer liked songs of one artist than this say nothing.
+const TOP_LEAST: u64 = 3
+
+/// The first artists most of `songs` are by, up to `most` of them, with `least` songs or more.
+fn App.top_artists(s: App, songs: Vec<u64>, most: u64, least: u64 = TOP_LEAST) -> Vec<TopArtist> {
+    let out: Vec<TopArtist> = []
+    // By where the library keeps each artist's address, which is the same for all their songs.
+    let at: Map<u32, u64> = Map.new()
+    for (spot, n) in s.library.most_of(songs, .Artist, most) {
+        if n < least { break }
+        let song = s.library.song(spot)
+        at.insert(s.library.artist_key(spot), out.len())
+        out.push(TopArtist { id: song.artist_uri.clone(), name: song.artist.clone(), cover: song.cover.clone(), songs: n })
+    }
+    for spot in songs {
+        let .Some(i) = at.lookup(s.library.artist_key(spot)) else { continue }
+        out[i].name = shared_names(out[i].name, s.library.artist(spot))
+        // One that is already here is better than one that isn't, as none is asked for.
+        if !s.has_cover(out[i].cover) { let cover = s.library.cover(spot); if s.has_cover(cover) { out[i].cover = move cover } }
+    }
+    out
+}
+
+/// The names two songs begin with alike, and at least the first. It tells "Tyler, The Creator" from
+/// "Tyler" and someone else, since a comma parts names and is also in some.
+fn shared_names(a: str, b: str) -> str {
+    if a == b { return a.clone() }
+    let theirs: Vec<str> = [n.clone() for n in b.split(", ")]
+    let out = ""
+    let i: u64 = 0
+    for name in a.split(", ") {
+        if i > 0 && (i >= theirs.len() || theirs[i] != name) { break }
+        if i > 0 { out.push(", ") }
+        out.push(name)
+        i += 1
+    }
+    out
+}

@@ -1,0 +1,931 @@
+/// Saves pictures of the main screens into the folder named first. Parts of names after it leave only
+/// the pictures that have one of them, and `1x` or `2x` draws them all that sharp.
+namespace sanguine.dev.shots
+
+fn paint(s: sanguine.App, mut v: ui.View<sanguine.Msg>) { sanguine.draw(ui.app.MAIN, s, mut v) }
+
+fn updates(mut s: sanguine.App, move msg: sanguine.Msg, move cmds: ui.Cmds<sanguine.Msg>) -> ui.Cmds<sanguine.Msg> { sanguine.update(mut s, move msg, mut cmds); cmds }
+
+const FONTS: [str; 3] = ["packaging/fonts/Inter-Regular.ttf", "packaging/fonts/Inter-Medium.ttf", "packaging/fonts/Inter-SemiBold.ttf"];
+
+/// These songs coming up, why each is there, and their uids.
+fn lined_up(songs: Vec<sanguine.library.Song>, from: Vec<str>, uids: Vec<str> = []) -> Vec<sanguine.Coming> {
+    [sanguine.Coming { song: songs[i].clone(), from: from[i].clone(), uid: if i < uids.len() { uids[i].clone() } else { "" } } for i in 0..songs.len()]
+}
+
+fn shot(s: sanguine.App, path: str, width: f32, height: f32) -> bool needs { ui.WindowHost, std.sys.Env } {
+    shot_at(s, path, width, height, .Retina2x)
+}
+
+/// Whether the picture was asked for, and how sharp it is to be drawn.
+fn asked(path: str, scale: ui.BackingScale) -> (bool, ui.BackingScale) needs { std.sys.Env } {
+    let args = std.os.args()
+    let folders = path.split("/")
+    let name = folders[folders.len() - 1]
+    let (named, found, scale) = (false, false, scale)
+    for i in 1..args.len() {
+        if args[i] == "1x" { scale = .Scale1x; continue }
+        if args[i] == "2x" { scale = .Retina2x; continue }
+        named = true
+        if name.contains(args[i]) { found = true }
+    }
+    (!named || found, scale)
+}
+
+fn shot_at(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.BackingScale) -> bool needs { ui.WindowHost, std.sys.Env } {
+    shot_after(s, path, width, height, scale, [])
+}
+
+/// A picture of the window after `did` was done to it with the pointer or the keys.
+fn shot_after(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.BackingScale, did: Vec<ui.Input>) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let (wanted, scale) = asked(path, scale)
+    if !wanted { return true }
+    let sh = ui.Window.open(width, height, "shots", if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, ui.SurfaceMode.Headless { scale })
+    if !sh.is_open() { return false }
+    for i in 0..FONTS.len() { let _ = sh.font(sanguine.INTER + i.to_u8(), FONTS[i], 0) }
+    let s = s.clone()
+    s.art.insert(sanguine.LOGO_KEY.clone(), sh.upload_image(sanguine.LOGO, sanguine.LOGO_SIDE, sanguine.LOGO_SIDE))
+    s.art.insert(sanguine.LOGO_LARGE_KEY.clone(), sh.upload_image(sanguine.logo_large(), sanguine.LOGO_LARGE_SIDE, sanguine.LOGO_LARGE_SIDE))
+    for url in s.menu_covers() { if url.contains("made:") { s.art.insert(url.clone(), sh.upload_image(made_cover(sanguine.seed_of(url)), 70, 70)) } }
+    light_up(mut s, mut sh, width, height)
+    if s.lyrics.open {
+        s.view_w = width
+        s.view_h = height
+        let _ = s.sing()
+        let (font, letters) = (s.lyrics_font(), sh.host_text())
+        let _ = s.lay_lyrics() { text =>
+            let bytes = std.bytes.of_str(text)
+            letters.line(font, bytes, 0, bytes.len().to_u32()).w
+        }
+    }
+    let w = ui.Scene.open<sanguine.Msg>(256, width, height)
+    let kind = w.step_host_with(s, mut sh, paint)
+    for input in did {
+        w.input_with(mut s, input.clone(), paint, updates)
+        w.invalidate()
+        kind = w.step_host_with(s, mut sh, paint)
+    }
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let ok = sh.screenshot(path)
+    sh.close()
+    ok
+}
+
+/// A made-up cover: a disc of one colour on another.
+fn made_cover(seed: u64) -> Vec<u8> {
+    let (back, front) = (sanguine.theme.tile(seed).to, sanguine.theme.tile(seed / 8 + 3).from)
+    let out: Vec<u8> = []
+    for y in 0..70u64 {
+        for x in 0..70u64 {
+            let (dx, dy) = (x.to_f32() - 34.5, y.to_f32() - 34.5)
+            let c = if dx * dx + dy * dy < 500.0 { front } else { back }
+            for part in [c.r, c.g, c.b, 1.0] { out.push((part * 255.0).to_u64().to_u8()) }
+        }
+    }
+    out
+}
+
+/// Lights the page as the window does, where its cover was given as `painted`.
+fn light_up(mut s: sanguine.App, mut sh: ui.Window, width: f32, height: f32) needs { ui.WindowHost } {
+    if s.tones.len() == 0 { return }
+    s.view_w = width
+    s.view_h = height
+    s.lights = []
+    let .Some((of, shape)) = s.lamp() else { return }
+    let pixels = sanguine.light_pixels(s.tones_for(of), shape, sanguine.platform.fine_light())
+    let (w, h) = shape.pixels()
+    s.lights.push(sanguine.Light { id: sh.upload_image(pixels, w, h), of: of.clone(), shape, under: sanguine.light_under(pixels, shape) })
+    if of.starts_with("tile") { return }
+    s.art.insert(of.clone(), sh.upload_image(sanguine.dev.made_up.painted(of), 212, 212))
+}
+
+/// The light behind the header: every kind of page, and covers that are hard on it, in the usual, the smallest and a wide window.
+fn light_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    for name in ["playlist", "album", "liked", "artist", "person", "radio", "white", "black", "clash", "halves", "yellow", "blue", "bones", "none"] {
+        let s = sanguine.dev.made_up.app()
+        s.inter = true
+        s.frame.drawn_by_app = true
+        s.set_account("in", "", "")
+        s.me_name = "Ann Lee"
+        let id = if name == "album" { "spotify:album:x" } else if name == "artist" { "spotify:artist:x" } else if name == "person" { "spotify:user:x" } else if name == "liked" { sanguine.library.LIKED } else { "spotify:playlist:x" }
+        let cover = if name == "none" { "" } else { "painted:$name" }
+        let cmds = ui.Cmds.new<sanguine.Msg>()
+        sanguine.update(mut s, .Visit { id: id.clone(), name: if name == "artist" { "Mara Vale" } else if name == "person" { "Ben Ode" } else { "Late Night Drive" }, cover: cover.clone() }, mut cmds)
+        s.now_ms = std.num.max(s.now_ms, s.since + sanguine.BONES_AFTER)
+        if name == "liked" { s.library.playlists[s.open].cover = cover.clone() }
+        if name == "person" {
+            s.set_person(id, "Ben Ode", cover, [sanguine.Thing { id: "spotify:playlist:$i", name: "Kitchen Songs", by: "Ben Ode" } for i in 0..5u64], 5)
+        } else if name != "bones" {
+            if name == "artist" {
+                s.set_albums(id, cover, [sanguine.library.Album { id: "spotify:album:$i", name: "Paper Houses", cover: "", year: 2024, songs: 11 } for i in 0..9u64])
+                s.set_listeners(id, 48_210)
+            } else if name != "liked" { s.set_maker(id, "Ben Ode", "spotify:user:ben", 2024, "album", .Some(true)) }
+            if name != "liked" { s.add_songs(id, "", [s.library.song(i * 3) for i in 0..50u64], true, true) }
+        }
+        s.forget_landed()
+        s.tones.insert(if cover == "" { "x" } else { cover.clone() }, sanguine.tones_of(sanguine.dev.made_up.painted(cover), 212))
+        for look in ["", "-light"] {
+            s.dark = look == ""
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H), ("-wide", 2200.0, 1000.0)] {
+                ok = shot_at(s, std.path.join(dir, "light-$name$size$look.png"), w, h, .Scale1x) && ok
+            }
+        }
+    }
+    ok
+}
+
+/// The playlists a song can go into: some, one, none and many, with long names, before anything is known of them, and searched.
+fn lists_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let names: Vec<str> = ["Morning", "Late Night Drive", "Focus", "Gym", "Road Trip", "Rainy Day", "Dinner With Friends", "Throwbacks", "New Finds", "Sleep"]
+    let long: Vec<str> = ["Songs We Danced To in the Kitchen That Summer, and Those We Only Hummed", "Jo", "夜に駆ける残酷な天使のテーゼ夜に駆ける残酷な天使のテーゼ", "حبيبي يا نور العين", "Summer ☀️🌴 👩‍👩‍👧‍👦", "Größte Hits für die Autobahn nach Süden 2019"]
+    for name in ["some", "one", "none", "many", "end", "long", "unknown", "found", "nothing"] {
+        for look in ["", "-light"] {
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
+                let s = sanguine.App.signed_in()
+                s.inter = true
+                s.dark = look == ""
+                s.frame.drawn_by_app = true
+                s.set_account("in", "", "")
+                let count: u64 = if name == "one" { 1 } else if name == "none" { 0 } else if name == "long" { 6 } else if name == "some" || name == "unknown" { 8 } else { 60 }
+                s.set_playlists([sanguine.library.Playlist { name: if name == "long" { long[i].clone() } else if i < 10 { names[i].clone() } else { "${names[i % 10]} ${i / 10 + 1}" }, id: "spotify:playlist:$i", state: .Waiting, mine: true, cover: if i % 4 == 2 { "" } else { "made:$i" } } for i in 0..count])
+                let made = sanguine.dev.made_up.library()
+                s.add_songs(sanguine.library.LIKED, "Liked Songs", [made.song(i) for i in 0..40u64], true, true)
+                let cmds = ui.Cmds.new<sanguine.Msg>()
+                sanguine.update(mut s, .Open(0), mut cmds)
+                s.view_w = w
+                s.view_h = h
+                sanguine.update(mut s, .OpenMenu { about: .Row(1), x: if size == "" { 506.0 } else { 330.0 }, y: 253.0, above: 253.0, by_key: true, from: ui.Id.none() }, mut cmds)
+                if name != "unknown" { s.take_holders(s.holders_of.clone(), [("spotify:playlist:$i", sanguine.Holding { songs: if name == "long" { [10_000u64, 1, 0, 9_999, 87, 214][i] } else { i * 37 % 180 + i * i * 7 + 3 }, has: if i == 5 && name == "some" { .None } else { .Some(if i % 3 == 1 { 1 } else { 0 }) } }) for i in 0..count]) }
+                sanguine.update(mut s, .ByKey(.MenuDown), mut cmds)
+                sanguine.update(mut s, .ByKey(.MenuInto), mut cmds)
+                sanguine.update(mut s, .ByKey(.MenuDown), mut cmds)
+                if name == "end" { sanguine.update(mut s, .ByKey(.MenuUp), mut cmds); sanguine.update(mut s, .ByKey(.MenuUp), mut cmds) }
+                if name == "found" { sanguine.update(mut s, .FilterLists("night"), mut cmds) }
+                if name == "nothing" { sanguine.update(mut s, .FilterLists("zebra crossing"), mut cmds) }
+                s.by_key = true
+                ok = shot_at(s, std.path.join(dir, "lists-$name$size$look.png"), w, h, .Scale1x) && ok
+            }
+        }
+    }
+    ok
+}
+
+/// The list of devices and what the player bar says of them.
+fn device_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let all: Vec<sanguine.Other> = [
+        sanguine.Other { id: "k", name: "Kitchen", glyph: .Loudspeaker }, sanguine.Other { id: "p", name: "Ann’s phone", glyph: .Phone },
+        sanguine.Other { id: "t", name: "Living room TV", glyph: .Television, why: "offline" }, sanguine.Other { id: "w", name: "Work laptop", glyph: .Monitor },
+    ]
+    let kinds: Vec<sanguine.Glyph> = [.Monitor, .Phone, .Tablet, .Loudspeaker, .Television, .Gamepad, .Car, .Watch]
+    let names: Vec<str> = ["Bartholomew’s very old computer upstairs", "電話", "Jo", "هاتف المطبخ", "Television in the living room by the window", "Console", "Car 🚗", "Watch"]
+    let hard: Vec<sanguine.Other> = [sanguine.Other { id: "$i", name: names[i].clone(), glyph: kinds[i], why: if i == 2 { "offline" } else if i == 4 { "closed" } else { "" } } for i in 0..8u64]
+    for (name, others, shut) in [
+        ("here", sanguine.Others { looking: .Done, list: all.clone() }, false), ("away", sanguine.Others { looking: .Done, list: all.clone(), on: "k" }, false), ("line", sanguine.Others { looking: .Done, list: all.clone(), on: "k" }, true),
+        ("moving", sanguine.Others { looking: .Done, list: all.clone(), moving: .Some("p") }, false), ("none", sanguine.Others { looking: .Done }, false), ("looking", sanguine.Others {}, false), ("failed", sanguine.Others { looking: .Failed }, false),
+        ("hard", sanguine.Others { looking: .Done, list: hard.clone(), on: "4", cannot: ["shuffle", "previous", "next", "play", "repeat", "seek", "volume", "queue"] }, false), ("hardline", sanguine.Others { looking: .Done, list: hard.clone(), on: "0" }, true),
+    ] {
+        for look in ["", "-light"] {
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
+                let s = sanguine.dev.made_up.app()
+                s.inter = true
+                s.dark = look == ""
+                s.view_w = w
+                s.view_h = h
+                s.take_others(others.clone())
+                let cmds = ui.Cmds.new<sanguine.Msg>()
+                // Where the button in the player bar opens it.
+                if !shut { sanguine.update(mut s, .OpenMenu { about: .Devices, x: w - (if w == sanguine.OPEN_W { 177.0 } else { 119.0 }), y: h - 22.0, above: h - 61.0, by_key: false, from: ui.Id.none() }, mut cmds); s.menu.at = .Some(1) }
+                s.by_key = true
+                ok = shot_at(s, std.path.join(dir, "devices-$name$size$look.png"), w, h, .Scale1x) && ok
+            }
+        }
+    }
+    ok
+}
+
+/// Devices of the home network, from before they are searched for to one that is connected to.
+fn nearby_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let own: Vec<sanguine.Other> = [sanguine.Other { id: "p", name: "Ann’s phone", glyph: .Phone }, sanguine.Other { id: "w", name: "Work laptop", glyph: .Monitor }]
+    let found: Vec<sanguine.NearOne> = [
+        sanguine.NearOne { id: "b", name: "Bedroom", cast: true }, sanguine.NearOne { id: "g", name: "Garage radio", dead: true },
+        sanguine.NearOne { id: "h", name: "Hall speaker" }, sanguine.NearOne { id: "t", name: "Living room TV", glyph: .Television, cast: true },
+    ]
+    let hard: Vec<sanguine.NearOne> = [
+        sanguine.NearOne { id: "a", name: "The very large television in the living room by the window", glyph: .Television, cast: true }, sanguine.NearOne { id: "b", name: "居間のスピーカー" },
+        sanguine.NearOne { id: "c", name: "مكبر الصوت", cast: true }, sanguine.NearOne { id: "d", name: "Jo", dead: true },
+    ]
+    for (name, looking, near) in [("ask", sanguine.Looking.Now, false), ("searching", .Now, false), ("found", .Now, true), ("done", .Done, true), ("again", .Done, true), ("nothing", .Done, false), ("failed", .Failed, false), ("hard", .Done, true), ("moving", .Done, true)] {
+        for look in ["", "-light"] {
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
+                let s = sanguine.dev.made_up.app()
+                s.inter = true
+                s.dark = look == ""
+                s.view_w = w
+                s.view_h = h
+                s.set_account("in", "", "")
+                let empty: Vec<sanguine.NearOne> = []
+                s.take_others(sanguine.Others { looking: .Done, list: own.clone(), near: if name == "hard" { hard.clone() } else if near { found.clone() } else { empty }, near_looking: if name == "ask" { .None } else { .Some(looking) }, moving: if name == "moving" { .Some("t") } else { .None } })
+                let cmds = ui.Cmds.new<sanguine.Msg>()
+                sanguine.update(mut s, .OpenMenu { about: .Devices, x: w - (if w == sanguine.OPEN_W { 177.0 } else { 119.0 }), y: h - 22.0, above: h - 61.0, by_key: false, from: ui.Id.none() }, mut cmds)
+                if name == "ask" || name == "again" { s.menu.at = .Some(4) } else if name == "done" { s.menu.at = .Some(5) }
+                s.by_key = true
+                ok = shot_at(s, std.path.join(dir, "nearby-$name$size$look.png"), w, h, .Scale1x) && ok
+            }
+        }
+    }
+    ok
+}
+
+/// Songs in many languages, as title, artist and album.
+fn many_letters() -> sanguine.App {
+    let lines: Vec<(str, str, str)> = [
+        ("夜に駆ける", "幾田りら, Ayase", "残酷な天使のテーゼ"),
+        ("봄날 (Spring Day)", "방탄소년단", "사랑을 했다"),
+        ("后来的我们", "刘若英, 邓丽君", "东风破 说好的幸福呢"),
+        ("聽媽媽的話", "周杰倫, 張惠妹", "葉惠美 說好的幸福呢"),
+        ("حبيبي يا نور العين", "عمرو دياب", "Live 2019 نور (Remix)"),
+        ("ירושלים של זהב (Live 1967)", "נעמי שמר", "Best of שלום חנוך"),
+        ("तुम ही हो", "अरिजीत सिंह", "क्षत्रिय श्रृंखला"),
+        ("ก้อนหินก้อนนั้น", "โรส ศิรินทิพย์", "ผู้หญิงที่รู้สึก"),
+        ("கண்ணான கண்ணே", "சித் ஸ்ரீராம்", "விஸ்வாசம்"),
+        ("Τα παιδιά του Πειραιά", "Μελίνα Μερκούρη", "Ποτέ την Κυριακή"),
+        ("Группа крови", "Виктор Цой, Кино", "Звезда по имени Солнце"),
+        ("Lạc trôi giữa đời", "Sơn Tùng M-TP", "Người ấy"),
+        ("სულიკო", "ჰამლეტ გონაშვილი", "ქართული სიმღერები"),
+        ("Սարի սիրուն յար", "Արամ Խաչատրյան", "Հայկական երգեր"),
+        ("ትዝታ", "ማህሙድ አህመድ", "ኢትዮጵያ"),
+        ("Summer ☀️🌴 👩‍👩‍👧‍👦 🇯🇵 👍🏽", "DJ 🎧, ★ Stars ♫", "Hits ❤️ 100%"),
+    ]
+    let s = sanguine.dev.made_up.app()
+    s.inter = true
+    for i in 0..lines.len() {
+        let song = s.library.song(s.rows[i])
+        s.library.put(s.rows[i], sanguine.library.Song { title: lines[i].0.clone(), artist: lines[i].1.clone(), album: lines[i].2.clone(), ..song })
+        if i + 1 < s.library.playlists.len() && i < 9 { s.library.playlists[i + 1].name = lines[i].0.clone() }
+    }
+    s.load(s.rows[0])
+    s
+}
+
+/// The profile menu, with `n` songs liked.
+fn profile(n: u64, name: str, dark: bool) -> sanguine.App {
+    let made = sanguine.dev.made_up.library()
+    let s = sanguine.App.signed_in()
+    s.inter = true
+    s.dark = dark
+    s.me_name = name.clone()
+    s.frame.drawn_by_app = true
+    s.set_account("in", "", "")
+    s.set_playlists([sanguine.library.Playlist { name: made.playlists[1 + i % 10].name.clone(), id: "p$i", state: .Waiting, mine: true } for i in 0..(if n == 0 { 0u64 } else { 24u64 })])
+    let songs: Vec<sanguine.library.Song> = []
+    for i in 0..n {
+        let one = made.song(i % made.songs.len())
+        one.uri = "spotify:track:$i"
+        one.artist_uri = "spotify:artist:${one.artist}"
+        one.cover = ""
+        songs.push(move one)
+    }
+    s.add_songs(sanguine.library.LIKED, "Liked Songs", songs, true, true)
+    let cmds = ui.Cmds.new<sanguine.Msg>()
+    sanguine.update(mut s, .ByKey(.ToggleMenu), mut cmds)
+    s
+}
+
+fn thing(kind: str, i: u64, name: str, by: str) -> sanguine.Thing { sanguine.Thing { id: "spotify:$kind:made$i", name: name.clone(), by: by.clone() } }
+
+/// A search on the made-up library, with `kind` as the best match, before Spotify has said anything of it.
+fn searched(kind: str) -> (sanguine.App, sanguine.Hits) {
+    let s = sanguine.dev.made_up.app()
+    s.inter = true
+    s.frame.drawn_by_app = true
+    let cmds = ui.Cmds.new<sanguine.Msg>()
+    sanguine.update(mut s, .Search(if kind == "none-own" { "zebra" } else { "paper mara" }), mut cmds)
+    let who: Vec<str> = ["Mara Vale", "Paper Kites", "Paper Moon", "Juno Park", "Papercuts", "Paper Route", "Glass Orchard", "Ivy Moreau", "Kite Season", "Night Bakery"]
+    let albums: Vec<str> = ["Paper Houses", "Small Hours", "Paper Planes", "Low Light", "Paper Trail", "Postcards", "Second Summer", "Field Notes", "Blue Room", "Everything After"]
+    let lists: Vec<str> = ["This Is Mara Vale", "Paper Mornings", "Mara Vale Radio", "Paper & Rain", "Soft Paper", "Quiet Paper", "Rainy Day Mix", "Paper Cranes", "Slow Mornings", "Kitchen Songs"]
+    let hits = sanguine.Hits {
+        artists: [thing("artist", i, who[i % 10], "Artist") for i in 0..20u64], albums: [thing("album", i, albums[i % 10], who[i * 3 % 10]) for i in 0..20u64],
+        playlists: [thing("playlist", i, lists[i % 10], if i % 2 == 0 { "Spotify" } else { "Ann Lee" }) for i in 0..20u64],
+    }
+    if kind == "song" { s.library.put(s.rows[0], sanguine.library.Song { uri: "spotify:track:top", album_uri: "spotify:album:top", ..s.library.song(s.rows[0]) }); s.library.like("spotify:track:top", true) }
+    let song = s.library.song(if s.rows.len() > 0 { s.rows[0] } else { 0 })
+    let long = "Every Song We Danced To in the Kitchen That Summer (Live at the Old Harbour Hall, 2019 Remaster)"
+    hits.top = if kind == "artist" { .Some(sanguine.Top { thing: hits.artists[0].clone() }) }
+        else if kind == "song" { .Some(sanguine.Top { thing: sanguine.Thing { id: "spotify:track:top", name: song.title, by: song.artist } }) }
+        else if kind == "album" { .Some(sanguine.Top { thing: hits.albums[0].clone(), year: 2026, kind: "album" }) }
+        else if kind == "playlist" { .Some(sanguine.Top { thing: hits.playlists[6].clone() }) }
+        else if kind == "long" { .Some(sanguine.Top { thing: sanguine.Thing { name: long, by: "The Low Tides", ..hits.albums[1].clone() }, year: 2024, kind: "album" }) }
+        else if kind == "letters" { .Some(sanguine.Top { thing: sanguine.Thing { name: "夜に駆ける残酷な天使のテーゼ夜に駆ける残酷な天使のテーゼ夜に駆ける残酷な天使のテーゼ", by: "幾田りら", ..hits.albums[1].clone() }, year: 2024, kind: "ep" }) }
+        else { .None }
+    (s, hits)
+}
+
+/// The page of a search: every kind of best match, each chip, on its way, without results, and in the smallest and a very large window.
+fn search_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    for name in ["artist", "song", "album", "playlist", "long", "letters", "no-top", "songs", "artists", "albums", "playlists", "waiting", "waiting-own", "nothing", "only-songs"] {
+        let chip = if name == "songs" { sanguine.Chip.Songs } else if name == "artists" { sanguine.Chip.Artists } else if name == "albums" { sanguine.Chip.Albums } else if name == "playlists" { sanguine.Chip.Playlists } else { sanguine.Chip.All }
+        let empty = name == "waiting" || name == "nothing"
+        let (s, hits) = searched(if empty { "none-own" } else if chip == .All { name } else { "artist" })
+        let made = sanguine.dev.made_up.library()
+        let songs: Vec<sanguine.library.Song> = [made.song(i * 48 + 5) for i in 0..45u64]
+        let words = s.query.clone()
+        if name == "nothing" { s.take_found(words, sanguine.Hits {}, []); s.add_songs("search", words, [], true, true) }
+        if name == "only-songs" { s.search_failed(words, .Rest, "") }
+        if !empty && name != "waiting-own" {
+            if name != "only-songs" { s.take_found(words, hits.clone(), []) }
+            s.add_songs("search", words, songs, true, true)
+        }
+        s.late = true
+        // Long enough for the shapes to show.
+        s.now_ms = std.num.max(s.now_ms, sanguine.BONES_AFTER)
+        let cmds = ui.Cmds.new<sanguine.Msg>()
+        sanguine.update(mut s, .ShowChip(chip), mut cmds)
+        for look in ["", "-light"] {
+            s.dark = look == ""
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H), ("-queue", sanguine.LEAST_W, sanguine.LEAST_H), ("-wide", 2560.0, 1440.0)] {
+                s.view_w = w
+                s.view_h = h
+                s.panel = if size == "-queue" { .Queue } else { .None }
+                ok = shot_at(s, std.path.join(dir, "search-$name$size$look.png"), w, h, .Scale1x) && ok
+            }
+        }
+    }
+    ok
+}
+
+/// The lyrics: at the start, in the middle and at the end of a song, scrolled away, of every kind, and without any.
+fn lyrics_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    for name in ["middle", "start", "end", "pause", "scrolled", "scrolled-end", "untimed", "long", "japanese", "rtl", "loading", "none", "failed", "nothing"] {
+        let s = sanguine.dev.made_up.app()
+        s.inter = true
+        s.frame.drawn_by_app = true
+        s.player.track.uri = "spotify:track:1"
+        s.player.track.duration_ms = 160_000
+        s.player.status = .Playing
+        s.player.position_ms = if name == "start" { 1_000 } else if name == "end" { 158_000 } else if name == "pause" { 58_500 } else { 67_000 }
+        let next: Vec<sanguine.library.Song> = []
+        for i in 3..9u64 { next.push(s.library.song(s.rows[i])) }
+        s.set_queue(lined_up(next, ["queue", "context", "context", "context", "context", "context"]))
+        let cmds = ui.Cmds.new<sanguine.Msg>()
+        sanguine.update(mut s, .ToggleLyrics, mut cmds)
+        let _ = s.sing()
+        s.want_lyrics()
+        if name == "none" { s.take_words(sanguine.Words { uri: "spotify:track:1", state: .Here }) } else if name == "failed" { s.take_words(sanguine.Words { uri: "spotify:track:1", state: .Failed }) } else if name != "loading" { s.take_words(sanguine.dev.made_up.lyrics("spotify:track:1", name)) }
+        if name == "nothing" { s.player.track = sanguine.library.Song.none(); s.player.status = .Idle }
+        s.late = true
+        // Long enough for the shapes to show.
+        s.now_ms = std.num.max(s.now_ms, sanguine.BONES_AFTER)
+        let _ = s.sing()
+        for look in ["", "-light"] {
+            s.dark = look == ""
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H), ("-queue", sanguine.LEAST_W, sanguine.LEAST_H), ("-wide", 2560.0, 1440.0)] {
+                s.panel = if size == "-queue" { .Queue } else { .None }
+                if name.starts_with("scrolled") { s.lyrics.follow = false; s.lyrics.scroll = if name == "scrolled" { 220.0 } else { 9_000.0 } }
+                ok = shot_at(s, std.path.join(dir, "lyrics-$name$size$look.png"), w, h, .Scale1x) && ok
+            }
+        }
+    }
+    ok
+}
+
+/// The line of who made a playlist: each kind there is, one not known yet, and a long name in the smallest window.
+fn maker_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let long = "Bartholomew Fitzgerald of the Northern Harbour Towns and Everyone Who Ever Danced With Them in the Kitchen"
+    for name in ["own-public", "own-private", "liked", "public", "private", "unknown", "spotify", "waiting", "long"] {
+        let s = sanguine.dev.made_up.app()
+        s.inter = true
+        s.frame.drawn_by_app = true
+        s.set_account("in", "", "")
+        s.me_name = "Ann Lee"
+        let id = "spotify:playlist:x"
+        if name.starts_with("own-") { s.library.playlists.push(sanguine.library.Playlist { name: "Late Night Drive", id: id.clone(), mine: true, public: .Some(name == "own-public") }) }
+        let cmds = ui.Cmds.new<sanguine.Msg>()
+        sanguine.update(mut s, .Visit { id: if name == "liked" { sanguine.library.LIKED } else { id.clone() }, name: "Late Night Drive", cover: "" }, mut cmds)
+        s.now_ms = std.num.max(s.now_ms, s.since + sanguine.BONES_AFTER)
+        let public: Option<bool> = if name == "public" || name == "long" { .Some(true) } else if name == "private" { .Some(false) } else { .None }
+        if name == "public" || name == "private" || name == "unknown" || name == "long" { s.set_maker(id, if name == "long" { long } else { "Ben Ode" }, "spotify:user:ben", 0, "", public) }
+        if name == "spotify" { s.set_maker(id, "Spotify", "spotify:user:spotify", 0, "") }
+        s.forget_landed()
+        if name != "waiting" && name != "liked" { s.add_songs(id, "", [s.library.song(i * 3) for i in 0..50u64], true, true) }
+        for look in ["", "-light"] {
+            s.dark = look == ""
+            let (w, h) = if name == "long" { (sanguine.LEAST_W, sanguine.LEAST_H) } else { (sanguine.OPEN_W, sanguine.OPEN_H) }
+            s.view_h = h
+            ok = shot_at(s, std.path.join(dir, "maker-$name$look.png"), w, h, .Scale1x) && ok
+        }
+    }
+    ok
+}
+
+/// The radio of a song: looked for, open, in the library, and not to be had.
+fn radio_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let made = sanguine.dev.made_up.app()
+    let (seed, mix) = ("spotify:track:1", "spotify:playlist:r")
+    let long = "Every Song We Danced To in the Kitchen That Summer (Live at the Old Harbour Hall, 2019 Remaster)"
+    for name in ["loading", "page", "kept", "none", "long"] {
+        let s = made.clone()
+        s.inter = true
+        s.frame.drawn_by_app = true
+        s.set_account("in", "", "")
+        s.library.put(s.rows[0], sanguine.library.Song { uri: seed.clone(), ..s.library.song(s.rows[0]) })
+        let title = if name == "long" { long } else { s.library.song(s.rows[0]).title.clone() }
+        let cmds = ui.Cmds.new<sanguine.Msg>()
+        sanguine.update(mut s, .Visit { id: "radio:$seed", name: "$title Radio", cover: "" }, mut cmds)
+        s.late = true
+        // Long enough for the shapes to show.
+        s.now_ms = std.num.max(s.now_ms, sanguine.BONES_AFTER)
+        if name == "none" { s.no_radio(seed, "No radio for this", "Try another one") }
+        if name == "page" || name == "kept" || name == "long" {
+            s.radio_found(seed, sanguine.library.Playlist { id: mix.clone(), name: "$title Radio", state: .Waiting })
+            s.set_maker(mix, "Spotify", "", 0, "")
+            let songs: Vec<sanguine.library.Song> = []
+            for i in 0..50u64 { songs.push(s.library.song(i * 3 % s.library.songs.len())) }
+            s.add_songs(mix, "", songs, true, true)
+            if name == "kept" { for p in mut s.library.playlists { if p.id == mix { p.visiting = false } } }
+        }
+        for look in ["", "-light"] {
+            s.dark = look == ""
+            s.view_h = sanguine.OPEN_H
+            ok = shot_at(s, std.path.join(dir, "radio-$name$look.png"), sanguine.OPEN_W, sanguine.OPEN_H, .Scale1x) && ok
+            s.view_h = sanguine.LEAST_H
+            ok = shot_at(s, std.path.join(dir, "radio-$name-smallest$look.png"), sanguine.LEAST_W, sanguine.LEAST_H, .Scale1x) && ok
+        }
+    }
+    ok
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        if args.len() == 0 { return 2 }
+        let dir = args[0].clone()
+        let s = sanguine.dev.made_up.app()
+        s.inter = true
+        let cmds = ui.Cmds.new<sanguine.Msg>()
+        sanguine.update(mut s, .PlayRow(2), mut cmds)
+        s.now_ms = 63_000
+        let ok = shot(s, std.path.join(dir, "library.png"), sanguine.OPEN_W, sanguine.OPEN_H)
+        s.dark = false
+        s.frame.drawn_by_app = true
+        ok = shot(s, std.path.join(dir, "library-light.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        s.dark = true
+        ok = shot(s, std.path.join(dir, "title-bar.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        s.side_shut = true
+        ok = shot(s, std.path.join(dir, "side-shut.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        s.side_shut = false
+        for (name, w, h) in [("smallest", sanguine.LEAST_W, sanguine.LEAST_H), ("small", 902.0, 660.0), ("large", 1870.0, 1100.0)] {
+            s.view_h = h
+            ok = shot(s, std.path.join(dir, "$name.png"), w, h) && ok
+            sanguine.update(mut s, .ToggleQueue, mut cmds)
+            ok = shot(s, std.path.join(dir, "$name-strip.png"), w, h) && ok
+            sanguine.update(mut s, .ClosePanel, mut cmds)
+        }
+        s.view_h = sanguine.OPEN_H
+        s.frame.drawn_by_app = false
+        let real = sanguine.App.signed_in()
+        real.inter = true
+        real.set_account("in", "", "")
+        real.set_playlists([
+            sanguine.library.Playlist { name: "Morning", id: "spotify:playlist:1", state: .Waiting, mine: true },
+            sanguine.library.Playlist { name: "Someone Else's Mix", id: "2", state: .Waiting },
+            sanguine.library.Playlist { name: "Road Trip", id: "3", state: .Waiting, mine: true },
+        ])
+        let some: Vec<sanguine.library.Song> = []
+        for i in 0..40u64 {
+            let one = s.library.song(i)
+            one.artist_uri = "spotify:artist:x"
+            one.album_uri = "spotify:album:x"
+            some.push(move one)
+        }
+        real.add_songs(sanguine.library.LIKED, "Liked Songs", some, true, true)
+        ok = shot(real, std.path.join(dir, "home.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        sanguine.update(mut real, .Open(0), mut cmds)
+        sanguine.update(mut real, .PlayRow(1), mut cmds)
+        let next: Vec<sanguine.library.Song> = []
+        for i in 5..14u64 { next.push(s.library.song(i)) }
+        real.set_queue(lined_up(next, ["queue", "queue", "context", "context", "context", "context", "context", "autoplay", "autoplay"]))
+        sanguine.update(mut real, .ToggleQueue, mut cmds)
+        real.side_shut = true
+        ok = shot(real, std.path.join(dir, "side-small.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        real.side_shut = false
+        ok = shot(real, std.path.join(dir, "queue.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        real.dark = false
+        ok = shot(real, std.path.join(dir, "queue-light.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        real.dark = true
+        sanguine.update(mut real, .ClosePanel, mut cmds)
+        real.needs_key = true
+        sanguine.update(mut real, .Open(1), mut cmds)
+        ok = shot(real, std.path.join(dir, "setup.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        real.dark = false
+        ok = shot(real, std.path.join(dir, "setup-light.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        real.dark = true
+        real.needs_key = false
+        sanguine.update(mut real, .StartNaming, mut cmds)
+        ok = shot(real, std.path.join(dir, "new-playlist.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        sanguine.update(mut real, .Naming("Sunday cooking"), mut cmds)
+        real.side_shut = true
+        ok = shot(real, std.path.join(dir, "new-playlist-shut.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        real.side_shut = false
+        real.dark = false
+        ok = shot(real, std.path.join(dir, "new-playlist-light.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        real.dark = true
+        sanguine.update(mut real, .CreatePlaylist, mut cmds)
+        let long = "Every song we danced to in the kitchen that summer, and the ones we only hummed on the way home"
+        sanguine.update(mut real, .NotMade { name: long, why: "Couldn’t create the playlist. Check your library, then try again." }, mut cmds)
+        ok = shot(real, std.path.join(dir, "new-playlist-smallest.png"), sanguine.LEAST_W, sanguine.LEAST_H) && ok
+        real.dark = false
+        ok = shot(real, std.path.join(dir, "new-playlist-smallest-light.png"), sanguine.LEAST_W, sanguine.LEAST_H) && ok
+        real.dark = true
+        sanguine.update(mut real, .ClearSearch, mut cmds)
+        sanguine.update(mut real, .Visit { id: "spotify:artist:x", name: "Mara Vale", cover: "" }, mut cmds)
+        let albums: Vec<sanguine.library.Album> = []
+        let names: Vec<str> = ["Small Hours", "Everything After", "Blue Room", "Postcards", "Low Light", "Field Notes", "Second Summer", "Paper", "Lanterns", "Tide"]
+        for i in 0..names.len() { albums.push(sanguine.library.Album { id: "spotify:album:$i", name: names[i].clone(), cover: "", year: 2026 - i, kind: if i > 5 { "single" } else { "album" } }) }
+        real.library.albums.insert("spotify:artist:x", move albums)
+        let hits: Vec<sanguine.library.Song> = []
+        for i in 20..31u64 { hits.push(s.library.song(i)) }
+        real.add_songs("spotify:artist:x", "", hits, true, true)
+        ok = shot(real, std.path.join(dir, "artist.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        sanguine.update(mut real, .ToggleAlbums, mut cmds)
+        ok = shot(real, std.path.join(dir, "albums.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        let mine: Vec<sanguine.library.Song> = []
+        for i in 40..52u64 {
+            let one = s.library.song(i)
+            one.uri = "spotify:track:$i"
+            one.artist_uri = "spotify:artist:y"
+            one.album_uri = "spotify:album:y"
+            mine.push(move one)
+        }
+        real.add_songs("spotify:playlist:1", "", mine, true, true)
+        sanguine.update(mut real, .Open(1), mut cmds)
+        sanguine.update(mut real, .DragRow { row: 1, dy: 0.0, stage: .Start }, mut cmds)
+        sanguine.update(mut real, .DragRow { row: 1, dy: 143.0, stage: .Move }, mut cmds)
+        ok = shot(real, std.path.join(dir, "drag.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        sanguine.update(mut real, .DragRow { row: 1, dy: 143.0, stage: .Cancel }, mut cmds)
+        sanguine.update(mut real, .RenameList("spotify:playlist:1"), mut cmds)
+        sanguine.update(mut real, .Renaming("Morning coffee"), mut cmds)
+        ok = shot(real, std.path.join(dir, "rename.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        sanguine.update(mut real, .ClosePanel, mut cmds)
+        sanguine.update(mut real, .ClearSearch, mut cmds)
+        real.me_name = "Ann Lee"
+        real.premium = true
+        real.frame.drawn_by_app = true
+        real.kept = .Some(sanguine.player.Kept { device: "b", device_name: "Living room amplifier with a very long name" })
+        real.waiting = true
+        real.on_computer(sanguine.player.Computer { version: "0.1.0", at_login: .Some(.Minimized), notifies: true }, "dark")
+        real.devices = [sanguine.player.Device { id: "a", name: "Desk speakers" }, sanguine.player.Device { id: "b", name: "Living room amplifier with a very long name" }]
+        real.stored = .Some(1_234_567_890)
+        real.quality = .Some(4)
+        for tune in [sanguine.player.Tune.Gapless(true), .Crossfade(true), .CrossfadeFor(5)] { real.hear_tuned(tune, false) }
+        real.licenses = "licenses.txt"
+        // More playlists than the window is tall.
+        let lists = real.library.playlists.len()
+        for i in 0..24u64 { real.library.playlists.push(sanguine.library.Playlist { name: s.library.song(i).title.clone(), id: "own$i", mine: true }) }
+        real.view_h = sanguine.LEAST_H
+        sanguine.update(mut real, .OpenMenu { about: .Row(0), x: 330.0, y: 253.0, above: 253.0, by_key: true, from: ui.Id.none() }, mut cmds)
+        sanguine.update(mut real, .ByKey(.MenuDown), mut cmds)
+        sanguine.update(mut real, .ByKey(.MenuInto), mut cmds)
+        for _ in 0..16 { sanguine.update(mut real, .ByKey(.MenuDown), mut cmds) }
+        ok = shot(real, std.path.join(dir, "menu-long.png"), sanguine.LEAST_W, sanguine.LEAST_H) && ok
+        sanguine.update(mut real, .CloseMenu, mut cmds)
+        real.view_h = sanguine.OPEN_H
+        real.library.playlists.truncate(lists)
+        for look in ["", "-light"] {
+            real.dark = look == ""
+            sanguine.update(mut real, .Open(1), mut cmds)
+            sanguine.update(mut real, .ByKey(.ToggleMenu), mut cmds)
+            ok = shot(real, std.path.join(dir, "menu$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+            // A song's in the middle, near the edges and in the smallest window, then a playlist's and an album's.
+            for (name, about, x, y, w, h) in [
+                ("song", sanguine.About.Row(3), 506.0f32, 363.0f32, sanguine.OPEN_W, sanguine.OPEN_H), ("edge", sanguine.About.Row(9), 1210.0, 770.0, sanguine.OPEN_W, sanguine.OPEN_H), ("smallest", sanguine.About.Row(2), 462.0, 363.0, sanguine.LEAST_W, sanguine.LEAST_H),
+                ("list", sanguine.About.List("spotify:playlist:1"), 132.0, 176.0, sanguine.OPEN_W, sanguine.OPEN_H), ("page", sanguine.About.Page { id: "spotify:album:9", name: "Small Hours", cover: "" }, 880.0, 363.0, sanguine.OPEN_W, sanguine.OPEN_H),
+            ] {
+                sanguine.update(mut real, .OpenMenu { about: about.clone(), x, y, above: y, by_key: true, from: ui.Id.none() }, mut cmds)
+                if name != "list" && name != "page" { sanguine.update(mut real, .ByKey(.MenuDown), mut cmds); sanguine.update(mut real, .ByKey(.MenuInto), mut cmds) }
+                ok = shot(real, std.path.join(dir, "menu-$name$look.png"), w, h) && ok
+            }
+            sanguine.update(mut real, .AskDelete("spotify:playlist:1"), mut cmds)
+            ok = shot(real, std.path.join(dir, "delete$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+            sanguine.update(mut real, .ClearSearch, mut cmds)
+            sanguine.update(mut real, .ByKey(.OpenSettings), mut cmds)
+            for page in sanguine.PAGES {
+                let name = std.text.lower(page.name())
+                sanguine.update(mut real, .ShowSettings(page), mut cmds)
+                real.by_key = true
+                ok = shot(real, std.path.join(dir, "settings-$name$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+                ok = shot(real, std.path.join(dir, "settings-$name-wide$look.png"), 2560.0, 1440.0) && ok
+                real.view_h = sanguine.LEAST_H
+                ok = shot(real, std.path.join(dir, "settings-$name-smallest$look.png"), sanguine.LEAST_W, sanguine.LEAST_H) && ok
+                // And its end, for one as long as the open window would measure it to be.
+                real.view_w = sanguine.LEAST_W
+                real.settings_tall = 990.0
+                sanguine.update(mut real, .Roll { area: .Settings, by: 363.0 }, mut cmds)
+                real.by_key = true
+                if page is .Playback | .Sound | .Account { ok = shot(real, std.path.join(dir, "settings-$name-smallest-end$look.png"), sanguine.LEAST_W, sanguine.LEAST_H) && ok }
+                real.settings_tall = 0.0
+                real.view_w = sanguine.OPEN_W
+                real.view_h = sanguine.OPEN_H
+            }
+            sanguine.update(mut real, .ShowSettings(.Sound), mut cmds)
+            real.quality_refused = true
+            real.by_key = true
+            ok = shot(real, std.path.join(dir, "settings-quality-refused$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+            // The setting is a little further down in the smallest window.
+            real.view_w = sanguine.LEAST_W
+            real.view_h = sanguine.LEAST_H
+            // As long as the page is, which the open window measures.
+            real.settings_tall = 770.0
+            sanguine.update(mut real, .Roll { area: .Settings, by: 66.0 }, mut cmds)
+            real.by_key = true
+            ok = shot(real, std.path.join(dir, "settings-quality-refused-smallest$look.png"), sanguine.LEAST_W, sanguine.LEAST_H) && ok
+            real.view_w = sanguine.OPEN_W
+            real.view_h = sanguine.OPEN_H
+            real.settings_tall = 0.0
+            real.settings_scroll = 0.0
+            real.quality_refused = false
+            sanguine.update(mut real, .ShowSettings(.Storage), mut cmds)
+            sanguine.update(mut real, .AskClear, mut cmds)
+            real.by_key = true
+            ok = shot(real, std.path.join(dir, "settings-clear$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+            sanguine.update(mut real, .ClearSearch, mut cmds)
+            sanguine.update(mut real, .FindSetting("vol"), mut cmds)
+            real.by_key = true
+            ok = shot(real, std.path.join(dir, "settings-search$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+            sanguine.update(mut real, .ByKey(.CloseSettings), mut cmds)
+            real.view_h = sanguine.OPEN_H
+        }
+        ok = toast_shots(dir) && ok
+        ok = login_shots(dir) && ok
+        ok = compact_shots(dir) && ok
+        ok = barred_shots(dir) && ok
+        ok = picked_shots(dir) && ok
+        ok = queue_shots(dir) && ok
+        ok = lists_shots(dir) && ok
+        ok = device_shots(dir) && ok
+        ok = nearby_shots(dir) && ok
+        ok = maker_shots(dir) && ok
+        ok = radio_shots(dir) && ok
+        ok = search_shots(dir) && ok
+        ok = light_shots(dir) && ok
+        ok = lyrics_shots(dir) && ok
+        let letters = many_letters()
+        ok = shot_at(letters, std.path.join(dir, "letters.png"), sanguine.OPEN_W, 1200.0, .Scale1x) && ok
+        letters.dark = false
+        ok = shot_at(letters, std.path.join(dir, "letters-light.png"), sanguine.OPEN_W, 1200.0, .Scale1x) && ok
+        sanguine.update(mut letters, .ToggleQueue, mut cmds)
+        ok = shot_at(letters, std.path.join(dir, "letters-narrow.png"), 836.0, 1144.0, .Scale1x) && ok
+        // Long names, cut with dots where a letter ends, on the side the line is read towards.
+        for i in 0..16u64 {
+            let song = letters.library.song(letters.rows[i])
+            let long = "${song.title} ${song.album} "
+            letters.library.put(letters.rows[i], sanguine.library.Song { title: "$long$long$long", ..song })
+        }
+        sanguine.update(mut letters, .ToggleQueue, mut cmds)
+        letters.dark = true
+        ok = shot_at(letters, std.path.join(dir, "letters-long.png"), 880.0, 1144.0, .Scale1x) && ok
+        for look in ["", "-light"] {
+            let dark = look == ""
+            let long = "Maximiliana Featherstonehaugh-Cholmondeley the Third"
+            for (name, n, who) in [("card", 312u64, "Ann Lee"), ("card-long", 10_000, long.clone()), ("card-empty", 0, "Ann Lee"), ("card-nameless", 40, "")] {
+                ok = shot(profile(n, who, dark), std.path.join(dir, "$name$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+            }
+            let small = profile(10_000, long, dark)
+            small.view_w = sanguine.LEAST_W
+            small.view_h = sanguine.LEAST_H
+            ok = shot(small, std.path.join(dir, "card-smallest$look.png"), sanguine.LEAST_W, sanguine.LEAST_H) && ok
+            let waits = profile(40, "Ann Lee", dark)
+            waits.card = sanguine.Card {}
+            ok = shot(waits, std.path.join(dir, "card-loading$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+        }
+        if ok { 0 } else { 1 }
+    }
+}
+
+/// Toasts at rest and spread: one, two, three and five, what went wrong, long words, over the login screen, and in the smallest
+/// window.
+fn toast_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let undo = sanguine.Msg.Wake
+    let done = sanguine.Toast { id: 0, words: "Link copied" }
+    let gone = sanguine.Toast { id: 0, words: "Song removed from Late Night Drive", button: "Undo", deeds: [sanguine.Deed { does: .Some(undo.clone()) }] }
+    let failed = sanguine.Toast { id: 0, tone: .Failed, words: "Couldn’t remove the song", button: "Try again", deeds: [sanguine.Deed { does: .Some(undo.clone()) }] }
+    let told = sanguine.Toast { id: 0, tone: .Told, words: "Explicit songs are off", button: "Open settings", deeds: [sanguine.Deed { does: .Some(undo.clone()) }] }
+    let queued = sanguine.Toast { id: 0, words: "Song added to queue", many: "songs added to queue", deeds: [sanguine.Deed {}, sanguine.Deed {}, sanguine.Deed {}] }
+    let long = sanguine.Toast { words: "Song removed from Every Song We Danced To in the Kitchen That Summer, and Those We Only Hummed", ..gone.clone() }
+    let letters = sanguine.Toast { id: 0, words: "Song added to 夜に駆ける残酷な天使のテーゼ ☀️🌴" }
+    let stacks: Vec<(str, Vec<sanguine.Toast>)> = [
+        ("one", [gone.clone()]), ("short", [done.clone()]), ("two", [done.clone(), queued.clone()]), ("three", [done.clone(), queued.clone(), gone.clone()]), ("five", [told.clone(), done.clone(), failed.clone(), queued.clone(), gone.clone()]),
+        ("failure", [queued.clone(), failed.clone()]), ("told", [told.clone()]), ("long", [letters.clone(), done.clone(), long.clone()]), ("menu", [done.clone(), gone.clone()]), ("dialog", [done.clone(), gone.clone()]), ("login", [done.clone()]),
+    ]
+    for (name, all) in stacks {
+        for look in ["", "-light"] {
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
+                let s = if name == "login" { sanguine.App.signed_out() } else { sanguine.dev.made_up.app() }
+                s.inter = true
+                s.dark = look == ""
+                s.frame.drawn_by_app = true
+                s.view_w = w
+                s.view_h = h
+                for t in all { s.toast(t.clone()) }
+                let cmds = ui.Cmds.new<sanguine.Msg>()
+                if name == "menu" { sanguine.update(mut s, .OpenMenu { about: .Row(0), x: w / 2.0 - 90.0, y: 70.0, above: 70.0, by_key: true, from: ui.Id.none() }, mut cmds) }
+                if name == "dialog" { sanguine.update(mut s, .ByKey(.StartNaming), mut cmds) }
+                s.by_key = true
+                for spread in [false, true] {
+                    s.toasts.over = spread
+                    let _ = s.tend_toasts()
+                    ok = shot_at(s, std.path.join(dir, "toasts-$name${if spread { "-spread" } else { "" }}$size$look.png"), w, h, .Scale1x) && ok
+                }
+            }
+        }
+    }
+    ok
+}
+
+/// The queue under the pointer, with the keys on it, with a menu open, and with names, numbers and places that are hard.
+fn queue_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let (w, h) = (sanguine.OPEN_W, sanguine.OPEN_H)
+    for look in ["", "-light"] {
+        for name in ["rest", "hover", "dots", "menu", "keys", "long", "one", "none", "many", "off"] {
+            let s = sanguine.dev.made_up.app()
+            s.inter = true
+            s.dark = look == ""
+            s.frame.drawn_by_app = true
+            s.set_account("in", "", "")
+            let next: Vec<sanguine.library.Song> = []
+            let from: Vec<str> = []
+            let count: u64 = if name == "one" { 1 } else if name == "none" { 0 } else if name == "many" { 50 } else { 9 }
+            for i in 0..count {
+                let song = s.library.song(s.rows[(i + 3) % s.rows.len()])
+                if name == "long" { song.title = "${song.title} (Live at the Old Observatory, Second Night, Remastered)"; song.artist = "${song.artist}, The Bartholomew Fitzgerald Orchestra" }
+                if name == "off" { song.explicit = i == 1 }
+                next.push(move song)
+                from.push(if i < 2 { "queue" } else if i > 6 { "autoplay" } else { "context" })
+            }
+            if name == "off" { s.kept = .Some(sanguine.player.Kept { explicit: false }) }
+            s.set_queue(lined_up(next, from))
+            let cmds = ui.Cmds.new<sanguine.Msg>()
+            sanguine.update(mut s, .ToggleQueue, mut cmds)
+            s.by_key = true
+            s.view_w = w
+            s.view_h = h
+            if name == "many" { sanguine.update(mut s, .Roll { area: .Queue, by: 1_000.0 }, mut cmds); s.by_key = true }
+            if name == "menu" { sanguine.update(mut s, .OpenMenu { about: .Coming(1), x: 1180.0, y: 288.0, above: 253.0, by_key: true, from: ui.Id.none() }, mut cmds) }
+            let did: Vec<ui.Input> = if name == "keys" { [.Focus { id: s.queue_row_id(1) }] } else if name == "dots" { [.Move { x: 1197.0, y: 284.0 }] } else if name == "hover" || name == "long" || name == "many" || name == "off" { [.Move { x: 1045.0, y: 268.0 }] } else { [] }
+            ok = shot_after(s, std.path.join(dir, "queue-$name$look.png"), w, h, .Scale1x, did) && ok
+        }
+    }
+    ok
+}
+
+/// Songs that are selected: one, several with one of them playing and the pointer on another, their menu, and on other pages.
+fn picked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let (w, h) = (sanguine.OPEN_W, sanguine.OPEN_H)
+    for look in ["", "-light"] {
+        for name in ["one", "several", "menu", "lists", "artist", "search"] {
+            let s = sanguine.dev.made_up.app()
+            s.inter = true
+            s.dark = look == ""
+            s.frame.drawn_by_app = true
+            s.view_w = w
+            s.view_h = h
+            let cmds = ui.Cmds.new<sanguine.Msg>()
+            if name == "artist" {
+                let songs = [s.library.song(i * 11) for i in 0..9u64]
+                sanguine.update(mut s, .Visit { id: "spotify:artist:x", name: "Mara Vale", cover: "" }, mut cmds)
+                s.add_songs("spotify:artist:x", "", songs, true, true)
+            } else if name == "search" {
+                sanguine.update(mut s, .Search("paper"), mut cmds)
+                s.take_found_songs("paper", [s.library.song(i * 16) for i in 0..9u64], false)
+                s.take_found("paper", sanguine.Hits {}, [])
+            } else { sanguine.update(mut s, .Open(1), mut cmds) }
+            sanguine.update(mut s, .PlayRow(1), mut cmds)
+            s.player.status = .Playing
+            sanguine.update(mut s, .PickRow { row: if name == "one" { 3 } else { 0 }, how: .Alone }, mut cmds)
+            if name != "one" { sanguine.update(mut s, .PickRow { row: 2, how: .To }, mut cmds); if name != "artist" && name != "search" { sanguine.update(mut s, .PickRow { row: 5, how: .Flip }, mut cmds) } }
+            if name == "menu" || name == "lists" {
+                sanguine.update(mut s, .OpenMenu { about: .Pick(2), x: 560.0, y: 420.0, above: 420.0, by_key: true, from: ui.Id.none() }, mut cmds)
+                if name == "lists" { s.library.playlists[2].songs.push(s.rows[0]); s.count_among(); sanguine.update(mut s, .ByKey(.MenuDown), mut cmds); sanguine.update(mut s, .ByKey(.MenuInto), mut cmds) }
+            }
+            s.by_key = true
+            // On a selected row, or beside the only one.
+            let did: Vec<ui.Input> = if name == "one" { [.Move { x: 800.0, y: 480.0 }] } else if name == "several" { [.Move { x: 800.0, y: 320.0 }] } else { [] }
+            ok = shot_after(s, std.path.join(dir, "picked-$name$look.png"), w, h, .Scale1x, did) && ok
+        }
+    }
+    ok
+}
+
+/// A list with explicit songs, allowed and passed over, beside the queue.
+fn barred_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    for (name, allowed) in [("allowed", true), ("off", false)] {
+        let s = sanguine.dev.made_up.app()
+        s.inter = true
+        s.frame.drawn_by_app = true
+        s.kept = .Some(sanguine.player.Kept { explicit: allowed })
+        for i in 0..s.rows.len() { if i % 4 == 1 { s.library.put(s.rows[i], sanguine.library.Song { explicit: true, ..s.library.song(s.rows[i]) }) } }
+        let next: Vec<sanguine.library.Song> = []
+        for i in 3..9u64 { next.push(s.library.song(s.rows[i])) }
+        s.set_queue(lined_up(next, ["queue", "context", "context", "context", "context", "context"]))
+        let cmds = ui.Cmds.new<sanguine.Msg>()
+        sanguine.update(mut s, .ToggleQueue, mut cmds)
+        for look in ["", "-light"] {
+            s.dark = look == ""
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] { ok = shot_at(s, std.path.join(dir, "explicit-$name$size$look.png"), w, h, .Scale1x) && ok }
+        }
+    }
+    // An artist's songs are drawn in rows of their own.
+    let s = sanguine.dev.made_up.app()
+    s.inter = true
+    s.frame.drawn_by_app = true
+    s.kept = .Some(sanguine.player.Kept { explicit: false })
+    let cmds = ui.Cmds.new<sanguine.Msg>()
+    let hits: Vec<sanguine.library.Song> = []
+    for i in 20..31u64 { hits.push(sanguine.library.Song { explicit: i % 3 == 0, ..s.library.song(i) }) }
+    sanguine.update(mut s, .Visit { id: "spotify:artist:x", name: "Mara Vale", cover: "" }, mut cmds)
+    s.add_songs("spotify:artist:x", "", hits, true, true)
+    for look in ["", "-light"] {
+        s.dark = look == ""
+        ok = shot_at(s, std.path.join(dir, "explicit-artist$look.png"), sanguine.OPEN_W, sanguine.OPEN_H, .Scale1x) && ok
+    }
+    ok
+}
+
+/// The library as names alone: whole, dragged in, as icons, and with a volume that is fixed.
+fn compact_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let s = sanguine.dev.made_up.app()
+    s.inter = true
+    s.frame.drawn_by_app = true
+    s.volume_fixed = true
+    for i in 0..30u64 { s.library.playlists.push(sanguine.library.Playlist { name: s.library.song(i).title.clone(), id: "own$i", mine: true }) }
+    let cmds = ui.Cmds.new<sanguine.Msg>()
+    sanguine.update(mut s, .Compact(true), mut cmds)
+    let ok = true
+    for look in ["", "-light"] {
+        s.dark = look == ""
+        for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H), ("-wide", 2560.0, 1440.0)] { ok = shot_at(s, std.path.join(dir, "compact$size$look.png"), w, h, .Scale1x) && ok }
+        sanguine.update(mut s, .CarryList { id: "own2", y: 220.0, grab: 14.0, flying: false, stage: .Start }, mut cmds)
+        sanguine.update(mut s, .CarryList { id: "own2", y: 264.0, grab: 14.0, flying: false, stage: .Move }, mut cmds)
+        ok = shot_at(s, std.path.join(dir, "compact-drag$look.png"), sanguine.OPEN_W, sanguine.OPEN_H, .Scale1x) && ok
+        sanguine.update(mut s, .CarryList { id: "own2", y: 0.0, grab: 14.0, flying: false, stage: .Cancel }, mut cmds)
+        s.carry = .None
+        sanguine.update(mut s, .ByKey(.ToggleSide), mut cmds)
+        ok = shot_at(s, std.path.join(dir, "compact-shut$look.png"), sanguine.OPEN_W, sanguine.OPEN_H, .Scale1x) && ok
+        sanguine.update(mut s, .ByKey(.ToggleSide), mut cmds)
+    }
+    ok
+}
+
+/// Every step of logging in, dark and light, in the usual window, the smallest and a very large one.
+fn login_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let page = "https://accounts.spotify.com/authorize"
+    for name in ["welcome", "back", "browser", "no-browser", "key", "key-page", "key-found", "key-wrong", "library", "wrong", "premium"] {
+        let s = sanguine.App.signed_out()
+        s.inter = true
+        s.frame.drawn_by_app = true
+        if name == "back" {
+            s = sanguine.dev.made_up.app()
+            s.inter = true
+            s.frame.drawn_by_app = true
+            s.me_name = "Ann Lee"
+            s.set_account("ended", "", "")
+        }
+        if name == "browser" { s.set_account("asking", "", page) }
+        if name == "no-browser" { s.set_account("asking", "Your browser didn’t open", page) }
+        if name.starts_with("key") { s.needs_key = true; s.account = .Connecting }
+        if name == "key-page" || name == "key-found" { s.key_sought = true }
+        if name == "key-found" { s.key_sent = true; s.key_by_itself = true }
+        if name == "key-wrong" { s.key_text = "abcdefgh"; s.key_why = "That key didn’t work. Copy it again from Spotify’s page." }
+        if name == "library" { s.set_account("in", "", "") }
+        if name == "wrong" { s.set_account("failed", "Can’t reach Spotify. Check your internet and try again.", "") }
+        if name == "premium" { s.set_account("ended", "This account doesn’t have Premium. Log in with one that does.", "") }
+        for look in ["", "-light"] {
+            s.dark = look == ""
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H), ("-large", 2560.0, 1400.0)] { ok = shot(s, std.path.join(dir, "login-$name$size$look.png"), w, h) && ok }
+        }
+    }
+    let s = sanguine.dev.made_up.app()
+    s.inter = true
+    s.frame.drawn_by_app = true
+    let cmds = ui.Cmds.new<sanguine.Msg>()
+    sanguine.update(mut s, .ByKey(.ToggleMenu), mut cmds)
+    sanguine.update(mut s, .AskSignOut, mut cmds)
+    s.by_key = true
+    for look in ["", "-light"] {
+        s.dark = look == ""
+        for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] { ok = shot(s, std.path.join(dir, "log-out$size$look.png"), w, h) && ok }
+    }
+    ok
+}

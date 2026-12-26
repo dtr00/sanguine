@@ -1,0 +1,353 @@
+/// The pictures the window holds: which to ask for next, which stay once they leave the screen, and which are let go.
+namespace sanguine
+
+/// A picture the window holds: how many bytes it takes, and the turn it was last wanted in.
+priv struct Kept { bytes: u64, seen: u64 }
+
+/// A picture to get, and how: read from its file, or else the engine is asked whether it has one, and then to download it.
+pub struct Need { pub key: str, pub from: Source }
+
+@derive(Eq)
+pub enum Source { File(str), Engine, Spotify }
+
+pub struct Pictures {
+    /// Those that could be on show, those most looked at first.
+    pub wanted: Vec<str> = []
+    /// Asked of the engine, being downloaded, and being read from their files.
+    asked: Set<str> = Set.new()
+    loading: Set<str> = Set.new()
+    reading: Set<str> = Set.new()
+    held: Map<str, Kept> = Map.new()
+    bytes: u64 = 0
+    /// Where the file of each address is, so that one that comes back is there in a moment, and the addresses that have none.
+    files: Map<str, str> = Map.new()
+    away: Set<str> = Set.new()
+    /// Those that couldn't be had, until something else is on show.
+    lost: Set<str> = Set.new()
+    /// How often `wanted` was worked out, and when that last was, on the host's clock.
+    turn: u64 = 0
+    at: u64 = 0
+    /// The room that all of this was last found to fit in, until anything changes.
+    fits: Option<u64> = .None
+    /// Whether there may be something to get since that was last looked for.
+    due: bool = false
+}
+
+/// As many as the engine downloads at once.
+const ON_THE_WAY: u64 = 10
+
+/// The room for pictures off the screen, in bytes: some 400 small ones or 89 large ones on Linux, for scrolling and going back. After
+/// `ROOM_FOR` without anything new on show, or once nobody sees the window, there is only room for a screen of small ones.
+pub const ROOM: u64 = 6_000_000
+pub const ROOM_AT_REST: u64 = 500_000
+pub const ROOM_FOR: u64 = 60_000_000_000
+
+/// How much more than needed is let go at once, for that to be worked out seldom.
+const ROOM_SPARE: u64 = 200_000
+
+/// Files remembered. Past this many, all are forgotten and the engine is asked again.
+const MOST_FILES: u64 = 1_000
+
+/// Takes in what could be on show now.
+pub fn Pictures.want(mut f: Pictures, move wanted: Vec<str>, now: u64) {
+    f.turn += 1
+    f.at = now
+    f.due = true
+    f.fits = .None
+    for key in wanted { if f.held.lookup(key) is .Some(k) { f.held.insert(key.clone(), Kept { seen: f.turn, ..k }) } }
+    f.wanted = move wanted
+    f.lost = Set.new()
+}
+
+/// What to get now. Only a few are downloaded at once: the engine does that in the order it is asked, and what shows next must
+/// not wait behind pictures of a page that was left. What is on this computer waits for none of them.
+pub fn Pictures.next(mut f: Pictures) -> Vec<Need> {
+    let out: Vec<Need> = []
+    if !std.mem.replace(mut f.due, false) { return out }
+    for key in f.wanted {
+        if f.held.contains(key) || f.reading.contains(key) || f.lost.contains(key) || f.asked.contains(key) || f.loading.contains(key) { continue }
+        let url = address(key)
+        if f.files.lookup(url) is .Some(path) {
+            let _ = f.reading.insert(key.clone())
+            out.push(Need { key: key.clone(), from: .File(path) })
+        } else if !f.away.contains(url) {
+            let _ = f.asked.insert(key.clone())
+            out.push(Need { key: key.clone(), from: .Engine })
+        } else if f.loading.len() < ON_THE_WAY {
+            let _ = f.loading.insert(key.clone())
+            out.push(Need { key: key.clone(), from: .Spotify })
+        }
+    }
+    out
+}
+
+/// The engine said where the file of `key` is. Answers whether to read it: it may have been asked twice when it restarted.
+pub fn Pictures.told(mut f: Pictures, key: str) -> bool {
+    let _ = f.asked.remove(key)
+    f.due = true
+    let _ = f.loading.remove(key)
+    let _ = f.away.remove(address(key))
+    !f.held.contains(key) && f.reading.insert(key.clone())
+}
+
+/// The engine has no file of `key`.
+pub fn Pictures.none_here(mut f: Pictures, key: str) {
+    let _ = f.asked.remove(key)
+    f.due = true
+    let _ = f.away.insert(address(key))
+}
+
+/// The window has `key` now, from the file at `path`.
+pub fn Pictures.put(mut f: Pictures, key: str, path: str, bytes: u64) {
+    let _ = f.reading.remove(key)
+    f.bytes += bytes
+    f.fits = .None
+    if f.files.len() >= MOST_FILES { f.files = Map.new() }
+    f.files.insert(address(key), path.clone())
+    // One that came too late to be seen is the first to go again.
+    f.held.insert(key.clone(), Kept { bytes, seen: if f.wanted.contains(key) { f.turn } else { f.turn - std.num.min(f.turn, 1) } })
+}
+
+/// `key` couldn't be had. A file that was there before may be gone since, so the engine is asked for that one again.
+pub fn Pictures.miss(mut f: Pictures, key: str) {
+    let _ = f.asked.remove(key)
+    f.due = true
+    let _ = f.loading.remove(key)
+    let _ = f.reading.remove(key)
+    if f.files.remove(address(key)) is .None { let _ = f.lost.insert(key.clone()) }
+}
+
+/// What was asked of the engine won't come.
+pub fn Pictures.give_up(mut f: Pictures) { f.asked = Set.new(); f.loading = Set.new(); f.due = true }
+
+/// The address in `key`, which the small and the large copy of a picture share.
+pub fn address(key: str) -> str { if key.starts_with(SMALL) { key[SMALL.len()..].clone() } else { key.clone() } }
+
+/// The room there is at `now`, `unseen` when nobody sees the window.
+pub fn Pictures.room(f: Pictures, now: u64, unseen: bool) -> u64 { if unseen || now >= f.at + ROOM_FOR { ROOM_AT_REST } else { ROOM } }
+
+/// When to look again for pictures to let go though nothing happens, while there may be any.
+pub fn Pictures.rest_due(f: Pictures, now: u64) -> Option<u64> { if f.bytes > ROOM_AT_REST && now < f.at + ROOM_FOR { .Some(f.at + ROOM_FOR) } else { .None } }
+
+/// Takes out the pictures to let go and answers them: of those that aren't wanted the ones seen longest ago, once they take more
+/// than `room` bytes or the window would hold more than `most`.
+pub fn Pictures.excess(mut f: Pictures, room: u64, most: u64) -> Vec<str> {
+    if f.fits == .Some(room) { return [] }
+    f.fits = .Some(room)
+    if f.bytes <= room && f.held.len() <= most { return [] }
+    let off: Vec<(u64, u64, str)> = []
+    let spare: u64 = 0
+    f.held.for_each { key, k => if k.seen != f.turn { off.push((k.seen, k.bytes, key.clone())); spare += k.bytes } }
+    let count = f.held.len()
+    if spare <= room && count <= most { return [] }
+    off.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<str> = []
+    let enough = room - std.num.min(room, ROOM_SPARE)
+    for (_, bytes, key) in off {
+        if spare <= enough && count <= most { break }
+        spare -= bytes
+        count -= 1
+        f.bytes -= bytes
+        let _ = f.held.remove(key)
+        out.push(key.clone())
+    }
+    out
+}
+
+/// Marks a picture asked for at the size of a playlist in the library, not of a page.
+pub const SMALL: str = "small "
+
+/// The pictures the window can show right now, those most looked at first: the song playing, the
+/// queue when it shows, the page that is open with what is in sight on it, the pages that are ready, and the library's playlists. Rows,
+/// shortcuts and the library show small ones, and the last ones go without when there are too many for the window.
+pub fn App.wanted_covers(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let all: Vec<str> = [s.player.track.cover.clone(), s.page_picture()]
+    for url in s.near_covers() { all.push(url.clone()) }
+    for url in s.menu_covers() { all.push(url.clone()) }
+    for url in s.queue_covers() { all.push(url.clone()) }
+    for url in s.queue_ahead() { all.push(url.clone()) }
+    if s.me_cover != "" { all.push("${SMALL}${s.me_cover}") }
+    if s.maker_face() != "" { all.push("${SMALL}${s.maker_face()}") }
+    for url in s.home_covers() { all.push(url.clone()) }
+    for url in s.found_covers() { all.push(url.clone()) }
+    for url in s.card_covers() { all.push(url.clone()) }
+    for url in s.row_covers() { all.push(url.clone()) }
+    for a in s.releases_near() { all.push(a.cover.clone()) }
+    for url in s.guessed_covers() { all.push(url.clone()) }
+    // Names alone need none.
+    if !s.low_rows() { for p in s.library.playlists { if p.cover != "" && !p.visiting { all.push("${SMALL}${p.cover}") } } }
+    for url in all { if url != "" && out.len() < WANTED_COVERS && seen.insert(url.clone()) { out.push(url.clone()) } }
+    out
+}
+
+/// How often, in ms, a moving list is looked at for how fast it is.
+pub const LOOK_EVERY: i64 = 100
+
+/// The window may have places for only 256 pictures. The rest is room for new ones to arrive before old ones go.
+const WANTED_COVERS: u64 = 200
+
+/// Changes whenever `wanted_covers` might answer differently, so it is only worked out then.
+@derive(Eq)
+pub struct CoverStamp {
+    pub open: u64
+    pub lists: u64
+    pub albums: u64
+    pub rev: u64
+    pub song: str
+    pub rows: u64
+    pub settled: u64
+    pub lead: u64
+    pub lead_up: bool
+    /// How many rows with covers fit on screen.
+    pub fit: u64
+    pub near: Vec<str>
+    pub queue: Vec<str>
+    pub me: str
+    pub face: str
+    /// Whether the library shows no covers.
+    pub low: bool
+    pub guesses: u64
+    /// Goes up whenever the home page changes.
+    pub home: u64
+    /// How many tiles are in a row, and which rows of them show on Home, an artist's page or a search's.
+    pub across: u64
+    pub tiles_first: u64
+    pub tiles_end: u64
+    /// What shows of an artist, beside their songs.
+    pub more: ArtistMore
+    pub picture: str
+    pub likes: Vec<str>
+    pub ahead: Vec<str>
+    /// Those in the open menu.
+    pub menu: Vec<str> = []
+}
+
+pub fn App.cover_stamp(s: App) -> CoverStamp {
+    let (tiles_first, tiles_end): (u64, u64) = match s.showing() {
+        .Home => s.home_rows(s.view_w, s.view_h)
+        .Artist => s.artist_page(s.view_w, s.view_h).release_rows(s.view_h, s.scroll)
+        .Found => s.found_rows(s.view_w, s.view_h)
+        .Songs => (0, 0)
+    }
+    CoverStamp {
+        open: s.open, lists: s.library.playlists.len(), albums: s.albums().len(), rev: s.library.rev, song: s.player.track.cover.clone(), near: s.near_covers(), queue: s.queue_covers(), me: s.me_cover.clone(), face: s.maker_face(), low: s.low_rows(), guesses: s.guesses.rev,
+        home: s.home.rev, across: tiles_across(s.page_width(s.view_w)), tiles_first, tiles_end, more: s.more, picture: s.page_picture(), likes: s.likes.covers.clone(), ahead: s.queue_ahead(),
+        menu: s.menu_covers(),
+        rows: s.rows_rev, settled: s.settled, lead: s.lead, lead_up: s.lead_up, fit: if s.has_row_covers(s.view_w) { (s.list_height(s.view_w, s.view_h) / ROW_H).to_u64() } else { 0 },
+    }
+}
+
+/// The covers a press of next or previous would need, and the one on show while they load.
+fn App.near_covers(s: App) -> Vec<str> {
+    [if s.up_next.len() > 0 { s.up_next[0].song.cover.clone() } else { "" }, s.cover_before.clone(), s.cover_now.clone()]
+}
+
+fn App.has_cover(s: App, url: str) -> bool { url != "" && (s.art.contains(url) || s.art.contains("${SMALL}${url}")) }
+
+/// The cover to show in the player. The last song's stays until the new one has arrived, so that
+/// nothing flashes between them, but not for long: it belongs to another song.
+pub fn App.player_cover(s: App) -> str {
+    if s.cover_waits() { s.cover_now.clone() } else { s.player.track.cover.clone() }
+}
+
+/// Whether the player shows the last song's cover while the new one is on its way.
+pub fn App.cover_waits(s: App) -> bool {
+    let next = s.player.track.cover
+    next != "" && !s.cover_late && !s.has_cover(next) && s.has_cover(s.cover_now)
+}
+
+/// Remembers which cover the player shows, once it is the playing song's own.
+pub fn App.settle_cover(mut s: App) {
+    let own = s.player.track.cover.clone()
+    if own != "" && !s.has_cover(own) { return }
+    s.cover_late = false
+    if own == s.cover_now { return }
+    s.cover_before = s.cover_now.clone()
+    s.cover_now = move own
+}
+
+/// How many rows past the end of the screen the list moves to have their covers made ready, when it stands still or moves
+/// slowly and at most, and how many past the other end.
+const AHEAD: u64 = 12
+const AHEAD_MOST: u64 = 48
+const BEHIND: u64 = 4
+
+/// The covers made ready are those of the next 0.8 seconds, as downloading one takes up to half of that.
+const LOOKS_AHEAD: f32 = 8.0
+
+/// Worked out anew each time the list has moved this many rows, which is fewer than are ready on either side.
+const ROWS_AT_ONCE: u64 = 4
+
+/// A list that moves this many rows between two looks, as under its scroll bar, shows none of them long enough to be seen.
+const RACES: f32 = 60.0
+
+/// Notes that the songs moved by `by` points, for the covers of what is about to be on screen.
+fn App.lead_covers(mut s: App, by: f32) {
+    s.moving = true
+    let rows = std.f32.abs(s.scroll - s.looked) / ROW_H
+    if by == 0.0 || rows >= RACES { return }
+    let speed = std.f32.max(rows, std.f32.abs(s.pace))
+    s.lead = std.num.clamp((std.f32.ceil(speed * LOOKS_AHEAD / AHEAD.to_f32())).to_u64() * AHEAD, AHEAD, AHEAD_MOST)
+    s.lead_up = by < 0.0
+    s.settled = s.top_row()
+}
+
+/// A look at how fast the songs move, every `LOOK_EVERY` ms while they do.
+fn App.look_at_pace(mut s: App) {
+    s.pace = (s.scroll - s.looked) / ROW_H
+    s.looked = s.scroll
+    if std.f32.abs(s.pace) < 1.0 { s.settled = s.top_row() }
+    s.moving = s.pace != 0.0
+    if !s.moving { s.stand_still() }
+}
+
+/// Takes the rows on screen now as those that stay there.
+fn App.settle(mut s: App) {
+    s.looked = s.scroll
+    s.pace = 0.0
+    s.stand_still()
+}
+
+fn App.stand_still(mut s: App) {
+    s.lead = AHEAD
+    s.lead_up = false
+    s.settled = s.top_row()
+}
+
+fn App.top_row(s: App) -> u64 { (s.scroll / ROW_H).to_u64() / ROWS_AT_ONCE * ROWS_AT_ONCE }
+
+/// How many rows of large covers over and under those on screen are made ready.
+fn App.tiles_ready(s: App) -> (u64, u64) {
+    let ahead: u64 = if s.lead > AHEAD { 2 } else { 1 }
+    if s.lead_up { (ahead, 1) } else { (0, ahead) }
+}
+
+/// The covers of the rows on screen, then of those about to be, each once.
+pub fn App.row_covers(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    if !s.has_row_covers(s.view_w) { return out }
+    let order: Vec<u64> = []
+    match s.showing() {
+        .Home | .Found => return out
+        .Artist => { for i in 0..std.num.min(s.popular_shown(), s.rows.len()) { order.push(i) } }
+        .Songs => {
+            let (first, end) = s.rows_in_view(s.list_height(s.view_w, s.view_h))
+            let (over, under) = if s.lead_up { (s.lead, BEHIND) } else { (BEHIND, s.lead) }
+            for i in first..end { order.push(i) }
+            let above = [first - 1 - i for i in 0..std.num.min(over, first)]
+            if s.lead_up { for i in above { order.push(i) } }
+            for i in end..std.num.min(end + under, s.rows.len()) { order.push(i) }
+            if !s.lead_up { for i in above { order.push(i) } }
+        }
+    }
+    let seen: Set<str> = Set.new()
+    for i in order {
+        let url = s.library.cover(s.rows[i])
+        if url == "" { continue }
+        let key = "${SMALL}$url"
+        if seen.insert(key.clone()) { out.push(key) }
+    }
+    out
+}

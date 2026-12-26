@@ -1,0 +1,1063 @@
+/// What the window remembers, the actions a person can take, and the questions the rest of the
+/// app asks about them. Nothing here draws, and no I/O happens here.
+namespace sanguine
+
+@derive(Eq, Show)
+pub enum Msg {
+    Wake
+    Tick
+    /// Something asked for with the keyboard, which happens without any motion.
+    ByKey { what: Shortcut }
+    /// The title bar is held: `dy` and `dx` say how far the pointer has come.
+    DragBar { dx: f32, dy: f32, stage: ui.DragKind }
+    /// The wheel over the playlists' covers, with the pointer `y` down from their top.
+    SideScroll { dy: f32, y: f32 }
+    /// The pointer moved after that.
+    SideMoved
+    /// Playlist `id` of the library is being dragged: the pointer is `y` down the list and `grab`
+    /// down the row. `flying` when it was caught on its way to its place.
+    CarryList { id: str, y: f32, grab: f32, flying: bool, stage: ui.DragKind }
+    /// Scrolls a list a step while one of its rows is held at its edge.
+    Drift
+    /// Moves the open playlist one place in the library.
+    StepList { up: bool }
+    /// The keys rested after `n` steps, so the move can be sent.
+    StepsRest { n: u64 }
+    /// Row `row` of the songs coming up is being dragged: `dy` is how far it has come, and `y` how far down their list the
+    /// pointer is.
+    DragComing { row: u64, dy: f32, y: f32, stage: ui.DragKind }
+    /// The pointer came over another part of the library that has a name to show: `id` is that part's, or 0 between them.
+    SideAt { id: u64 }
+    /// The pointer left the icon strip, or the whole library's plus.
+    SideLeft
+    /// The pointer has rested long enough for a name, if it is still on what it was on at `wait`.
+    NameDue { wait: u64 }
+    Minimize
+    Maximize
+    /// Opens or shuts the library on the left.
+    ToggleSide
+    /// Opens and shuts the menu under the profile button.
+    ToggleMenu
+    /// Opens the menu for `about` at `x`, `y` of the window, or up from `above` where there is no room below. It
+    /// was asked for on the part called `from`.
+    OpenMenu { about: About, x: f32, y: f32, above: f32, by_key: bool, from: ui.Id }
+    CloseMenu
+    /// Moves to the next choice in it, or the one before.
+    MenuStep { down: bool }
+    /// Goes into the submenu, or back out.
+    MenuSide { into: bool }
+    /// The pointer is over a choice, at `x`, `y` of the window, and maybe on its way to the submenu.
+    MenuOver { at: u64, x: f32, y: f32, towards: bool }
+    /// Leaves only the playlists called something like this in the submenu.
+    FilterLists { text: str }
+    MenuLeft
+    /// The pointer is over a choice of the submenu.
+    MoreOver { at: u64 }
+    /// The pointer rested long enough, if it hasn't been waited for again since.
+    MenuDue { wait: u64 }
+    /// Does choice `at` of the menu, or of its submenu.
+    TakeChoice { more: bool, at: u64 }
+    /// The pointer is over the card at the top of the profile menu, where there is nothing to press.
+    CardOver
+    /// Does what the menu is at.
+    MenuPick
+    /// What the choice with a submenu does.
+    OpenMore
+    OpenSettings
+    CloseSettings
+    /// Shows page `page` of the settings.
+    ShowSettings { page: SettingsPage }
+    /// Looks for a setting by its name.
+    FindSetting { text: str }
+    SetTheme { theme: Theme }
+    /// Whether the close button only minimizes the window.
+    CloseHides { on: bool }
+    /// Whether the library's playlists are only their names, close together.
+    Compact { on: bool }
+    SetAtLogin { how: sanguine.player.AtLogin }
+    Notify { on: bool }
+    /// Draws everything larger or smaller, in steps, or at `percent`.
+    StepZoom { larger: bool }
+    SetZoom { percent: u64 }
+    SetWidth { width: Width }
+    Normalize { on: bool }
+    SetLevel { level: sanguine.player.Level }
+    SetQuality { value: u64 }
+    /// Changes something about the sound that Spotify keeps.
+    Tune { tune: sanguine.player.Tune }
+    /// The slider in the settings is in hand, let go of, or moved a step with the keys, which rested after `n` of them.
+    SlideTo { to: f32 }
+    SlideEnd
+    SlideCancel
+    SlideStep { up: bool }
+    SlideRest { n: u64 }
+    SetDevice { id: str, name: str }
+    Exclusive { on: bool }
+    FullVolume { on: bool }
+    /// Whether playlists made here show on the person's profile.
+    Publish { on: bool }
+    /// Opens a page of Spotify's website about the account.
+    OpenAccountPage { page: sanguine.player.AccountPage }
+    /// How much room saved songs may take, in MB.
+    SetRoom { mb: u64 }
+    Autoplay { on: bool }
+    AllowExplicit { on: bool }
+    /// Has the player start again now for what was changed.
+    ApplyNow
+    /// Asks whether to clear the cache.
+    AskClear
+    ClearCache
+    ShowLicenses
+    /// The window's close button.
+    CloseWindow
+    Toggle
+    Next
+    Previous
+    Shuffle
+    NextRepeat
+    Scrub { ms: u64 }
+    ScrubEnd
+    ScrubCancel
+    Volume { percent: u64 }
+    /// Silences the player, or brings back the volume it had.
+    Mute
+    /// Open entry `playlist` of the library.
+    Open { playlist: u64 }
+    /// Opens the home page.
+    GoHome
+    /// Open an album or artist by address.
+    Visit { id: str, name: str, cover: str }
+    /// Opens the album `id` where its song `song` is.
+    VisitSong { id: str, name: str, cover: str, song: str }
+    /// Goes to the page before this one, and to the one after it.
+    Back
+    Forward
+    Search { text: str }
+    /// Typing paused on these words, so ask Spotify.
+    SearchNow { text: str }
+    /// The same, once nothing was typed for a while.
+    SearchRest { text: str }
+    /// The songs a search found have waited long enough for its best match.
+    SongsWaited
+    /// Spotify has had long enough to answer for these words.
+    SearchLate { text: str }
+    ClearSearch
+    FocusSearch
+    Scroll { dy: f32 }
+    /// The wheel over another part that scrolls.
+    Roll { area: Area, by: f32 }
+    /// The pointer came over a part that scrolls, or left it.
+    OverArea { area: Area }
+    LeftArea { area: Area }
+    /// The library's edge is dragged: `dx` is how far it has come, and `y` how far down it the pointer is.
+    DragSide { dx: f32, x: f32, y: f32, stage: ui.DragKind }
+    /// The pointer is on that edge, or left it, or has rested on it since wait `wait`.
+    SeamAt { y: f32 }
+    SeamLeft
+    SeamDue { wait: u64 }
+    /// The scroll bar of `area` is held: it was `from` down its strip, and has come `by` since.
+    PullBar { area: Area, from: f32, by: f32, stage: ui.DragKind }
+    /// A look at how fast the list is moving, taken every `LOOK_EVERY` ms until it stops.
+    Pace
+    /// Play row `row` of the list on screen.
+    PlayRow { row: u64 }
+    /// The play mark in the place of row `row`'s number.
+    PressMark { row: u64 }
+    /// Selects row `row`, or all, or none any more. See `picks.blood`.
+    PickRow { row: u64, how: Pick }
+    /// The same for song `n` coming up, counted from 0, and for its play mark and the arrow keys on it.
+    PickComing { n: u64, how: Pick }
+    PickQueue
+    PressComing { n: u64 }
+    StepComing { n: u64, down: bool, reach: bool }
+    /// Takes the selected songs out of the queue.
+    UnqueueMany
+    PickAll
+    ClearPicks
+    /// Moves the keyboard from row `row` to the next one or the one before, with `reach` selecting on the way.
+    StepRow { row: u64, down: bool, reach: bool }
+    /// The same as for one song, with all the songs that the menu is for.
+    LikeMany { on: bool }
+    QueueMany
+    RemoveMany
+    PutMany { id: str }
+    /// All songs of list `from` go into playlist `to`.
+    PutList { from: str, to: str }
+    NewPlaylistWithMany
+    /// Once more, for those it couldn't be done with.
+    PutAgain { id: str, spots: Vec<u64>, on: bool }
+    LikeAgain { spots: Vec<u64>, on: bool }
+    QueueAgain { spots: Vec<u64> }
+    Like { uri: str }
+    /// Gives the keys to the part `id`, where what had them is now.
+    TakeKeys { id: ui.Id }
+    /// The time of a toast is up.
+    ToastsDue
+    /// Sends a toast away, or does what its button says.
+    DropToast { id: u64 }
+    TakeToast { id: u64 }
+    Undo { what: Undo }
+    /// Asks the engine once more for what it couldn't do.
+    Again { ask: sanguine.player.Ask }
+    /// Plays once more what didn't start.
+    PlayAgain
+    /// Opens the settings at `page`.
+    GoToSettings { page: SettingsPage }
+    /// The playing song's cover is taking too long to keep the last one up.
+    CoverLate
+    /// The page on screen is taking long enough to say so.
+    WordsDue
+    /// The small things on the page on screen are taking too long to wait for.
+    LinesLate
+    /// Spotify's own home is taking too long for someone who just logged in.
+    HomeLate
+    /// The pointer has rested on a link.
+    PointerRests
+    /// Opens and shuts the lyrics.
+    ToggleLyrics
+    /// Has the song go on from line `line` of them.
+    SingFrom { line: u64 }
+    /// Has the page of the lyrics go along with the song again.
+    FollowSong
+    RetryLyrics
+    /// Show or hide the songs coming up.
+    ToggleQueue
+    /// Moves the music to one of the account's other devices or of the home network, or to this computer when `id` is "".
+    MoveTo { id: str }
+    /// Searches the home network once for speakers and TVs.
+    FindNearby
+    ClosePanel
+    /// Jump to the `n`-th song coming up, counted from 1.
+    SkipTo { n: u64 }
+    /// Takes the song at `n` out of what is coming up, or where it has moved to since.
+    Unqueue { n: u64, uri: str, uid: str, by_key: bool }
+    /// Songs are named by their place in the library, and playlists by their address.
+    QueueSong { spot: u64 }
+    /// Puts a song in a playlist, or takes it out when it is in there.
+    PutSong { spot: u64, id: str }
+    /// Takes row `row` out of the open playlist, if it is still that song.
+    RemoveSong { spot: u64, row: u64 }
+    /// Plays a playlist, album or artist from its first song.
+    PlayList { id: str, name: str, cover: str }
+    RenameList { id: str }
+    /// Puts someone else's playlist in the library, or takes it out.
+    KeepList { id: str, on: bool }
+    CopyLink { link: str }
+    /// Asks whether to delete a playlist.
+    AskDelete { id: str }
+    StartNaming
+    /// The same for a playlist that couldn't be made, with what was to go into it.
+    NameAgain { made: Making }
+    /// Makes a playlist with a song in it.
+    NewPlaylistWith { spot: u64 }
+    Naming { text: str }
+    CreatePlaylist
+    /// The window has been drawn since a dialog opened by itself or shut, so the keys can go where they belong.
+    DialogDrawn
+    /// The playlist called `name` wasn't made after all.
+    NotMade { name: str, why: str }
+    /// Deletes the playlist that was asked about.
+    DeletePlaylist
+    /// Shows all of an artist's songs, or releases, or only the first of them again.
+    MoreSongs
+    ToggleAlbums
+    /// Shows only one kind of what a search found, or some of each.
+    ShowChip { chip: Chip }
+    /// Shows only some kinds of an artist's releases.
+    ShowKinds { kinds: Kinds }
+    /// A row of a playlist is being dragged: `row` is where it began, `dy` how far it has come.
+    DragRow { row: u64, dy: f32, stage: ui.DragKind }
+    Renaming { text: str }
+    SaveName
+    KeyText { text: str }
+    /// Time to look for a key on the clipboard.
+    KeyLook
+    SaveKey
+    OpenKeyPage
+    /// Goes on without a key for the sound, and comes back to give one.
+    KeyLater
+    OpenKey
+    /// Logs in, or opens Spotify's page again while the browser is waited for.
+    Connect
+    CancelLogin
+    CopyLogin
+    /// Asks whether to log out.
+    AskSignOut
+    SignOut
+    Quit
+}
+
+@derive(Copy, Eq, Show)
+pub enum Shortcut { Toggle, Next, Previous, ClearSearch, ToggleSide, FocusSearch, GoHome, Back, Forward, StartNaming, CreatePlaylist, SaveName, DeletePlaylist, ClearCache, ApplyNow, PickAll, UnqueueMany, ToggleMenu, CloseMenu, MenuUp, MenuDown, MenuInto, MenuOut, MenuPick, OpenSettings, CloseSettings, ListUp, ListDown, ZoomIn, ZoomOut, ZoomReset, Connect, CancelLogin, CopyLogin, SignOut, SaveKey, OpenKeyPage, KeyLater }
+
+/// The same thing asked for with the mouse.
+fn Shortcut.msg(what: Shortcut) -> Msg {
+    match what {
+        .Toggle => .Toggle
+        .Next => .Next
+        .Previous => .Previous
+        .ClearSearch => .ClearSearch
+        .ToggleSide => .ToggleSide
+        .FocusSearch => .FocusSearch
+        .GoHome => .GoHome
+        .Back => .Back
+        .Forward => .Forward
+        .StartNaming => .StartNaming
+        .CreatePlaylist => .CreatePlaylist
+        .SaveName => .SaveName
+        .DeletePlaylist => .DeletePlaylist
+        .ClearCache => .ClearCache
+        .ApplyNow => .ApplyNow
+        .PickAll => .PickAll
+        .UnqueueMany => .UnqueueMany
+        .ToggleMenu => .ToggleMenu
+        .CloseMenu => .CloseMenu
+        .MenuUp => .MenuStep(false)
+        .MenuDown => .MenuStep(true)
+        .MenuInto => .MenuSide(true)
+        .MenuOut => .MenuSide(false)
+        .MenuPick => .MenuPick
+        .OpenSettings => .OpenSettings
+        .CloseSettings => .CloseSettings
+        .ListUp => .StepList(true)
+        .ListDown => .StepList(false)
+        .Connect => .Connect
+        .CancelLogin => .CancelLogin
+        .CopyLogin => .CopyLogin
+        .SignOut => .SignOut
+        .SaveKey => .SaveKey
+        .OpenKeyPage => .OpenKeyPage
+        .KeyLater => .KeyLater
+        .ZoomIn => .StepZoom(true)
+        .ZoomOut => .StepZoom(false)
+        .ZoomReset => .SetZoom(100)
+    }
+}
+
+@derive(Eq, Show)
+pub struct Hearted { pub uri: str = "", pub at: u64 = 0, pub by_key: bool = false }
+
+/// Whether this comes with time or from the engine, and not from the person.
+fn Msg.by_itself(m: Msg) -> bool {
+    m is .Wake | .Tick | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .CoverLate | .Pace | .DialogDrawn
+        | .SearchNow(_) | .SearchRest(_) | .SearchLate(_) | .SongsWaited | .SeamDue(_) | .NameDue(_) | .MenuDue(_)
+}
+
+/// Whether an open menu stays through this: its own messages, what comes by itself, and the pointer passing over the window.
+fn Msg.leaves_menu(m: Msg) -> bool {
+    m.by_itself() || m is .SideMoved | .SideAt(_) | .SideLeft | .SeamAt(_) | .SeamLeft | .ByKey(_)
+        | .ToggleMenu | .OpenMenu { .. } | .MenuStep(_) | .MenuSide(_) | .MenuOver { .. } | .MenuLeft | .MoreOver(_) | .Roll { area: .Menu | .More, .. } | .TakeChoice { .. } | .FilterLists(_) | .PutSong { .. } | .PutMany { .. } | .FindNearby | .CardOver | .MenuPick
+        | .OverArea(_) | .LeftArea(_) | .PullBar { area: .Menu | .More, .. }
+}
+
+/// Whether the library says what is under the pointer: any of its icons, or its plus when it is whole.
+/// The first name waits a moment, so that crossing the strip shows none, and fades in. The ones after it
+/// come at once, until the pointer leaves.
+@derive(Copy, Eq, Show)
+pub enum Names { Off, Waiting, First, Next }
+
+/// What the link under the pointer does, and where in the window it is.
+@derive(Eq)
+pub struct Tip { pub words: str, pub at: ui.Rect }
+
+/// A part of the window that scrolls: the songs, the library, the songs coming up, the settings,
+/// those found by a search in them, a menu, its submenu and the lyrics. Home and an artist's page scroll as the songs.
+@derive(Copy, Eq, Show)
+pub enum Area { Songs, Lists, Queue, Settings, Found, Menu, More, Lyrics }
+
+/// A scroll bar in hand: how far down its strip it was when it was pressed, and is now.
+@derive(Copy, Eq, Show)
+pub struct Pull { pub area: Area, pub from: f32, pub top: f32 }
+
+/// A song being dragged from row `from` of the list on screen, to end up at row `to`.
+@derive(Copy, Eq, Show)
+pub struct Drag {
+    pub from: u64
+    pub to: u64
+    /// Whether it has left its place; a press that never does is a click.
+    pub moved: bool = false
+    /// How far it has come, and how far the list was scrolled when it was taken.
+    pub dy: f32 = 0.0
+    pub at: f32 = 0.0
+    /// For a song coming up: where the pointer is and was, down the list as it shows.
+    pub y: f32 = 0.0
+    pub began: f32 = 0.0
+}
+
+/// A page as it was when it was left: list `id` of the library, or the search made over it, or the lyrics over either.
+pub struct Place {
+    pub id: str
+    pub query: str
+    /// What the search had found.
+    pub rows: Vec<u64>
+    pub hits: Hits
+    pub more: ArtistMore
+    pub scroll: f32
+    /// Whether Spotify had answered the search.
+    pub answered: bool
+    pub lyrics: bool = false
+}
+
+/// A playlist asked for, and the songs to go into it.
+@derive(Eq, Show)
+pub struct Making { pub name: str, pub songs: Vec<u64>, pub from: str = "", pub picks: u64 = 0 }
+
+/// What the strip on the right shows.
+@derive(Copy, Eq, Show)
+pub enum Panel {
+    None
+    /// The songs coming up.
+    Queue
+}
+
+@derive(Eq, Show)
+pub enum Account {
+    Out
+    /// The browser is open and we are waiting for a yes.
+    Asking
+    Connecting
+    In
+    Failed { why: str }
+}
+
+/// Which colors Sanguine has. `System` follows the desktop.
+@derive(Copy, Eq, Show)
+pub enum Theme { System, Light, Dark }
+
+/// How much of a wide page its content takes.
+@derive(Copy, Eq, Show)
+pub enum Width { Compact, Loose, Full }
+
+pub struct App {
+    /// Whether it is dark now, and why.
+    pub dark: bool = true
+    pub theme: Theme = .Dark
+    /// Whether the desktop is dark, when it says.
+    pub desktop_dark: Option<bool> = .None
+    /// Whether the close button only minimizes the window.
+    pub close_hides: bool = false
+    /// Whether the library on the left is down to its icons.
+    pub side_shut: bool = false
+    /// Whether its playlists are only names, close together, while it isn't.
+    pub compact: bool = false
+    pub width: Width = .Loose
+    /// How large everything is drawn, in percent: what was chosen, and what shows, which is less while the
+    /// window is too small for it. `set_zoom` changes it.
+    pub zoom: u64 = 100
+    pub zoomed: u64 = 100
+    /// How wide it was chosen to be. A small window may show it narrower.
+    pub side_wide: f32 = SIDE
+    /// Its edge in hand, and the pointer on it: how far down it is, or was when it left, whether it is told what
+    /// the edge is for, how many times that was waited for, and when it was last clicked.
+    pub side_drag: Option<SideDrag> = .None
+    pub seam_at: Option<f32> = .None
+    pub seam_was: f32 = 0.0
+    pub seam_hint: bool = false
+    pub seam_waits: u64 = 0
+    pub seam_clicked: u64 = 0
+    /// How far its playlists are scrolled, and how far apart they were for that. See `keep_place`.
+    pub side_scroll: f32 = 0.0
+    pub side_step: f32 = SIDE_ROW
+    /// Where the pointer was over the covers when they last scrolled, until it moves. The window only
+    /// looks again at what is under the pointer when it moves.
+    pub side_over: Option<f32> = .None
+    /// The part that scrolls the pointer is over, and the scroll bar in hand.
+    pub over: Option<Area> = .None
+    pub pull: Option<Pull> = .None
+    pub queue_scroll: f32 = 0.0
+    pub settings_scroll: f32 = 0.0
+    pub found_scroll: f32 = 0.0
+    /// How tall the settings are. Their words wrap, so it is measured once they are drawn.
+    pub settings_tall: f32 = 0.0
+    pub names: Names = .Off
+    /// The part of the library the pointer is on, and how many times a name has been waited for.
+    pub named: u64 = 0
+    pub name_waits: u64 = 0
+    /// The link that `named` is, and when the pointer left the last one whose tip showed.
+    pub tip: Option<Tip> = .None
+    pub tip_left: u64 = 0
+    /// The link whose tip was put away while the pointer stayed on it, or 0.
+    pub tip_hidden: u64 = 0
+    /// Whether the window draws its own title bar, and whether it is maximized.
+    pub frame: ui.FrameState = ui.FrameState {}
+    /// Words waiting to go on the clipboard.
+    pub clip: str = ""
+    /// What the title bar asked for, waiting to be done.
+    pub frame_acts: Vec<ui.FrameAct> = []
+    /// Whether the title bar is being held, and when it was last clicked, for a double click.
+    pub bar_held: bool = false
+    pub bar_clicked: u64 = 0
+    /// Whether the window has its own letters to draw with.
+    pub inter: bool = false
+    /// Whether the last thing asked for came from the keyboard, and whether a shortcut is being done.
+    pub by_key: bool = false
+    pub typed: bool = false
+    pub player: sanguine.player.Player = sanguine.player.Player {}
+    /// The volume before it was silenced with a click, or 0.
+    pub loud: u64 = 0
+    pub account: Account = .Out
+    /// The host's clock in ns when something last happened.
+    pub clock: u64 = 0
+    /// That clock when something was last pressed that turns an icon into another, or 0 when a key did it.
+    pub turned: u64 = 0
+    /// How far the time of day is ahead of that clock, in ns.
+    pub clock_ahead: u64 = 0
+    /// The part of the window that has the keys and shows it.
+    pub focus: ui.Id = ui.Id.none()
+    /// Whether the pointer holds a part of the window down. A click is told when it lets go.
+    pub held: bool = false
+    /// The rows still on their way after a list changed.
+    pub queue_glide: Glide<Coming> = Glide {}
+    pub song_glide: Glide<(u64, u64)> = Glide {}
+    /// Songs on their way into Now playing and out of it, the one that starts last.
+    pub flights: Vec<Flight> = []
+    /// Those that started before the engine's list said so, by address and uid, and the last of them until it plays.
+    pub passed: Vec<(str, str)> = []
+    pub lands: Option<Landing> = .None
+    /// Until then, in ms, another song is the one before, which may be coming up again too.
+    pub back_until: u64 = 0
+    pub list_glide: Glide<sanguine.library.Playlist> = Glide {}
+    /// Position under the pointer while the progress bar is being dragged.
+    pub scrub: Option<u64> = .None
+    /// Unix time in ms, refreshed each turn so drawing needs no clock.
+    pub now_ms: u64 = 0
+    /// Requests waiting to go to the engine.
+    pub asks: Vec<sanguine.player.Ask> = []
+    /// Whether the app is on screen rather than the login.
+    pub inside: bool = false
+    /// Whether the engine has got through to Spotify with this login.
+    pub connected: bool = false
+    /// Spotify's page to log in on, and whether no browser would open it.
+    pub login_link: str = ""
+    pub no_browser: bool = false
+    /// How many times the engine was asked to log out and hasn't yet. What it says until then is old.
+    pub outs_due: u64 = 0
+    /// Who was here before their login ran out.
+    pub left: Option<Left> = .None
+    /// Whether the person is asked if they mean to log out.
+    pub leaving_account: bool = false
+    pub library: sanguine.library.Library = sanguine.library.Library {}
+    pub open: u64 = 0
+    /// The pages to go back to and forward to, the nearest one last.
+    pub trail: Vec<Place> = []
+    pub ahead: Vec<Place> = []
+    pub query: str = ""
+    /// What was found for `query` beside songs, and whether Spotify is still looking for those.
+    pub hits: Hits = Hits {}
+    pub looking: bool = false
+    pub search_why: str = ""
+    pub asking: Asking = Asking {}
+    /// The songs of the open list, or all that the search found.
+    pub rows: Vec<u64> = []
+    /// The songs selected on the page, what was done with several and the engine has yet to answer, the number of the last of
+    /// these, and what the playlists hold of the songs the menu is for.
+    pub picks: Picks = Picks {}
+    pub pick_serial: u64 = 0
+    /// Which selection the playlist being named is for, by its `serial`, or 0.
+    pub new_picks: u64 = 0
+    pub many: Vec<Many> = []
+    pub last_many: u64 = 0
+    pub among: Among = Among {}
+    /// When a play mark last started a song, in Unix ms.
+    pub marked_ms: u64 = 0
+    /// Whether the search has the keyboard, so that Ctrl+A is about its words.
+    pub in_search: bool = false
+    /// How far the song list is scrolled, in points.
+    pub scroll: f32 = 0.0
+    /// Whether the list has moved since the last look, where it was then, and how many rows it moved between the last two.
+    pub moving: bool = false
+    pub looked: f32 = 0.0
+    pub pace: f32 = 0.0
+    /// The first row on screen, or nearly, when it was last worked out which covers to have ready. See `lead_covers`.
+    pub settled: u64 = 0
+    /// How many rows past the screen have theirs made ready, and whether that is over it, where the list moves to.
+    pub lead: u64 = AHEAD
+    pub lead_up: bool = false
+    /// Goes up whenever `rows` is filled again.
+    pub rows_rev: u64 = 0
+    pub view_w: f32 = OPEN_W
+    pub view_h: f32 = OPEN_H
+    /// A song just clicked, shown at once while the engine loads it.
+    pub pending: str = ""
+    /// Until then, the engine's volume reports are older than the slider.
+    pub volume_until: u64 = 0
+    pub presses: Presses = Presses {}
+    /// The song to bring into view once it is on the page that was opened for it.
+    pub sought: str = ""
+    pub toasts: Toasts = Toasts {}
+    /// Whether the engine said that it can't reach Spotify, and it hasn't since.
+    pub offline: bool = false
+    /// What last kept a song from playing, as the engine says it, and what was asked for last.
+    pub play_error: str = ""
+    pub last_play: Option<(sanguine.library.Song, sanguine.player.Ask)> = .None
+    /// Playlists on their way into the library, and those on their way back into it.
+    pub keeping: Vec<str> = []
+    pub bringing: Vec<Bringing> = []
+    /// How many songs were taken out of playlists.
+    pub unlisted: u64 = 0
+    /// Pictures that have arrived, by address, and the addresses of those that weren't on this computer.
+    pub art: Map<str, ui.ImageId> = Map.new()
+    pub far: Set<str> = Set.new()
+    /// What the light on a page is made from, for each of these addresses.
+    pub tones: Map<str, Vec<u8>> = Map.new()
+    /// The lights on the open page, each over the one before while it takes over, and the page they were last looked after for.
+    pub lights: Vec<Light> = []
+    pub light_page: str = ""
+    /// Those of them that couldn't be had.
+    pub gone: Set<str> = Set.new()
+    pub panel: Panel = .None
+    pub lyrics: Lyrics = Lyrics {}
+    /// The cover last shown in the player, and the one before it.
+    pub cover_now: str = ""
+    pub cover_before: str = ""
+    /// The playing song's cover has kept the person waiting for a second.
+    pub cover_late: bool = false
+    /// The songs coming up, as the engine last told it.
+    pub up_next: Vec<Coming> = []
+    /// What was done to them that the engine has yet to hear of, and the number of the last of these.
+    pub queue_edits: Vec<QueueEdit> = []
+    pub last_edit: u64 = 0
+    /// The name being typed for a new playlist.
+    pub naming: Option<str> = .None
+    /// What was typed when that dialog shut, only to be seen while it leaves.
+    pub name_left: str = ""
+    /// The playlists being made, in the order the engine answers, then the last one that couldn't be, and why not.
+    pub making: Vec<Making> = []
+    pub unmade: str = ""
+    pub unmade_why: str = ""
+    /// The songs to go into the playlist being named.
+    pub new_songs: Vec<u64> = []
+    /// The list whose songs go into it instead, when they aren't all here yet.
+    pub new_from: str = ""
+    /// Lists whose songs go into a playlist once they are here.
+    pub list_puts: Vec<(str, str)> = []
+    /// The playlist that may be deleted, by its address, while the person is asked. Its name stays to be seen while the dialog leaves.
+    pub deleting: Option<str> = .None
+    pub delete_name: str = ""
+    /// Where the menu a dialog came from was asked for, for the keyboard to go back to.
+    pub came_from: Option<ui.Id> = .None
+    /// The list to play once its songs are here, by its address.
+    pub play_next: str = ""
+    /// How long the songs in `rows` run in all, as shown in the header.
+    pub rows_length: str = ""
+    pub drag: Option<Drag> = .None
+    pub queue_drag: Option<Drag> = .None
+    /// The playlist being dragged in the library, or on its way to its place.
+    pub carry: Option<Carry> = .None
+    /// Moves of playlists the engine has not confirmed, oldest first.
+    pub moves: Vec<ListMove> = []
+    /// A list of playlists that arrived during a drag.
+    pub late_lists: Option<Vec<sanguine.library.Playlist>> = .None
+    /// How many times a playlist was moved with the keyboard.
+    pub steps: u64 = 0
+    /// The new name being typed for playlist `renames`, by its address, and what was typed when that dialog shut.
+    pub renaming: Option<str> = .None
+    pub renames: str = ""
+    pub rename_left: str = ""
+    /// What was opened further on the artist's page on screen, and what is liked of them.
+    pub more: ArtistMore = ArtistMore {}
+    pub likes: ArtistLikes = ArtistLikes {}
+    /// The sound is waiting for the person's Soloist key.
+    pub needs_key: bool = false
+    pub key_text: str = ""
+    /// Whether a key is being tried, and what was wrong with the last one.
+    pub key_sent: bool = false
+    pub key_why: str = ""
+    /// Whether the page for a key was opened, so that one may be on the clipboard; how many looks at that are left;
+    /// and whether one is due.
+    pub key_sought: bool = false
+    pub key_looks: u64 = 0
+    pub key_look_due: bool = false
+    /// The last key taken from there, which isn't tried twice, and whether it is the one being tried.
+    pub key_taken: str = ""
+    pub key_by_itself: bool = false
+    /// Whether the person went on without a key, and whether they came back to give one.
+    pub key_later: bool = false
+    pub key_open: bool = false
+    /// Whose account it is, and the address of their picture.
+    pub me_name: str = ""
+    pub me_cover: str = ""
+    /// Whose pictures were asked for, by their addresses.
+    pub faces: Set<str> = Set.new()
+    /// Whether Spotify said the account has Premium.
+    pub premium: bool = false
+    /// What the profile menu says of the library, and whether the account's playlists have come.
+    pub card: Card = Card {}
+    pub lists_here: bool = false
+    pub menu: Menu = Menu {}
+    /// How the account's own playlists stand to the song `holders_of`, as the engine last said, by their address, and
+    /// what was changed since that it has yet to answer, oldest first.
+    pub holders: Map<str, Holding> = Map.new()
+    pub holders_of: str = ""
+    pub puts: Vec<Putting> = []
+    /// How many times a menu has waited for the pointer to rest.
+    pub menu_waits: u64 = 0
+    /// Whether the settings are open, the page of them that is or was last, and what is looked for in them.
+    pub settings: bool = false
+    pub settings_page: SettingsPage = .Appearance
+    pub settings_query: str = ""
+    /// What the engine keeps. Nothing until it has told.
+    pub kept: Option<sanguine.player.Kept> = .None
+    /// How well songs are streamed, which the account keeps. Nothing until Spotify has said.
+    pub quality: Option<u64> = .None
+    /// The one chosen that Spotify has yet to answer about, and whether it kept the old one instead.
+    pub quality_asked: Option<u64> = .None
+    pub quality_refused: bool = false
+    /// The rest of what Spotify keeps about the sound.
+    pub tuned: Tuned = Tuned {}
+    /// Where the slider for a crossfade's length is while in hand, whether what the keys set is still to be sent, and
+    /// how many times they moved it.
+    pub slide: Option<f32> = .None
+    pub slide_due: bool = false
+    pub slide_steps: u64 = 0
+    /// Whether the player has yet to start again for some of it, and whether it is doing so now.
+    pub waiting: bool = false
+    pub applying: bool = false
+    /// Whether the player takes no volume from here, as it always plays as loud as it can.
+    pub volume_fixed: bool = false
+    /// The account's other devices, and whether the engine was asked to keep them up to date.
+    pub others: Others = Others {}
+    pub watches_others: bool = false
+    pub computer: sanguine.player.Computer = sanguine.player.Computer {}
+    pub devices: Vec<sanguine.player.Device> = []
+    /// How much room saved songs and pictures take, in bytes, once the engine has looked.
+    pub stored: Option<u64> = .None
+    /// Whether the person is asked about clearing that.
+    pub clearing: bool = false
+    /// The file with the licenses, when it is there.
+    pub licenses: str = ""
+    /// Whether the page on screen has been waited for long enough to say so.
+    pub late: bool = false
+    /// Since when it is waited for, in ms, or 0 when only Spotify can have it, and what came of what is waited for.
+    pub since: u64 = 0
+    /// The page that nobody is known to have made, and whether the small things on the open page took too long.
+    pub nobody: str = ""
+    pub lines_late: bool = false
+    /// The same for what the settings wait for.
+    pub sound_late: bool = false
+    /// The heart pressed last: whose it is, when on the host's clock, and whether with the keyboard.
+    pub hearted: Hearted = Hearted {}
+    pub landed: [Landed; 14] = [Landed {}; 14]
+    /// Which button of the player bar the pointer is on, for what it opens to be ready.
+    pub near: Near = .Neither
+    /// Whether Spotify's own home was waited for long enough, by someone who just logged in.
+    pub home_late: bool = false
+    pub guesses: Guesses = Guesses {}
+    /// What was played here, the shelves of Spotify's own home, and the page made of these.
+    pub plays: Vec<Play> = []
+    pub theirs: Vec<Shelf> = []
+    /// When they came, in Unix ms.
+    pub theirs_at: u64 = 0
+    pub home: Home = Home {}
+    /// The account's own playlists that were deleted, which no page shows, and the changes the engine has yet to answer.
+    pub deleted: Set<str> = Set.new()
+    pub changing: Vec<Changing> = []
+    /// Hearts filled and emptied that it has yet to answer, oldest first.
+    pub hearts_due: Vec<(str, bool)> = []
+    /// The part that is to have the keys next, as what had them moved.
+    pub refocus: Option<ui.Id> = .None
+    /// When the person last came to the window or left it.
+    pub here_at: u64 = 0
+    /// The list that was started last, by its address, and the last song noted as heard.
+    pub playing_from: str = ""
+    /// What the player said last of that.
+    pub heard_context: str = ""
+    pub heard_uri: str = ""
+}
+
+/// Opens the library, and forgets what the pointer was on in the strip that goes.
+pub fn App.show_side(mut s: App) {
+    s.side_shut = false
+    s.leave_side()
+}
+
+/// Opens the library, putting the strip on the right away when there is no room for both.
+fn App.open_side(mut s: App) {
+    s.show_side()
+    if s.crowded(s.view_w) { s.panel = .None }
+}
+
+fn App.toggle_side(mut s: App) { if s.side_small(s.view_w) { s.open_side() } else { s.side_shut = true } }
+
+/// Whether something is open in the middle of the window, over everything else.
+fn App.has_dialog(s: App) -> bool { !(s.dialog_focus() is .None) }
+
+/// Forgets what the pointer was over in the library.
+fn App.leave_side(mut s: App) {
+    s.side_over = .None
+    s.names = .Off
+    s.named = s.tip_hidden
+    s.tip = .None
+}
+
+/// Notes that the pointer is on `id`, or on nothing with a name. Answers whether a first name has to be waited for.
+fn App.name_at(mut s: App, id: u64) -> bool {
+    s.named = id
+    if s.names is .First | .Next { s.names = .Next; return false }
+    s.names = if id == 0 { .Off } else { .Waiting }
+    if id != 0 { s.name_waits += 1 }
+    id != 0
+}
+
+/// Takes the account's playlists, the first time and whenever they change. What is open stays open if it
+/// is still there.
+pub fn App.set_playlists(mut s: App, told: Vec<sanguine.library.Playlist>) {
+    // The rows hold still under a carried playlist.
+    if s.holds_list() { s.late_lists = .Some(told.clone()); return }
+    let list = s.with_changes(told)
+    s.note_deleted(list)
+    let place = s.carried()
+    let open = s.library.playlists[s.open].id.clone()
+    let (were, sight) = (s.list_rows(), s.sight(.Lists, s.side_row()))
+    let due = s.maker_due() && s.shapes_show()
+    if s.lists_due() && open == ME { s.land(.Lists, 0) }
+    s.library.set_playlists(list)
+    // Read before these were made.
+    for b in s.bringing { s.library.bring(b.list, b.before) }
+    for m in s.moves { let _ = s.library.move_list(m.id, m.before) }
+    if s.carried() != place { s.carry = .None }
+    s.follow_lists(were, sight)
+    match s.library.find(open) {
+        .Some(i) => {
+            s.open = i
+            if due && !s.maker_due() { s.land(.Maker, 0) }
+            s.tidy_steps()
+            s.refresh_rows()
+            s.ask_maker()
+        }
+        // It was deleted, here or on another device.
+        .None => s.start_over()
+    }
+    s.lists_here = true
+    s.card_changed()
+    s.home_news()
+    let there = [p.id.clone() for p in s.library.playlists if !p.visiting]
+    for id in s.keeping.clone() { if there.contains(id) { s.keeping.retain { k => k != id }; s.say("Playlist added to library", "playlists added to library") } }
+    s.forget_unlisted()
+    s.renew_menu()
+}
+
+/// Opens the playlist that was just made, with the song it was made for.
+pub fn App.created(mut s: App, id: str) {
+    let first = (try s.making.remove(0)).ok()
+    let from = if first is .Some(m) { m.from.clone() } else { "" }
+    if first is .Some(made) && made.songs.len() > 0 {
+        let ask = sanguine.player.Ask.AddTo { id: id.clone(), uris: [s.library.uri(spot) for spot in made.songs] }
+        if made.songs.len() == 1 {
+            s.say_done("Song added to ${made.name}", "", ask, .None)
+            s.ask(move ask)
+        } else {
+            let asked = s.begin_many(.Put { id: id.clone(), on: true }, made.songs, [])
+            s.say_many(made.songs.len(), "Song added to ${made.name}", "songs added to ${made.name}", asked, .None)
+            s.ask(.PutAll { id: id.clone(), uris: [s.library.uri(spot) for spot in made.songs], on: true, asked })
+        }
+    }
+    if first is .Some(made) && made.picks > 0 && made.picks == s.picks.serial { s.clear_picks() }
+    if s.library.find(id) is .Some(i) { s.open_new(i) }
+    if from != "" { s.put_list(from, id) }
+}
+
+/// Whether playlist `i` may be changed from here.
+fn App.editable(s: App, i: u64) -> bool {
+    if i >= s.library.playlists.len() { return false }
+    let p = s.library.playlists[i]
+    !p.visiting && p.id != sanguine.library.LIKED && p.mine
+}
+
+/// Whether what is typed can be a playlist's name.
+fn App.name_ready(s: App) -> bool { (s.renaming ?? "").trim() != "" }
+
+/// Whether the songs on screen may be put in another order.
+fn App.can_reorder(s: App) -> bool { s.query == "" && s.editable(s.open) }
+
+/// Which row of the list shows at place `i`. While a song is dragged, the others close up behind
+/// it and make room where it would land.
+fn App.shown(s: App, i: u64) -> u64 {
+    shown_in(s.drag, i)
+}
+
+/// How far down the list the song in hand is: with the hand, but never past the first or last place or out of sight.
+fn App.hand_y(s: App, d: Drag) -> f32 {
+    d.hand(s.sight(.Songs, ROW_H), s.rows.len(), 0.0)
+}
+
+/// How many of `songs` before place `row` are the same song. A song can be in a playlist twice.
+fn copy_of(songs: Vec<u64>, row: u64) -> u64 {
+    let n: u64 = 0
+    for r in 0..row { if songs[r] == songs[row] { n += 1 } }
+    n
+}
+
+/// The albums of the artist whose page is open.
+fn App.albums(s: App) -> Vec<sanguine.library.Album> {
+    if s.query != "" { return [] }
+    s.library.albums.lookup(s.library.playlists[s.open].id) ?? []
+}
+
+/// Whether more of the page on screen is on its way.
+fn App.waits(s: App) -> bool { if s.query != "" { s.searching() } else { (s.library.playlists[s.open].state is .Loading) || s.rest_due() } }
+
+/// Takes in songs the engine sent, `soon` when they are part of a saved list and the rest follows at once. Answers
+/// whether anything on screen may differ. Songs of such a list, and of one that is here already and comes afresh, are
+/// kept aside until the last of them: shown one part after another, a long list would shrink to its first part under
+/// someone who is far down it, and lose their place.
+pub fn App.take_songs(mut s: App, id: str, name: str, songs: Vec<sanguine.library.Song>, first: bool, done: bool, soon: bool) -> bool {
+    let again = if first { s.library.find(id) is .Some(i) && s.library.playlists[i].songs.len() > 0 } else { s.library.coming.contains(id) }
+    if done || !(soon || again) { s.add_songs(id, name, songs, first, done); return true }
+    if s.keep_guessed(id, songs, first, false) { return false }
+    s.library.gather(id, songs, first)
+    // More is on its way, as for a list that shows part by part.
+    if !soon && first { s.library.set_state(id, .Loading) }
+    !soon && first
+}
+
+/// Songs that arrived, for a list or for the search. The list on screen stays where it is.
+pub fn App.add_songs(mut s: App, id: str, name: str, songs: Vec<sanguine.library.Song>, first: bool, done: bool) {
+    if id == "search" {
+        if first { s.take_found_songs(name, songs, !done) } else { s.take_more_songs(name, songs, done) }
+        return
+    } else if s.keep_guessed(id, songs, first, done) {
+        return
+    } else {
+        let shaped = s.query == "" && id == s.open_id() && s.songs_part() == .Bones
+        s.library.add_songs(id, songs, first, done)
+        // Spotify may have made up the list before these.
+        if done && id == sanguine.library.LIKED { for (uri, on) in s.hearts_due.clone() { s.library.like(uri, on) } }
+        if shaped && songs.len() > 0 { s.land(.Songs, 0) }
+        if done { s.put_again(id); s.many_again(id) }
+        if s.library.find(id) is .Some(i) && name != "" && (s.library.playlists[i].name == "" || s.library.playlists[i].visiting && page_kind(id) == .Playlist) { s.library.playlists[i].name = name.clone() }
+        if id == s.play_next && (done || songs.len() > 0) { s.play_list(id) }
+        if done { s.put_waiting(id, true) }
+        if id == sanguine.library.LIKED { s.card_changed(); s.home_news(); s.renew_menu() }
+    }
+    let were = s.rows.clone()
+    s.refresh_rows()
+    if s.query == "" { s.keep_marks(were) }
+    s.bring_song()
+}
+
+pub fn App.songs_failed(mut s: App, id: str, why: str) {
+    s.library.set_state(id, .Failed(why.clone()))
+    let _ = s.library.coming.remove(id)
+    s.put_waiting(id, false)
+    if id == s.play_next {
+        s.play_next = ""
+        let p = if s.library.find(id) is .Some(i) { s.library.playlists[i].clone() } else { return }
+        s.say_words(why, .Some(.PlayList { id: p.id.clone(), name: p.name.clone(), cover: p.cover.clone() }))
+    }
+}
+
+/// The address of who made the open page, or "".
+fn App.maker(s: App) -> str {
+    let p = s.library.playlists[s.open]
+    if p.mine || p.id == sanguine.library.LIKED { ME } else { p.by_uri.clone() }
+}
+
+/// Asks for the picture of who made the open page, once for each of them.
+pub fn App.want_face(mut s: App) {
+    let who = s.maker()
+    if !s.can_play() || s.frame.unseen || who == "" || who == ME || s.library.photos.contains(who) || s.faces.contains(who) { return }
+    let _ = s.faces.insert(who.clone())
+    s.ask(.Face(who))
+}
+
+/// The picture of who made the open page, or "" while it isn't known.
+fn App.maker_face(s: App) -> str {
+    if s.query != "" { return "" }
+    let who = s.maker()
+    if who == ME { s.me_cover.clone() } else { s.library.photos.lookup(who) ?? "" }
+}
+
+/// Who made page `id`, now that it is known, and whether a person's playlist is public, where that is.
+pub fn App.set_maker(mut s: App, id: str, by: str, by_uri: str, year: u64, kind: str, public: Option<bool> = .None) {
+    let .Some(i) = s.library.find(id) else { s.keep_maker(id, by, by_uri, year, kind, public); return }
+    if by == "" { s.nobody = id.clone() } else if i == s.open && s.maker_due() && s.shapes_show() { s.land(.Maker, 0) }
+    s.library.playlists[i].by = by.clone()
+    s.library.playlists[i].by_uri = by_uri.clone()
+    s.library.playlists[i].year = year
+    s.library.playlists[i].kind = kind.clone()
+    // Of the account's own, the list of playlists says it.
+    if !s.library.playlists[i].mine { s.library.playlists[i].public = public }
+}
+
+/// The engine stopped and is being started again: whatever it was asked for won't come.
+pub fn App.engine_down(mut s: App, why: str) {
+    s.say_words(why, .None)
+    s.drop_queue_undos()
+    s.bringing = []
+    s.keeping = []
+    s.changing = []
+    s.hearts_due = []
+    s.others = Others {}
+    s.watches_others = false
+    if !s.inside { s.login_cut_short(why); return }
+    s.faces = Set.new()
+    s.key_sent = false
+    s.player.status = .Paused
+    s.pending = ""
+    s.queue_edits = []
+    s.passed = []
+    s.lands = .None
+    s.drop_waiting_words()
+    // A press on Play from before it stopped mustn't start a list that is only opened later.
+    s.play_next = ""
+    s.list_puts = []
+    // It sends the playlists as they are when it is back.
+    s.drop_guess()
+    s.moves = [m.clone() for m in s.moves if !m.sent]
+    for i in 0..s.library.playlists.len() {
+        let p = s.library.playlists[i]
+        // An artist's albums come beside the songs, and may not have been here yet.
+        if p.state is .Loading || is_artist(p.id) && !s.library.albums.contains(p.id) { s.library.playlists[i].state = .Waiting }
+    }
+    s.drop_puts()
+    s.drop_many()
+    s.load_list(s.open)
+    s.ask_maker()
+    // Without it nothing more comes of what was asked, for these words or any.
+    s.asking.songs = ""
+    s.asking.rest = ""
+    if s.hits.more_songs == .Asked { s.hits.more_songs = .There }
+    if s.hits.more_things == .Asked { s.hits.more_things = .There }
+    if s.searching() { s.ask_now(true) }
+}
+
+/// Whether `song` is passed over because explicit songs are off.
+fn App.barred(s: App, song: sanguine.library.Song) -> bool { song.explicit && s.kept is .Some(k) && !k.explicit }
+
+/// The first of the songs `spots` that may play.
+fn App.first_allowed(s: App, spots: Vec<u64>) -> Option<u64> {
+    for i in 0..spots.len() { if !s.barred(s.library.song(spots[i])) { return .Some(i) } }
+    .None
+}
+
+/// The row that playing the whole list starts with.
+fn App.first_row(s: App) -> u64 { s.first_allowed(s.rows) ?? 0 }
+
+/// Whether pressing play would really play something.
+fn App.can_play(s: App) -> bool { s.account is .In }
+
+/// The row of a song that isn't in the list on screen.
+const NO_ROW: u64 = std.u64.MAX
+
+/// Whether row `row` of the list on screen is song `spot` in a playlist that may be changed.
+fn App.can_remove(s: App, spot: u64, row: u64) -> bool {
+    s.query == "" && s.editable(s.open) && row < s.rows.len() && s.rows[row] == spot
+}
+
+/// Fills or empties a heart, keeping the list on screen in step.
+pub fn App.liked(mut s: App, uri: str, on: bool) {
+    s.library.like(uri, on)
+    s.card_changed()
+    s.refresh_rows()
+    s.renew_menu()
+}
+
+/// The engine says that a heart is as it was made, or as it was before when Spotify wouldn't. With another press since,
+/// that one's answer counts.
+pub fn App.like_told(mut s: App, uri: str, on: bool) {
+    for i in 0..s.hearts_due.len() { if s.hearts_due[i].0 == uri { let _ = try s.hearts_due.remove(i); break } }
+    for (due, _) in s.hearts_due { if due == uri { return } }
+    if s.library.is_liked(uri) != on { s.library.like_back(uri, on); s.liked(uri, on) }
+    s.library.left.retain { gone => gone.0 != uri }
+}

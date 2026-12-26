@@ -1,0 +1,238 @@
+/// A line of words cut short with "…" slides to its end and back while the pointer rests on it, so that all of it can be
+/// read. Nothing declares such a line: it is found in the frame shown, and moved in the frame already encoded, so that
+/// neither `draw` nor the layout runs for it. The hosts let its letters fade at the edges (`TextRun.fade_y` below zero).
+namespace ui
+
+/// The node of the words that show at `x`, `y`, which need not be a control. A field's are left out.
+@budget(max_heap_allocs: 0)
+pub fn Scene.words_at<Msg>(w: ui.Scene<Msg>, x: f32, y: f32) -> Option<u64> {
+    if x < 0.0 || y < 0.0 { return .None }
+    let n = std.num.min<u64>(w.slab.v.decl.len(), w.slab.shown.presented.len())
+    // What lies over the window first, and in each the last drawn first.
+    for over in [true, false] {
+        if over && !w.slab.v.decl.has_overlay { continue }
+        for back in 0..n {
+            let i = n - 1 - back
+            if !w.slab.shown.presented[i].contains(x, y) || w.slab.shown.alpha[i] < 0.05 || w.slab.shown.style_at(i).overlay != over { continue }
+            if !ui.engine.clip_to(w.slab.shown.clip[i], w.slab.shown.presented[i]).contains(x, y) { continue }
+            if w.slab.v.decl.text_len[i] > 0 && (w.slab.v.decl.kind[i] is .Text | .Button) && !ui.engine.field_flags(w.slab.v.decl, i).1 { return .Some(i) }
+            if ui.engine.covers(w.slab.v.decl, w.slab.shown, i) { return .None }
+        }
+    }
+    .None
+}
+
+namespace ui.engine
+
+/// How long it waits before it moves and at either end, how many points a second it goes, and how long it takes to come
+/// back once the pointer has left.
+pub const READ_WAIT: u64 = 700_000_000
+pub const READ_PACE: f32 = 42.0
+pub const READ_BACK: u64 = 220_000_000
+
+/// How wide the edge is over which letters fade.
+pub const READ_FADE: f32 = 14.0
+
+/// How far apart the pictures of its way back are.
+priv const BACK_STEP: u64 = 8_000_000
+
+/// How far a press may stray before it counts as dragging.
+priv const DRAG_SLACK: f32 = 4.0
+
+/// A line under the pointer: the node, its words as a number, the room it has, how much of that nothing lies over, and how
+/// much longer than this it is, or 0 when it isn't cut short.
+@derive(Copy, Eq, Show)
+pub struct Line { pub id: ui.Id, pub words: u64 = 0, pub room: f32 = 0.0, pub seen: f32 = 0.0, pub over: f32 = 0.0 }
+
+/// The line the pointer is on and since when, the one it left on its way back, and what was looked at and drawn last.
+@derive(Copy)
+pub struct Reading {
+    on: Option<Line> = .None
+    since: u64 = 0
+    off: Option<Line> = .None
+    from: f32 = 0.0
+    left: u64 = 0
+    x: f32 = -1.0
+    y: f32 = -1.0
+    /// When the next picture is due, on the host's clock.
+    due: Option<u64> = .None
+    drawn: [Option<(Line, f32)>; 2] = [.None, .None]
+}
+
+/// How far words that are `over` points too long have gone after `ns`, and in how many ns they are somewhere else: they
+/// wait, go to their end, wait there, and return, a whole point at a time.
+@budget(max_heap_allocs: 0)
+pub fn read_way(ns: u64, over: f32) -> (f32, u64) {
+    let steps = std.f32.ceil(over).to_u64()
+    if steps == 0 { return (0.0, std.u64.MAX) }
+    let step = (1_000_000_000.0 / READ_PACE).to_u64()
+    let go = READ_WAIT + steps * step
+    let half = ns / go
+    let at = ns % go
+    let gone = if at < READ_WAIT { 0 } else { (at - READ_WAIT) / step }
+    let next = if at < READ_WAIT { READ_WAIT + step - at } else { step - (at - READ_WAIT) % step }
+    ((if half % 2 == 0 { gone } else { steps - gone }).to_f32(), next)
+}
+
+/// How far a line that was `from` points on its way when the pointer left is still, `ns` later.
+@budget(max_heap_allocs: 0)
+priv fn way_back(ns: u64, from: f32) -> f32 {
+    if ns >= READ_BACK { return 0.0 }
+    std.f32.round(from * (0.5 + 0.5 * std.f32.cos(ns.to_f32() / READ_BACK.to_f32() * std.f32.PI)))
+}
+
+/// Whether two are the same words in the same place, whatever room they have.
+@budget(max_heap_allocs: 0)
+priv fn same_words(a: Line, b: Option<Line>) -> bool { b is .Some(l) && l.id == a.id && l.words == a.words }
+
+/// The pointer is on `line` at `now`, or on no line.
+@budget(max_heap_allocs: 0)
+pub fn Reading.point(mut r: Reading, line: Option<Line>, now: u64) {
+    if r.on == line { return }
+    if r.on is .Some(was) && !same_words(was, line) {
+        let far = r.at(now)
+        if far > 0.0 { r.off = .Some(was); r.from = far; r.left = now }
+    }
+    r.since = now
+    if line is .Some(l) && same_words(l, r.off) {
+        // Back on it before it was home: it goes on from where it is.
+        let gone = way_back(now.saturating_sub(r.left), r.from)
+        r.since = now.saturating_sub(READ_WAIT + (gone / READ_PACE * 1_000_000_000.0).to_u64())
+        r.off = .None
+    }
+    r.on = line
+}
+
+/// How far the line under the pointer has gone.
+@budget(max_heap_allocs: 0)
+priv fn Reading.at(r: Reading, now: u64) -> f32 { if r.on is .Some(l) { read_way(now.saturating_sub(r.since), l.over).0 } else { 0.0 } }
+
+/// Where the line under the pointer and the one it left are now, each while it isn't cut short.
+@budget(max_heap_allocs: 0)
+pub fn Reading.shows(r: Reading, now: u64) -> [Option<(Line, f32)>; 2] {
+    let out: [Option<(Line, f32)>; 2] = [.None, .None]
+    if r.on is .Some(l) && l.over > 0.0 {
+        let far = r.at(now)
+        // It keeps its "…" until it first moves.
+        if far > 0.0 || now.saturating_sub(r.since) > READ_WAIT * 2 { out[0] = .Some((l, far)) }
+    }
+    if r.off is .Some(l) && now.saturating_sub(r.left) < READ_BACK { out[1] = .Some((l, way_back(now - r.left, r.from))) }
+    out
+}
+
+/// When the next picture is due, while anything slides or is about to.
+@budget(max_heap_allocs: 0)
+pub fn Reading.due_ns(r: Reading, now: u64) -> Option<u64> {
+    let due = Option<u64>.None
+    if r.on is .Some(l) && l.over > 0.0 { due = .Some(ui.sat_add_u64(now, read_way(now.saturating_sub(r.since), l.over).1)) }
+    if r.off is .Some(_) { due = .Some(std.num.min<u64>(due ?? std.u64.MAX, now + BACK_STEP)) }
+    due
+}
+
+/// Whether node `i` hides what was drawn before it, or keeps the pointer from it.
+@budget(max_heap_allocs: 0)
+fn covers(d: Decl, s: Shown, i: u64) -> bool {
+    if is_modal_backdrop(d, i) { return true }
+    s.style_at(i).bg is .Some(c) && c.a * s.alpha[i] > 0.95
+}
+
+/// How far from a cover over its end a line stops.
+priv const COVER_GAP: f32 = 4.0
+
+/// How much of the words of node `i`, which lie at `at`, shows before something over their end, such as a button that comes with the pointer.
+@budget(max_heap_allocs: 0)
+priv fn seen_of(d: Decl, s: Shown, i: u64, at: ui.Rect) -> f32 {
+    let (seen, middle) = (at.w, at.y + at.h / 2.0)
+    for k in i + 1..std.num.min<u64>(d.len(), s.presented.len()) {
+        let r = s.presented[k]
+        if r.x > at.x + at.w / 4.0 && r.x < at.x + seen && r.y < middle && r.bottom() > middle && s.style_at(k).overlay == s.style_at(i).overlay && covers(d, s, k) { seen = std.f32.max(r.x - at.x - COVER_GAP, 0.0) }
+    }
+    seen
+}
+
+/// Where node `i`'s words are in the frame's list. None when they are out of sight.
+@budget(max_heap_allocs: 0)
+priv fn run_of(d: Decl, runs: Vec<TextRun>, i: u64) -> Option<u64> {
+    for k in 0..runs.len() { if runs[k].byte_off == d.text_at[i] && runs[k].byte_len == d.text_len[i] { return .Some(k) } }
+    .None
+}
+
+/// The words of node `i` as a number.
+@budget(max_heap_allocs: 0)
+priv fn words_of(d: Decl, i: u64) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for k in d.text_at[i].to_u64()..(d.text_at[i] + d.text_len[i]).to_u64() { h = (h ^ d.bytes[k].to_u64()).wrapping_mul(0x100000001b3) }
+    h
+}
+
+/// The line at `x`, `y`, measured unless the pointer was on it already.
+priv fn line_at<Msg>(r: Reading, sh: ui.Window, w: ui.Scene<Msg>, x: f32, y: f32) -> Option<Line> needs { ui.WindowHost } {
+    let i = w.words_at(x, y)?
+    let k = run_of(w.slab.v.decl, sh.core.fb.runs, i)?
+    let run = sh.core.fb.runs[k]
+    let (rect, size) = (std.simd.f32x4.to_array(run.rect), run.size_milli.to_f32() / 16.0)
+    // One that slides already has less room in the frame than it was given.
+    if run.fade_y < 0.0 { for was in r.drawn { if was is .Some((l, _)) && l.id == w.slab.shown.id[i] { rect[2] = l.room } } }
+    // One that turns its digits, say, has a movement of its own.
+    if text_run_is_wrapped(run.align, size, rect[3]) || run.fade_y > 0.0 { return .None }
+    let line = Line { id: w.slab.shown.id[i], words: words_of(w.slab.v.decl, i), room: rect[2], seen: seen_of(w.slab.v.decl, w.slab.shown, i, ui.Rect.new(rect[0], rect[1], rect[2], rect[3])) }
+    if r.on is .Some(l) && line == (Line { over: 0.0, ..l }) { return r.on }
+    let from = run.byte_off.to_u64()
+    let full = measure_host_text(sh.host_handle(), w.slab.v.decl.bytes.view_of()[from..from + run.byte_len.to_u64()], size, run.face)
+    // The hosts cut a line short by the same rule.
+    .Some(if full > line.room + 1.0 && line.room > 20.0 { Line { over: full - line.seen, ..line } } else { line })
+}
+
+/// Has the line under the pointer slide in the frame already encoded, and the one it left return, where `on` allows it.
+/// `kind` says whether that frame is a new one. Answers the frame to present.
+fn Reading.turn<Msg>(mut r: Reading, mut sh: ui.Window, mut w: ui.Scene<Msg>, on: bool, kind: FrameKind) -> FrameKind needs { ui.WindowHost } {
+    let out = r.step(mut sh, mut w, on, kind)
+    r.due = r.due_ns(w.now_ns)
+    out
+}
+
+priv fn Reading.step<Msg>(mut r: Reading, mut sh: ui.Window, mut w: ui.Scene<Msg>, on: bool, kind: FrameKind) -> FrameKind needs { ui.WindowHost } {
+    let fresh = !(kind is .Idle)
+    let (now, (x, y)) = (w.now_ns, w.pointer_at())
+    let moved = x != r.x || y != r.y
+    let dragging = w.eph.drag is .Some(g) && std.f32.max(std.f32.abs(x - g.start_x), std.f32.abs(y - g.start_y)) > DRAG_SLACK
+    if !on || dragging || !(w.motion.pref is .Full) { r.point(.None, now) } else if moved || fresh {
+        if moved { w.eph.keyed = false }
+        let line = line_at(r, sh, w, x, y)
+        // What the keyboard brought under a pointer that lies still doesn't move.
+        r.point(if w.eph.keyed && !(line is .Some(l) && same_words(l, r.on)) { .None } else { line }, now)
+    }
+    r.x = x
+    r.y = y
+    let shows = r.shows(now)
+    if shows[1] is .None { r.off = .None }
+    if !fresh && shows == r.drawn { return kind }
+    // A new frame has every line at rest.
+    if !fresh { for was in r.drawn { if was is .Some((l, _)) { let _ = put(mut sh, w.slab.v.decl, l, .None) } } }
+    if shows[0] is .Some((l, far)) && !put(mut sh, w.slab.v.decl, l, .Some(far)) { r.on = .None; shows[0] = .None }
+    if shows[1] is .Some((l, far)) && !put(mut sh, w.slab.v.decl, l, .Some(far)) { r.off = .None; shows[1] = .None }
+    r.drawn = shows
+    if fresh { kind } else { .Paint }
+}
+
+/// Puts `line` as `far` as it has gone, or at rest. False when it is gone.
+@budget(max_heap_allocs: 0)
+priv fn put(mut sh: ui.Window, d: Decl, line: Line, far: Option<f32>) -> bool {
+    let .Some(i) = d.find(line.id) else { return false }
+    if words_of(d, i.to_u64()) != line.words { return false }
+    let .Some(k) = run_of(d, sh.core.fb.runs, i.to_u64()) else { return false }
+    let run = sh.core.fb.runs[k].shifted(-(far ?? 0.0), 0.0, 0.0)
+    let rect = std.simd.f32x4.to_array(run.rect)
+    rect[2] = if far is .Some(_) { line.seen } else { line.room }
+    run.rect = std.simd.f32x4.from_array(rect)
+    run.fade_y = if far is .Some(_) { -READ_FADE } else { 0.0 }
+    sh.core.fb.runs[k] = run
+    true
+}
+
+/// Whether `turn` has something to do for a window that shows nothing new.
+@budget(max_heap_allocs: 0)
+fn Reading.waits<Msg>(r: Reading, w: ui.Scene<Msg>, on: bool, now: u64) -> bool {
+    if !on { return r.on is .Some(_) || r.off is .Some(_) }
+    w.pointer_at() != (r.x, r.y) || r.due is .Some(due) && due <= now
+}

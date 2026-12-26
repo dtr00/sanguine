@@ -1,0 +1,2964 @@
+namespace sanguine
+
+fn on(mut s: App, move m: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move m, mut cmds)
+}
+
+fn song(uri: str) -> sanguine.library.Song {
+    let s = sanguine.library.Song.new(uri, "Song $uri", "Ann, Bob", "Album", 200_000)
+    s.artist_uri = "spotify:artist:ann"
+    s.album_uri = "spotify:album:x"
+    s
+}
+
+/// Opens Liked Songs with nothing to go back to, for what is tried on a list of songs.
+fn at_liked(mut s: App) {
+    s.open = 0
+    s.refresh_rows()
+}
+
+/// What was asked for, without the notes of what was played.
+fn wants(s: App) -> Vec<sanguine.player.Ask> { [a.clone() for a in s.asks if !(a is .Played { .. })] }
+
+/// Signed in, with songs a and b liked, and a playlist holding b and c.
+fn real() -> App {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }, sanguine.library.Playlist { name: "Theirs", id: "t", state: .Waiting }])
+    s.add_songs("liked", "", [song("a"), song("b")], true, true)
+    s.add_songs("m", "", [song("b"), song("c")], true, true)
+    s.now_ms = 10_000
+    at_liked(mut s)
+    // Its cover would only be in the way of what is asked for here.
+    s.library.playlists[0].cover = ""
+    s
+}
+
+fn playing(uri: str, status: sanguine.player.Status) -> sanguine.player.Player {
+    sanguine.player.Player { status, track: song(uri), at_ms: 10_000, volume: 30 }
+}
+
+test "clicking a song plays its whole list from there" {
+    let s = real()
+    on(mut s, .PlayRow(1))
+    on(mut s, .Open(1))
+    on(mut s, .PlayRow(1))
+    assert wants(s) == [sanguine.player.Ask.PlayFrom { context: "liked", uri: "b", copy: 0 }, sanguine.player.Ask.PlayFrom { context: "m", uri: "c", copy: 0 }]
+}
+
+test "a clicked song shows at once and older news does not undo it" {
+    let s = real()
+    s.heard(playing("a", .Playing))
+    on(mut s, .PlayRow(1))
+    s.heard(playing("a", .Loading))
+    assert s.player.track.uri == "b" && s.player.status == .Loading
+    s.heard(playing("b", .Playing))
+    assert s.player.track.uri == "b" && s.player.status == .Playing
+    s.heard(playing("c", .Playing))
+    assert s.player.track.uri == "c"
+}
+
+test "search shows your matches first, then Spotify's, and ignores late answers" {
+    let s = real()
+    on(mut s, .Search("song"))
+    assert s.rows == [0, 1] && s.looking
+    // The first letter is asked for at once, and nothing twice.
+    on(mut s, .SearchNow("son"))
+    on(mut s, .SearchNow("song"))
+    assert s.asks == [ask_for("song", .Songs), ask_for("song", .Rest)]
+    s.add_songs("search", "old words", [song("z")], true, true)
+    assert s.rows == [0, 1]
+    s.add_songs("search", "song", [song("b"), song("z")], true, true)
+    on(mut s, .SongsWaited)
+    assert s.rows == [0, 1, 3] && !s.looking
+    on(mut s, .PlayRow(2))
+    assert s.asks[2] == sanguine.player.Ask.PlayList { uris: ["a", "b", "z"], at: 2 }
+    // What the songs were looked through in is kept while a search is on, and let go with it.
+    assert s.library.hay.len() == s.library.songs.len()
+    on(mut s, .Search("so"))
+    assert s.library.hay.len() == s.library.songs.len()
+    on(mut s, .ClearSearch)
+    assert s.query == "" && s.library.hay.len() == 0
+    // What Spotify said is remembered.
+    on(mut s, .Search("song"))
+    assert s.rows == [0, 1, 3] && !s.looking && s.library.hay.len() == s.library.songs.len()
+}
+
+test "an artist page opens, loads once, and Back returns" {
+    let s = real()
+    on(mut s, .Visit { id: "spotify:artist:ann", name: "Ann", cover: "" })
+    assert s.library.playlists[s.open].visiting && s.rows.len() == 0
+    s.add_songs("spotify:artist:ann", "", [song("q")], true, true)
+    assert s.rows.len() == 1
+    on(mut s, .Back)
+    assert s.open == 0 && s.rows.len() == 2
+    on(mut s, .Visit { id: "spotify:artist:ann", name: "Ann", cover: "" })
+    // How many listen to them is asked again only as nobody answered.
+    let heard = sanguine.player.Ask.Listeners("spotify:artist:ann")
+    assert s.asks == [heard.clone(), sanguine.player.Ask.Load("spotify:artist:ann"), heard]
+    // Home is one of them.
+    assert s.library.playlists.len() == 5
+}
+
+test "a playlist that failed is tried again when opened" {
+    let s = real()
+    s.songs_failed("m", "no")
+    on(mut s, .Open(1))
+    assert s.asks == [sanguine.player.Ask.Load("m")]
+}
+
+test "a heart fills at once and Liked Songs follows" {
+    let s = real()
+    on(mut s, .Like("c"))
+    assert s.rows == [2, 0, 1]
+    assert s.asks == [sanguine.player.Ask.Like { uri: "c", on: true }]
+    s.liked("c", false)
+    assert s.rows == [0, 1]
+}
+
+test "dragging seeks once, and the volume slider is not pulled back" {
+    let s = real()
+    s.library.listeners.insert(s.library.song(0).artist_uri.clone(), 1)
+    s.heard(playing("a", .Playing))
+    on(mut s, .Scrub(5_000))
+    on(mut s, .Scrub(90_000))
+    on(mut s, .ScrubEnd)
+    on(mut s, .Volume(80))
+    assert s.asks == [sanguine.player.Ask.Seek(90_000), sanguine.player.Ask.Volume(80)]
+    s.heard(playing("a", .Playing))
+    assert s.player.volume == 80
+    s.now_ms += 5_000
+    s.heard(playing("a", .Playing))
+    assert s.player.volume == 30
+}
+
+test "nothing pretends to play while connecting" {
+    let s = real()
+    s.set_account("connecting", "", "")
+    on(mut s, .PlayRow(0))
+    on(mut s, .Toggle)
+    assert s.asks.len() == 0 && s.player.track.uri == ""
+}
+
+test "scrolling stops at both ends" {
+    let s = sanguine.dev.made_up.app()
+    on(mut s, .Scroll(-500.0))
+    assert s.scroll == 0.0
+    on(mut s, .Scroll(9_000_000.0))
+    assert s.scroll == s.max_scroll()
+}
+
+fn show(s: App, mut v: ui.View<Msg>) { draw(ui.app.MAIN, s, mut v) }
+
+fn update_into(mut s: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move m, mut cmds)
+    cmds
+}
+
+test "real clicks, typing and the wheel reach the app" {
+    let s = real()
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    // The mark plays; the heart, the plus and the artist's name each do their own job instead.
+    let row = ui.key("root").child("body").child("page").child("songs_area").child("songs").index(0)
+    for (id, want) in [
+        (row.child("cells").child("n"), sanguine.player.Ask.PlayFrom { context: "liked", uri: "a", copy: 0 }),
+        (row.child("cells").child("tools").child("like"), sanguine.player.Ask.Like { uri: "a", on: false }),
+    ] {
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let .Some(r) = w.rect_of(id) else { assert false; return }
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        w.input_with(mut s, .Up { x, y }, show, update_into)
+        let sent = wants(s)
+        assert sent.len() == 1 && sent[0] == want
+        s.asks = []
+    }
+    w.input_with(mut s, .Focus { id: search_id() }, show, update_into)
+    let typed: Vec<u32> = ['s', 'o']
+    for ch in typed { w.input_with(mut s, .Key { key: .Char { ch } }, show, update_into) }
+    w.input_with(mut s, .Key { key: .Space }, show, update_into)
+    assert s.query == "so "
+    w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+    assert s.query == ""
+}
+
+test "the queue opens, asks for what is coming, and a click jumps ahead" {
+    let s = real()
+    on(mut s, .ToggleQueue)
+    assert s.panel == Panel.Queue && s.asks == [sanguine.player.Ask.ShowQueue]
+    s.set_queue(lined_up([song("x"), song("y")], ["queue", "context"]))
+    assert s.coming() == 2 && by_line(s.up_next[0].song, s.up_next[0].from) == "Ann, Bob  ·  Queued" && by_line(s.up_next[1].song, s.up_next[1].from) == "Ann, Bob"
+    on(mut s, .SkipTo(2))
+    assert s.player.track.uri == "y" && s.player.status == .Loading
+    assert s.asks[1] == sanguine.player.Ask.SkipTo(2)
+    on(mut s, .SkipTo(9))
+    assert s.asks.len() == 2
+    on(mut s, .ToggleQueue)
+    assert s.panel == Panel.None
+}
+
+test "a song goes into playlists that are yours, and only those" {
+    let s = real()
+    for id in ["m", "t", "liked", "gone"] { on(mut s, .PutSong { spot: 0, id: id.clone() }) }
+    assert s.asks == [sanguine.player.Ask.Put { id: "m", uri: "a", on: true }]
+    assert !s.editable(0) && s.editable(1) && !s.editable(2)
+}
+
+test "removing takes out the row that was meant, even when the song is there twice" {
+    let s = real()
+    s.add_songs("m", "", [song("b"), song("c"), song("b")], true, true)
+    on(mut s, .Open(1))
+    s.asks = []
+    // Other songs came in since the menu opened.
+    on(mut s, .RemoveSong { spot: 1, row: 1 })
+    on(mut s, .RemoveSong { spot: 1, row: 9 })
+    assert s.asks.len() == 0
+    on(mut s, .RemoveSong { spot: 1, row: 2 })
+    assert s.asks == [sanguine.player.Ask.RemoveFrom { id: "m", uri: "b", copy: 1, asked: 1 }]
+    assert s.rows == [1, 2]
+    // Liked Songs and other people's playlists offer no removal.
+    on(mut s, .Open(0))
+    on(mut s, .RemoveSong { spot: 0, row: 0 })
+    assert s.asks.len() == 1 && s.rows.len() == 2
+}
+
+test "naming a playlist makes it, and Escape backs out" {
+    let s = real()
+    on(mut s, .StartNaming)
+    on(mut s, .Naming("  Road trip "))
+    on(mut s, .CreatePlaylist)
+    assert s.asks == [sanguine.player.Ask.NewPlaylist("Road trip")] && s.naming is .None
+    s.set_playlists([sanguine.library.Playlist { name: "Road trip", id: "new", state: .Waiting, mine: true }, sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }])
+    s.created("new")
+    assert s.library.playlists[s.open].name == "Road trip"
+    on(mut s, .StartNaming)
+    on(mut s, .Naming("x"))
+    on(mut s, .ClearSearch)
+    on(mut s, .CreatePlaylist)
+    assert s.asks.len() == 2 && s.asks[1] == sanguine.player.Ask.Load("new")
+}
+
+test "deleting a playlist asks first, and only the one asked about goes" {
+    let s = real()
+    on(mut s, .Open(2))
+    s.asks = []
+    on(mut s, .DeletePlaylist)
+    // Liked Songs and other people's can't be.
+    on(mut s, .AskDelete("t"))
+    on(mut s, .AskDelete("liked"))
+    assert s.deleting is .None
+    on(mut s, .AskDelete("m"))
+    on(mut s, .ClearSearch)
+    on(mut s, .DeletePlaylist)
+    assert (s.deleting is .None) && s.asks.len() == 0 && s.library.find("m") is .Some(_)
+    // Another page is open, and stays open in its new place.
+    on(mut s, .AskDelete("m"))
+    on(mut s, .DeletePlaylist)
+    assert s.asks == [sanguine.player.Ask.DeletePlaylist("m")] && (s.deleting is .None)
+    assert s.library.find("m") is .None && s.library.playlists[s.open].id == "t"
+}
+
+test "fresh playlists keep what is open, and fall back when it is gone" {
+    let s = real()
+    on(mut s, .Open(1))
+    s.set_playlists([sanguine.library.Playlist { name: "New", id: "n", state: .Waiting }, sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }])
+    assert s.library.playlists[s.open].id == "m" && s.rows.len() == 2
+    s.set_playlists([sanguine.library.Playlist { name: "New", id: "n", state: .Waiting }])
+    assert s.open == 0 && s.rows == [0, 1]
+}
+
+test "the saved library replaces the empty start" {
+    let s = App.signed_in()
+    assert s.inside && s.library.songs.len() == 0 && s.library.playlists[0].name == "Liked Songs"
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting }])
+    s.add_songs("liked", "", [song("a")], true, true)
+    at_liked(mut s)
+    assert s.rows == [0] && s.library.playlists.len() == 3
+}
+
+test "a lost account can be connected again while the sound still needs its key" {
+    let s = real()
+    s.needs_key = true
+    s.set_account("failed", "No answer", "")
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Activate { id: ui.key("root").child("body").child("side").child("ask").child("go") }, show, update_into)
+    assert s.asks == [sanguine.player.Ask.Connect]
+}
+
+test "the icon buttons of the title bar and the library have names for screen readers" {
+    let s = real()
+    s.frame.drawn_by_app = true
+    on(mut s, .Open(1))
+    let (title, side) = (ui.key("root").child("title"), ui.key("root").child("body").child("side"))
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    for (id, name) in [(title.child("side"), "Hide library"), (title.child("left").child("back"), "Go back"), (title.child("minimize"), "Minimize"), (title.child("maximize"), "Maximize"), (title.child("close"), "Close")] {
+        assert w.a11y_name(id) == name
+    }
+    assert w.a11y_name(new_id()) == "New playlist"
+    s.side_shut = true
+    let shut = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = shut.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert shut.a11y_name(title.child("side")) == "Show library"
+    assert shut.a11y_name(side.child("covers").child("lists").index(1).child("row")) == "Mix"
+}
+
+test "a playlist deleted elsewhere leaves no step back or forward that goes nowhere" {
+    let mine: Vec<sanguine.library.Playlist> = [sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }]
+    let s = real()
+    on(mut s, .Open(1))
+    on(mut s, .Open(2))
+    on(mut s, .Open(1))
+    on(mut s, .Back)
+    on(mut s, .Back)
+    assert s.library.playlists[s.open].id == "m" && s.trail.len() == 1 && s.ahead.len() == 2
+    s.set_playlists(mine)
+    assert s.trail.len() == 1 && s.ahead.len() == 0
+    on(mut s, .Back)
+    assert s.open == 0 && s.trail.len() == 0 && s.ahead.len() == 1
+}
+
+test "the open playlist deleted elsewhere leaves Liked Songs, with no step back or forward" {
+    let s = real()
+    on(mut s, .Open(2))
+    on(mut s, .Open(1))
+    on(mut s, .Open(2))
+    on(mut s, .Back)
+    // A search in it is a step too, and goes with it.
+    for searching in [false, true] {
+        if searching { on(mut s, .Open(1)); on(mut s, .Search("b")) }
+        assert s.library.playlists[s.open].id == "m" && s.trail.len() >= 2
+        s.set_playlists([sanguine.library.Playlist { name: "Theirs", id: "t", state: .Waiting }])
+        assert s.library.find("m") is .None && s.library.playlists[s.open].id == "liked" && s.query == "" && s.rows == [0, 1]
+        assert s.trail.len() == 0 && s.ahead.len() == 0
+        for step in [Msg.Back, Msg.Forward] {
+            on(mut s, step.clone())
+            assert s.library.playlists[s.open].id == "liked" && s.trail.len() == 0 && s.ahead.len() == 0
+        }
+        // Back again the next time the library arrives.
+        s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }, sanguine.library.Playlist { name: "Theirs", id: "t", state: .Waiting }])
+        assert s.library.playlists[s.open].id == "liked" && s.trail.len() == 0
+    }
+}
+
+test "a playlist deleted here leaves no step that goes nowhere either" {
+    let s = real()
+    on(mut s, .Open(1))
+    on(mut s, .Open(0))
+    on(mut s, .Open(2))
+    on(mut s, .Open(0))
+    assert s.trail.len() == 4
+    on(mut s, .AskDelete("m"))
+    on(mut s, .DeletePlaylist)
+    // Liked Songs, theirs, and Liked Songs again, which is on screen.
+    assert s.open == 0 && s.library.playlists.len() == 3 && s.trail.len() == 2
+    on(mut s, .Back)
+    assert s.library.playlists[s.open].id == "t"
+}
+
+test "a search with only spaces left in it is over" {
+    let s = real()
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    drawn(mut w, s)
+    w.input_with(mut s, .Focus { id: search_id() }, show, update_into)
+    let keys: Vec<ui.KeyIn> = [.Char { ch: 'a' }, .Space, .Left, .Backspace]
+    for key in keys { w.input_with(mut s, .Key { key }, show, update_into); drawn(mut w, s) }
+    assert s.trail.len() == 0 && s.query == "" && s.rows == [0, 1]
+    // Not one to begin with, either.
+    s.scroll = 5.0
+    on(mut s, .Search("  "))
+    assert s.trail.len() == 0 && s.query == "" && s.scroll == 5.0
+    w.input_with(mut s, .Key { key: .Char { ch: 'b' } }, show, update_into)
+    assert s.query == "b" && s.trail.len() == 1
+}
+
+test "leaving a search that was gone back to leaves no step forward that goes nowhere" {
+    for leave in [Msg.ClearSearch, Msg.Search("")] {
+        let s = real()
+        on(mut s, .Search("song"))
+        on(mut s, .Open(0))
+        on(mut s, .Back)
+        assert s.query == "song" && s.ahead.len() == 1
+        on(mut s, leave.clone())
+        assert s.query == "" && s.open == 0 && s.trail.len() == 0 && s.ahead.len() == 0
+    }
+}
+
+test "a playlist's name has room for letters that stand taller than its line" {
+    let s = real()
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let name = ui.key("root").child("body").child("side").child("covers").child("lists").index(1).child("row").child("name")
+    let (cut, line) = (w.rect_of(name) ?? ui.Rect.zero(), w.rect_of(name.child("t")) ?? ui.Rect.zero())
+    // Letters of 14 may reach 35% of that past their line.
+    assert line.h == ONE_LINE && line.y - cut.y >= 0.35 * TEXT && cut.y + cut.h - line.y - line.h >= 0.35 * TEXT
+}
+
+test "a name that is due doesn't bring motion back after a key" {
+    let s = real()
+    s.side_shut = true
+    on(mut s, .SideAt(7))
+    on(mut s, .ByKey(.Next))
+    on(mut s, .NameDue(s.name_waits))
+    assert s.by_key && s.names is .First
+}
+
+test "a library that opens by itself forgets what the pointer was on" {
+    let s = real()
+    s.side_shut = true
+    on(mut s, .SideAt(7))
+    on(mut s, .NameDue(s.name_waits))
+    on(mut s, .SideScroll { dy: 10.0, y: 20.0 })
+    assert s.names is .Next
+    s.set_account("failed", "No answer", "")
+    assert !s.side_shut && (s.names is .Off) && s.named == 0 && (s.side_over is .None)
+}
+
+test "the new screens draw, and their buttons can be clicked" {
+    let s = real()
+    s.library.albums.insert("spotify:artist:ann", [sanguine.library.Album { id: "spotify:album:1", name: "One", cover: "", year: 2020 }, sanguine.library.Album { id: "spotify:album:2", name: "Two", cover: "", kind: "single" }])
+    s.set_queue(lined_up([song("x")], ["queue"]))
+    s.view_h = 1000.0
+    let w = ui.Scene.open<Msg>(256, OPEN_W, 1000.0)
+    let sh = ui.Window.headless(.Dark)
+    let body = ui.key("root").child("body")
+    let steps: Vec<(Vec<Msg>, ui.Id, sanguine.player.Ask)> = [
+        ([Msg.ToggleQueue], s.queue_row_id(0).child("row").child("song").child("cover"), sanguine.player.Ask.SkipTo(1)),
+        ([Msg.Visit { id: "spotify:artist:ann", name: "Ann", cover: "" }], artist_id().child("tiles").index(0).index(1), sanguine.player.Ask.Load("spotify:album:2")),
+        ([Msg.Back], artist_id().child("middle").child("cards").child("latest").child("card"), sanguine.player.Ask.Load("spotify:album:1")),
+    ]
+    for (starts, id, want) in steps {
+        for m in starts { on(mut s, m.clone()) }
+        s.asks = []
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let .Some(r) = w.rect_of(id) else { assert false; return }
+        // Near its top, as the player is over the foot of a tile at the edge of the page.
+        w.input_with(mut s, .Down { x: r.x + r.w / 2.0, y: r.y + 10.0 }, show, update_into)
+        w.input_with(mut s, .Up { x: r.x + r.w / 2.0, y: r.y + 10.0 }, show, update_into)
+        assert s.asks.len() > 0 && s.asks[s.asks.len() - 1] == want.clone()
+    }
+}
+
+test "a dragged row shows where it will land, then moves there" {
+    let s = real()
+    s.add_songs("m", "", [song("b"), song("c"), song("d"), song("b")], true, true)
+    on(mut s, .Open(1))
+    s.asks = []
+    on(mut s, .DragRow { row: 0, dy: 0.0, stage: .Start })
+    on(mut s, .DragRow { row: 0, dy: ROW_H * 2.0, stage: .Move })
+    assert s.drag == .Some(Drag { from: 0, to: 2, moved: true, dy: ROW_H * 2.0 })
+    // The rows between close up, and the dragged one shows where it would land.
+    assert s.shown(0) == 1 && s.shown(1) == 2 && s.shown(2) == 0 && s.shown(3) == 3
+    on(mut s, .Scroll(80.0))
+    assert s.scroll == 0.0
+    on(mut s, .DragRow { row: 0, dy: ROW_H * 2.0, stage: .End })
+    assert s.drag is .None && s.rows == [2, 3, 1, 1]
+    // It went in front of the second b, which is how the engine is told.
+    assert s.asks == [sanguine.player.Ask.MoveIn { id: "m", uri: "b", copy: 0, before: "b", before_copy: 1 }]
+    // Upwards, and past the end.
+    on(mut s, .DragRow { row: 3, dy: 0.0, stage: .Start })
+    on(mut s, .DragRow { row: 3, dy: -900.0, stage: .Move })
+    assert s.shown(0) == 3 && s.shown(1) == 0 && s.shown(3) == 2
+    on(mut s, .DragRow { row: 3, dy: -900.0, stage: .End })
+    assert s.rows == [1, 2, 3, 1] && s.asks[1] == sanguine.player.Ask.MoveIn { id: "m", uri: "b", copy: 1, before: "c", before_copy: 0 }
+    on(mut s, .DragRow { row: 0, dy: 0.0, stage: .Start })
+    on(mut s, .DragRow { row: 0, dy: 900.0, stage: .Move })
+    on(mut s, .DragRow { row: 0, dy: 900.0, stage: .End })
+    assert s.rows == [2, 3, 1, 1] && s.asks[2] == sanguine.player.Ask.MoveIn { id: "m", uri: "b", copy: 0, before: "", before_copy: 0 }
+}
+
+test "a press that doesn't move plays, a cancelled drag does nothing, and other lists stay put" {
+    let s = real()
+    on(mut s, .Open(1))
+    s.asks = []
+    on(mut s, .DragRow { row: 1, dy: 0.0, stage: .Start })
+    on(mut s, .DragRow { row: 1, dy: 2.0, stage: .Move })
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .DragRow { row: 1, dy: 2.0, stage: .End }, mut cmds)
+    assert s.rows == [1, 2] && s.asks.len() == 0 && s.drag is .None
+    on(mut s, .DragRow { row: 0, dy: 0.0, stage: .Start })
+    on(mut s, .DragRow { row: 0, dy: 80.0, stage: .Move })
+    on(mut s, .DragRow { row: 0, dy: 80.0, stage: .Cancel })
+    on(mut s, .DragRow { row: 0, dy: 80.0, stage: .End })
+    assert s.rows == [1, 2] && s.asks.len() == 0
+    // Liked Songs has Spotify's order, not yours.
+    on(mut s, .Open(0))
+    s.asks = []
+    on(mut s, .DragRow { row: 0, dy: 0.0, stage: .Start })
+    on(mut s, .DragRow { row: 0, dy: 80.0, stage: .Move })
+    on(mut s, .DragRow { row: 0, dy: 80.0, stage: .End })
+    assert s.rows == [0, 1] && s.asks.len() == 0
+}
+
+test "renaming a playlist shows the new name at once and tells Spotify" {
+    let s = real()
+    on(mut s, .Open(1))
+    s.asks = []
+    on(mut s, .RenameList("m"))
+    assert s.renaming == .Some("Mix")
+    on(mut s, .Renaming("  Evening mix "))
+    on(mut s, .SaveName)
+    assert s.library.playlists[1].name == "Evening mix" && s.renaming is .None
+    assert s.asks == [sanguine.player.Ask.Rename { id: "m", name: "Evening mix" }]
+    // Escape, an empty name and the same name change nothing; neither does a playlist of someone else's.
+    on(mut s, .RenameList("m"))
+    on(mut s, .Renaming("Other"))
+    on(mut s, .ClearSearch)
+    on(mut s, .SaveName)
+    on(mut s, .RenameList("m"))
+    on(mut s, .Renaming("  "))
+    on(mut s, .SaveName)
+    on(mut s, .RenameList("m"))
+    on(mut s, .SaveName)
+    on(mut s, .RenameList("t"))
+    assert s.renaming is .None
+    on(mut s, .SaveName)
+    // It needn't be open for it.
+    assert s.open == 1 && s.asks.len() == 1 && s.library.playlists[1].name == "Evening mix" && s.library.playlists[2].name == "Theirs"
+}
+
+test "a real drag moves a song, a double click plays, and the name can be typed" {
+    let s = real()
+    s.add_songs("m", "", [song("b"), song("c"), song("d")], true, true)
+    on(mut s, .Open(1))
+    s.asks = []
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.Window.headless(.Dark)
+    let rows = ui.key("root").child("body").child("page").child("songs_area").child("songs")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(r) = w.rect_of(rows.index(0)) else { assert false; return }
+    let (x, y) = (r.x + 200.0, r.y + r.h / 2.0)
+    w.input_with(mut s, .Down { x, y }, show, update_into)
+    w.input_with(mut s, .Move { x, y: y + 40.0 }, show, update_into)
+    w.input_with(mut s, .Move { x, y: y + ROW_H * 2.0 }, show, update_into)
+    assert s.drag == .Some(Drag { from: 0, to: 2, moved: true, dy: ROW_H * 2.0 })
+    w.input_with(mut s, .Up { x, y: y + ROW_H * 2.0 }, show, update_into)
+    assert s.rows == [2, 3, 1] && s.asks == [sanguine.player.Ask.MoveIn { id: "m", uri: "b", copy: 0, before: "", before_copy: 0 }]
+    s.asks = []
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Down { x, y: y + ROW_H }, show, update_into)
+    w.input_with(mut s, .Up { x, y: y + ROW_H }, show, update_into)
+    assert s.rows == [2, 3, 1] && wants(s).len() == 0 && s.picked_rows() == [1]
+    w.input_with(mut s, .Down { x, y: y + ROW_H }, show, update_into)
+    w.input_with(mut s, .Up { x, y: y + ROW_H }, show, update_into)
+    assert s.rows == [2, 3, 1] && wants(s) == [sanguine.player.Ask.PlayFrom { context: "m", uri: "d", copy: 0 }]
+    on(mut s, .RenameList("m"))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Focus { id: rename_id() }, show, update_into)
+    w.input_with(mut s, .Key { key: .Char { ch: '2' } }, show, update_into)
+    assert s.renaming == .Some("Mix2")
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    assert s.library.playlists[1].name == "Mix2"
+}
+
+test "only pictures that can be on show are wanted" {
+    let s = real()
+    s.library.playlists[1].cover = "mix.jpg"
+    s.player.track.cover = "now.jpg"
+    assert s.wanted_covers().len() == 2 && s.wanted_covers().contains("small mix.jpg") && s.wanted_covers().contains("now.jpg")
+    // An artist's page wants its own picture and its albums', until it is left.
+    on(mut s, .Visit { id: "spotify:artist:ann", name: "Ann", cover: "ann.jpg" })
+    s.library.albums.insert("spotify:artist:ann", [sanguine.library.Album { id: "spotify:album:1", name: "One", cover: "one.jpg" }, sanguine.library.Album { id: "spotify:album:2", name: "Two", cover: "" }])
+    assert s.wanted_covers().len() == 4 && s.wanted_covers().contains("ann.jpg") && s.wanted_covers().contains("one.jpg")
+    on(mut s, .Back)
+    assert s.wanted_covers().len() == 2 && !s.wanted_covers().contains("ann.jpg")
+}
+
+/// Signed in, with `n` liked songs, two to an album.
+fn long(n: u64) -> App {
+    let s = real()
+    let songs: Vec<sanguine.library.Song> = []
+    for i in 0..n { let one = song("s$i"); one.cover = "c${i / 2}"; songs.push(move one) }
+    s.add_songs("liked", "", songs, true, true)
+    // Its cover would only be in the way of what is asked for here.
+    s.library.playlists[0].cover = ""
+    s
+}
+
+test "rows ask for the covers on screen and a few beyond, once for each album" {
+    let s = long(1000)
+    s.view_h = OPEN_H
+    let (first, end) = s.rows_in_view(s.list_height(s.view_w, s.view_h))
+    assert first == 0 && end < 15
+    let top = s.row_covers()
+    assert top[0] == "small c0" && top[1] == "small c1" && top.len() == (end + AHEAD + 1) / 2
+    // Further down, the screen comes first, then the rows below it and above it.
+    s.scroll = ROW_H * 500.0
+    let middle = s.row_covers()
+    assert middle[0] == "small c250" && middle.contains("small c248") && !middle.contains("small c247")
+    assert middle.len() == (end + AHEAD + 1) / 2 + BEHIND / 2
+    s.scroll = s.max_scroll()
+    assert s.row_covers().contains("small c499")
+    // The rows come before the library's playlists, which may be too many for the window.
+    assert s.wanted_covers()[0] == s.row_covers()[0]
+}
+
+test "the queue asks for the covers on screen and a few below, only while it shows" {
+    let s = real()
+    s.view_h = OPEN_H
+    let next: Vec<sanguine.library.Song> = []
+    let from: Vec<str> = []
+    for i in 0..60u64 { let one = song("s$i"); one.cover = if i == 1 { "" } else { "q$i" }; next.push(move one); from.push("context") }
+    s.set_queue(lined_up(next, from))
+    assert s.queue_covers().len() == 0 && !s.wanted_covers().contains("small q2")
+    let shut = s.cover_stamp()
+    on(mut s, .ToggleQueue)
+    assert s.cover_stamp() != shut
+    let top = s.queue_covers()
+    assert top[0] == "small q0" && top[1] == "small q2" && top.len() < 25 && s.wanted_covers().contains("small q2")
+    s.queue_scroll = QUEUE_ROW * 30.0
+    assert s.queue_covers()[0] == "small q30"
+    s.queue_scroll = s.room(.Queue, s.view_w, s.view_h).most()
+    assert s.queue_covers().contains("small q59")
+}
+
+test "an album's own page and songs without a cover ask for no row covers" {
+    let s = long(10)
+    on(mut s, .Visit { id: "spotify:album:x", name: "Album", cover: "x" })
+    let own = song("t")
+    own.cover = "x"
+    s.add_songs("spotify:album:x", "", [own.clone()], true, true)
+    assert !s.has_row_covers(OPEN_W) && s.row_covers().len() == 0 && s.wanted_covers() == ["x"]
+    s.query = "song"
+    assert s.has_row_covers(OPEN_W)
+    let bare = real()
+    assert bare.has_row_covers(OPEN_W) && bare.row_covers().len() == 0
+}
+
+test "songs keep their covers in the smallest window, with the queue open too" {
+    let s = long(100)
+    s.view_w = LEAST_W
+    assert s.page_narrow(LEAST_W) && s.row_covers().len() > 0
+    on(mut s, .ToggleQueue)
+    assert s.row_covers().len() > 0
+}
+
+test "a page gone back to is flung to its top and still gets its covers" {
+    let s = long(5000)
+    on(mut s, .Scroll(20_000.0))
+    on(mut s, .Pace)
+    on(mut s, .Pace)
+    on(mut s, .Visit { id: "spotify:artist:x", name: "X", cover: "" })
+    on(mut s, .Back)
+    let back = s.cover_stamp()
+    on(mut s, .Scroll(-90_000.0))
+    on(mut s, .Pace)
+    on(mut s, .Pace)
+    assert s.scroll == 0.0 && s.cover_stamp() != back
+}
+
+test "covers are looked for again when the rows or the window's height change" {
+    let s = long(100)
+    on(mut s, .Scroll(ROW_H * 20.0))
+    on(mut s, .Pace)
+    on(mut s, .Pace)
+    let before = s.cover_stamp()
+    on(mut s, .Search("song"))
+    let found = s.cover_stamp()
+    assert found != before && s.settled == 0
+    s.view_h += ROW_H * 4.0
+    assert s.cover_stamp() != found
+}
+
+test "the header's running time and the cover stamp follow what is on show" {
+    let s = real()
+    assert s.rows_length == "6 min"
+    on(mut s, .Open(1))
+    assert s.rows_length == s.library.length_text(s.rows) && s.rows.len() == 2
+    s.add_songs("m", "", [song("b"), song("c"), song("d")], true, true)
+    assert s.rows_length == "10 min"
+    on(mut s, .Search("song"))
+    assert s.rows_length == s.library.length_text(s.rows)
+    // The stamp moves when a page opens, a song starts, playlists arrive or an artist's albums do.
+    let before = s.cover_stamp()
+    assert s.cover_stamp() == before
+    on(mut s, .ClearSearch)
+    on(mut s, .Open(0))
+    let opened = s.cover_stamp()
+    assert opened != before
+    s.player.track.cover = "now.jpg"
+    let playing = s.cover_stamp()
+    assert playing != opened
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, cover: "new.jpg" }])
+    let listed = s.cover_stamp()
+    assert listed != playing
+    on(mut s, .Visit { id: "spotify:artist:ann", name: "Ann", cover: "" })
+    let visiting = s.cover_stamp()
+    s.library.albums.insert("spotify:artist:ann", [album(1)])
+    assert visiting != listed && s.cover_stamp() != visiting
+}
+
+test "a space can be typed in a name, and still plays when nothing is being typed" {
+    let s = real()
+    on(mut s, .Open(1))
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.Window.headless(.Dark)
+    let steps: Vec<(Msg, ui.Id, str)> = [(Msg.StartNaming, naming_id(), "a b"), (Msg.RenameList("m"), rename_id(), "Mixa b")]
+    for (start, field, want) in steps {
+        s.asks = []
+        on(mut s, start.clone())
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        w.input_with(mut s, .Focus { id: field }, show, update_into)
+        w.input_with(mut s, .Key { key: .Char { ch: 'a' } }, show, update_into)
+        w.input_with(mut s, .Key { key: .Space }, show, update_into)
+        w.input_with(mut s, .Key { key: .Char { ch: 'b' } }, show, update_into)
+        assert (s.naming ?? s.renaming ?? "") == want.clone() && s.asks.len() == 0
+        // Starting one name drops the other, so Enter can only mean one of them.
+        assert !((s.naming is .Some(_)) && (s.renaming is .Some(_)))
+    }
+    on(mut s, .ClearSearch)
+    s.player.track = song("b")
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Key { key: .Space }, show, update_into)
+    assert s.asks == [sanguine.player.Ask.Resume]
+}
+
+test "fresh songs arriving mid-drag end the drag instead of moving another song" {
+    let s = real()
+    s.add_songs("m", "", [song("b"), song("c"), song("d"), song("e")], true, true)
+    on(mut s, .Open(1))
+    s.asks = []
+    on(mut s, .DragRow { row: 3, dy: 0.0, stage: .Start })
+    on(mut s, .DragRow { row: 3, dy: -200.0, stage: .Move })
+    s.add_songs("m", "", [song("b"), song("c")], true, true)
+    assert s.drag is .None && s.shown(0) == 0
+    on(mut s, .DragRow { row: 1, dy: -200.0, stage: .Move })
+    on(mut s, .DragRow { row: 1, dy: -200.0, stage: .End })
+    assert s.rows == [1, 2] && s.asks.len() == 0
+}
+
+test "the clicked copy of a repeated song is the one asked for" {
+    let s = real()
+    s.add_songs("m", "", [song("b"), song("c"), song("b")], true, true)
+    on(mut s, .Open(1))
+    s.asks = []
+    on(mut s, .PlayRow(2))
+    assert wants(s) == [sanguine.player.Ask.PlayFrom { context: "m", uri: "b", copy: 1 }]
+}
+
+test "letting go of the progress bar by leaving the window seeks nowhere" {
+    let s = real()
+    s.player.track = song("a")
+    on(mut s, .Scrub(5_000))
+    on(mut s, .ScrubCancel)
+    assert s.scrub is .None && s.asks.len() == 0
+}
+
+test "songs unliked elsewhere lose their heart when the list comes in fresh" {
+    let s = real()
+    s.add_songs("liked", "", [song("a")], true, true)
+    assert s.library.is_liked("a") && !s.library.is_liked("b")
+}
+
+test "an engine that starts again is asked for what the old one still owed" {
+    let s = real()
+    s.library.playlists[2].state = .Loading
+    on(mut s, .Open(2))
+    on(mut s, .PlayRow(0))
+    s.asks = []
+    s.pending = "a"
+    s.engine_down("stopped")
+    assert s.pending == "" && s.library.playlists[2].state == sanguine.library.Fill.Loading
+    assert s.asks == [sanguine.player.Ask.Load("t")]
+    // A search under way is asked again too, with the list behind it.
+    on(mut s, .Search("love"))
+    s.asks = []
+    s.engine_down("stopped")
+    assert s.looking && s.asks == [sanguine.player.Ask.Load("t"), ask_for("love", .Songs), ask_for("love", .Rest)]
+}
+
+test "covers survive signing out, and a huge library never asks for more than the window holds" {
+    let s = real()
+    s.art.insert("a.jpg", ui.ImageId.none())
+    s.set_account("out", "", "")
+    assert !s.inside && s.art.contains("a.jpg")
+    let many: Vec<sanguine.library.Playlist> = []
+    for i in 0..300u64 { many.push(sanguine.library.Playlist { name: "P", id: "p$i", cover: "p$i.jpg", state: .Waiting }) }
+    s.set_playlists(many)
+    s.player.track.cover = "now.jpg"
+    assert s.wanted_covers().len() == 200 && s.wanted_covers()[0] == "now.jpg"
+}
+
+test "a pause while a song is starting is kept" {
+    let s = real()
+    on(mut s, .PlayRow(0))
+    assert s.player.status == .Loading
+    on(mut s, .Toggle)
+    assert s.pending == "" && s.asks[s.asks.len() - 1] == sanguine.player.Ask.Pause
+    s.heard(sanguine.player.Player { status: .Paused, volume: 50 })
+    assert s.player.status == .Paused
+}
+
+test "what a key asked for is remembered until something else is asked for" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let queue = ui.key("root").child("player").child("right").child("queue")
+    w.input_with(mut s, .Activate { id: queue }, show, update_into)
+    assert (s.panel is .Queue) && !s.by_key
+    on(mut s, .ByKey(.ClearSearch))
+    assert (s.panel is .None) && s.by_key
+    on(mut s, .Tick)
+    assert s.by_key
+    on(mut s, .ToggleQueue)
+    assert !s.by_key
+}
+
+test "Sanguine's name goes home on a click, and moves the window when dragged" {
+    let s = real()
+    s.now_ms = 10_000
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    s.frame.drawn_by_app = true
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert s.showing() != .Home
+    w.input_with(mut s, .Down { x: 70.0, y: 18.0 }, show, update_into)
+    w.input_with(mut s, .Move { x: 90.0, y: 22.0 }, show, update_into)
+    assert s.frame_acts == [ui.FrameAct.Move]
+    // The desktop has the pointer now, and gives it back outside.
+    w.input_with(mut s, .Up { x: 400.0, y: 300.0 }, show, update_into)
+    assert s.showing() != .Home
+    s.frame_acts = []
+    for _ in 0..2 { click(mut s, mut w, 70.0, 18.0) }
+    assert s.showing() == .Home
+    assert s.frame_acts.len() == 0
+    assert s.trail.len() == 1
+}
+
+test "the title bar moves the window when dragged and maximizes it on a double click" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    s.frame.drawn_by_app = true
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    // Beside the logo and on it, and what is empty on each side of the search.
+    for x in [50.0f32, 60.0, 280.0, 960.0] {
+        w.input_with(mut s, .Down { x, y: 18.0 }, show, update_into)
+        w.input_with(mut s, .Move { x: x + 3.0, y: 18.0 }, show, update_into)
+        assert s.frame_acts.len() == 0
+        w.input_with(mut s, .Move { x: x + 20.0, y: 22.0 }, show, update_into)
+        w.input_with(mut s, .Move { x: x + 40.0, y: 22.0 }, show, update_into)
+        w.input_with(mut s, .Up { x: x + 40.0, y: 22.0 }, show, update_into)
+        assert s.frame_acts == [ui.FrameAct.Move]
+        s.frame_acts = []
+    }
+    for _ in 0..2 {
+        s.now_ms += 100
+        w.input_with(mut s, .Down { x: 960.0, y: 18.0 }, show, update_into)
+        w.input_with(mut s, .Up { x: 960.0, y: 18.0 }, show, update_into)
+    }
+    assert s.frame_acts == [ui.FrameAct.Maximize]
+    s.frame_acts = []
+    // The computer's clock may be set back between two clicks.
+    for _ in 0..2 {
+        s.now_ms -= 5_000
+        w.input_with(mut s, .Down { x: 990.0, y: 18.0 }, show, update_into)
+        w.input_with(mut s, .Up { x: 990.0, y: 18.0 }, show, update_into)
+    }
+    assert s.frame_acts.len() == 0
+    w.input_with(mut s, .Activate { id: ui.key("root").child("title").child("minimize") }, show, update_into)
+    assert s.frame_acts == [ui.FrameAct.Minimize]
+}
+
+test "the search is in the middle of the window and never moves it" {
+    for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+        for drawn_by_app in [true, false] {
+            // Its glass, its middle and its key.
+            let side = title_side(width)
+            for x in [side + 16.0, width / 2.0, width - side - 20.0] {
+                let s = real()
+                let sh = ui.FakeShell {}
+                let w = ui.Scene.open<Msg>(256, width, height)
+                s.frame.drawn_by_app = drawn_by_app
+                let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+                let .Some(r) = w.rect_of(search_id()) else { assert false; return }
+                assert r.x == side && r.x + r.w == width - side && r.w <= FIND_W && r.y == (TITLE_H - TITLE_PART) / 2.0 && r.h == TITLE_PART
+                for _ in 0..2 {
+                    s.now_ms += 100
+                    w.input_with(mut s, .Down { x, y: 22.0 }, show, update_into)
+                    w.input_with(mut s, .Move { x: x + 30.0, y: 24.0 }, show, update_into)
+                    w.input_with(mut s, .Up { x: x + 30.0, y: 24.0 }, show, update_into)
+                }
+                assert s.frame_acts.len() == 0
+                w.input_with(mut s, .Key { key: .Char { ch: 'a' } }, show, update_into)
+                assert s.query == "a"
+                // Long words and a playlist being named leave it where it is.
+                on(mut s, .Search("every song we danced to in the kitchen that summer, and the ones we only hummed on the way home"))
+                on(mut s, .StartNaming)
+                let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+                assert w.rect_of(search_id()) == .Some(r)
+            }
+        }
+    }
+}
+
+test "the library shuts and opens from the title bar" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let button = ui.key("root").child("title").child("side")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Activate { id: button }, show, update_into)
+    assert s.side_shut && s.side_width(OPEN_W) == RAIL
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(button) is .Some(_)
+    on(mut s, .ToggleSide)
+    assert !s.side_shut
+    // A small window has room for one of the two, and the button chooses the library.
+    s.view_w = LEAST_W
+    on(mut s, .ToggleQueue)
+    assert s.side_width(LEAST_W) == RAIL
+    on(mut s, .ToggleSide)
+    assert (s.panel is .None) && s.side_width(LEAST_W) > RAIL
+    on(mut s, .ToggleSide)
+    s.set_account("failed", "no", "")
+    assert !s.side_shut
+}
+
+test "Ctrl with K goes to the search and leaves the library and the queue alone" {
+    let s = real()
+    s.view_w = LEAST_W
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, LEAST_W, LEAST_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } }, show, update_into)
+    assert s.side_shut && s.by_key
+    on(mut s, .ToggleQueue)
+    w.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, show, update_into)
+    assert s.side_shut && s.by_key && (s.panel is .Queue)
+    w.input_with(mut s, .Key { key: .Char { ch: 'a' } }, show, update_into)
+    assert s.query == "a"
+    // Escape shuts the queue first, then empties the search.
+    w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+    assert (s.panel is .None) && s.query == "a"
+    w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+    assert s.query == ""
+}
+
+/// The dialog for a new playlist, opened with the plus.
+priv fn asked(mut s: App, mut w: ui.Scene<Msg>, mut sh: ui.FakeShell) -> ui.Id {
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Activate { id: new_id() }, show, update_into)
+    settle(mut s, mut w, mut sh)
+    ui.key("root").child("new_playlist").child("dim").child("middle").child("panel")
+}
+
+/// Lets what is moving come to rest.
+priv fn settle(mut s: App, mut w: ui.Scene<Msg>, mut sh: ui.FakeShell) {
+    for i in 1..5u64 {
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        if s.measure_settings(w) { w.invalidate() }
+        w.input_with(mut s, .Tick { now_ns: w.now_ns + 200_000_000 }, show, update_into)
+    }
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+}
+
+priv fn click(mut s: App, mut w: ui.Scene<Msg>, x: f32, y: f32) {
+    w.input_with(mut s, .Down { x, y }, show, update_into)
+    w.input_with(mut s, .Up { x, y }, show, update_into)
+}
+
+test "the plus asks for a name in the middle, and leaves the library and the queue as they are" {
+    for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+        for shut in [false, true] {
+            let s = real()
+            s.view_w = width
+            s.view_h = height
+            s.side_shut = shut
+            on(mut s, .ToggleQueue)
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(256, width, height)
+            let small = s.side_small(width)
+            let panel = asked(mut s, mut w, mut sh)
+            assert s.naming == .Some("") && s.side_small(width) == small && s.side_shut == shut && (s.panel is .Queue)
+            let .Some(r) = w.rect_of(panel) else { assert false; return }
+            assert r.x + r.w / 2.0 == width / 2.0 && std.f32.abs(r.y + r.h / 2.0 - height / 2.0) <= 1.0 && r.y > 0.0
+            // The window behind stays where it is.
+            assert w.rect_of(ui.key("root").child("title")) == .Some(ui.Rect.new(0.0, 0.0, width, TITLE_H))
+        }
+    }
+}
+
+test "with the dialog open, keys and clicks don't reach the window behind it" {
+    let s = real()
+    s.player.track = song("a")
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let panel = asked(mut s, mut w, mut sh)
+    let name = naming_id()
+    let cancel = panel.child("buttons").child("cancel")
+    let go = panel.child("buttons").child("go")
+    assert w.focused() == name
+    let ctrl = ui.Mods { cmd: true }
+    for (key, mods) in [(ui.KeyIn.Right, ctrl), (ui.KeyIn.Left, ctrl), (ui.KeyIn.Char { ch: 'b' }, ctrl), (ui.KeyIn.Char { ch: 'k' }, ctrl), (ui.KeyIn.Left, ui.Mods { opt: true })] {
+        w.input_with(mut s, .Key { key, mods }, show, update_into)
+    }
+    assert s.asks.len() == 0 && !s.side_shut && w.focused() == name
+    // Nothing but spaces is no name: Create is off, by Enter, by click and for Tab.
+    w.input_with(mut s, .Key { key: .Space }, show, update_into)
+    settle(mut s, mut w, mut sh)
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    let .Some(g) = w.rect_of(go) else { assert false; return }
+    click(mut s, mut w, g.x + 9.0, g.y + 9.0)
+    assert s.naming == .Some(" ") && s.asks.len() == 0
+    w.input_with(mut s, .Focus { id: name }, show, update_into)
+    for want in [cancel, name, cancel, name] {
+        w.input_with(mut s, .Key { key: .Tab }, show, update_into)
+        assert w.focused() == want
+    }
+    w.input_with(mut s, .Key { key: .Char { ch: 'a' } }, show, update_into)
+    settle(mut s, mut w, mut sh)
+    for want in [cancel, go, name] {
+        w.input_with(mut s, .Key { key: .Tab }, show, update_into)
+        assert w.focused() == want
+    }
+    w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift: true } }, show, update_into)
+    assert w.focused() == go
+    // A click on the dialog itself keeps it.
+    let .Some(r) = w.rect_of(panel) else { assert false; return }
+    click(mut s, mut w, r.x + 5.0, r.y + 5.0)
+    assert s.naming is .Some(_)
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    assert s.asks == [sanguine.player.Ask.NewPlaylist("a")] && (s.naming is .None) && s.by_key
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    // Gone in one frame, since a key did it.
+    assert w.rect_of(panel) is .None
+    settle(mut s, mut w, mut sh)
+    assert w.focused() == new_id()
+    w.input_with(mut s, .Key { key: .Space }, show, update_into)
+    assert s.asks.len() == 2 && s.asks[1] == sanguine.player.Ask.Resume
+}
+
+test "with the dialog open, the window itself can still be moved and closed" {
+    let s = real()
+    s.frame.drawn_by_app = true
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let bar = ui.key("root").child("title")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let places: Vec<Option<ui.Rect>> = []
+    for key in ["minimize", "maximize", "close", "grip_right"] { places.push(w.rect_of(bar.child(key))) }
+    let grip = w.rect_of(bar.child("left").child("grip"))
+    let (find, profile) = (w.rect_of(search_id()), w.rect_of(profile_id()))
+    let panel = asked(mut s, mut w, mut sh)
+    let over = ui.key("root").child("new_playlist").child("dim").child("title")
+    // They are where they were, and only once.
+    for (i, key) in [(0u64, "minimize"), (1, "maximize"), (2, "close"), (3, "grip_right")] { assert w.rect_of(over.child(key)) == places[i] && places[i] is .Some(_) }
+    assert (w.rect_of(bar.child("close")) is .None) && w.rect_of(over.child("left").child("grip")) == grip
+    assert w.rect_of(search_id()) == find && w.rect_of(profile_id()) == profile
+    let acts: Vec<ui.FrameAct> = []
+    for (i, act) in [(0u64, ui.FrameAct.Minimize), (1, ui.FrameAct.Maximize)] {
+        let .Some(r) = places[i] else { assert false; return }
+        click(mut s, mut w, r.x + 10.0, r.y + 10.0)
+        acts.push(act)
+        assert s.frame_acts == acts && w.focused() == naming_id()
+    }
+    let .Some(g) = places[3] else { assert false; return }
+    // Dragged, then clicked twice, beside the search and on the name.
+    for x in [g.x + 20.0, 110.0] {
+        w.input_with(mut s, .Down { x, y: 20.0 }, show, update_into)
+        w.input_with(mut s, .Move { x: x + 9.0, y: 20.0 }, show, update_into)
+        w.input_with(mut s, .Up { x: x + 9.0, y: 20.0 }, show, update_into)
+        acts.push(.Move)
+        assert s.frame_acts == acts
+        s.now_ms += 1_000
+        for _ in 0..2 { click(mut s, mut w, x, 20.0) }
+        acts.push(.Maximize)
+        assert s.frame_acts == acts && w.focused() == naming_id()
+        s.now_ms += 1_000
+    }
+    for _ in 0..3 {
+        w.input_with(mut s, .Key { key: .Tab }, show, update_into)
+        assert w.focused() == naming_id() || w.focused() == panel.child("buttons").child("cancel")
+    }
+    w.input_with(mut s, .Key { key: .Char { ch: 'q' }, mods: ui.Mods { cmd: true } }, show, update_into)
+    assert w.quit
+}
+
+test "with the dialog open, the rest of the title bar and the mouse's side buttons do nothing" {
+    let s = real()
+    on(mut s, .Open(1))
+    on(mut s, .Open(2))
+    on(mut s, .Back)
+    s.frame.drawn_by_app = true
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let bar = ui.key("root").child("title")
+    for id in [bar.child("side"), bar.child("left").child("back"), bar.child("left").child("forward"), search_id(), profile_id()] {
+        let _ = asked(mut s, mut w, mut sh)
+        for key in [ui.KeyIn.Back, ui.KeyIn.Forward] { w.input_with(mut s, .Key { key }, show, update_into) }
+        assert s.open == 1 && s.trail.len() == 1 && s.ahead.len() == 1 && (s.naming is .Some(_))
+        let .Some(r) = w.rect_of(id) else { assert false; return }
+        // Like anywhere else beside the dialog, a click only shuts it.
+        click(mut s, mut w, r.x + r.w / 2.0, r.y + r.h / 2.0)
+        assert (s.naming is .None) && s.open == 1 && !s.side_shut && !s.menu.open && s.trail.len() == 1
+        settle(mut s, mut w, mut sh)
+        assert w.focused() != search_id()
+    }
+}
+
+test "a right-click does nothing under the dialog or beside it" {
+    let s = real()
+    s.player.track = song("a")
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = asked(mut s, mut w, mut sh)
+    let .Some(row) = w.rect_of(row_id(0)) else { assert false; return }
+    // On a row, the song playing, the plus, the dialog and its field.
+    for (x, y) in [(row.x + 40.0, row.y + 10.0), (100.0, 700.0), (227.0, 66.0), (400.0, 310.0), (500.0, 360.0)] {
+        right_click(mut w, mut s, x, y)
+        assert !s.menu.open && (s.naming is .Some(_)) && w.focused() == naming_id()
+    }
+    for id in [row_id(0), naming_id()] {
+        w.input_with(mut s, .Focus { id }, show, update_into)
+        w.input_with(mut s, .Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }, show, update_into)
+        assert !s.menu.open && (s.naming is .Some(_)) && w.focused() == naming_id()
+    }
+}
+
+test "opening the dialog shuts the menu and lets go of a playlist" {
+    let s = real()
+    on(mut s, .ToggleMenu)
+    on(mut s, .CarryList { id: "m", y: SIDE_ROW + 10.0, grab: 10.0, flying: false, stage: .Start })
+    on(mut s, .CarryList { id: "m", y: SIDE_ROW * 2.0 + 20.0, grab: 10.0, flying: false, stage: .Move })
+    assert s.carry is .Some(_)
+    on(mut s, .StartNaming)
+    assert !s.menu.open && (s.carry is .None)
+    // What the hand still does goes nowhere.
+    on(mut s, .CarryList { id: "m", y: SIDE_ROW * 2.0 + 30.0, grab: 10.0, flying: false, stage: .Move })
+    on(mut s, .CarryList { id: "m", y: SIDE_ROW * 2.0 + 30.0, grab: 10.0, flying: false, stage: .End })
+    assert s.asks.len() == 0 && s.library.playlists[1].id == "m" && (s.carry is .None)
+}
+
+test "the dialog lands within 300 ms of a click, and leaves sooner" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let panel = asked(mut s, mut w, mut sh)
+    let rest = w.rect_of(panel)
+    let cancel = panel.child("buttons").child("cancel")
+    w.input_with(mut s, .Activate { id: cancel }, show, update_into)
+    let _ = strip_after(mut w, mut sh, mut s, 0)
+    assert w.rect_of(panel) is .Some(_)
+    let _ = strip_after(mut w, mut sh, mut s, 200)
+    assert w.rect_of(panel) is .None
+    w.input_with(mut s, .Activate { id: new_id() }, show, update_into)
+    let _ = strip_after(mut w, mut sh, mut s, 0)
+    assert w.rect_of(panel) != rest
+    let _ = strip_after(mut w, mut sh, mut s, 280)
+    assert w.rect_of(panel) == rest
+}
+
+test "Escape, Cancel and a click beside the dialog shut it without a playlist" {
+    for way in 0..4u64 {
+        let s = real()
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+        let panel = asked(mut s, mut w, mut sh)
+        let cancel = panel.child("buttons").child("cancel")
+        w.input_with(mut s, .Key { key: .Char { ch: 'a' } }, show, update_into)
+        settle(mut s, mut w, mut sh)
+        let .Some(r) = w.rect_of(cancel) else { assert false; return }
+        if way == 0 { w.input_with(mut s, .Key { key: .Escape }, show, update_into) }
+        if way == 1 { click(mut s, mut w, r.x + 5.0, r.y + 5.0) }
+        // Where the first playlist is, which mustn't open.
+        if way == 2 { click(mut s, mut w, 60.0, 100.0) }
+        // Enter presses the button it is on, not Create.
+        if way == 3 {
+            w.input_with(mut s, .Key { key: .Tab }, show, update_into)
+            w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+        }
+        assert (s.naming is .None) && s.asks.len() == 0 && s.open == 0
+        settle(mut s, mut w, mut sh)
+        assert w.rect_of(panel) is .None
+        assert if s.by_key { w.focused() == new_id() } else { w.focused().is_none() }
+        on(mut s, .StartNaming)
+        assert s.naming == .Some("")
+    }
+}
+
+test "a playlist that couldn't be made keeps its name and says why" {
+    let s = real()
+    let ask = sanguine.player.Ask.NewPlaylist("Road trip")
+    on(mut s, .StartNaming)
+    on(mut s, .Naming("Road trip"))
+    on(mut s, .CreatePlaylist)
+    on(mut s, .NotMade { name: "Road trip", why: "No" })
+    assert s.naming == .Some("Road trip") && s.unmade_why == "No"
+    on(mut s, .CreatePlaylist)
+    assert s.asks == [ask.clone(), ask]
+    // Someone typing in the search keeps the keys, and finds the name behind the plus.
+    on(mut s, .Search("a"))
+    on(mut s, .NotMade { name: "Road trip", why: "No" })
+    assert (s.naming is .None) && said(s) == "No [Try again]"
+    on(mut s, .StartNaming)
+    assert s.naming == .Some("Road trip") && s.unmade_why == "No"
+    // Cancelling lets go of it.
+    on(mut s, .ClearSearch)
+    on(mut s, .StartNaming)
+    assert s.naming == .Some("") && s.unmade_why == ""
+}
+
+test "with only its icons showing, the library says what is under the pointer" {
+    let s = real()
+    s.side_shut = true
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let side = ui.key("root").child("body").child("side")
+    let covers = side.child("covers")
+    let row = covers.child("lists").index(1).child("row")
+    for (at, tag) in [(row, covers.child("beside").child("tag")), (side.child("lists_head").child("at").child("hold_new").child("new"), side.child("lists_head").child("at").child("hold_new").child("tag"))] {
+        let .Some(r) = w.rect_of(at) else { assert false; return }
+        assert w.rect_of(tag) is .None
+        w.input_with(mut s, .Move { x: r.x + 10.0, y: r.y + 10.0 }, show, update_into)
+        on(mut s, .NameDue(s.name_waits))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let .Some(t) = w.rect_of(tag) else { assert false; return }
+        assert t.x >= r.x && t.w > 40.0
+    }
+}
+
+test "more playlists than fit as icons can be scrolled to" {
+    let s = real()
+    let many: Vec<sanguine.library.Playlist> = []
+    for i in 0..40u64 { many.push(sanguine.library.Playlist { name: "List $i", id: "p$i", state: .Waiting }) }
+    s.set_playlists(many)
+    s.side_shut = true
+    s.view_h = OPEN_H
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let last = ui.key("root").child("body").child("side").child("covers").child("lists").index(s.own_lists().len() - 1)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(last) is .None
+    w.input_with(mut s, .Wheel { x: 20.0, y: 300.0, dy: 90_000.0 }, show, update_into)
+    assert s.side_scroll == s.lists_end() && s.side_scroll > 0.0
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(r) = w.rect_of(last) else { assert false; return }
+    let .Some(side) = w.rect_of(ui.key("root").child("body").child("side")) else { assert false; return }
+    assert r.y + r.h <= side.y + side.h - 4.0 && r.y + r.h > side.y + side.h - 10.0
+}
+
+test "after the icons scroll, the name is that of the playlist now under the pointer" {
+    let s = real()
+    let many: Vec<sanguine.library.Playlist> = []
+    for i in 0..40u64 { many.push(sanguine.library.Playlist { name: "List $i", id: "p$i", state: .Waiting }) }
+    s.set_playlists(many)
+    s.side_shut = true
+    s.view_h = OPEN_H
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let covers = ui.key("root").child("body").child("side").child("covers")
+    let tag = covers.child("beside").child("tag")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(top) = w.rect_of(covers) else { assert false; return }
+    let y = top.y + 10.0
+    w.input_with(mut s, .Move { x: 20.0, y }, show, update_into)
+    on(mut s, .NameDue(s.name_waits))
+    w.invalidate()
+    // Two rows on, the pointer is over the third.
+    w.input_with(mut s, .Wheel { x: 20.0, y, dy: 2.0 * SIDE_ROW }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert s.list_over() == .Some(2)
+    let .Some(t) = w.rect_of(tag) else { assert false; return }
+    assert t.y <= y && y < t.y + t.h
+    // Between two rows there is no name.
+    w.input_with(mut s, .Wheel { x: 20.0, y, dy: SIDE_ROW - 11.0 }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(tag) is .None
+    // Once the pointer moves, the window knows by itself.
+    w.input_with(mut s, .Move { x: 20.0, y: y + 10.0 }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert (s.side_over is .None) && (w.rect_of(tag) is .Some(_))
+    // Nothing is left of it when a shortcut opens the library.
+    w.input_with(mut s, .Wheel { x: 20.0, y, dy: 5.0 }, show, update_into)
+    on(mut s, .ByKey(.ToggleSide))
+    assert s.side_over is .None
+}
+
+test "shutting the library moves none of the covers, and leaves squares in the middle of the strip" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let side = ui.key("root").child("body").child("side")
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(open) = w.rect_of(side.child("covers").child("lists").index(1).child("row")) else { assert false; return }
+    s.side_shut = true
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let row = side.child("covers").child("lists").index(1).child("row")
+    let .Some(shut) = w.rect_of(row) else { assert false; return }
+    // The cover keeps its place in the row.
+    assert shut.x == open.x && shut.y == open.y && shut.h == open.h
+    let new = side.child("lists_head").child("at").child("hold_new").child("new")
+    for at in [row, new] {
+        let .Some(r) = w.rect_of(at) else { assert false; return }
+        assert r.w == SIDE_ICON && r.h == SIDE_ICON && r.x + SIDE_ICON / 2.0 == RAIL / 2.0
+    }
+}
+
+test "the library's button is filled in only while the library is open on screen" {
+    let s = real()
+    assert s.side_glyph(OPEN_W) == .SidebarOpen
+    on(mut s, .ToggleSide)
+    assert s.side_glyph(OPEN_W) == .Sidebar
+    on(mut s, .ToggleSide)
+    on(mut s, .ToggleQueue)
+    // A small window makes room for the queue by itself.
+    assert s.side_glyph(OPEN_W) == .SidebarOpen && s.side_glyph(LEAST_W) == .Sidebar
+}
+
+fn press(mut w: ui.Scene<Msg>, mut s: App, x: f32, y: f32) {
+    w.input_with(mut s, .Down { x, y }, show, update_into)
+    w.input_with(mut s, .Up { x, y }, show, update_into)
+}
+
+test "the profile menu opens with a click, shuts with one anywhere else, and leads to the settings" {
+    for (width, drawn_by_app) in [(OPEN_W, true), (LEAST_W, true), (LEAST_W, false)] {
+        let s = real()
+        s.frame.drawn_by_app = drawn_by_app
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, width, LEAST_H)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let .Some(b) = w.rect_of(profile_id()) else { assert false; return }
+        assert b.w == TITLE_PART && b.x + b.w == width - TITLE_EDGE - (if drawn_by_app { 3.0 * (TITLE_PART + 4.0) } else { 0.0 })
+        press(mut w, mut s, b.x + 14.0, b.y + 14.0)
+        assert s.menu.open && !s.by_key && (s.menu.at is .None)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        // On a song, which stays as it is.
+        press(mut w, mut s, 300.0, 300.0)
+        assert !s.menu.open && s.asks.len() == 0 && s.frame_acts.len() == 0
+        on(mut s, .ToggleMenu)
+        // A window new to it draws it open, with no fade to wait for.
+        let w = ui.Scene.open<Msg>(256, width, LEAST_H)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let sheet = choices_id(false)
+        let .Some(r) = w.rect_of(sheet.index(1)) else { assert false; return }
+        assert r.x >= 0.0 && r.x + r.w <= width && r.y >= b.y
+        w.input_with(mut s, .Move { x: r.x + 10.0, y: r.y + 10.0 }, show, update_into)
+        assert s.menu.at == .Some(1)
+        press(mut w, mut s, r.x + 10.0, r.y + 10.0)
+        assert s.settings && !s.menu.open
+    }
+}
+
+test "the keyboard works the profile menu, without any motion" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    for _ in 0..8 { if w.focused() != profile_id() { w.input_with(mut s, .Key { key: .Tab }, show, update_into) } }
+    assert w.focused() == profile_id()
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    assert s.menu.open && s.by_key && s.menu.at == .Some(0)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+    assert !s.menu.open && s.by_key
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Key { key: .Up }, show, update_into)
+    assert s.menu.at == .Some(2)
+    // Round by the others.
+    for _ in 0..3 { w.input_with(mut s, .Key { key: .Down }, show, update_into) }
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    assert !s.menu.open && s.leaving_account && s.asks.len() == 0
+}
+
+test "the profile menu leads to the person's own page, and once there it stays" {
+    let s = real()
+    s.me_name = "Ann"
+    for _ in 0..2 {
+        on(mut s, .ToggleMenu)
+        assert s.menu.items[0].words == "View profile"
+        on(mut s, s.menu.items[0].does.clone())
+        assert !s.menu.open && s.open_id() == ME && s.library.playlists[s.open].name == "Ann" && s.trail.len() == 1
+    }
+    assert s.asks.contains(sanguine.player.Ask.Person(ME))
+}
+
+test "the volume level shows at once and is kept while off" {
+    let s = real()
+    on(mut s, .SetLevel(.Loud))
+    assert s.asks.len() == 0
+    s.kept = .Some(sanguine.player.Kept {})
+    on(mut s, .SetLevel(.Loud))
+    on(mut s, .Normalize(false))
+    let off = sanguine.player.Kept { normalize: false, level: .Loud }
+    assert s.asks == [sanguine.player.Ask.Set(sanguine.player.Kept { level: .Loud }), sanguine.player.Ask.Set(off.clone())] && s.kept == .Some(off)
+    on(mut s, .OpenSettings)
+    on(mut s, .ShowSettings(.Sound))
+    let volume = settings_id().child("sides").child("page").child("area").child("list").index(0).child("Volume")
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert (w.rect_of(volume) is .Some(_)) && (w.rect_of(volume.child("card").child("Volume level")) is .None)
+}
+
+test "the account's picture is asked for small, and its letter stands in" {
+    let s = real()
+    let before = s.cover_stamp()
+    s.me_name = "ann"
+    s.me_cover = "https://i/x"
+    assert s.cover_stamp() != before && s.wanted_covers().contains("${SMALL}https://i/x")
+    assert first_letter("ann") == "A" && first_letter("Øya") == "Ø" && first_letter("7up") == "7" && first_letter("") == ""
+}
+
+priv fn ann() -> Msg { .Visit { id: "spotify:artist:ann", name: "Ann", cover: "" } }
+
+test "going back and forward retraces every page, and opening another drops what was ahead" {
+    let s = real()
+    on(mut s, .Back)
+    on(mut s, .Forward)
+    assert s.open == 0 && s.trail.len() == 0 && s.ahead.len() == 0
+    on(mut s, .Open(1))
+    on(mut s, ann())
+    let artist = s.open
+    // The page already open is not a step.
+    on(mut s, ann())
+    on(mut s, .Open(99))
+    assert s.trail.len() == 2 && s.open == artist
+    on(mut s, .Back)
+    assert s.open == 1 && s.ahead.len() == 1
+    on(mut s, .Back)
+    assert s.open == 0 && s.trail.len() == 0 && s.ahead.len() == 2
+    on(mut s, .Forward)
+    on(mut s, .Forward)
+    assert s.open == artist && s.trail.len() == 2 && s.ahead.len() == 0
+    on(mut s, .Back)
+    on(mut s, .Open(2))
+    assert s.ahead.len() == 0 && s.trail.len() == 2
+}
+
+test "both ways return to where the list was scrolled" {
+    let s = sanguine.dev.made_up.app()
+    on(mut s, .Scroll(900.0))
+    on(mut s, .Open(1))
+    assert s.scroll == 0.0
+    on(mut s, .Scroll(120.0))
+    on(mut s, .Back)
+    assert s.open == 0 && s.scroll == 900.0
+    on(mut s, .Forward)
+    assert s.open == 1 && s.scroll == 120.0
+}
+
+test "a search is one step, and is there again after going back to it" {
+    let s = real()
+    on(mut s, .Search("s"))
+    on(mut s, .Search("song"))
+    s.add_songs("search", "song", [song("z")], true, true)
+    s.take_found("song", Hits {}, [])
+    let found = s.rows.clone()
+    assert s.trail.len() == 1 && found.len() == 3
+    on(mut s, ann())
+    assert s.query == "" && s.trail.len() == 2
+    s.asks = []
+    on(mut s, .Back)
+    assert s.query == "song" && s.rows == found && !s.looking && s.asks.len() == 0
+    on(mut s, .Back)
+    assert s.query == "" && s.open == 0 && s.trail.len() == 0 && s.ahead.len() == 2
+    // Leaving a search with Escape, or by emptying it, leaves nothing to go back to.
+    for leave in [Msg.ClearSearch, Msg.Search("")] {
+        on(mut s, .Search("song"))
+        on(mut s, leave.clone())
+        assert s.query == "" && s.trail.len() == 0
+    }
+}
+
+test "a playlist that is gone can't be gone back to" {
+    let s = real()
+    on(mut s, .Open(1))
+    on(mut s, .Open(2))
+    on(mut s, .Back)
+    on(mut s, .Back)
+    s.set_playlists([sanguine.library.Playlist { name: "Theirs", id: "t", state: .Waiting }])
+    assert s.ahead.len() == 1
+    on(mut s, .Forward)
+    assert s.library.playlists[s.open].id == "t"
+    let s = real()
+    on(mut s, .Open(1))
+    on(mut s, .AskDelete("m"))
+    on(mut s, .DeletePlaylist)
+    assert s.open == 0 && s.trail.len() == 0 && s.ahead.len() == 0
+}
+
+test "the arrows are always there, and only take a press when there is somewhere to go" {
+    let s = real()
+    s.frame.drawn_by_app = true
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, LEAST_W, LEAST_H)
+    let left = ui.key("root").child("title").child("left")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(back) = w.rect_of(left.child("back")) else { assert false; return }
+    let .Some(forward) = w.rect_of(left.child("forward")) else { assert false; return }
+    let .Some(find) = w.rect_of(search_id()) else { assert false; return }
+    assert back.w == TITLE_PART && forward.w == TITLE_PART && forward.x > back.x + back.w && forward.x + forward.w < find.x
+    // There is nowhere to go yet.
+    for x in [back.x + 14.0, forward.x + 14.0] {
+        w.input_with(mut s, .Down { x, y: 22.0 }, show, update_into)
+        w.input_with(mut s, .Up { x, y: 22.0 }, show, update_into)
+    }
+    assert s.open == 0 && s.frame_acts.len() == 0
+    on(mut s, .Open(1))
+    let steps: Vec<(ui.Rect, u64)> = [(back, 0), (forward, 1), (forward, 1)]
+    for (r, want) in steps {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert w.rect_of(left.child("back")) == .Some(back) && w.rect_of(left.child("forward")) == .Some(forward)
+        w.input_with(mut s, .Down { x: r.x + 14.0, y: 22.0 }, show, update_into)
+        w.input_with(mut s, .Up { x: r.x + 14.0, y: 22.0 }, show, update_into)
+        assert s.open == want
+    }
+    // The keyboard does the same, without motion.
+    w.input_with(mut s, .Key { key: .Left, mods: ui.Mods { opt: true } }, show, update_into)
+    assert s.open == 0 && s.by_key
+    w.input_with(mut s, .Key { key: .Right, mods: ui.Mods { opt: true } }, show, update_into)
+    assert s.open == 1 && s.by_key
+}
+
+test "the library's button is over the plus, and the logo over the page's edge, open or shut" {
+    let title = ui.key("root").child("title")
+    let body = ui.key("root").child("body")
+    for width in [OPEN_W, LEAST_W] {
+        for shut in [true, false] {
+            let s = real()
+            s.side_shut = shut
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(256, width, LEAST_H)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+            let .Some(button) = w.rect_of(title.child("side")) else { assert false; return }
+            let .Some(logo) = w.rect_of(title.child("left").child("grip").child("brand").child("logo")) else { assert false; return }
+            assert button.x + button.w / 2.0 == RAIL / 2.0 && logo.x == RAIL
+            if shut {
+                let .Some(page) = w.rect_of(body.child("page")) else { assert false; return }
+                assert page.x == logo.x
+            }
+        }
+    }
+}
+
+test "a playlist's menu button fits in its header in every window, and deleting asks first" {
+    let page = ui.key("root").child("body").child("page").child("header")
+    for (width, queue) in [(OPEN_W, false), (OPEN_W, true), (900.0, true), (LEAST_W, false), (LEAST_W, true)] {
+        let s = real()
+        s.view_w = width
+        on(mut s, .Open(1))
+        if queue { on(mut s, .ToggleQueue) }
+        s.asks = []
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, width, LEAST_H)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let .Some(header) = w.rect_of(page) else { assert false; return }
+        let .Some(play) = w.rect_of(page.child("buttons").child("play")) else { assert false; return }
+        let id = page.child("buttons").child("more")
+        let .Some(r) = w.rect_of(id) else { assert false; return }
+        assert play.x + play.w <= r.x && r.x + r.w <= header.x + header.w && r.y + r.h <= header.y + header.h
+        press(mut w, mut s, r.x + r.w / 2.0, r.y + r.h / 2.0)
+        assert s.menu.open && offered(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "Delete playlist"] && s.asks.len() == 0
+        on(mut s, .TakeChoice { more: false, at: 3 })
+        assert s.deleting == .Some("m") && s.asks.len() == 0
+        on(mut s, .DeletePlaylist)
+        assert s.asks == [sanguine.player.Ask.DeletePlaylist("m")]
+    }
+}
+
+test "the first name beside an icon waits, and the next ones come at once until the pointer leaves" {
+    let s = real()
+    s.side_shut = true
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let side = ui.key("root").child("body").child("side")
+    let covers = side.child("covers")
+    let (cover, cover_name) = (covers.child("lists").index(1).child("row"), covers.child("beside").child("tag"))
+    let (button, button_name) = (side.child("lists_head").child("at").child("hold_new").child("new"), side.child("lists_head").child("at").child("hold_new").child("tag"))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    for (first, first_name, next, next_name) in [(cover, cover_name, button, button_name), (button, button_name, cover, cover_name)] {
+        let .Some(a) = w.rect_of(first) else { assert false; return }
+        let .Some(b) = w.rect_of(next) else { assert false; return }
+        // Only crossed: the wait is over after the pointer went on, and counts for nothing.
+        w.input_with(mut s, .Move { x: b.x + 10.0, y: b.y + 10.0 }, show, update_into)
+        let crossed = s.name_waits
+        w.input_with(mut s, .Move { x: a.x + 10.0, y: a.y + 10.0 }, show, update_into)
+        on(mut s, .NameDue(crossed))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert (s.names is .Waiting) && (w.rect_of(first_name) is .None)
+        on(mut s, .NameDue(s.name_waits))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert (s.names is .First) && (w.rect_of(first_name) is .Some(_))
+        w.input_with(mut s, .Move { x: b.x + 10.0, y: b.y + 10.0 }, show, update_into)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert s.names is .Next
+        assert w.rect_of(next_name) is .Some(_)
+        assert w.rect_of(first_name) is .None
+        w.input_with(mut s, .Move { x: 600.0, y: 300.0 }, show, update_into)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert s.names is .Off
+        assert w.rect_of(next_name) is .None
+    }
+}
+
+/// How wide the strip is `ms` after `w` last drew.
+priv fn strip_after(mut w: ui.Scene<Msg>, mut sh: ui.FakeShell, mut s: App, ms: u64) -> f32 {
+    let at = w.now_ns + ms * 1_000_000
+    w.input_with(mut s, .Tick { now_ns: at }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    if w.rect_of(ui.key("root").child("body").child("panel")) is .Some(r) { r.w } else { 0.0 }
+}
+
+test "the strip lands within 300 ms of a click and in one frame for a key" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let queue = ui.key("root").child("player").child("right").child("queue")
+    let _ = strip_after(mut w, mut sh, mut s, 16)
+    w.input_with(mut s, .Activate { id: queue }, show, update_into)
+    let _ = strip_after(mut w, mut sh, mut s, 0)
+    let part = strip_after(mut w, mut sh, mut s, 50)
+    assert part > 0.0 && part < PANEL + EDGE && part == std.f32.round(part)
+    assert strip_after(mut w, mut sh, mut s, 230) == PANEL + EDGE
+    w.input_with(mut s, .Activate { id: queue }, show, update_into)
+    let _ = strip_after(mut w, mut sh, mut s, 0)
+    assert strip_after(mut w, mut sh, mut s, 50) > 0.0
+    assert strip_after(mut w, mut sh, mut s, 180) == 0.0
+    w.input_with(mut s, .Activate { id: queue }, show, update_into)
+    let _ = strip_after(mut w, mut sh, mut s, 0)
+    assert strip_after(mut w, mut sh, mut s, 280) == PANEL + EDGE
+    w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+    let _ = strip_after(mut w, mut sh, mut s, 0)
+    assert strip_after(mut w, mut sh, mut s, 16) == 0.0
+}
+
+test "a shutting strip keeps what it held and hears no clicks" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    s.set_queue(lined_up([song("x"), song("y")], ["context", "context"]))
+    let queue = ui.key("root").child("player").child("right").child("queue")
+    let inside = ui.key("root").child("body").child("panel").child("inside")
+    let _ = strip_after(mut w, mut sh, mut s, 16)
+    w.input_with(mut s, .Activate { id: queue }, show, update_into)
+    let _ = strip_after(mut w, mut sh, mut s, 0)
+    let _ = strip_after(mut w, mut sh, mut s, 280)
+    let row = s.queue_row_id(0)
+    let .Some(r) = w.rect_of(row) else { assert false; return }
+    s.asks = []
+    w.input_with(mut s, .Activate { id: queue }, show, update_into)
+    let _ = strip_after(mut w, mut sh, mut s, 0)
+    let _ = strip_after(mut w, mut sh, mut s, 16)
+    assert (s.panel is .None) && (w.rect_of(row) is .Some(_))
+    let at = w.rect_of(row) ?? r
+    w.input_with(mut s, .Down { x: at.x + 20.0, y: at.y + 20.0 }, show, update_into)
+    w.input_with(mut s, .Up { x: at.x + 20.0, y: at.y + 20.0 }, show, update_into)
+    w.input_with(mut s, .Activate { id: row }, show, update_into)
+    assert s.asks.len() == 0
+}
+
+priv fn plays(mut s: App, cover: str) {
+    s.player.track.cover = cover.clone()
+    s.settle_cover()
+}
+
+test "the last cover stays until the next one is ready, for a second at most" {
+    let s = real()
+    s.art.insert("a.jpg", ui.ImageId.none())
+    plays(mut s, "a.jpg")
+    assert s.player_cover() == "a.jpg" && !s.cover_waits()
+    // Two quick presses: neither has arrived, so the last one shown stays.
+    plays(mut s, "b.jpg")
+    plays(mut s, "c.jpg")
+    assert s.player_cover() == "a.jpg" && s.cover_waits() && s.wanted_covers().contains("a.jpg")
+    s.art.insert("b.jpg", ui.ImageId.none())
+    s.settle_cover()
+    assert s.player_cover() == "a.jpg"
+    s.art.insert("c.jpg", ui.ImageId.none())
+    s.settle_cover()
+    assert s.player_cover() == "c.jpg" && !s.cover_waits()
+    // The one before stays at hand, and the next is asked for before it plays.
+    let next = song("d")
+    next.cover = "d.jpg"
+    let before = s.cover_stamp()
+    s.set_queue(lined_up([next], ["context"]))
+    assert s.cover_stamp() != before && s.wanted_covers() == ["c.jpg", "d.jpg", "a.jpg"]
+    // Too slow, or none at all: the tile, never another song's cover.
+    plays(mut s, "d.jpg")
+    on(mut s, .CoverLate)
+    assert s.player_cover() == "d.jpg" && !s.cover_waits()
+    plays(mut s, "e.jpg")
+    assert s.player_cover() == "e.jpg"
+    plays(mut s, "")
+    plays(mut s, "f.jpg")
+    assert s.player_cover() == "f.jpg"
+}
+
+/// Where the number of row `i` is.
+priv fn number_at(w: ui.Scene<Msg>, i: u64) -> ui.Rect {
+    w.rect_of(ui.key("root").child("body").child("page").child("songs_area").child("songs").index(i).child("cells").child("n")) ?? ui.Rect.zero()
+}
+
+test "a click on a row's number plays it, and on the current song's it pauses and goes on" {
+    let s = real()
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.Window.headless(.Dark)
+    let steps = [
+        sanguine.player.Ask.PlayFrom { context: "liked", uri: "a", copy: 0 },
+        sanguine.player.Ask.Pause,
+        sanguine.player.Ask.Resume,
+    ]
+    for want in steps {
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let r = number_at(w, 0)
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        w.input_with(mut s, .Up { x, y }, show, update_into)
+        let sent = wants(s)
+        assert sent.len() == 1 && sent[0] == want
+        s.asks = []
+        // The second press of a double click isn't a pause.
+        press_at(mut w, mut s, x, y)
+        assert want is .Resume || !(want is .PlayFrom { .. }) || wants(s).len() == 0
+        s.asks = []
+        if want is .Pause { s.player.status = .Paused } else { s.player.status = .Playing }
+        s.now_ms += 1_000
+    }
+}
+
+/// Whether the level meter is moving, once every slide has ended.
+priv fn meter_moves(mut s: App, x: f32, y: f32) -> bool {
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Move { x, y }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert !w.wants_frame_now()
+    let moves = w.next_deadline_ns() is .Some(_)
+    w.prefer(.Reduced)
+    assert w.next_deadline_ns() is .None
+    moves
+}
+
+test "the level meter moves only while its song plays and can be seen" {
+    let s = real()
+    s.playing_from = s.open_id()
+    s.heard(playing("a", .Playing))
+    assert meter_moves(mut s, 5.0, 5.0)
+    // Under the pointer an icon takes its place in the row. The one in the page's button goes on.
+    assert meter_moves(mut s, 600.0, ROW_H / 2.0 + TITLE_H + s.header(OPEN_W, OPEN_H).tall() + HEAD_H)
+    s.frame.unseen = true
+    assert !meter_moves(mut s, 5.0, 5.0)
+    s.frame.unseen = false
+    for status in [sanguine.player.Status.Paused, .Loading, .Idle] {
+        s.player.status = status
+        assert !meter_moves(mut s, 5.0, 5.0)
+    }
+    // Its row is not in another list, and here not in the library either.
+    s.player.status = .Playing
+    s.playing_from = "elsewhere"
+    on(mut s, .Open(1))
+    assert !meter_moves(mut s, 5.0, 5.0)
+}
+
+test "numbers, icons and the meter share the heading's center" {
+    let s = sanguine.dev.made_up.app()
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.Window.headless(.Dark)
+    s.rows = []
+    for i in 0..12_000u64 { s.rows.push(i % 2400) }
+    for first in [0u64, 40, 998, 999, 3304, 9998, 9999] {
+        s.scroll = first.to_f32() * ROW_H
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let cell = number_at(w, first)
+        let page = ui.key("root").child("body").child("page")
+        let num = w.rect_of(page.child("songs_area").child("songs").index(first).child("cells").child("n").child("rest").child("room").child("num")) ?? ui.Rect.zero()
+        let head = w.rect_of(page.child("thead").child("bar").child("names").child("n").child("t")) ?? ui.Rect.zero()
+        let middle = cell.x + cell.w / 2.0
+        assert std.f32.abs(num.x + num.w / 2.0 - middle) <= 1.0 && std.f32.abs(head.x + head.w / 2.0 - middle) <= 1.0
+        assert std.f32.abs(num.y + num.h / 2.0 - cell.y - cell.h / 2.0) <= 0.5
+        // On one line, and clear of the title.
+        assert num.h < 20.0 && num.x + num.w <= cell.x + cell.w + 8.0
+    }
+}
+
+test "a row keeps its number while a row is dragged" {
+    let s = real()
+    on(mut s, .Open(1))
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.Window.headless(.Dark)
+    let icon = ui.key("root").child("body").child("page").child("songs_area").child("songs").index(0).child("cells").child("n").child("go")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(icon) is .Some(_)
+    on(mut s, .DragRow { row: 0, dy: 0.0, stage: .Start })
+    on(mut s, .DragRow { row: 0, dy: ROW_H, stage: .Move })
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(icon) is .None
+}
+
+test "the whole library's plus says what it is after a moment, and makes a playlist" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let hold = ui.key("root").child("body").child("side").child("lists_head").child("at").child("hold_new")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(r) = w.rect_of(hold.child("new")) else { assert false; return }
+    w.input_with(mut s, .Move { x: r.x + 10.0, y: r.y + 10.0 }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(hold.child("tag")) is .None
+    on(mut s, .NameDue(s.name_waits))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(t) = w.rect_of(hold.child("tag").child("box")) else { assert false; return }
+    assert t.x == s.side_room(OPEN_W) + 2.0
+    w.input_with(mut s, .Move { x: 600.0, y: 400.0 }, show, update_into)
+    assert s.names is .Off
+    w.input_with(mut s, .Activate { id: hold.child("new") }, show, update_into)
+    assert s.naming is .Some(_)
+}
+
+test "the mouse's side buttons go back and forward and touch nothing else" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let (back, forward) = (ui.engine.mac_key(ui.engine.HOST_KEY_BACK), ui.engine.mac_key(ui.engine.HOST_KEY_FORWARD))
+    assert back == ui.KeyIn.Back && forward == ui.KeyIn.Forward
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    // With nowhere to go they do nothing.
+    w.input_with(mut s, .Key { key: back }, show, update_into)
+    w.input_with(mut s, .Key { key: forward }, show, update_into)
+    assert s.open == 0 && s.trail.len() == 0 && s.ahead.len() == 0
+    on(mut s, .Open(1))
+    on(mut s, .ToggleQueue)
+    s.asks = []
+    // The pointer is over a song.
+    w.input_with(mut s, .Move { x: 600.0, y: 300.0 }, show, update_into)
+    w.input_with(mut s, .Key { key: back }, show, update_into)
+    assert s.open == 0 && s.ahead.len() == 1 && (s.panel is .Queue) && s.asks.len() == 0
+    w.input_with(mut s, .Key { key: forward }, show, update_into)
+    assert s.open == 1 && s.trail.len() == 1 && (s.panel is .Queue) && s.asks.len() == 0
+    // They work while words are being typed, and type nothing.
+    w.input_with(mut s, .Focus { id: search_id() }, show, update_into)
+    w.input_with(mut s, .Key { key: .Char { ch: 'a' } }, show, update_into)
+    assert s.query == "a"
+    w.input_with(mut s, .Key { key: back }, show, update_into)
+    assert s.query == "" && s.open == 1
+    w.input_with(mut s, .Key { key: forward }, show, update_into)
+    assert s.query == "a"
+}
+
+/// Presses and releases the right button at `x`, `y`, as each system reports it.
+fn right_click(mut w: ui.Scene<Msg>, mut s: App, x: f32, y: f32) {
+    let (a, b) = ((x * 16.0).to_i32(), (y * 16.0).to_i32())
+    let right: u32 = 1u32 << ui.engine.BUTTON_SHIFT
+    let _ = ui.engine.dispatch_host_event_with(ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: right, a, b, t_ns: w.now_ns }, mut w, mut s, show, update_into)
+    let _ = ui.engine.dispatch_host_event_with(ui.engine.HostEvent { kind: ui.engine.EV_UP, mods: right, a, b, t_ns: w.now_ns }, mut w, mut s, show, update_into)
+}
+
+test "the plus stays by the library's edge while it slides, and covers its heading" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = strip_after(mut w, mut sh, mut s, 16)
+    let head = ui.key("root").child("body").child("side").child("lists_head")
+    let whole = (w.rect_of(new_id()) ?? ui.Rect.zero()).x
+    w.input_with(mut s, .Activate { id: ui.key("root").child("title").child("side") }, show, update_into)
+    let _ = strip_after(mut w, mut sh, mut s, 0)
+    let last = whole
+    for _ in 0..4 {
+        let _ = strip_after(mut w, mut sh, mut s, 25)
+        let r = w.rect_of(new_id()) ?? ui.Rect.zero()
+        assert r.x < last && r.x >= SIDE_EDGE
+        if w.rect_of(head.child("heading")) is .Some(words) { assert words.x + words.w <= r.x }
+        last = r.x
+    }
+    let _ = strip_after(mut w, mut sh, mut s, 300)
+    let r = w.rect_of(new_id()) ?? ui.Rect.zero()
+    assert r.x + r.w / 2.0 == RAIL / 2.0 && (w.rect_of(head.child("heading")) is .None)
+}
+
+test "a click on the speaker silences the player, and another brings the volume back" {
+    let s = real()
+    s.player.volume = 63
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let mute = ui.key("root").child("player").child("right").child("volume").child("mute")
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(mute) is .Some(_)
+    w.input_with(mut s, .Activate { id: mute }, show, update_into)
+    assert s.player.volume == 0 && s.asks == [sanguine.player.Ask.Volume(0)]
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Activate { id: mute }, show, update_into)
+    assert s.player.volume == 63
+    // Turned down to nothing by hand, there is no volume to go back to.
+    on(mut s, .Volume(0))
+    on(mut s, .Mute)
+    assert s.player.volume == 50
+}
+
+/// The settings, opened with a click and at rest.
+priv fn set_up(mut s: App, mut w: ui.Scene<Msg>, mut sh: ui.FakeShell) {
+    s.kept = .Some(sanguine.player.Kept {})
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .OpenSettings, mut cmds)
+    w.invalidate()
+    settle(mut s, mut w, mut sh)
+    w.input_with(mut s, .Focus { id: settings_nav_id(s.shown_settings()) }, show, update_into)
+}
+
+priv fn setting_id(section: str, name: str) -> ui.Id { settings_id().child("sides").child("page").child("area").child("list").index(0).child(section).child("card").child(name) }
+
+test "the settings are in the middle of any window, and never larger than they need" {
+    for (width, height, wide, high) in [(OPEN_W, OPEN_H, SHEET_W, OPEN_H - 2.0 * SHEET_EDGE), (LEAST_W, LEAST_H, LEAST_W - 2.0 * SHEET_EDGE, LEAST_H - 2.0 * SHEET_EDGE), (1871.0, 1101.0, SHEET_W - 1.0, SHEET_H - 1.0)] {
+        let s = real()
+        s.view_w = width
+        s.view_h = height
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, width, height)
+        set_up(mut s, mut w, mut sh)
+        assert w.rect_of(settings_id()) == .Some(ui.Rect.new((width - wide) / 2.0, (height - high) / 2.0, wide, high))
+    }
+}
+
+test "the settings leave the page and the history alone, and shut in every way" {
+    for way in 0..4u64 {
+        let s = real()
+        on(mut s, .Open(1))
+        s.scroll = 0.0
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+        set_up(mut s, mut w, mut sh)
+        // What is behind hears nothing.
+        for key in [ui.KeyIn.Back, .Space] { w.input_with(mut s, .Key { key }, show, update_into) }
+        assert s.settings && s.open == 1 && s.trail.len() == 1 && s.ahead.len() == 0
+        let _ = std.mem.take(mut s.asks)
+        // Something is looked for, which Escape puts away first.
+        on(mut s, .FindSetting("vol"))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        if way == 0 {
+            w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+            assert s.settings && s.settings_query == ""
+            w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+        }
+        if way == 1 { click(mut s, mut w, 20.0, 400.0) }
+        if way == 2 { w.input_with(mut s, .Activate { id: settings_id().child("sides").child("page").child("corner").child("close") }, show, update_into) }
+        if way == 3 { on(mut s, .ByKey(.CloseSettings)) }
+        assert !s.settings && s.open == 1 && s.trail.len() == 1 && s.asks.len() == 0
+        w.invalidate()
+        settle(mut s, mut w, mut sh)
+        assert w.rect_of(settings_id()) is .None
+    }
+}
+
+test "the settings open again at the page they were left at, with nothing looked for" {
+    let s = real()
+    s.kept = .Some(sanguine.player.Kept {})
+    on(mut s, .OpenSettings)
+    assert s.shown_settings() == .Appearance && s.settings_pages() == [.Appearance, .Playback, .Sound, .Storage, .Account]
+    on(mut s, .ShowSettings(.Playback))
+    on(mut s, .FindSetting("theme"))
+    on(mut s, .CloseSettings)
+    on(mut s, .OpenSettings)
+    assert s.shown_settings() == .Playback && s.settings_query == ""
+    // Logging out shuts them, and the page is still remembered.
+    s.set_account("out", "", "")
+    assert !s.settings && s.settings_page == .Playback
+}
+
+test "a setting is found by its name, its page or its heading" {
+    let s = real()
+    s.kept = .Some(sanguine.player.Kept {})
+    let wanted: Vec<(str, Vec<str>)> = [("LEVEL", ["Zoom level", "Normalize volume", "Volume level"]), ("force", ["Force volume"]), ("appear", ["Theme", "Zoom level", "Page width", "Compact library"]), ("log out", ["Logged in as"]), ("profile", ["New playlists on profile", "Privacy options"]), ("covers", ["Compact library"]), ("activity", ["Privacy options"]), ("nothing", [])]
+    for (words, want) in wanted {
+        on(mut s, .FindSetting(words.clone()))
+        assert [f.1.clone() for f in s.found_settings()] == want
+    }
+    on(mut s, .FindSetting("level"))
+    on(mut s, .ShowSettings(.Playback))
+    assert s.settings_query == "" && s.shown_settings() == .Playback
+}
+
+test "a list opens under its setting with what is chosen, over the settings, by mouse and by key" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    set_up(mut s, mut w, mut sh)
+    let pick = setting_id("Colors", "Theme").child("pick")
+    let .Some(r) = w.rect_of(pick) else { assert false; return }
+    click(mut s, mut w, r.x + 10.0, r.y + 10.0)
+    assert s.menu.open && !s.by_key && s.menu.chosen() == .Some(1) && offered(s.menu.items) == ["Light", "Dark"]
+    settle(mut s, mut w, mut sh)
+    let .Some(first) = w.rect_of(choices_id(false).index(0)) else { assert false; return }
+    let .Some(sheet) = w.rect_of(ui.key("root").child("menu").child("window").child("sheet_place").child("sheet")) else { assert false; return }
+    assert sheet.x + sheet.w == r.x + r.w && sheet.y == r.y + r.h + 4.0
+    click(mut s, mut w, first.x + 10.0, first.y + 10.0)
+    assert !s.dark && !s.menu.open && s.settings
+    settle(mut s, mut w, mut sh)
+    // Escape shuts the list, then the settings.
+    for _ in 0..12 { if w.focused() != pick { w.input_with(mut s, .Key { key: .Tab }, show, update_into) } }
+    assert w.focused() == pick
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    assert s.menu.open && s.by_key && s.menu.at == .Some(0)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Key { key: .Down }, show, update_into)
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    assert s.dark && !s.menu.open && s.settings
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Key { key: .Space }, show, update_into)
+    assert s.menu.open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+    assert !s.menu.open && s.settings
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+    assert !s.settings
+}
+
+/// Signed in, with everything there to be set.
+priv fn full() -> App {
+    let s = real()
+    s.frame.drawn_by_app = true
+    s.kept = .Some(sanguine.player.Kept {})
+    s.on_computer(sanguine.player.Computer { version: "1.2.3", at_login: .Some(.No), notifies: true }, "light")
+    s.devices = [sanguine.player.Device { id: "a", name: "Desk" }, sanguine.player.Device { id: "b", name: "Amplifier" }]
+    s.stored = .Some(1_234_567_890)
+    s.quality = .Some(0)
+    s.licenses = "/x/licenses.txt"
+    s
+}
+
+fn names(s: App, p: SettingsPage) -> Vec<str> { [one.name.clone() for one in s.settings_on(p)] }
+
+test "only what works here is offered" {
+    let s = full()
+    assert s.settings_pages() == [.General, .Appearance, .Playback, .Sound, .Storage, .Account, .About]
+    assert names(s, .General) == ["Open on startup", "Minimize when closed", "Song changes"]
+    assert names(s, .Playback) == ["Autoplay", "Allow explicit content"] && names(s, .Appearance) == ["Theme", "Zoom level", "Page width", "Compact library"]
+    assert names(s, .Sound) == ["Streaming quality", "Normalize volume", "Volume level", "Output device", "Exclusive mode", "Force volume"]
+    assert names(s, .Account) == ["Logged in as", "New playlists on profile", "Your account", "Login methods", "Connected apps", "Privacy options"]
+    assert names(s, .Storage) == ["Space for saved songs", "Saved now"] && names(s, .About) == ["Version", "Licenses"]
+    // A desktop with its own title bar, a system that lists no devices, and no engine at all.
+    s.frame.drawn_by_app = false
+    s.devices = []
+    // Spotify wouldn't say.
+    s.quality = .None
+    assert names(s, .General) == ["Open on startup", "Song changes"] && names(s, .Sound) == ["Normalize volume", "Volume level", "Force volume"]
+    assert App.signed_out().settings_pages() == [.Appearance]
+    // Every list has one choice that is chosen.
+    let s = full()
+    for from in [Picker.Theme, .Zoom, .Width, .Quality, .Level, .Device, .Room] {
+        let on: u64 = 0
+        for one in s.picks(from) { if one.on { on += 1 } }
+        assert on == 1
+    }
+}
+
+/// Flips the switch `name` on the first page.
+fn flip(mut s: App, name: str) {
+    for one in s.settings_on(.General) { if one.name == name && one.control is .Switch { does, .. } { on(mut s, does.clone()); return } }
+}
+
+test "opening on startup is one switch, and opening minimized another once it is on" {
+    let s = full()
+    flip(mut s, "Open on startup")
+    assert s.computer.at_login == .Some(.Yes) && names(s, .General)[..2] == ["Open on startup", "Open minimized"]
+    flip(mut s, "Open minimized")
+    assert s.computer.at_login == .Some(.Minimized)
+    flip(mut s, "Open minimized")
+    assert s.computer.at_login == .Some(.Yes)
+    flip(mut s, "Open on startup")
+    assert s.computer.at_login == .Some(.No) && !names(s, .General).contains("Open minimized")
+}
+
+test "the theme can follow the desktop" {
+    let s = full()
+    assert s.dark && offered(s.picks(.Theme)) == ["System", "Light", "Dark"]
+    on(mut s, .SetTheme(.System))
+    assert !s.dark
+    s.on_computer(s.computer.clone(), "dark")
+    assert s.dark
+    on(mut s, .SetTheme(.Light))
+    s.on_computer(s.computer.clone(), "dark")
+    assert !s.dark
+    // A desktop that doesn't say can't be followed, and changes nothing.
+    on(mut s, .SetTheme(.Dark))
+    s.on_computer(s.computer.clone(), "")
+    assert s.dark && offered(s.picks(.Theme)) == ["Light", "Dark"]
+}
+
+test "the close button can minimize, and Ctrl with Q still quits" {
+    for hides in [false, true] {
+        let s = full()
+        on(mut s, .CloseHides(hides))
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        w.input_with(mut s, .Activate { id: ui.key("root").child("title").child("close") }, show, update_into)
+        assert w.quit == !hides && (s.frame_acts == [ui.FrameAct.Minimize]) == hides
+        w.input_with(mut s, .Key { key: .Char { ch: 'q' }, mods: ui.Mods { cmd: true } }, show, update_into)
+        assert w.quit
+    }
+    // Where the desktop draws the close button there is nothing to minimize with.
+    let s = full()
+    s.close_hides = true
+    s.frame.drawn_by_app = false
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .CloseWindow, mut cmds)
+    assert s.frame_acts.len() == 0
+}
+
+test "an output device that is gone stays chosen, and says so" {
+    let s = full()
+    on(mut s, .SetDevice { id: "b", name: "Amplifier" })
+    assert s.asks == [sanguine.player.Ask.Set(sanguine.player.Kept { device: "b", device_name: "Amplifier" })]
+    s.devices = [sanguine.player.Device { id: "a", name: "Desk" }]
+    let all = s.picks(.Device)
+    assert offered(all) == ["System default", "Desk", "Amplifier"] && all[2].on
+    assert s.settings_on(.Sound)[3].does.starts_with("Not connected")
+}
+
+test "what waits for the player can be applied now, once, and the button is off while that runs" {
+    let s = full()
+    s.settings_page = .Sound
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    set_up(mut s, mut w, mut sh)
+    let note = settings_id().child("sides").child("page").child("foot").child("waits")
+    assert w.rect_of(note) is .None
+    on(mut s, .ApplyNow)
+    s.asks = []
+    on(mut s, .SetRoom(500))
+    on(mut s, .Exclusive(true))
+    s.waiting = true
+    s.asks = []
+    for page in [SettingsPage.Sound, .Storage] {
+        on(mut s, .ShowSettings(page))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert w.rect_of(note) is .Some(_)
+    }
+    on(mut s, .ShowSettings(.General))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(note) is .None
+    on(mut s, .ShowSettings(.Sound))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    for _ in 0..2 {
+        w.input_with(mut s, .Activate { id: note.child("apply") }, show, update_into)
+        assert s.applying && s.asks == [sanguine.player.Ask.ApplyNow] && s.waits_text().starts_with("Applying")
+    }
+    // Changed back, or done.
+    s.applying = false
+    s.waiting = false
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(note) is .None
+}
+
+test "clearing the cache asks first, over the settings, and comes back to them" {
+    for sure in [false, true] {
+        let s = full()
+        s.settings_page = .Storage
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, LEAST_W, LEAST_H)
+        set_up(mut s, mut w, mut sh)
+        s.asks = []
+        w.input_with(mut s, .Activate { id: setting_id("Cache", "Saved now").child("press") }, show, update_into)
+        settle(mut s, mut w, mut sh)
+        assert s.clearing && s.asks.len() == 0
+        let panel = ui.key("root").child("clear_cache").child("dim").child("middle").child("panel")
+        let .Some(go) = w.rect_of(panel.child("buttons").child("go")) else { assert false; return }
+        assert w.focused() == keep_cache_id()
+        if sure { click(mut s, mut w, go.x + 9.0, go.y + 9.0) } else { w.input_with(mut s, .Key { key: .Escape }, show, update_into) }
+        assert !s.clearing && s.settings && s.asks.len() == (if sure { 1 } else { 0 })
+        assert !sure || s.asks == [sanguine.player.Ask.ClearCache]
+    }
+}
+
+test "sizes read the way people say them" {
+    let sizes: Vec<(u64, str)> = [(0, "no space"), (900_000, "less than 1 MB"), (3_000_000, "3 MB"), (999_000_000, "999 MB"), (1_000_000_000, "1 GB"), (1_234_567_890, "1.2 GB"), (1_960_000_000, "2 GB")]
+    for (n, words) in sizes { assert size_text(n) == words }
+}
+
+/// Signed in as Ann, with a playlist of one's own and one of someone else's at real addresses.
+priv fn owned() -> App {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "spotify:playlist:m", state: .Waiting, mine: true, public: .Some(false) }, sanguine.library.Playlist { name: "Theirs", id: "spotify:playlist:t", state: .Waiting }])
+    s.me_name = "Ann Lee"
+    at_liked(mut s)
+    s.asks = []
+    s
+}
+
+priv fn asks_who(s: App) -> u64 {
+    let n: u64 = 0
+    for a in s.asks { if a is .Maker(_) { n += 1 } }
+    n
+}
+
+test "who made a page is asked when it is opened, until it is known" {
+    let s = owned()
+    // One's own name is here already.
+    on(mut s, .Open(1))
+    on(mut s, .Open(0))
+    assert asks_who(s) == 0
+    on(mut s, .Open(2))
+    assert asks_who(s) == 1
+    // It couldn't be had, so it is asked for the next time.
+    s.set_maker("spotify:playlist:t", "", "", 0, "")
+    on(mut s, .Open(0))
+    on(mut s, .Open(2))
+    assert asks_who(s) == 2
+    s.set_maker("spotify:playlist:t", "Bob", "", 0, "")
+    // A fresh list doesn't take it away.
+    s.set_playlists([sanguine.library.Playlist { name: "Theirs", id: "spotify:playlist:t", state: .Waiting }])
+    on(mut s, .Open(0))
+    on(mut s, .Open(1))
+    assert asks_who(s) == 2 && s.library.playlists[1].by == "Bob"
+    on(mut s, .Visit { id: "spotify:artist:ann", name: "Ann", cover: "" })
+    assert asks_who(s) == 2
+    on(mut s, .Visit { id: "spotify:album:x", name: "Album", cover: "" })
+    assert asks_who(s) == 3
+    // One for a page that has gone does no harm.
+    s.set_maker("spotify:playlist:gone", "Bob", "", 0, "")
+}
+
+/// Whether the header has a line about who made the page, once `s` is drawn.
+priv fn says_who(mut w: ui.Scene<Msg>, s: App) -> bool {
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.rect_of(ui.key("root").child("body").child("page").child("header").child("words").child("by").child("t")) is .Some(_)
+}
+
+test "a page says who made it, and an album's artist is a link" {
+    let s = owned()
+    let words = ui.key("root").child("body").child("page").child("header").child("words")
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    assert says_who(mut w, s)
+    on(mut s, .Open(1))
+    assert says_who(mut w, s)
+    // The line is empty until the name is here, and the buttons don't move when it comes.
+    on(mut s, .Open(2))
+    assert !says_who(mut w, s)
+    let play = ui.key("root").child("body").child("page").child("header").child("buttons").child("play")
+    let before = w.rect_of(play)
+    assert before is .Some(_)
+    s.set_maker("spotify:playlist:t", "Bob", "", 0, "")
+    s.add_songs("spotify:playlist:t", "", [song("a")], true, true)
+    assert says_who(mut w, s) && w.rect_of(play) == before
+    on(mut s, .Search("words"))
+    let _ = says_who(mut w, s)
+    assert w.rect_of(words.child("by")) is .None
+    on(mut s, .Visit { id: "spotify:album:x", name: "Album", cover: "c" })
+    s.set_maker("spotify:album:x", "Ann, Bob", "spotify:artist:ann", 1999, "")
+    let _ = says_who(mut w, s)
+    assert s.link_at(maker_id()) == .Some(Link { words: "View artist", id: "spotify:artist:ann", cover: "c" })
+    w.input_with(mut s, .Activate { id: maker_id() }, show, update_into)
+    assert s.library.playlists[s.open].id == "spotify:artist:ann" && s.library.playlists[s.open].name == "Ann"
+}
+
+/// The line of who made the open page, as it is worded.
+priv fn made_line(s: App) -> str { made_words(s.library.playlists[s.open]) }
+
+test "a playlist says whether it is public or private, and only when that is known" {
+    let s = owned()
+    let (public, private, plain) = ("Public  ·  Playlist by", "Private  ·  Playlist by", "Playlist by")
+    // Only the person sees what they like, and the library says it of their own: both are there in the first frame.
+    assert made_line(s) == private
+    on(mut s, .Open(1))
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    assert made_line(s) == private && says_who(mut w, s)
+    // It was changed on another device.
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "spotify:playlist:m", mine: true, public: .Some(true) }, sanguine.library.Playlist { name: "Theirs", id: "spotify:playlist:t", state: .Waiting }])
+    assert made_line(s) == public && says_who(mut w, s)
+    // Who made it says nothing about one's own.
+    s.set_maker("spotify:playlist:m", "Ann", "spotify:user:ann", 0, "")
+    assert made_line(s) == public
+    on(mut s, .Open(2))
+    for (said, words) in [(Option<bool>.Some(true), public), (Option<bool>.Some(false), private), (Option<bool>.None, plain)] {
+        s.set_maker("spotify:playlist:t", "Bob", "spotify:user:bob", 0, "", said)
+        assert made_line(s) == words && says_who(mut w, s)
+        // A fresh list says nothing of someone else's, and takes nothing away.
+        s.set_playlists([sanguine.library.Playlist { name: "Theirs", id: "spotify:playlist:t", state: .Waiting }])
+        assert made_line(s) == words
+        on(mut s, .Open(1))
+    }
+    on(mut s, .Visit { id: "spotify:album:x", name: "Album", cover: "c" })
+    s.set_maker("spotify:album:x", "Ann", "spotify:artist:ann", 1999, "ep")
+    assert made_line(s) == "EP by"
+}
+
+test "the shape before a page's maker is as wide as the words that most likely come" {
+    for (id, words) in [("spotify:playlist:x", "Public  ·  Playlist by"), ("radio:spotify:track:a", "Playlist by"), ("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M", "Playlist by"), ("spotify:album:x", "Album by")] {
+        assert likely_words(sanguine.library.Playlist { name: "", id: id.clone() }) == words
+    }
+}
+
+test "one's own playlist from an older library waits for whether it is public, and not for ever" {
+    for late in [true, false] {
+        let s = owned()
+        s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "spotify:playlist:m", state: .Waiting, mine: true }])
+        let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+        on(mut s, .Open(1))
+        assert s.lines_due() && !says_who(mut w, s)
+        if late { on(mut s, .LinesLate) } else { s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "spotify:playlist:m", state: .Waiting, mine: true, public: .Some(true) }]) }
+        assert !s.lines_due() && says_who(mut w, s) && made_line(s) == (if late { "Playlist by" } else { "Public  ·  Playlist by" })
+    }
+}
+
+test "a long artist leaves room for the year in every window" {
+    for (width, queue) in [(OPEN_W, false), (900.0, true), (LEAST_W, true)] {
+        let s = owned()
+        s.view_w = width
+        on(mut s, .Visit { id: "spotify:album:x", name: "Album", cover: "" })
+        s.set_maker("spotify:album:x", "The Extraordinarily Long Named Orchestra of the Northern Harbour Towns, Bartholomew Fitzgerald and Aleksandra Wisniewska-Kowalczyk With Friends and Family", "spotify:artist:ann", 1999, "")
+        if queue { on(mut s, .ToggleQueue) }
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, width, LEAST_H)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let header = ui.key("root").child("body").child("page").child("header")
+        let .Some(h) = w.rect_of(header) else { assert false; return }
+        let .Some(year) = w.rect_of(header.child("words").child("by").child("year")) else { assert false; return }
+        assert year.w > 0.0 && year.x + year.w <= h.x + h.w - 15.0
+    }
+}
+
+test "typing a playlist's name moves nothing else in its header" {
+    let header = ui.key("root").child("body").child("page").child("header")
+    for (width, height, queue) in [(OPEN_W, OPEN_H, false), (LEAST_W, LEAST_H, false), (LEAST_W, LEAST_H, true)] {
+        let s = owned()
+        s.view_w = width
+        s.view_h = height
+        on(mut s, .Open(1))
+        s.add_songs("spotify:playlist:m", "", [song("a")], true, true)
+        if queue { on(mut s, .ToggleQueue) }
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, width, height)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let parts = [header, header.child("cover").child("art"), header.child("words").child("count"), header.child("words").child("by"), header.child("buttons")]
+        let before = [w.rect_of(p) for p in parts]
+        let .Some(play) = w.rect_of(header.child("buttons").child("play")) else { assert false; return }
+        on(mut s, .RenameList("spotify:playlist:m"))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert [w.rect_of(p) for p in parts] == before
+        // The cover's foot and the buttons' are level where there is room beside it.
+        if before[1] is .Some(art) && !queue { assert play.y + play.h == art.y + art.h }
+    }
+}
+
+test "Play in the header waits for songs on their way, and is gone from an empty playlist" {
+    let s = owned()
+    on(mut s, .Open(1))
+    let play = ui.key("root").child("body").child("page").child("header").child("buttons").child("play")
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Activate { id: play }, show, update_into)
+    assert s.play_next == "spotify:playlist:m"
+    s.add_songs("spotify:playlist:m", "", [], true, true)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(play) is .None
+}
+
+test "an album's page says which kind it is, as Spotify does" {
+    let s = owned()
+    on(mut s, .Visit { id: "spotify:album:x", name: "Album", cover: "" })
+    let artist = maker_id()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let ends: Vec<f32> = []
+    for (kind, word) in [("ep", "EP"), ("single", "Single"), ("album", "Album"), ("compilation", "Compilation"), ("", "Album")] {
+        assert kind_name(kind) == word
+        s.set_maker("spotify:album:x", "Ann", "spotify:artist:ann", 1999, kind)
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let .Some(r) = w.rect_of(artist) else { assert false; return }
+        ends.push(r.x)
+    }
+    // The word is on the page: the artist starts after it.
+    assert ends[0] < ends[1] && ends[3] > ends[2] && ends[4] == ends[2]
+}
+
+test "a playlist can't be given an empty name, by its button or by Enter" {
+    let s = owned()
+    on(mut s, .Open(1))
+    on(mut s, .RenameList("spotify:playlist:m"))
+    s.asks = []
+    let save = ui.key("root").child("rename").child("dim").child("middle").child("panel").child("buttons").child("go")
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    for typed in ["", "   "] {
+        on(mut s, .Renaming(typed.clone()))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let .Some(r) = w.rect_of(save) else { assert false; return }
+        w.input_with(mut s, .Down { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, show, update_into)
+        w.input_with(mut s, .Up { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, show, update_into)
+        w.input_with(mut s, .Focus { id: rename_id() }, show, update_into)
+        w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+        assert s.renaming == .Some(typed.clone()) && s.asks.len() == 0 && s.library.playlists[1].name == "Mix"
+    }
+    on(mut s, .Renaming("New"))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Activate { id: save }, show, update_into)
+    assert (s.renaming is .None) && s.library.playlists[1].name == "New"
+}
+
+test "the settings below the window's edge can be scrolled to with the keys" {
+    let s = full()
+    s.fit_zoom(LEAST_W, LEAST_H)
+    let w = ui.Scene.open<Msg>(256, LEAST_W, LEAST_H)
+    let sh = ui.FakeShell {}
+    set_up(mut s, mut w, mut sh)
+    on(mut s, .ShowSettings(.Appearance))
+    w.invalidate()
+    settle(mut s, mut w, mut sh)
+    assert s.room(.Settings, LEAST_W, LEAST_H).most() > 0.0
+    w.input_with(mut s, .Key { key: .PageDown }, show, update_into)
+    assert s.settings_scroll > 0.0
+    w.input_with(mut s, .Key { key: .PageUp }, show, update_into)
+    assert s.settings_scroll == 0.0
+}
+
+test "a question over a search in the settings gives the keys back to the search" {
+    let s = full()
+    on(mut s, .OpenSettings)
+    assert s.settings_focus() == settings_nav_id(s.shown_settings())
+    on(mut s, .FindSetting("cache"))
+    let w = opened(s, OPEN_W, OPEN_H)
+    assert s.settings_focus() == settings_search_id() && w.rect_of(settings_search_id()) is .Some(_)
+}
+
+test "Liked Songs has Spotify's own cover, also after the library came again" {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    for _ in 0..2 {
+        s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting }])
+        assert s.library.playlists[0].cover == sanguine.library.LIKED_COVER
+    }
+    at_liked(mut s)
+    assert s.wanted_covers().contains(sanguine.library.LIKED_COVER) && s.wanted_covers().contains("${SMALL}${sanguine.library.LIKED_COVER}")
+}
+
+test "with explicit songs off, one says why it doesn't play and the rest of a list does" {
+    let s = full()
+    let songs: Vec<sanguine.library.Song> = [song("a"), song("b")]
+    songs[0].explicit = true
+    s.add_songs("liked", "", songs, true, true)
+    on(mut s, .Open(0))
+    on(mut s, .AllowExplicit(false))
+    assert s.asks.len() > 0 && s.kept is .Some(k) && !k.explicit && k.autoplay
+    s.asks = []
+    on(mut s, .PlayRow(0))
+    assert s.asks.len() == 0 && said(s) == "Explicit songs are off [Open settings]" && s.player.track.uri == ""
+    on(mut s, .PlayList { id: "liked", name: "", cover: "" })
+    assert s.player.track.uri == "b"
+    // The engine starts with the same one, and so does the page's own button.
+    let asked = [a.clone() for a in s.asks if a is .PlayFrom { .. }]
+    assert asked == [sanguine.player.Ask.PlayFrom { context: "liked", uri: "b", copy: 0 }] && s.first_row() == 1
+    // Neither from the queue.
+    s.set_queue(lined_up(songs.clone(), ["context", "context"]))
+    s.asks = []
+    on(mut s, .SkipTo(1))
+    assert s.asks.len() == 0
+    on(mut s, .SkipTo(2))
+    assert s.asks == [sanguine.player.Ask.SkipTo(2)]
+    s.asks = []
+    on(mut s, .AllowExplicit(true))
+    on(mut s, .PlayRow(0))
+    assert s.player.track.uri == "a"
+}
+
+test "another streaming quality shows at once, and a refusal brings the old one back" {
+    let s = full()
+    on(mut s, .SetQuality(3))
+    assert s.quality == .Some(3) && s.asks == [sanguine.player.Ask.Quality(3)]
+    assert offered(s.picks(.Quality)) == ["Automatic", "Low", "Normal", "High", "Very high", "Lossless"] && s.picks(.Quality)[3].on
+    s.hear_quality(3)
+    assert s.settings_on(.Sound)[0].does.starts_with("Choose")
+    on(mut s, .SetQuality(5))
+    s.hear_quality(3)
+    assert s.quality == .Some(3) && s.settings_on(.Sound)[0].does.starts_with("Spotify kept")
+    on(mut s, .SetQuality(1))
+    assert s.settings_on(.Sound)[0].does.starts_with("Choose")
+}
+
+test "a playlist waiting to play when the engine stops doesn't start when it is opened later" {
+    let s = real()
+    on(mut s, .PlayList { id: "t", name: "Theirs", cover: "" })
+    assert s.play_next == "t"
+    s.engine_down("The player stopped. It’s starting again.")
+    assert s.play_next == ""
+    on(mut s, .Open(2))
+    s.asks = []
+    s.add_songs("t", "", [song("c")], true, true)
+    assert wants(s).len() == 0
+}
+
+test "the songs on a page are counted with commas, as every other count is" {
+    assert plural(1) == "1 song" && plural(9_999) == "9999 songs" && plural(12_000) == "12,000 songs"
+}
+
+test "the title bar shows the account's picture as soon as either copy of it is here" {
+    let s = real()
+    s.me_name = "ann"
+    s.me_cover = "https://i/x"
+    s.art.insert("https://i/x", ui.ImageId.none())
+    let ring = ui.key("root").child("title").child("profile").child("ring")
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert (w.rect_of(ring.child("art")) is .Some(_)) && (w.rect_of(ring.child("disc")) is .None)
+}
+
+test "a radio without a picture has one colour as a tile and in the sidebar" {
+    let s = real()
+    s.library.playlists.push(sanguine.library.Playlist { name: "Song a Radio", id: "spotify:playlist:r", radio_of: "spotify:track:a", visiting: true })
+    let tile = Thing { id: "spotify:playlist:r", name: "Song a Radio", by: "Playlist", cover: "" }
+    assert s.thing_seed(tile) == seed_of("spotify:track:a") && list_seed(s.library.playlists[s.library.playlists.len() - 1]) == seed_of("spotify:track:a")
+    assert s.thing_seed(Thing { id: "spotify:album:x", name: "X", by: "", cover: "" }) == seed_of("spotify:album:x")
+    assert s.thing_seed(Thing { id: sanguine.library.LIKED, name: "Liked Songs", by: "", cover: "c" }) == sanguine.theme.LIKED_TILE
+}
+
+/// A scene on the made-up library that a 2560x1440 window grew, then made 1120x740 again.
+priv fn grown_scene(mut s: App) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(512, 2560.0, 1440.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Resize { width: OPEN_W, height: OPEN_H }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w
+}
+
+test "a scene a large window grew gives its room back at rest and still draws the same" {
+    let s = sanguine.dev.made_up.app()
+    s.inter = true
+    let kept = grown_scene(mut s)
+    let w = grown_scene(mut s)
+    assert w.slab.shown.ghost_cap > 512
+    assert w.shrink_core(512)
+    assert w.slab.shown.ghost_cap == 512 && w.slab.prev.ghost_cap == 512
+    assert !w.shrink_core(512)
+    // Drawing on allocates nothing it may not, and shows what the scene that kept its room shows.
+    let sh = ui.FakeShell {}
+    on(mut s, .Open(1))
+    for _ in 0..3u64 {
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let _ = kept.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert w.slab.shown.id == kept.slab.shown.id && w.slab.shown.presented == kept.slab.shown.presented
+        assert w.slab.shown.alpha == kept.slab.shown.alpha && w.slab.shown.clip == kept.slab.shown.clip
+    }
+}
+
+test "what is on a page stays readable in a wide window, in the middle of the page" {
+    let body = ui.key("root").child("body").child("page")
+    for (width, wide) in [(OPEN_W, false), (1500.0, false), (1920.0, true), (2560.0, true)] {
+        for queue in [false, true] {
+            let s = real()
+            s.view_w = width
+            s.view_h = 1000.0
+            if queue { on(mut s, .ToggleQueue) }
+            let sides: Vec<(f32, f32)> = []
+            for home in [false, true] {
+                if home { on(mut s, .GoHome) }
+                let sh = ui.FakeShell {}
+                let w = ui.Scene.open<Msg>(256, width, 1000.0)
+                let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+                let .Some(page) = w.rect_of(body) else { assert false; return }
+                let .Some(r) = w.rect_of(if home { body.child("home_area").child("home").index(0) } else { row_id(0) }) else { assert false; return }
+                // The line around the page lies over 2 points of what is in it.
+                assert r.w <= s.page_most() + 2.5
+                sides.push((r.x - page.x, page.x + page.w - r.x - r.w))
+            }
+            for (left, right) in sides {
+                assert std.f32.abs(left - right) <= 1.5
+                assert std.f32.abs(left - sides[0].0) <= 0.5
+                assert (left > 2.0) == (s.page_room(width) > s.page_most() + 2.0)
+            }
+            if wide && !queue { assert sides[0].0 > 100.0 }
+            assert tiles_across(s.page_width(width)) <= 9
+        }
+    }
+    assert tiles_across(page_most(7.0)) == 7
+}
+
+test "the playing song's heart comes after its title, level with it, and leaves the controls alone" {
+    let now = ui.key("root").child("player").child("now")
+    for (wide, title) in [(LEAST_W, "Short"), (LEAST_W, "A Title Much Too Long for the Corner of Any Window"), (OPEN_W, "Short"), (2560.0, "A Title Much Too Long for the Corner of Any Window")] {
+        let s = answered("song")
+        s.player.track = sanguine.library.Song.new("spotify:track:1", title, "Ann", "One", 60_000)
+        let w = found_scene(mut s, wide, OPEN_H)
+        let words = now.child("song").child("words spotify:track:1")
+        let (.Some(heart), .Some(line), .Some(all)) = (w.rect_of(now.child("heart").child("like")), w.rect_of(words.child("title")), w.rect_of(now)) else { assert false; return }
+        // Capitals are half a point over the middle of their line.
+        assert heart.y + heart.h / 2.0 == line.y + line.h / 2.0 - 0.5 && heart.x + heart.w <= all.x + all.w
+        assert if title == "Short" { heart.x < line.x + 60.0 } else { heart.x == line.x + line.w }
+    }
+}
+
+test "the song's line fills evenly, from where it is to its end" {
+    let minute: u64 = 60_000_000_000
+    let at = line_shares(minute)
+    assert at == [0.25, 0.25, 0.375, 0.5, 1.0, 1.0]
+}
+
+/// A line of four minutes, a quarter full after the first, before that, then half a minute, one, three and nine later.
+fn line_shares(minute: u64) -> Vec<f32> {
+    [ui.canvas.run_share(t, minute, 4 * minute, 0.25) for t in [0u64, minute, minute * 3 / 2, minute * 2, minute * 4, minute * 10]]
+}
+
+test "a row has its three dots with the queue open too, and they stay while its menu is open" {
+    let s = real()
+    s.library.put(0, sanguine.library.Song { uri: "spotify:track:1", ..s.library.song(0) })
+    let dots = row_id(0).child("cells").child("dots")
+    for panel in [Panel.None, .Queue] {
+        s.panel = panel
+        let w = opened(s, OPEN_W, OPEN_H)
+        assert w.rect_of(dots) is .Some(_)
+    }
+}
+
+test "a page's content is as wide as was chosen, in the middle of it" {
+    let s = real()
+    s.view_w = 2560.0
+    let room = s.page_room(2560.0)
+    let wide: Vec<f32> = []
+    for width in [Width.Compact, .Loose, .Full] {
+        on(mut s, .SetWidth(width))
+        let sides = s.page_sides(2560.0)
+        assert std.f32.abs(s.page_width(2560.0) + sides.left + sides.right - room) <= 1.0
+        wide.push(s.page_width(2560.0))
+    }
+    assert tiles_across(wide[0]) == 7 && tiles_across(wide[1]) == 9 && wide[2] == room
+}
+
+/// What the player says while it goes from one way to another.
+priv fn says(s: App, repeat: sanguine.player.Repeat, shuffle: bool) -> sanguine.player.Player {
+    let p = s.player.clone()
+    p.repeat = repeat
+    p.shuffle = shuffle
+    p
+}
+
+test "a button that was pressed doesn't blink while the player goes there" {
+    let s = real()
+    s.now_ms = 5_000
+    s.player.repeat = .Context
+    on(mut s, .NextRepeat)
+    assert s.player.repeat == .Track
+    // As it was, then not at all, then as asked.
+    for r in [sanguine.player.Repeat.Context, .Off, .Track] { s.now_ms += 40; s.heard(says(s, r, false)); assert s.player.repeat == .Track }
+    assert s.presses_left() is .None
+    on(mut s, .Shuffle)
+    s.heard(says(s, .Track, false))
+    assert s.player.shuffle
+    // It stays with something else: then that is how it is, without waiting for more news.
+    s.end_presses()
+    assert s.player.shuffle
+    s.now_ms += s.presses_left() ?? 0
+    s.end_presses()
+    assert !s.player.shuffle && s.presses_left() is .None
+    // Later on it is believed at once, as when a phone changed it.
+    s.heard(says(s, .Off, true))
+    assert s.player.repeat == .Off && s.player.shuffle
+}
+
+test "a pause isn't undone by news from before it, but by another song" {
+    let s = real()
+    s.now_ms = 5_000
+    s.heard(playing("a", .Playing))
+    on(mut s, .Toggle)
+    s.heard(playing("a", .Playing))
+    assert !s.player.busy()
+    s.heard(playing("b", .Playing))
+    assert s.player.busy()
+}
+
+test "an apostrophe from the keyboard finds what is written with a round one" {
+    let s = real()
+    for typed in ["spotify's website", "spotify’s website"] {
+        s.settings_query = typed.clone()
+        assert s.found_settings().len() == 4
+    }
+}
+
+test "a page without songs says what goes there, or that there is nothing" {
+    let s = real()
+    s.library.set_playlists([sanguine.library.Playlist { name: "Mine", id: "spotify:playlist:a", mine: true }, sanguine.library.Playlist { name: "Theirs", id: "spotify:playlist:b" }, sanguine.library.Playlist { name: "Album", id: "spotify:album:c", visiting: true }])
+    let said: Vec<str> = []
+    for i in 0..4u64 { s.open = i; said.push(s.empty_text()) }
+    assert said == ["Songs you like appear here.", "Songs you add to this playlist appear here.", "This playlist has no songs.", "This album has no songs."]
+}
+
+test "the bar says only what happened when the connection failed, as the advice has its own place" {
+    let s = App {}
+    s.account = .Failed("Can’t reach Spotify. Check your internet and try again.")
+    assert headline(s) == ("Not connected", "Can’t reach Spotify") && two_sentences("One. Two.") == .Some(("One", "Two")) && two_sentences("One.") is .None
+}
+
+test "the song playing leads to its album, to itself in it and to its artist" {
+    let s = real()
+    s.view_w = OPEN_W
+    s.view_h = OPEN_H
+    let t = song("spotify:track:9")
+    t.album = "One"
+    t.album_uri = "spotify:album:1"
+    t.artist_uri = "spotify:artist:ann"
+    s.player.track = t.clone()
+    let now = playing_id().child("song")
+    let words = now.child("words ${t.uri}")
+    for (id, want) in [(now.child("cover"), "spotify:album:1"), (words.child("artist"), "spotify:artist:ann"), (words.child("title"), "spotify:album:1")] {
+        let w = ui.Scene.open<Msg>(512, OPEN_W, OPEN_H)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let r = w.rect_of(id) ?? ui.Rect.zero()
+        w.input_with(mut s, .Down { x: r.x + 5.0, y: r.y + 5.0 }, show, update_into)
+        w.input_with(mut s, .Up { x: r.x + 5.0, y: r.y + 5.0 }, show, update_into)
+        assert s.open_id() == want.clone() && s.link_at(id) is .Some(l) && l.id == want
+    }
+    // Its songs come in two parts, and the one playing is far down the second.
+    assert s.sought == t.uri && s.scroll == 0.0
+    s.add_songs("spotify:album:1", "", [song("spotify:track:x$i") for i in 0..30u64], true, false)
+    assert s.sought == t.uri && s.scroll == 0.0
+    let rest = [song("spotify:track:y$i") for i in 0..30u64]
+    rest.push(t.clone())
+    for i in 0..30u64 { rest.push(song("spotify:track:z$i")) }
+    s.add_songs("spotify:album:1", "", rest, false, true)
+    let (first, end) = s.rows_in_view(s.list_height(s.view_w, s.view_h))
+    assert s.sought == "" && first < 60 && end > 61
+    // Once it was shown, the page stays where the person takes it.
+    on(mut s, .Scroll(-200.0))
+    let at = s.scroll
+    s.add_songs("spotify:album:1", "", [song("spotify:track:q")], false, true)
+    assert s.scroll == at
+}
+
+test "an empty playlist of one's own leads to the search, and nobody else's does" {
+    let find = ui.key("root").child("body").child("page").child("empty").child("find")
+    for (id, mine, leads) in [("spotify:playlist:own", true, true), (sanguine.library.LIKED, false, true), ("spotify:playlist:theirs", false, false), ("spotify:album:1", false, false)] {
+        let s = real()
+        if id != sanguine.library.LIKED { s.library.playlists.push(sanguine.library.Playlist { name: "P", id: id.clone(), mine }) }
+        on(mut s, .Visit { id: id.clone(), name: "P", cover: "" })
+        s.add_songs(id, "", [], true, true)
+        let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert (w.rect_of(find) is .Some(_)) == leads
+        if !leads { continue }
+        w.input_with(mut s, .Activate { id: find }, show, update_into)
+        s.library.set_state(id, .Failed("No connection"))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert w.rect_of(find) is .None
+    }
+}
+
+test "a song is marked only where it plays from, and that page's button says so" {
+    let s = real()
+    let tune = song("spotify:track:1")
+    for id in ["spotify:playlist:a", "spotify:playlist:b"] {
+        s.library.playlists.push(sanguine.library.Playlist { name: "P", id: id.clone(), mine: true })
+        s.add_songs(id, "", [tune.clone(), song("spotify:track:2")], true, true)
+    }
+    let said = sanguine.player.Player { status: .Playing, track: tune.clone(), context: "spotify:playlist:a" }
+    s.heard(said.clone())
+    assert s.plays_here(tune.uri, "spotify:playlist:a") && !s.plays_here(tune.uri, "spotify:playlist:b") && s.plays_now("spotify:playlist:a")
+    // Its button stops it and lets it go on, and the other page's starts that one.
+    let play = ui.key("root").child("body").child("page").child("header").child("buttons").child("play")
+    on(mut s, .Visit { id: "spotify:playlist:a", name: "", cover: "" })
+    assert opened(s, OPEN_W, OPEN_H).rect_of(play.child("sign").child("plays")) is .Some(_)
+    for want in [sanguine.player.Ask.Pause, .Resume] {
+        let w = opened(s, OPEN_W, OPEN_H)
+        s.asks = []
+        w.input_with(mut s, .Activate { id: play }, show, update_into)
+        assert s.asks[s.asks.len() - 1] == want.clone()
+    }
+    on(mut s, .Visit { id: "spotify:playlist:b", name: "", cover: "" })
+    let w = opened(s, OPEN_W, OPEN_H)
+    s.asks = []
+    w.input_with(mut s, .Activate { id: play }, show, update_into)
+    assert s.playing_from == "spotify:playlist:b"
+    // The player still tells of the one before, and then of the new one.
+    s.heard(said.clone())
+    assert s.plays_here(tune.uri, "spotify:playlist:b")
+    s.heard(sanguine.player.Player { context: "spotify:playlist:b", ..said.clone() })
+    assert s.plays_here(tune.uri, "spotify:playlist:b")
+    // A phone had it play from somewhere else.
+    s.heard(sanguine.player.Player { context: "spotify:playlist:a", ..said.clone() })
+    assert s.plays_here(tune.uri, "spotify:playlist:a") && !s.plays_now("spotify:playlist:b")
+}
+
+test "the cover of the song playing leads to where it plays from, and to its album without that" {
+    let s = real()
+    let t = song("spotify:track:1")
+    t.album_uri = "spotify:album:1"
+    t.artist_uri = "spotify:artist:ann"
+    s.library.playlists.push(sanguine.library.Playlist { name: "Mine", id: "spotify:playlist:a", mine: true })
+    let cover = playing_id().child("song").child("cover")
+    for (from, to, words) in [("spotify:playlist:a", "spotify:playlist:a", "View playlist"), (sanguine.library.LIKED, sanguine.library.LIKED, "View Liked Songs"), ("spotify:artist:ann", "spotify:artist:ann", "View artist"), ("", "spotify:album:1", "View album"), ("spotify:station:x", "spotify:album:1", "View album")] {
+        s.player = sanguine.player.Player { status: .Playing, track: t.clone() }
+        s.playing_from = from.clone()
+        assert s.link_at(cover) is .Some(l) && l.id == to.clone() && l.words == words
+        let w = opened(s, OPEN_W, OPEN_H)
+        w.input_with(mut s, .Activate { id: cover }, show, update_into)
+        assert s.open_id() == to.clone()
+    }
+}
+
+/// The part whose words show at the middle of `id`.
+priv fn words_on(w: ui.Scene<Msg>, id: ui.Id) -> ui.Id {
+    let r = w.rect_of(id) ?? ui.Rect.zero()
+    if w.words_at(r.x + r.w / 2.0, r.y + r.h / 2.0) is .Some(i) { w.slab.v.decl.id[i] } else { ui.Id.none() }
+}
+
+test "the words under the pointer are found where they show, whether they can be clicked or not" {
+    let s = real()
+    let t = song("spotify:track:1")
+    t.title = "A Very Long Title That Has No Chance Of Being Read Whole In The Little Room There Is For It"
+    s.player.track = t.clone()
+    let w = opened(s, OPEN_W, OPEN_H)
+    let cells = row_id(1).child("cells")
+    let row = cells.child("what").child("song").child("title")
+    for id in [row, cells.child("album_cell").child("album"), playing_id().child("song").child("words ${t.uri}").child("title")] { assert words_on(w, id) == id }
+    // Beside words, and outside the window, there are none.
+    assert words_on(w, cells.child("what").child("cover")).is_none() && w.words_at(-1.0, -1.0) is .None
+    // Under a menu nothing of the page is pointed at.
+    let place = w.rect_of(row) ?? ui.Rect.zero()
+    on(mut s, .OpenMenu { about: .Row(0), x: place.x, y: place.y, above: place.y, by_key: false, from: ui.Id.none() })
+    let over = opened(s, OPEN_W, OPEN_H)
+    assert over.rect_of(row) is .Some(_) && words_on(over, row) != row
+}
+
+priv const A_MS: u64 = 1_000_000
+
+priv fn a_line(name: str, over: f32) -> ui.engine.Line { ui.engine.Line { id: ui.key(name), words: 7, room: 100.0, over } }
+
+/// How far the line under the pointer has gone `ms` after the start, or -1 where it is cut short.
+priv fn far_at(r: ui.engine.Reading, ms: u64) -> f32 { if r.shows(ms * A_MS)[0] is .Some((_, far)) { far } else { -1.0 } }
+
+test "a line too long for its room rests, goes to its end, rests there and comes back" {
+    let r = ui.engine.Reading {}
+    r.point(.Some(a_line("a", 84.0)), 0)
+    for (ms, want) in [(0u64, -1.0f32), (690, -1.0), (1_701, 42.0), (2_701, 84.0), (3_390, 84.0), (4_402, 42.0), (5_402, 0.0), (6_090, 0.0), (7_103, 42.0)] { assert std.f32.abs(far_at(r, ms) - want) <= 1.0 }
+    // It is drawn again when it has moved, and not while it rests.
+    assert r.due_ns(0) is .Some(due) && due > ui.engine.READ_WAIT
+    // One that fits never moves, and asks for nothing.
+    r.point(.Some(a_line("b", 0.0)), 1_700 * A_MS)
+    assert far_at(r, 9_000) == -1.0
+}
+
+test "a line the pointer left comes home, and goes on from where it is when the pointer is back" {
+    let r = ui.engine.Reading {}
+    r.point(.Some(a_line("a", 84.0)), 0)
+    r.point(.None, 1_701 * A_MS)
+    let half = r.shows((1_701 + 110) * A_MS)[1]
+    assert half is .Some((_, far)) && far > 15.0 && far < 27.0
+    assert r.shows((1_701 + 221) * A_MS)[1] is .None
+    r.point(.Some(a_line("a", 84.0)), (1_701 + 110) * A_MS)
+    assert r.shows((1_701 + 111) * A_MS)[1] is .None && far_at(r, 1_701 + 111) > 15.0
+    // Other words in its place begin anew.
+    r.point(.Some(ui.engine.Line { words: 8, ..a_line("a", 84.0) }), 2_000 * A_MS)
+    assert far_at(r, 2_100) == -1.0
+}
+
+test "the playlist that plays has the level meter in the library, under the plus or over its cover" {
+    let s = real()
+    s.library.playlists.push(sanguine.library.Playlist { name: "A playlist with a name that is far too long for the library beside the page", id: "spotify:playlist:a", mine: true })
+    let i = s.library.playlists.len() - 1
+    s.player = sanguine.player.Player { status: .Playing, track: song("a") }
+    s.playing_from = "spotify:playlist:a"
+    let side = ui.key("root").child("body").child("side")
+    let row = side.child("covers").child("lists").index(i).child("row")
+    let w = opened(s, OPEN_W, OPEN_H)
+    let (bars, name) = (w.rect_of(row.child("name").child("plays").child("now")) ?? ui.Rect.zero(), w.rect_of(row.child("name").child("t")) ?? ui.Rect.zero())
+    let plus = w.rect_of(side.child("lists_head").child("at").child("hold_new").child("new")) ?? ui.Rect.zero()
+    assert bars.w == ICON && name.x + name.w <= bars.x && std.f32.abs(bars.x + bars.w / 2.0 - plus.x - plus.w / 2.0) <= 0.5
+    assert w.rect_of(row.child("face").child("plays")) is .None
+    on(mut s, .ToggleSide)
+    let w = opened(s, OPEN_W, OPEN_H)
+    assert (w.rect_of(row.child("face").child("plays")) is .Some(_)) && (w.rect_of(row.child("name")) is .None)
+    s.player.status = .Paused
+    assert opened(s, OPEN_W, OPEN_H).rect_of(row.child("face").child("plays")) is .None
+}
+
+/// Song `uri` playing, `ms` into it at `now`.
+priv fn told_at(uri: str, ms: u64, now: u64) -> sanguine.player.Player {
+    let p = playing(uri, .Playing)
+    p.track.duration_ms = 200_000
+    p.position_ms = ms
+    p.at_ms = now
+    p
+}
+
+test "previous and a seek show at once, and what the player still tells of before doesn't undo them" {
+    let s = real()
+    s.now_ms = 100_000
+    s.heard(told_at("a", 60_000, s.now_ms))
+    s.asks = []
+    on(mut s, .Previous)
+    assert s.player.position_at(s.now_ms) == 0 && wants(s) == [.Previous]
+    // It still tells of how it was, and then begins again a little later than was shown.
+    s.now_ms += 200
+    s.heard(told_at("a", 60_200, s.now_ms))
+    assert s.player.position_at(s.now_ms) == 200
+    s.now_ms += 200
+    s.heard(told_at("a", 100, s.now_ms))
+    assert s.player.position_at(s.now_ms) == 100
+    // It may go anywhere from then on.
+    s.heard(told_at("a", 90_000, s.now_ms))
+    assert s.player.position_at(s.now_ms) == 90_000
+    // The song before is taken as it comes.
+    on(mut s, .Previous)
+    s.heard(told_at("z", 0, s.now_ms))
+    assert s.player.track.uri == "z"
+    // One that never does it is believed in the end.
+    on(mut s, .Scrub(150_000))
+    on(mut s, .ScrubEnd)
+    s.heard(told_at("z", 1_000, s.now_ms))
+    assert s.player.position_at(s.now_ms) == 150_000 && s.presses_left() is .Some(_)
+    s.now_ms += PLACED_MS
+    s.end_presses()
+    assert s.player.position_at(s.now_ms) == 1_000 + PLACED_MS
+}
+
+test "next shows the song that comes at once, also when it is pressed several times" {
+    let s = real()
+    s.now_ms = 100_000
+    s.heard(told_at("a", 60_000, s.now_ms))
+    s.set_queue(lined_up([song("b"), song("c"), song("d")], ["context", "context", "context"]))
+    s.asks = []
+    on(mut s, .Next)
+    assert s.player.track.uri == "b" && s.player.position_at(s.now_ms) == 0 && s.coming() == 2
+    on(mut s, .Next)
+    assert s.player.track.uri == "c" && wants(s) == [.Next, .Next]
+    // What it passes on the way isn't shown.
+    for uri in ["a", "b"] { s.heard(told_at(uri, 60_000, s.now_ms)); assert s.player.track.uri == "c" }
+    s.heard(told_at("c", 0, s.now_ms))
+    assert s.player.track.uri == "c" && s.player.status is .Playing && s.pending == ""
+    // Another song than was thought is taken.
+    on(mut s, .Next)
+    s.heard(told_at("x", 0, s.now_ms))
+    assert s.player.track.uri == "x"
+}

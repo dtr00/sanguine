@@ -1,0 +1,174 @@
+namespace sanguine
+
+/// The window with its pointer, followed after each turn as `main` does.
+priv struct Hand { w: ui.Scene<Msg>, sh: ui.FakeShell, s: App }
+
+priv fn hand(move s: App, width: f32, height: f32) -> Hand {
+    s.view_w = width
+    s.view_h = height
+    let h = Hand { w: ui.Scene.open<Msg>(512, width, height), sh: ui.FakeShell {}, s: move s }
+    h.turn()
+    h
+}
+
+priv fn Hand.turn(mut h: Hand) {
+    h.w.invalidate()
+    let _ = h.w.step_with(h.s, mut h.sh, ui.OutlineText {}, show)
+    let under = h.w.hovered()
+    let _ = h.s.point_tip(under, h.s.tip_of(under, h.w.described(under), h.w.rect_of(under)), h.w.rect_of(under), !h.w.pressed().is_none())
+    h.w.invalidate()
+    let _ = h.w.step_with(h.s, mut h.sh, ui.OutlineText {}, show)
+}
+
+priv fn Hand.to(mut h: Hand, id: ui.Id) {
+    let r = h.w.rect_of(id) ?? ui.Rect.zero()
+    h.go(r.x + 4.0, r.y + r.h / 2.0)
+}
+
+priv fn Hand.go(mut h: Hand, x: f32, y: f32) {
+    h.w.input_with(mut h.s, .Move { x, y }, show, update_into)
+    h.turn()
+}
+
+/// The wait for a first name is over.
+priv fn Hand.rest(mut h: Hand) {
+    on(mut h.s, .NameDue(h.s.name_waits))
+    h.turn()
+}
+
+priv fn Hand.tip(h: Hand) -> Option<ui.Rect> { h.w.rect_of(ui.key("root").child("tip").child("place").child("box")) }
+
+priv fn artist_at(i: u64) -> ui.Id { row_id(i).child("cells").child("what").child("song").child("artist") }
+
+priv fn album_at(i: u64) -> ui.Id { row_id(i).child("cells").child("album_cell").child("album") }
+
+test "a link says what it does after a moment, and the next one at once" {
+    let h = hand(real(), OPEN_W, OPEN_H)
+    h.to(artist_at(0))
+    assert h.s.tip_waits() && h.tip() is .None
+    h.rest()
+    assert h.s.tip == .Some(Tip { words: "View artist", at: h.w.rect_of(artist_at(0)) ?? ui.Rect.zero() })
+    assert h.tip() is .Some(_) && h.s.names is .First
+    // Over the row between two links there is none.
+    h.s.now_ms += 100
+    h.to(row_id(0).child("cells").child("time"))
+    assert h.tip() is .None
+    h.s.now_ms += 100
+    h.to(album_at(1))
+    assert h.tip() is .Some(_) && h.s.names is .Next
+    assert h.s.tip is .Some(t) && t.words == "View album"
+    // Much later the first one waits again.
+    h.to(row_id(1).child("cells").child("time"))
+    h.s.now_ms += 1_000
+    h.to(album_at(0))
+    assert h.s.tip_waits() && h.tip() is .None
+}
+
+test "crossing links quickly shows nothing" {
+    let h = hand(real(), OPEN_W, OPEN_H)
+    h.to(artist_at(0))
+    let crossed = h.s.name_waits
+    h.to(row_id(0).child("cells").child("time"))
+    h.to(artist_at(1))
+    on(mut h.s, .NameDue(crossed))
+    h.turn()
+    assert h.tip() is .None && h.s.tip_waits()
+}
+
+test "a tip goes at once for a scroll, a press, a key and a menu, and comes back after the pointer has been away" {
+    for how in 0..5u64 {
+        let h = hand(real(), OPEN_W, OPEN_H)
+        h.to(album_at(0))
+        h.rest()
+        assert h.tip() is .Some(_)
+        let r = h.w.rect_of(album_at(0)) ?? ui.Rect.zero()
+        let (x, y) = (r.x + 4.0, r.y + 4.0)
+        match how {
+            0 => h.w.input_with(mut h.s, .Wheel { x, y, dy: 3.0 }, show, update_into)
+            1 => h.w.input_with(mut h.s, .Down { x, y }, show, update_into)
+            2 => on(mut h.s, .ByKey(.Toggle))
+            3 => on(mut h.s, .OpenMenu { about: .Row(0), x, y, above: y, by_key: false, from: row_id(0) })
+            _ => on(mut h.s, .StartNaming)
+        }
+        h.turn()
+        assert h.tip() is .None
+        if how > 2 { continue }
+        h.turn()
+        assert !h.s.tip_waits()
+        if how == 1 { h.w.input_with(mut h.s, .Cancel, show, update_into) }
+        h.go(20.0, 700.0)
+        h.to(album_at(0))
+        assert h.s.tip_waits()
+    }
+}
+
+test "a tip is over the middle of its link, in the window, clear of the link and the pointer" {
+    for (w, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+        let h = hand(real(), w, height)
+        for id in [artist_at(0), artist_at(1), album_at(0), album_at(1)] {
+            let .Some(r) = h.w.rect_of(id) else { assert w < 900.0; continue }
+            h.go(20.0, height - 5.0)
+            h.s.now_ms += 1_000
+            h.to(id)
+            h.rest()
+            let .Some(t) = h.tip() else { assert false; return }
+            assert std.f32.abs(t.x + t.w / 2.0 - r.x - r.w / 2.0) <= 1.0
+            assert t.y >= TIP_EDGE && t.y + t.h <= r.y && t.x >= TIP_EDGE && t.x + t.w <= w - TIP_EDGE
+        }
+    }
+    // Against the edges it stays inside, and goes under where there is no room above.
+    let (left, top) = tip_place(ui.Rect.new(690.0, 300.0, 10.0, 17.0), 90.0, 700.0)
+    assert left == 610.0 - TIP_EDGE && top < 300.0
+    let (left2, top2) = tip_place(ui.Rect.new(0.0, 10.0, 20.0, 17.0), 90.0, 700.0)
+    assert left2 == TIP_EDGE && top2 >= 27.0 + 20.0
+}
+
+test "a tip takes no presses and leaves the icon strip's names alone" {
+    let h = hand(real(), OPEN_W, OPEN_H)
+    h.to(artist_at(1))
+    h.rest()
+    let .Some(t) = h.tip() else { assert false; return }
+    h.go(t.x + t.w / 2.0, t.y + t.h - 4.0)
+    assert h.w.hovered() == row_id(1)
+    let icons = real()
+    icons.side_shut = true
+    let g = hand(move icons, OPEN_W, OPEN_H)
+    g.to(ui.key("root").child("body").child("side").child("covers").child("lists").index(1).child("row"))
+    g.rest()
+    assert g.s.names is .First && g.tip() is .None
+}
+
+test "every button that is only an icon says what it does" {
+    let s = real()
+    s.frame.drawn_by_app = true
+    s.player.track = song("a")
+    let h = hand(move s, OPEN_W, OPEN_H)
+    let root = ui.key("root")
+    let (title, player) = (root.child("title"), root.child("player"))
+    let controls = player.child("middle").child("controls")
+    let icons: Vec<(ui.Id, str)> = [
+        (title.child("side"), "Hide library"), (title.child("minimize"), "Minimize"), (title.child("maximize"), "Maximize"), (title.child("close"), "Close"), (profile_id(), "Profile"),
+        (controls.child("shuffle"), "Turn on shuffle"), (controls.child("previous"), "Previous"), (controls.child("toggle"), "Play"), (controls.child("next"), "Next"), (controls.child("repeat"), "Repeat all"),
+        (player.child("now").child("heart").child("like"), "Remove from Liked Songs"), (player.child("right").child("lyrics"), "Show lyrics"), (player.child("right").child("queue"), "Show queue"), (player.child("right").child("volume").child("mute"), "Mute"),
+        (row_id(0).child("cells").child("tools").child("like"), "Remove from Liked Songs"), (row_id(0).child("cells").child("dots").child("more"), "More options"),
+    ]
+    for (id, words) in icons {
+        h.s.tip_left = 0
+        h.go(500.0, 60.0)
+        h.s.now_ms += 10_000
+        h.to(id)
+        // What shows only under the pointer is there after a turn.
+        h.to(id)
+        h.rest()
+        assert h.s.tip is .Some(t) && t.words == words.clone()
+        let .Some(box) = h.tip() else { assert false; return }
+        assert box.x >= TIP_EDGE && box.x + box.w <= OPEN_W - TIP_EDGE && box.y >= TIP_EDGE && box.y + box.h <= OPEN_H
+    }
+    on(mut h.s, .Like("a"))
+    h.to(player.child("now").child("heart").child("like"))
+    assert h.w.described(player.child("now").child("heart").child("like")) == "Add to Liked Songs"
+    // The plus says its own beside the library.
+    h.go(500.0, 60.0)
+    h.to(new_id())
+    assert h.s.tip is .None
+}

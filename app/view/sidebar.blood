@@ -1,0 +1,369 @@
+/// The left side: the library's playlists, the plus that makes one, and what stands in the way of the music.
+namespace sanguine
+
+/// The room over Home, the first row, as much as beside it.
+const SIDE_TOP: f32 = SIDE_EDGE
+
+/// The library: whole, or down to its icons. Only its width changes between
+/// the two: the covers stay where they are, and their names are covered or uncovered.
+fn sidebar(mut v: ui.View<Msg>, s: App, k: Look) {
+    let small = s.side_small(v.width())
+    let slide = v.spring("side", if small { 0.0 } else { 1.0 }, s.pace(ui.motion.LEAD))
+    let open = landed(slide)
+    // It makes room for the strip on the right while that slides.
+    let strip = v.spring("strip", if s.panel is .None { 0.0 } else { 1.0 }, s.pace(ui.motion.LEAD))
+    let room = s.side_beside(v.width(), landed(strip))
+    // By whole points, or the page beside it would keep being redrawn after it seems to have stopped.
+    let width = std.f32.round(RAIL + (room - RAIL) * open)
+    let clip = v.style(ui.Style { clip_children: true })
+    // The parts keep the width they have when it is open, and are cut off by what holds them.
+    let full = room - 2.0 * SIDE_EDGE
+    // It would lie over a dialog and a menu, and take the pointer from it.
+    if !s.has_dialog() && !s.menu.open { seam(mut v, s, k, width) }
+    v.col("side", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: SIDE_PART_GAP, pad: ui.Insets { left: SIDE_EDGE, top: SIDE_TOP, right: SIDE_EDGE, bottom: SIDE_END } }) { mut v =>
+        let rows = side_rows(mut v, s, k, open)
+        home_row(mut v, s, k, rows, full, small, width)
+        library_head(mut v, s, k, small, open, width)
+        playlist_covers(mut v, s, k, rows, full, small, width)
+        if s.asks_for_something() {
+            if small {
+                v.row("ask", ui.Box { h: .Fixed { pt: SIDE_ICON } }) { mut v => side_button(mut v, s, k, "open", .Right, "Finish setting up", true, .ToggleSide) }
+            } else {
+                ask_card(mut v, s, k)
+            }
+        }
+    }
+    if small {
+        let at = v.hovered().bits
+        v.on_input { move e =>
+            match e.kind {
+                .Move => if s.named != at { .Send(.SideAt(at)) } else { .Pass }
+                .Leave => .Send(.SideLeft)
+                _ => shuts_menu(s, e)
+            }
+        }
+    }
+}
+
+/// The way to the home page, over the library and as wide as its rows. It is a row like theirs, and an icon when they are.
+fn home_row(mut v: ui.View<Msg>, s: App, k: Look, rows: SideRows, full: f32, small: bool, width: f32) {
+    let on = s.showing() == .Home && page_kind(s.open_id()) != .Person
+    let wide = width - 2.0 * SIDE_EDGE
+    v.stack("hold_home", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: SIDE_ICON } }) { mut v =>
+        v.row("home", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: SIDE_ICON }, gap: SIDE_WORDS, align: .Center, style: if on { rows.on } else { rows.plain } }) { mut v =>
+            icon(mut v, "house", .Home, SIDE_ART, if on { k.c.foreground } else { k.c.muted_foreground })
+            if rows.open > 0.0 { v.row("name", ui.Box { h: .Fill, align: .Center, style: rows.words }) { mut v => v.text_box("t", "Home", .Fixed { pt: full - SIDE_ART - SIDE_WORDS - 2.0 * SIDE_IN }, .Fixed { pt: ONE_LINE }, if on { k.strong } else { k.quiet_strong }) } }
+        }
+        v.on_click(.GoHome)
+        v.describe(0, "Home")
+        if small && s.names is .First | .Next && v.is_hovered(v.scope_id().child("home")) { name_tag(mut v, s, k, "Home", RAIL - SIDE_EDGE + 2.0, SIDE_ICON) }
+    }
+    v.on_input { move e => shuts_menu(s, e) }
+}
+
+/// The library's heading, with the plus that makes a playlist. The plus stays by the library's edge while that
+/// slides, and covers and uncovers the words on its way, so it is seen to go from one place to the other.
+fn library_head(mut v: ui.View<Msg>, s: App, k: Look, small: bool, open: f32, width: f32) {
+    let size = if small { SIDE_ICON } else { HEAD_BUTTON }
+    // How far its middle is from the edge: in the middle of the strip, and at the end of the rows when whole.
+    let from_edge = RAIL / 2.0 + (SIDE_EDGE + HEAD_BUTTON / 2.0 - RAIL / 2.0) * open
+    let left = std.f32.max(std.f32.round(width - from_edge - SIDE_EDGE - size / 2.0), 0.0)
+    v.stack("lists_head", ui.Box { h: .Fixed { pt: HEAD_BUTTON } }) { mut v =>
+        if open > 0.0 {
+            let cut = v.style(ui.Style { clip_children: true })
+            v.stack("heading", ui.Box { w: .Fixed { pt: left }, h: .Fill, style: cut }) { mut v =>
+                v.row("words", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: if s.compact { LOW_IN } else { SIDE_IN }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.text_box("t", "Your library", .Fixed { pt: 132.0 }, .Fixed { pt: ONE_LINE }, k.tag)
+                }
+                // The words fade out towards the plus instead of being cut off by it.
+                if open < 1.0 {
+                    let gone = k.c.sidebar
+                    let fade = v.style(ui.Style { gradient: .Some(ui.Gradient { from: gone.with_alpha(0.0), to: gone, vertical: false }) })
+                    v.row("fade", ui.Box { h: .Fill, justify: .End }) { mut v => v.rect("over", ui.Box { w: .Fixed { pt: std.f32.min(left, HEAD_FADE) }, h: .Fill, style: fade }) }
+                }
+            }
+        }
+        v.row("at", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            if small { side_button(mut v, s, k, "new", .Plus, "New playlist", false, .StartNaming) } else { new_button(mut v, s, k) }
+        }
+    }
+}
+
+/// The room at the end of a row for the level meter, whose middle is as far from the library's edge as the plus's.
+const SIDE_PLAYS: f32 = HEAD_BUTTON - SIDE_IN;
+
+/// The plus beside the heading of the whole library.
+const HEAD_BUTTON: f32 = BUTTON
+
+/// How far before the plus the heading starts to fade while the library slides.
+const HEAD_FADE: f32 = 31.0
+
+/// Whether the library has a card that wants an answer: connecting again, or the key for the sound.
+fn App.asks_for_something(s: App) -> bool { s.needs_key || (s.account is .Failed(_)) }
+
+/// How long the pointer rests on an icon before the first name. Shorter than the
+/// toolkit's 450, since an icon alone says little.
+const NAME_WAIT_MS: i64 = 300;
+
+/// The room on either side of the library's parts.
+const SIDE_EDGE: f32 = 11.0
+
+/// Between two of them, and under the last.
+const SIDE_PART_GAP: f32 = 13.0
+const SIDE_END: f32 = 4.0
+
+/// A button or a playlist when only icons show: a square that fills the strip between its edges.
+const SIDE_ICON: f32 = RAIL - 2.0 * SIDE_EDGE;
+
+/// The room around what is in it, the cover that leaves, and the room between that and its name.
+const SIDE_IN: f32 = 4.0
+const SIDE_ART: f32 = SIDE_ICON - 2.0 * SIDE_IN;
+const SIDE_WORDS: f32 = 11.0
+
+/// The height of a playlist's row with the gap under it, and when it is only a name.
+const SIDE_GAP: f32 = 2.0
+const SIDE_ROW: f32 = SIDE_ICON + SIDE_GAP;
+const SIDE_LOW: f32 = 31.0
+
+/// How far in the names are when there is no cover before them.
+const LOW_IN: f32 = 9.0
+
+/// Whether the playlists are only names. As icons they keep their covers, or nothing would be left of them.
+fn App.low_rows(s: App) -> bool { s.compact && !s.side_small(s.view_w) }
+
+/// How far apart the playlists are, and how tall each is.
+fn App.side_row(s: App) -> f32 { if s.low_rows() { SIDE_LOW } else { SIDE_ROW } }
+fn App.side_part(s: App) -> f32 { s.side_row() - SIDE_GAP }
+
+/// Keeps the same playlist at the top when they have come closer together or moved apart.
+fn App.keep_place(mut s: App) {
+    let step = s.side_row()
+    if step == s.side_step { return }
+    s.side_scroll = std.f32.clamp(std.f32.round(s.side_scroll / s.side_step * step), 0.0, s.lists_end())
+    s.side_step = step
+    s.side_over = .None
+}
+
+/// The library's own playlists, without the pages only being visited.
+fn App.own_lists(s: App) -> Vec<u64> {
+    let own: Vec<u64> = []
+    for i in 0..s.library.playlists.len() { if !s.library.playlists[i].visiting { own.push(i) } }
+    own
+}
+
+/// The room for the playlists in a window `h` tall, whole or as icons.
+fn App.lists_height(s: App, h: f32) -> f32 {
+    let ask = if !s.asks_for_something() { 0.0 } else if s.side_small(s.view_w) { SIDE_ICON + SIDE_PART_GAP } else { ASK_CARD_H + SIDE_PART_GAP }
+    std.f32.max(h - TITLE_H - PLAYER_H - LISTS_TOP - ask - SIDE_END, SIDE_ROW)
+}
+
+/// How far below the title bar the playlists start.
+const LISTS_TOP: f32 = SIDE_TOP + SIDE_ICON + SIDE_PART_GAP + HEAD_BUTTON + SIDE_PART_GAP;
+
+/// The card at its tallest. Its words wrap, so while a shorter one shows the playlists can be
+/// scrolled a little past their end.
+const ASK_CARD_H: f32 = 132.0 - WORDS_TOP;
+
+fn App.lists_end(s: App) -> f32 { s.room(.Lists, s.view_w, s.view_h).most() }
+
+/// Which of the library's own playlists the pointer is over after a scroll, if it is over one.
+fn App.list_over(s: App) -> Option<u64> {
+    let y = s.side_over? + std.f32.clamp(s.side_scroll, 0.0, s.lists_end())
+    let n = (y / s.side_row()).to_u64()
+    if n < s.own_lists().len() && y - n.to_f32() * s.side_row() < s.side_part() { .Some(n) } else { .None }
+}
+
+/// The playlists. They scroll by themselves rather than with `v.scroll`, which would cut off the name
+/// beside a cover, and can't be moved along while a playlist is dragged.
+fn playlist_covers(mut v: ui.View<Msg>, s: App, k: Look, rows: SideRows, full: f32, small: bool, width: f32) {
+    let own = s.own_lists()
+    let h = v.height()
+    // While the library slides they come together or part, around the one at the top.
+    let step = rows.step
+    let scroll = s.on_pixel(std.f32.clamp(s.side_scroll, 0.0, s.lists_end()) / s.side_row() * step)
+    let lift = lifted(mut v, s, scroll)
+    if lift is .Some(l) { own = [i for i in own if i != l.i] }
+    // One more above, for the row a carried playlist pushes down.
+    let first = std.num.min((scroll / step).to_u64(), own.len()).saturating_sub(if lift is .Some(_) { 1 } else { 0 })
+    let end = std.num.min(first + (h / step).to_u64() + 3, own.len())
+    let clip = v.style(ui.Style { clip_children: true })
+    let scrolled = s.side_over is .Some(_)
+    // While the library itself slides its rows have no fixed places.
+    let places = if lift is .None && step == s.side_row() { s.places(mut v, s.list_glide, Sight { at: scroll, high: s.lists_height(h), step }, own.len(), .None) } else { [] }
+    let over = s.list_over()
+    let plain = v.lookup_style(rows.plain)
+    let under = v.style(ui.Style { bg: .Some(k.c.hover), ..plain })
+    let away = v.style(ui.Style { hover_bg: plain.bg, ..plain })
+    // It reaches the page, so that the scroll bar is beside the playlists.
+    let wide = width - 2.0 * SIDE_EDGE
+    v.stack("covers", ui.Box { w: .Fixed { pt: wide + SIDE_EDGE }, h: .Fill }) { mut v =>
+        let list = v.scope_id().child("lists")
+        let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * step - scroll + passed(lift, first, step), sticky: .None, count: own.len() }
+        v.list("lists", ui.Box { w: .Fixed { pt: wide }, h: .Fill, style: clip }, starts(places, at)) { mut v =>
+            rows_at(mut v, places, first, end, k.c.sidebar, { mut v, n, style =>
+                let look = if !scrolled { rows.plain } else if over == .Some(n) { under } else { away }
+                let gap = room_above(mut v, lift, n, own[n], step)
+                playlist_row(mut v, s, k, SideRows { plain: look, ..rows }, own[n], full, gap, style)
+            }) { mut v, n =>
+                let p = s.list_glide.gone[n].what
+                playlist_cells(mut v, s, k, rows, p, false, full, row_style(mut v, s, k, rows, p, false))
+            }
+            if lift is .Some(l) { carry_handle(mut v, s, l.i) }
+        }
+        if lift is .Some(l) { carried_row(mut v, s, k, rows, l, full, wide) }
+        for n in first..(if small && (lift is .None) { end } else { first }) {
+            if s.names is .First | .Next && if scrolled { over == .Some(n) } else { v.is_hovered(list.index(own[n]).child("row")) } {
+                v.col("beside", ui.Box { h: .Fill, style: name_fade(s, k) }) { mut v =>
+                    v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: std.f32.max(n.to_f32() * step - scroll, 0.0) })
+                    name_tag(mut v, s, k, s.library.playlists[own[n]].name, RAIL - SIDE_EDGE + 2.0, SIDE_ICON)
+                }
+            }
+        }
+        scroll_bar(mut v, s, k, .Lists)
+    }
+    area_hears(mut v, s, .Lists)
+}
+
+/// An icon standing in for a part of the library, which says its name under the pointer.
+fn side_button(mut v: ui.View<Msg>, s: App, k: Look, key: str, g: Glyph, name: str, on: bool, move msg: Msg) {
+    v.stack("hold_$key", ui.Box { w: .Fixed { pt: SIDE_ICON }, h: .Fixed { pt: SIDE_ICON } }) { mut v =>
+        glyph_button(mut v, k, key, g, SIDE_ICON, on, move msg)
+        if key == "new" { v.on_key(.Enter, ui.Mods {}, .ByKey(.StartNaming)) }
+        v.describe(0, name)
+        let button = v.scope_id().child(key)
+        if s.names is .First | .Next && v.is_hovered(button) { name_tag(mut v, s, k, name, RAIL - SIDE_EDGE + 2.0, SIDE_ICON) }
+    }
+    // The innermost handler hears of a move before the window knows what is under the pointer, and those
+    // around it after. With one here the strip is always around it.
+    v.on_input { move e => shuts_menu(s, e) }
+}
+
+/// The first name fades in. The style goes on the outermost new part, as nothing inside that one fades.
+fn name_fade(s: App, k: Look) -> ui.StyleId {
+    if s.names is .First { k.arrive } else { ui.StyleId.none() }
+}
+
+/// Makes a playlist, from the head of the whole library. It says so beside the library, as the strip's icons do.
+fn new_button(mut v: ui.View<Msg>, s: App, k: Look) {
+    let size = HEAD_BUTTON
+    let at = v.scope_id().child("hold_new").child("new").bits
+    v.stack("hold_new", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+        glyph_button(mut v, k, "new", .Plus, size, false, .StartNaming)
+        v.on_key(.Enter, ui.Mods {}, .ByKey(.StartNaming))
+        v.describe(0, "New playlist")
+        if s.names is .First | .Next && s.named == at { name_tag(mut v, s, k, "New playlist", size + SIDE_EDGE + 2.0, size) }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Move => if s.named != at { .Send(.SideAt(at)) } else { .Pass }
+            .Leave => .Send(.SideLeft)
+            _ => shuts_menu(s, e)
+        }
+    }
+}
+
+/// The name of what is under the pointer, just past the strip: `left` from the start of a row `h` tall.
+fn name_tag(mut v: ui.View<Msg>, s: App, k: Look, name: str, left: f32, h: f32) {
+    // Measured, since the narrow library would squeeze it.
+    let tag = v.lookup_style(k.name_tag)
+    let wide = std.f32.ceil(std.f32.min(v.measure_text(name, v.lookup_style(k.strong).font), 264.0)) + tag.pad.left + tag.pad.right
+    let fade = name_fade(s, k)
+    v.row("tag", ui.Box { w: .Fixed { pt: left + wide }, h: .Fixed { pt: h }, align: .Center, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 }, style: fade }) { mut v =>
+        v.row("box", ui.Box { w: .Fixed { pt: wide }, h: .Hug, style: k.name_tag }) { mut v => v.text_box("t", name, .Fill, .Fixed { pt: ONE_LINE }, k.strong) }
+    }
+    v.decorative()
+}
+
+/// What stands in the way of the music, and the button that does something about it.
+fn ask_card(mut v: ui.View<Msg>, s: App, k: Look) {
+    let (words, go, does): (str, str, Msg) = if s.account is .Failed(why) { (why.clone(), "Try again", .Connect) } else { ("Spotify’s player needs a free key to make sound.", "Turn on sound", .OpenKey) }
+    v.col("ask", ui.Box { gap: 11.0, style: k.card }) { mut v =>
+        v.text_box("words", words, .Fill, .Hug, k.quiet)
+        v.button_box("go", go, .Fill, .Fixed { pt: BUTTON_TALL }, k.primary, move does)
+    }
+}
+
+/// The styles of a playlist's row part of the way between an icon and a whole row. `low` is how far it is from having its
+/// cover to being only a name, and `step` how far it is to the next one.
+struct SideRows { open: f32, low: f32, step: f32, plain: ui.StyleId, on: ui.StyleId, words: ui.StyleId }
+
+fn side_rows(mut v: ui.View<Msg>, s: App, k: Look, open: f32) -> SideRows {
+    // Close around the cover, so that is what fills the square.
+    let pad = ui.Insets.all(SIDE_IN)
+    let low = if s.compact { open } else { 0.0 }
+    SideRows {
+        open, low, step: std.f32.round(SIDE_ROW + (SIDE_LOW - SIDE_ROW) * low),
+        plain: v.style(ui.Style { pad, ..v.lookup_style(k.row) }),
+        on: v.style(ui.Style { pad, ..v.lookup_style(k.row_on) }),
+        words: v.style(ui.Style { clip_children: true, opacity: ui.clamp01(open * 2.0 - 1.0) }),
+    }
+}
+
+/// The square around a tile of `ink`, in a little of its colour. Many OLED screens light green at the
+/// right of a pixel and grey nearer its left, so in a dark grey square the tile looks moved to the right.
+fn tinted(mut v: ui.View<Msg>, k: Look, st: ui.StyleId, ink: ui.Color) -> ui.StyleId {
+    let base = v.lookup_style(st)
+    let part: f32 = if k.c.sidebar.g < 0.5 { 0.05 } else { 0.2 }
+    let strong = sanguine.theme.tint(k.c.sidebar, ink, part)
+    let faint = sanguine.theme.tint(k.c.sidebar, ink, part * 0.5)
+    v.style(ui.Style { bg: tint_of(k, base.bg, strong, faint), hover_bg: tint_of(k, base.hover_bg, strong, faint), pressed_bg: tint_of(k, base.pressed_bg, strong, faint), ..base })
+}
+
+/// The tint that stands for the grey `c`, or `c` when it isn't one of a row's greys.
+fn tint_of(k: Look, c: Option<ui.Color>, strong: ui.Color, faint: ui.Color) -> Option<ui.Color> {
+    if c == .Some(k.c.muted) || c == .Some(k.c.pressed) { .Some(strong) } else if c == .Some(k.c.hover) { .Some(faint) } else { c }
+}
+
+/// Whether playlist `i` is the page on screen.
+fn App.is_open(s: App, i: u64) -> bool { s.query == "" && s.open == i }
+
+/// The look of a playlist's row, `on` when it is the open one.
+fn row_style(mut v: ui.View<Msg>, s: App, k: Look, rows: SideRows, p: sanguine.library.Playlist, on: bool) -> ui.StyleId {
+    let base = if on { rows.on } else { rows.plain }
+    if rows.open <= 0.0 && p.cover == "" { tinted(mut v, k, base, sanguine.theme.tile(list_seed(p)).from) } else { base }
+}
+
+fn playlist_row(mut v: ui.View<Msg>, s: App, k: Look, rows: SideRows, i: u64, full: f32, gap: f32, style: ui.StyleId) {
+    let p = s.library.playlists[i]
+    v.col_ix(i, ui.Box { style, h: .Fixed { pt: gap + rows.step }, pad: ui.Insets { left: 0.0, top: gap, right: 0.0, bottom: 0.0 } }) { mut v =>
+        playlist_cells(mut v, s, k, rows, p, s.is_open(i), full, row_style(mut v, s, k, rows, p, s.is_open(i)))
+        v.on_click(.Open(i))
+        if rows.open <= 0.0 { v.describe(0, s.library.playlists[i].name) }
+        carry_drag(mut v, s, i, false)
+    }
+    offers(mut v, s, v.scope_id().index(i), .List(s.library.playlists[i].id.clone())) { e => scrolls_side(e, e.rect.y - TITLE_H - LISTS_TOP) }
+}
+
+/// The wheel over a part of the playlists that starts `top` down from theirs.
+fn scrolls_side(e: ui.InputEvent, top: f32) -> ui.Reply<Msg> { if e.kind is .Wheel { dy, .. } { .Send(.SideScroll { dy, y: top + e.y }) } else { .Pass } }
+
+fn playlist_cells(mut v: ui.View<Msg>, s: App, k: Look, rows: SideRows, p: sanguine.library.Playlist, on: bool, full: f32, look: ui.StyleId) {
+    // The name moves to where the cover was as that goes. A row has `SIDE_IN` at its sides.
+    let before = std.f32.round((SIDE_ART + SIDE_WORDS - LOW_IN + SIDE_IN) * (1.0 - rows.low)) + LOW_IN - SIDE_IN
+    let whole = rows.low <= 0.0
+    let now = s.plays_now(p.id)
+    v.row("row", ui.Box { h: .Fixed { pt: rows.step - SIDE_GAP }, gap: if whole { SIDE_WORDS } else { 0.0 }, align: .Center, style: look }) { mut v =>
+        // Its corners follow the square's, `SIDE_IN` further in, so the edge around it is even.
+        if whole {
+            v.stack("face", ui.Box { w: .Fixed { pt: SIDE_ART }, h: .Fixed { pt: SIDE_ART } }) { mut v =>
+                picture(mut v, "art", s, p.cover, list_seed(p), SIDE_ART, 5.0, true)
+                // With no room beside it the level meter is over the cover, which the sidebar's own colour dims for it: more where it
+                // has to darken, for white bars to show on a white cover, and less on the page that is open.
+                if now && rows.open < 1.0 {
+                    let dim = v.style(ui.Style { bg: .Some(k.c.sidebar.with_alpha(if s.dark { if on { 0.76 } else { 0.86 } } else if on { 0.5 } else { 0.66 })), radius: 5.0, opacity: 1.0 - rows.open })
+                    v.stack("plays", ui.Box { h: .Fixed { pt: SIDE_ART }, style: dim }) { mut v => meter(mut v, s, SIDE_ART, k.c.foreground) }
+                }
+            }
+        } else if rows.low < 1.0 {
+            let cut = v.style(ui.Style { clip_children: true, opacity: 1.0 - rows.low })
+            v.row("going", ui.Box { w: .Fixed { pt: before }, h: .Fill, align: .Center, style: cut }) { mut v => picture(mut v, "art", s, p.cover, list_seed(p), SIDE_ART, 5.0, false) }
+        } else { v.spacer("before", .Fixed { pt: before }, .Fixed { pt: 1.0 }) }
+        // Still there while it slides away. As tall as the row, or it would cut off letters that stand taller.
+        if rows.open > 0.0 { v.row("name", ui.Box { h: .Fill, align: .Center, style: rows.words }) { mut v =>
+            let room = full - 2.0 * SIDE_IN - before
+            v.text_box("t", p.name, .Fixed { pt: if now { room - SIDE_PLAYS } else { room } }, .Fixed { pt: ONE_LINE }, if on { k.strong } else { k.quiet_strong })
+            // Under the plus at the head of the library.
+            if now { v.row("plays", ui.Box { w: .Fixed { pt: SIDE_PLAYS }, pad: ui.Insets { left: (HEAD_BUTTON - ICON) / 2.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => meter(mut v, s, ICON, k.c.foreground) } }
+        } }
+    }
+}

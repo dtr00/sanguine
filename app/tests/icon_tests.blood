@@ -1,0 +1,172 @@
+/// Icons that turn into each other.
+namespace sanguine
+
+/// One icon in the middle of its button: a turn `at` some of its way, or an icon as `paint` draws it.
+priv struct Drawing { t: Turn, at: f32, plain: Option<Glyph>, scale: f32 = 1.0, small: bool = false }
+
+priv const BOX: f32 = 31.0
+
+priv fn one_icon(d: Drawing, mut v: ui.View<Msg>) {
+    let c = sanguine.theme.colors(true)
+    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(c.sidebar) }) }) { mut v =>
+        v.canvas("icon", ui.Size { w: BOX, h: BOX }) { mut p, _ =>
+            if d.small { small_pause(mut p, BOX, c.foreground) } else if d.plain is .Some(g) { paint(mut p, g, BOX, c.foreground, d.scale) } else { paint_turn(mut p, d.t, d.at, BOX, c.foreground) }
+        }
+    }
+}
+
+priv fn pixels(d: Drawing, scale: ui.BackingScale) -> Vec<u8> needs { ui.WindowHost } {
+    let sh = ui.Window.open(BOX, BOX, "icon", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale })
+    if !sh.is_open() { return [] }
+    let w = ui.Scene.open<Msg>(16, BOX, BOX)
+    let kind = w.step_host_with(d, mut sh, one_icon)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let side: u64 = if scale is .Scale1x { 31 } else { 62 }
+    let out: Vec<u8> = [0u8 for _ in 0..side * side * 4]
+    let _ = sh.read_pixels(mut out)
+    sh.close()
+    out
+}
+
+test "an icon that turned is the icon itself, to the pixel, and something else on its way" {
+    let ends: [(Turn, Option<Glyph>, Glyph); 7] = [(.Pause, .Some(.Play), .Pause), (.SmallPause, .Some(.Play), .Pause), (.RepeatOne, .Some(.Repeat), .RepeatOne), (.Muted, .Some(.Speaker), .Muted), (.Restore, .Some(.Maximize), .Restore), (.SideOpen, .Some(.Sidebar), .SidebarOpen), (.Checked, .None, .Check)]
+    provide { ui.WindowHost } {
+        for scale in [ui.BackingScale.Scale1x, .Retina2x] {
+            for (t, first, last) in ends {
+                let small = t == .SmallPause
+                let (from, half, to) = (pixels(Drawing { t, at: 0.0, plain: .None }, scale), pixels(Drawing { t, at: 0.5, plain: .None }, scale), pixels(Drawing { t, at: 1.0, plain: .None }, scale))
+                assert to == pixels(Drawing { t, at: 0.0, plain: .Some(last), small }, scale)
+                if first is .Some(_) { assert from == pixels(Drawing { t, at: 0.0, plain: first, scale: if small { 0.75 } else { 1.0 } }, scale) }
+                assert from != to && half != from && half != to
+            }
+        }
+    }
+}
+
+test "an icon starts from the one it was and ends in the one it will be, without a jump" {
+    provide { ui.WindowHost } {
+        for t in [Turn.Pause, .SmallPause, .RepeatOne, .Muted, .Restore, .SideOpen, .Checked] {
+            for (near, end) in [(0.002f32, 0.0f32), (0.998, 1.0)] {
+                let (a, b) = (pixels(Drawing { t, at: near, plain: .None }, .Scale1x), pixels(Drawing { t, at: end, plain: .None }, .Scale1x))
+                let worst: u64 = 0
+                for i in 0..a.len() { let (x, y) = (a[i].to_u64(), b[i].to_u64()); worst = std.num.max(worst, std.num.max(x, y) - std.num.min(x, y)) }
+                // Less than two fifths of the way from black to white, in the pixel that changes most. Each system smooths edges in its
+                // own way, and a jump would be most of it.
+                assert worst < 100
+            }
+        }
+    }
+}
+
+priv fn controls_id() -> ui.Id { ui.key("root").child("player").child("middle").child("controls") }
+
+/// How far the play button is on its way, as it is drawn.
+priv fn Bench.going(mut b: Bench) -> f32 {
+    let id = ui.key("root").child("player").child("middle").child("going")
+    for i in 0..b.w.slab.v.springs.items.len() {
+        let one = b.w.slab.v.springs.items[i]
+        if one.id == id { return if b.w.now_ns < b.s.turned + TURN_NS && b.s.turned > 0 { landed(one.track.sample(b.w.now_ns).x) } else { one.track.target() } }
+    }
+    -1.0
+}
+
+priv fn played() -> Bench {
+    let s = real()
+    s.heard(playing("a", .Playing))
+    Bench.new(move s)
+}
+
+test "play turns within 300 ms of a click, and then nothing is drawn again" {
+    let b = played()
+    assert b.going() == 1.0
+    b.does(.Toggle)
+    assert b.going() == 1.0 && b.moves()
+    b.after(60)
+    let part = b.going()
+    assert part > 0.0 && part < 1.0
+    b.after(200)
+    assert b.going() == 0.0
+    b.after(100)
+    assert !b.moves()
+}
+
+test "a second click takes it back from where it is" {
+    let b = played()
+    b.does(.Toggle)
+    b.after(50)
+    let part = b.going()
+    b.does(.Toggle)
+    assert part > 0.1 && part < 0.9 && std.f32.abs(b.going() - part) < 0.001
+    b.after(10)
+    assert std.f32.abs(b.going() - part) < 0.25
+    b.after(260)
+    assert b.going() == 1.0
+}
+
+test "no key moves an icon, nor the player's own news, nor less motion" {
+    for how in 0..4u64 {
+        let b = played()
+        if how == 0 {
+            b.does(.ByKey(.Toggle))
+        } else if how == 1 {
+            // Enter on the button that shows it has the keys.
+            b.s.focus = controls_id().child("toggle")
+            b.does(.Toggle)
+        } else if how == 2 {
+            // As a media key does.
+            b.s.heard(playing("a", .Paused))
+            b.after(0)
+        } else {
+            b.w.prefer(.Reduced)
+            b.does(.Toggle)
+        }
+        assert !b.s.player.busy() && b.going() == 0.0
+        // Without a key the level meter beside the song still settles.
+        b.after(40)
+        assert b.going() == 0.0 && (how == 1 || how == 2 || !b.moves())
+    }
+}
+
+test "a key while an icon turns finishes it at once" {
+    let b = played()
+    b.does(.Toggle)
+    b.after(40)
+    b.does(.ByKey(.Toggle))
+    assert b.going() == 1.0
+}
+
+test "news from before a press leaves the icon on its way" {
+    let b = played()
+    b.s.now_ms = 5_000
+    b.does(.Toggle)
+    b.after(40)
+    let part = b.going()
+    b.s.heard(playing("a", .Playing))
+    b.after(0)
+    assert b.going() == part
+    b.after(20)
+    assert b.going() < part
+}
+
+test "a page that comes with the song playing shows it at once" {
+    let b = played()
+    b.does(.Toggle)
+    b.does(.Toggle)
+    b.after(20)
+    // The queue opens while the player's own button still turns.
+    b.does(.ToggleQueue)
+    let id = ui.key("root").child("body").child("panel").child("inside").child("body").child("now").child("song").child("cover").child("going")
+    let seen = false
+    for one in b.w.slab.v.springs.items { if one.id == id { seen = true; assert one.track.sample(b.w.now_ns).x == 1.0 } }
+    assert seen
+}
+
+test "a click turns an icon while the search has the keys, and a heart pops then" {
+    let b = played()
+    b.s.focus = search_id()
+    b.s.held = true
+    b.does(.Toggle)
+    b.does(.Like("a"))
+    b.after(40)
+    assert b.going() > 0.0 && b.going() < 1.0 && !b.s.hearted.by_key
+}

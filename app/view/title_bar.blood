@@ -1,0 +1,153 @@
+/// The bar along the top of the window: the button that opens and shuts the library, the arrows, the
+/// search, the profile button, and where the desktop draws no title bar, the window's own buttons. Dragging what is empty moves the
+/// window, and a double click there maximizes it.
+namespace sanguine
+
+/// The widest the search gets.
+const FIND_W: f32 = 440.0
+
+/// The room on each side of the search in a window `w` wide. It is the same on both, so the search is
+/// in the middle of the window, and wider than what is in it, so there is always some bar to drag.
+fn title_side(w: f32) -> f32 { std.f32.max(std.f32.floor((w - FIND_W) / 2.0), 246.0) }
+
+/// The size of the bar's buttons, and the height of its search.
+const TITLE_PART: f32 = BUTTON
+
+/// The room after the last of them.
+const TITLE_EDGE: f32 = 9.0
+
+/// How much of the bar is drawn. A dialog over the window leaves the window's own controls working: it
+/// draws `Controls`, in their places and with nothing else, and the bar behind it is `Behind`, without them.
+@derive(Copy, Eq)
+enum TitlePart { Whole, Behind, Controls }
+
+fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
+    let gap: f32 = 4.0
+    let edge = TITLE_EDGE
+    let side = title_side(v.width())
+    // The library's button is over the middle of its icons, and the logo over the page's edge beside them.
+    let start = (RAIL - TITLE_PART) / 2.0
+    let after = start + TITLE_PART + gap
+    let buttons = (if s.frame.drawn_by_app { 4.0 } else { 1.0 }) * (TITLE_PART + gap)
+    let bare = part == .Controls
+    v.row("title", ui.Box { h: .Fixed { pt: TITLE_H }, gap, align: .Center, pad: ui.Insets { left: start, top: 0.0, right: edge, bottom: 0.0 } }) { mut v =>
+        if bare { hole(mut v, "side") } else {
+            let shows = s.side_glyph(v.width())
+            let open = turned(mut v, s, "side_open", shows == .SidebarOpen)
+            turning_button(mut v, "side", k.icon_round, .SideOpen, open, TITLE_PART, k.c.foreground, .ToggleSide)
+            v.describe(0, spoken(shows))
+        }
+        v.row("left", ui.Box { w: .Fixed { pt: side - gap - after }, h: .Fill, gap, align: .Center }) { mut v =>
+            v.row("grip", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: RAIL - after, top: 0.0, right: gap, bottom: 0.0 } }) { mut v => brand(mut v, s, k, !bare) }
+            grip(mut v)
+            if bare {
+                hole(mut v, "back")
+                hole(mut v, "forward")
+            } else {
+                arrow(mut v, k, "back", .Left, s.trail.len() > 0, .Back)
+                arrow(mut v, k, "forward", .Right, s.ahead.len() > 0, .Forward)
+            }
+            v.row("grip_left", ui.Box { h: .Fill }) { _ => }
+            grip(mut v)
+        }
+        if bare { v.spacer("find", .Fill, .Fixed { pt: TITLE_PART }) } else { find(mut v, s, k) }
+        v.row("grip_right", ui.Box { w: .Fixed { pt: side - edge - gap - buttons }, h: .Fill }) { _ => }
+        grip(mut v)
+        if bare { hole(mut v, "profile") } else { profile_button(mut v, s, k) }
+        if !s.frame.drawn_by_app { return }
+        if part == .Behind {
+            v.spacer("controls", .Fixed { pt: 3.0 * TITLE_PART + 2.0 * gap }, .Fixed { pt: TITLE_PART })
+            return
+        }
+        window_controls(mut v, s, k, bare)
+    }
+}
+
+/// The window's own buttons. Tab passes them by in a dialog.
+fn window_controls(mut v: ui.View<Msg>, s: App, k: Look, bare: bool) {
+    let large = turned(mut v, s, "large", s.frame.maximized)
+    window_button(mut v, k, "minimize", .Minimize, .Minimize)
+    if bare { v.decorative() }
+    turning_button(mut v, "maximize", k.icon_round, .Restore, large, TITLE_PART, k.c.foreground, .Maximize)
+    v.describe(0, spoken(if s.frame.maximized { .Restore } else { .Maximize }))
+    if bare { v.decorative() }
+    window_button(mut v, k, "close", .Close, .CloseWindow)
+    if bare { v.decorative() }
+}
+
+/// Moves the window by the part just drawn. It is no button: Tab passes it by and it keeps the arrow.
+fn grip(mut v: ui.View<Msg>) {
+    v.on_drag { ev => .Some(.DragBar { dx: ev.dx, dy: ev.dy, stage: ev.kind }) }
+    v.decorative()
+}
+
+/// The room of a button that isn't there.
+fn hole(mut v: ui.View<Msg>, key: str) { v.spacer(key, .Fixed { pt: TITLE_PART }, .Fixed { pt: TITLE_PART }) }
+
+fn find(mut v: ui.View<Msg>, s: App, k: Look) {
+    v.stack("find", ui.Box { h: .Fixed { pt: TITLE_PART } }) { mut v =>
+        v.field("search", "Search", s.query, ui.FieldSpec { h: .Fill, style: if s.query == "" { k.search_empty } else { k.search } }) { move text => .Search(text) }
+        v.row("marks", ui.Box { h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: FIELD_ICON, top: 0.0, right: FIELD_KEY, bottom: 0.0 } }) { mut v =>
+            icon(mut v, "glass", .Search, ICON, k.c.muted_foreground)
+            // Ctrl+K brings the keys here too, which isn't said.
+            if s.query == "" { return }
+            let key = "Esc"
+            v.row("keys", ui.Box { w: .Hug, h: .Fixed { pt: TITLE_PART - 2.0 * FIELD_KEY }, align: .Center, style: k.key_cap }) { mut v => v.text_box("t", key, .Fixed { pt: snug(mut v, key, k.key_name) }, .Hug, k.key_name) }
+        }
+    }
+}
+
+/// The library's button has its pane filled in while the library is open in a window `w` wide.
+fn App.side_glyph(s: App, w: f32) -> Glyph { if s.side_small(w) { .Sidebar } else { .SidebarOpen } }
+
+fn window_button(mut v: ui.View<Msg>, k: Look, key: str, g: Glyph, move msg: Msg) {
+    icon_button(mut v, key, k.icon_round, TITLE_PART, move msg) { mut c => paint(mut c, g, TITLE_PART, k.c.foreground, 1.0) }
+    v.describe(0, spoken(g))
+}
+
+/// What a screen reader says for one of the bar's icons.
+fn spoken(g: Glyph) -> str {
+    match g {
+        .Sidebar => "Show library"
+        .SidebarOpen => "Hide library"
+        .Left => "Go back"
+        .Right => "Go forward"
+        .Minimize => "Minimize"
+        .Maximize => "Maximize"
+        .Restore => "Restore"
+        .Close => "Close"
+        _ => ""
+    }
+}
+
+/// An arrow to another page, dimmed and dead while there is none that way.
+fn arrow(mut v: ui.View<Msg>, k: Look, key: str, g: Glyph, on: bool, move msg: Msg) {
+    if on { window_button(mut v, k, key, g, move msg); return }
+    icon(mut v, key, g, TITLE_PART, k.c.disabled)
+    v.describe(ui.DISABLED, "")
+}
+
+/// The mark and the name, or only the room they take. A click goes home, and a drag still moves the window.
+fn brand(mut v: ui.View<Msg>, s: App, k: Look, seen: bool) {
+    let st = v.style(if seen { ui.Style { pressed_opacity: .Some(0.7) } } else { ui.Style { opacity: 0.0 } })
+    v.row("brand", ui.Box { w: .Hug, h: .Fixed { pt: TITLE_PART }, gap: ICON_GAP, align: .Center, style: st }) { mut v =>
+        logo(mut v, s, LOGO_KEY, 21.0)
+        v.text_box("name", "Sanguine", .Fixed { pt: snug(mut v, "Sanguine", k.strong) }, .Hug, k.strong)
+    }
+    if !seen { return }
+    v.on_click(.GoHome)
+    // What can be dragged hears no click of the mouse, only that it is let go. Moved, the window has it already.
+    let held = s.bar_held
+    v.on_drag { ev => .Some(if ev.kind is .End && held { .GoHome } else { .DragBar { dx: ev.dx, dy: ev.dy, stage: if ev.kind is .End { .Cancel } else { ev.kind } } }) }
+}
+
+/// Sanguine's icon, as in the app menu, `size` points across. Its room is there before the picture is.
+fn logo(mut v: ui.View<Msg>, s: App, key: str, size: f32) {
+    v.row("logo", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+        if s.art.lookup(key) is .Some(id) { v.image("img", ui.Size { w: size, h: size }, id) }
+    }
+}
+
+/// What the icon is called among the pictures: for the title bar, and for the login screen.
+pub const LOGO_KEY: str = "logo"
+pub const LOGO_LARGE_KEY: str = "logo large"

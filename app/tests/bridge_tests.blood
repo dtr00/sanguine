@@ -1,0 +1,100 @@
+namespace sanguine.bridge
+
+test "the engine's lines are understood" {
+    let song = r#"{"uri":"u","title":"T","artist":"A","artist_uri":"au","album":"L","album_uri":"lu","cover":"c","ms":9}"#
+    let line = r#"{"t":"songs","id":"liked","name":"Liked Songs","songs":["#
+    line.push(song)
+    line.push(r#"],"first":true,"done":false}"#)
+    let .Some(.Songs { id, songs, first, done, soon, .. }) = read(line)? else { assert false; return }
+    assert id == "liked" && first && !done && !soon
+    assert read(r#"{"t":"songs","id":"liked","name":"","songs":[],"first":true,"done":false,"soon":true}"#)? is .Some(.Songs { soon: true, done: false, .. })
+    assert songs[0].title == "T" && songs[0].artist_uri == "au" && songs[0].duration_ms == 9
+
+    let line = r#"{"t":"player","player":{"status":"playing","track":"#
+    line.push(song)
+    line.push(r#","position_ms":5,"at_ms":7,"volume":42,"shuffle":true,"repeat":"track","error":""}}"#)
+    let .Some(.Player(p)) = read(line)? else { assert false; return }
+    assert p.status == .Playing && p.volume == 42 && p.shuffle && p.repeat == .Track && p.track.title == "T"
+
+    let .Some(.Queue { songs, removed }) = read(r#"{"t":"queue","songs":[{"uri":"u","title":"T","from":"queue","uid":"71"},{"uri":"w","from":"context"}],"removed":3}"#)? else { assert false; return }
+    assert songs.len() == 2 && songs[0].song.title == "T" && [q.from.clone() for q in songs] == ["queue", "context"] && [q.uid.clone() for q in songs] == ["71", ""] && removed == 3
+    let .Some(.Albums { id, photo, albums }) = read(r#"{"t":"albums","id":"art","photo":"p","albums":[{"id":"al","name":"N","cover":"c","year":1999,"kind":"ep","songs":5},{"id":"b","name":"M","cover":"","year":0,"kind":"album"}]}"#)? else { assert false; return }
+    assert id == "art" && photo == "p" && albums[0].year == 1999 && albums[0].kind == "ep" && albums[0].songs == 5 && albums[0].short() && !albums[1].short()
+    let .Some(.Playlists(list)) = read(r#"{"t":"playlists","list":[{"id":"p","name":"P","cover":"","mine":true}]}"#)? else { assert false; return }
+    assert list[0].mine
+    let .Some(.Radio { of, list }) = read(r#"{"t":"radio","of":"u","list":{"id":"p","name":"P Radio","cover":"c","mine":false,"owner":"spotify"}}"#)? else { assert false; return }
+    assert of == "u" && list.id == "p" && list.name == "P Radio" && list.cover == "c" && !list.mine
+    let .Some(.NoRadio { of, why, fix }) = read(r#"{"t":"no_radio","of":"u","why":"No","fix":"Do"}"#)? else { assert false; return }
+    assert of == "u" && why == "No" && fix == "Do"
+    let .Some(.Guessed { id, done }) = read(r#"{"t":"guessed","id":"p","done":true}"#)? else { assert false; return }
+    assert id == "p" && done
+    let .Some(.Plays(plays)) = read(r#"{"t":"plays","list":[{"id":"p","name":"P","by":"b","cover":"c","at":5,"times":2,"started":true}]}"#)? else { assert false; return }
+    assert plays == [sanguine.Play { thing: sanguine.Thing { id: "p", name: "P", by: "b", cover: "c" }, at: 5, times: 2, started: true }]
+    let .Some(.Theirs(shelves)) = read(r#"{"t":"home","shelves":[{"key":"made","title":"M","things":[{"id":"p","name":"P"}]}]}"#)? else { assert false; return }
+    assert shelves == [sanguine.Shelf { key: "made", title: "M", things: [sanguine.Thing { id: "p", name: "P" }] }]
+    let .Some(.Holders { uri, list }) = read(r#"{"t":"holders","uri":"u","lists":[{"id":"p","songs":3,"has":0},{"id":"q","songs":9}]}"#)? else { assert false; return }
+    assert uri == "u" && list.len() == 2 && list[0].0 == "p" && list[0].1 == sanguine.Holding { songs: 3, has: .Some(0) } && list[1].1 == sanguine.Holding { songs: 9 }
+    assert read(r#"{"t":"put","id":"p","uri":"u"}"#)? is .Some(.PutOver { .. })
+    assert read(r#"{"t":"moved","id":"p"}"#)? is .Some(.Moved(_))
+    assert read(r#"{"t":"sound","needs_key":true}"#)? is .Some(.Sound { needs_key: true, .. })
+    let .Some(.Account { state, link, .. }) = read(r#"{"t":"account","state":"asking","why":"","link":"https://a"}"#)? else { assert false; return }
+    assert state == "asking" && link == "https://a"
+    let .Some(.CoverAt { key, path }) = read(r#"{"t":"cover","key":"small u","path":"/c/x"}"#)? else { assert false; return }
+    assert read(r#"{"t":"cover_away","key":"k"}"#)? is .Some(.CoverAway(_))
+    assert key == "small u" && path == "/c/x"
+    assert read(r#"{"t":"cover_lost","key":"k"}"#)? is .Some(.CoverLost(_))
+
+    let .Some(.NotCreated { name, why }) = read(r#"{"t":"not_created","name":"Road trip","why":"No"}"#)? else { assert false; return }
+    assert name == "Road trip" && why == "No"
+    let .Some(.Me { name, cover, premium }) = read(r#"{"t":"me","name":"Ann","cover":"c","premium":true}"#)? else { assert false; return }
+    assert name == "Ann" && cover == "c" && premium
+    assert read(r#"{"t":"person","id":"u","name":"Ann","cover":"c","lists":[{"id":"p","name":"Mix","by":"Playlist","cover":""}],"total":5}"#)? is .Some(.Person { id: who, name: called, cover: _, lists, total }) && total == 5 && who == "u" && called == "Ann" && lists.len() == 1 && lists[0].name == "Mix"
+    assert read(r#"{"t":"listeners","id":"a","count":1234567}"#)? is .Some(.Listeners { id: of, count }) && of == "a" && count == 1_234_567
+    let .Some(.Lyrics(words)) = read(r#"{"t":"lyrics","uri":"u","timed":true,"rtl":true,"by":"M","lines":[[5,"one"],[9,"♪"]]}"#)? else { assert false; return }
+    assert words == sanguine.Words { uri: "u", state: .Here, timed: true, rtl: true, by: "M", lines: [sanguine.Line { at: 5, words: "one" }, sanguine.Line { at: 9, words: "♪" }] }
+    let .Some(.Lyrics(words)) = read(r#"{"t":"lyrics_failed","uri":"u"}"#)? else { assert false; return }
+    assert words == sanguine.Words { uri: "u", state: .Failed }
+    assert read(r#"{"t":"albums_failed","id":"a"}"#)? is .Some(.AlbumsFailed(_))
+    let .Some(.Photos(of)) = read(r#"{"t":"photos","list":[["a","p"],["b","q"]]}"#)? else { assert false; return }
+    assert of.lookup("a") == .Some("p") && of.lookup("b") == .Some("q")
+    let .Some(.Maker { id, by, by_uri, year, kind, public }) = read(r#"{"t":"maker","id":"p","by":"Ann","by_uri":"a","year":1999,"kind":"ep"}"#)? else { assert false; return }
+    assert id == "p" && by == "Ann" && by_uri == "a" && year == 1999 && kind == "ep" && public is .None
+    assert read(r#"{"t":"maker","id":"p","by":"Ann","public":false}"#)? is .Some(.Maker { public: said, .. }) && said == .Some(false)
+    let .Some(.Playlists(lists)) = read(r#"{"t":"playlists","list":[{"id":"a","mine":true,"public":true},{"id":"b","mine":true,"public":false},{"id":"c"}]}"#)? else { assert false; return }
+    assert [p.public for p in lists] == [.Some(true), .Some(false), .None]
+    let .Some(.Settings { kept, waiting, applying, volume_fixed }) = read(r#"{"t":"settings","settings":{"normalize":false,"level":"loud","device":"d","device_name":"Desk","exclusive":true,"full_volume":true,"cache_mb":500,"notify":true,"autoplay":false,"explicit":false,"publish":true},"waiting":true,"applying":false,"volume_fixed":true}"#)? else { assert false; return }
+    assert kept == sanguine.player.Kept { normalize: false, level: .Loud, device: "d", device_name: "Desk", exclusive: true, full_volume: true, room: 500, notify: true, autoplay: false, explicit: false, publish: true } && waiting && !applying && volume_fixed
+    let .Some(.Computer { computer, look }) = read(r#"{"t":"computer","version":"1.2.3","look":"light","at_login":"minimized","notifies":true}"#)? else { assert false; return }
+    assert computer == sanguine.player.Computer { version: "1.2.3", at_login: .Some(.Minimized), notifies: true } && look == "light"
+    let .Some(.Computer { computer, .. }) = read(r#"{"t":"computer","version":"1","look":"","at_login":"","notifies":false}"#)? else { assert false; return }
+    assert computer.at_login is .None
+    let .Some(.Quality(value)) = read(r#"{"t":"quality","value":4}"#)? else { assert false; return }
+    assert value == 4
+    let .Some(.Tuned { tune, refused }) = read(r#"{"t":"tuned","what":"crossfade_for","to":7,"refused":true}"#)? else { assert false; return }
+    assert tune == .CrossfadeFor(7) && refused
+    assert read(r#"{"t":"tuned","what":"gapless","to":true,"refused":false}"#)? is .Some(.Tuned { tune: one, .. }) && one == .Gapless(true)
+    assert read(r#"{"t":"tuned","what":"crossfade","to":true}"#)? is .Some(.Tuned { tune: one, refused: false }) && one == .Crossfade(true)
+    assert read(r#"{"t":"tuned","what":"mono","to":{}}"#)? is .None
+    let .Some(.Devices(list)) = read(r#"{"t":"devices","list":[{"id":"a","name":"Desk"}]}"#)? else { assert false; return }
+    assert list == [sanguine.player.Device { id: "a", name: "Desk" }]
+    assert read(r#"{"t":"storage","songs":5,"pictures":7}"#)? is .Some(.Storage { songs: 5, pictures: 7 })
+
+    let .Some(.Notice { why, fix, of }) = read(r#"{"t":"notice","why":"Couldn't add","fix":"Try again","of":{"do":"put","id":"p","uri":"u","on":true}}"#)? else { assert false; return }
+    assert why == "Couldn't add" && fix == "Try again" && of == .Some(.Put { id: "p", uri: "u", on: true })
+    // What the engine gives back is read as it was asked.
+    for ask in [sanguine.player.Ask.Like { uri: "u", on: false }, .AddTo { id: "p", uris: ["u", "w"] }, .Quality(3), .Tune(.CrossfadeFor(7)), .Tune(.Gapless(false)), .Queue("u"), .Person("p"), .RemoveFrom { id: "p", uri: "u", copy: 2, asked: 5 }, .InsertIn { id: "p", uri: "u", before: "b", before_copy: 1, removed: 5 }, .Rename { id: "p", name: "N" }, .Keep { id: "p", on: true }, .DeletePlaylist("p"), .BringBack { id: "p", before: "q" }, .RemoveFromQueue { n: 2, uri: "u", uid: "7", asked: 3 }, .RemoveAllFromQueue { songs: [(4, "u", "71"), (2, "v", "72")], asked: 3 }, .OpenAccountPage(.Apps)] {
+        let line = "{\"t\":\"notice\",\"why\":\"w\",\"fix\":\"\",\"of\":${ask.encode()}}"
+        let .Some(.Notice { of, .. }) = read(std.bytes.of_str(line).view_of())? else { assert false; return }
+        assert of == .Some(ask.clone())
+    }
+    assert read(r#"{"t":"notice","why":"w","fix":""}"#)? is .Some(.Notice { of: none, .. }) && none is .None
+    assert read(r#"{"t":"notice","why":"w","fix":"","of":{"do":"seek","ms":5}}"#)? is .Some(.Notice { of: none, .. }) && none is .None
+    assert read(r#"{"t":"from the future"}"#)? is .None
+}
+
+test "what became of several songs is read" {
+    let .Some(.Among { asked, list }) = read(r#"{"t":"among","asked":4,"lists":[{"id":"p","songs":3,"has":2}]}"#)? else { assert false; return }
+    assert asked == 4 && list == [("p", sanguine.Holding { songs: 3, has: .Some(2) })]
+    let .Some(.ManyOver { asked, made, left, offline }) = read(r#"{"t":"many","asked":4,"made":100,"left":20,"offline":false}"#)? else { assert false; return }
+    assert asked == 4 && made == 100 && left == 20 && !offline
+}

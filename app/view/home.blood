@@ -1,0 +1,177 @@
+/// The home page: a greeting, the shortcuts, and shelves of covers.
+namespace sanguine
+
+/// A shelf: its heading and one row of tiles whose covers are `size` across. The middle of every heading is as far above
+/// what it is over.
+fn shelf_tall(size: f32) -> f32 { SHELF_HEAD_H + 2.0 + tiles_tall(size) }
+const SHELF_HEAD_H: f32 = SHELF_HEAD_TOP + SEE_ALL_H;
+const SHELF_HEAD_TOP: f32 = 20.0
+
+/// The button at the end of a heading.
+const SEE_ALL_H: f32 = 27.0
+
+/// The heading of the page and the room around it.
+const GREET_H: f32 = PAGE_TOP + 42.0;
+
+/// The top of a profile: the picture and the room around it.
+const PERSON_ART: f32 = ART_LOW
+const PERSON_H: f32 = COVER_TOP + PERSON_ART + PAGE_PAD;
+
+const SHORTCUT_H: f32 = 53.0
+const SHORTCUT_ART: f32 = 41.0
+const SHORTCUT_PAD: f32 = (SHORTCUT_H - SHORTCUT_ART) / 2.0;
+
+/// The button that plays it, as far from its end as from its top.
+const SHORTCUT_PLAY: f32 = 33.0
+const SHORTCUT_END: f32 = (SHORTCUT_H - SHORTCUT_PLAY) / 2.0;
+const SHORTCUT_GAP: f32 = 9.0
+
+/// How many shortcuts are beside each other on a page `width` wide.
+fn shortcuts_across(width: f32) -> u64 { if width >= 836.0 { 4 } else if width >= 594.0 { 3 } else { 2 } }
+
+/// How many shortcuts show: two rows at most.
+fn App.shortcuts_shown(s: App, width: f32) -> u64 { std.num.min(s.home.shortcuts.len(), 2 * shortcuts_across(width)) }
+
+/// How far down the page the first shelf starts, or the first row of one shown whole.
+fn App.shelves_top(s: App, w: f32) -> f32 {
+    if !s.on_home() { return if page_kind(s.open_id()) == .Person { PERSON_H } else { GREET_H } }
+    let width = s.page_width(w)
+    let across = shortcuts_across(width)
+    let rows = rows_for(s.shortcuts_shown(width), across)
+    if rows == 0 { GREET_H } else { GREET_H + rows.to_f32() * (SHORTCUT_H + SHORTCUT_GAP) + 4.0 }
+}
+
+/// How many rows are under the top part, and how tall each is.
+fn App.home_grid(s: App, w: f32) -> (u64, f32) {
+    let t = tiles_in(s.page_width(w))
+    if s.on_home() { (s.home.shelves.len(), shelf_tall(t.size)) } else if s.whole_shelf() is .Some(shelf) { (rows_for(shelf.things.len(), t.across), tiles_tall(t.size)) } else { (0, tiles_tall(t.size)) }
+}
+
+/// What shows of the page in a window of `w` by `h`.
+fn App.home_room(s: App, w: f32, h: f32) -> Room {
+    let (count, tall) = s.home_grid(w)
+    Room.new(std.f32.max(h - TITLE_H - PLAYER_H, 1.0), s.shelves_top(w) + count.to_f32() * tall + LIST_END, s.scroll)
+}
+
+/// The rows of tiles that show: the first, and the one after the last.
+fn App.home_rows(s: App, w: f32, h: f32) -> (u64, u64) {
+    let (count, tall) = s.home_grid(w)
+    s.home_room(w, h).parts(s.shelves_top(w), tall, count)
+}
+
+fn home_page(mut v: ui.View<Msg>, s: App, k: Look) {
+    if s.home_empty() && s.on_home() { first_step(mut v, s, k); return }
+    let (w, h) = (v.width(), v.height())
+    let width = s.page_width(w)
+    let t = tiles_in(width)
+    let room = s.home_room(w, h)
+    let (first, end) = s.home_rows(w, h)
+    let (count, tall) = s.home_grid(w)
+    let top = s.shelves_top(w)
+    // The top part is row 0 of the list. While it is out of sight the list starts at the first row that shows.
+    let hidden = room.at >= top
+    let at = ui.ListAt {
+        first: if hidden { first + 1 } else { 0 }, end: end + 1, anchor: if hidden { first + 1 } else { 0 },
+        top: (if hidden { top + first.to_f32() * tall } else { 0.0 }) - s.on_pixel(room.at), sticky: .None, count: count + 1,
+    }
+    let clip = v.style(ui.Style { clip_children: true })
+    let lands: Option<Lands> = if page_kind(s.open_id()) == .Person { .Some(Lands { x: .Lists, from: 0, turn: 2 }) } else { .None }
+    v.stack("home_area", ui.Box { h: .Fill }) { mut v =>
+        if s.lists_due() || s.lands(.Lists, v.now_ns) { profile_bones(mut v, s, k, t, top, tall, room.high) }
+        v.list("home", ui.Box { h: .Fill, pad: s.page_sides(w), style: clip }, at) { mut v =>
+            if !hidden { v.col_ix(0, ui.Box { h: .Fixed { pt: top } }) { mut v => home_top(mut v, s, k, width) } }
+            for r in first..end {
+                v.col_ix(r + 1, ui.Box { h: .Fixed { pt: tall }, gap: 2.0, pad: TILES_PAD }) { mut v =>
+                    if s.on_home() { let shelf = s.home.shelves[r]; shelf_head(mut v, k, shelf.title, shelf.things.len(), t.across, .Visit { id: "${SHELF}${shelf.key}", name: shelf.title.clone(), cover: "" }) }
+                    v.row("tiles", ui.Box {}) { mut v => tile_row(mut v, s, k, t, 0, s.home_row(r, t.across), if lands is .Some(l) { .Some(Lands { from: r * t.across, turn: l.turn + r, ..l }) } else { .None }) }
+                }
+            }
+        }
+        scroll_bar(mut v, s, k, .Songs)
+    }
+    area_hears(mut v, s, .Songs)
+}
+
+/// Whose profile it is, and how many playlists they show.
+fn person_top(mut v: ui.View<Msg>, s: App, k: Look) {
+    page_light(mut v, s, PERSON_H, PERSON_ART)
+    let p = s.library.playlists[s.open]
+    v.row("person", ui.Box { h: .Fixed { pt: PERSON_H }, gap: COVER_GAP, align: .Center, pad: ui.Insets { left: PAGE_PAD, top: COVER_TOP, right: PAGE_PAD, bottom: PAGE_PAD } }) { mut v =>
+        // Their own picture may be known before.
+        landing_art(mut v, "face", s, k, .Lists, 0, s.lists_due() && p.cover == "", p.cover, seed_of(p.id), PERSON_ART, PERSON_ART / 2.0)
+        v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+            v.text_box("name", p.name, .Fill, .Fixed { pt: NAME_LINE }, k.page_name)
+            let words = if s.public_lists() is .Some(n) { if n == 0 { "No public playlists" } else { counted(n, "public playlist", "public playlists") } } else { "" }
+            v.row("lists", ui.Box { h: .Fixed { pt: ONE_LINE } }) { mut v =>
+                landing_line(mut v, s, s.lit_bones(k), .Lists, 1, s.lists_due(), 122.0, words)
+            }
+        }
+    }
+}
+
+/// As many playlists as there is room for `high`, under the top of a profile.
+fn profile_bones(mut v: ui.View<Msg>, s: App, k: Look, t: Tiles, top: f32, tall: f32, high: f32) {
+    let due = s.lists_due()
+    let covers: Vec<str> = if s.whole_shelf() is .Some(shelf) { [thing.cover.clone() for thing in shelf.things] } else { [] }
+    v.col("bones", ui.Box { h: .Fill, pad: s.page_sides(v.width()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.spacer("over", .Fill, .Fixed { pt: top })
+        for r in 0..rows_for((std.f32.max(high - top, 1.0) / tall).to_u64() * t.across + 1, t.across) {
+            let from = r * t.across
+            v.col_ix(r, ui.Box { h: .Fixed { pt: tall }, pad: TILES_PAD }) { mut v => tile_bones(mut v, s, k, t, .Lists, due, 0, 2 + r, false, from, covers[std.num.min(from, covers.len())..std.num.min(from + t.across, covers.len())].to_vec()) }
+        }
+    }
+}
+
+fn home_top(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
+    if page_kind(s.open_id()) == .Person { person_top(mut v, s, k); return }
+    let name = if s.on_home() { s.greeting() } else { s.library.playlists[s.open].name.clone() }
+    v.row("name", ui.Box { h: .Fixed { pt: GREET_H }, pad: ui.Insets { left: PAGE_PAD, top: COVER_TOP - NAME_IN, right: PAGE_PAD, bottom: 0.0 } }) { mut v => v.text_box("t", name, .Fill, .Fixed { pt: NAME_LINE }, k.page_name) }
+    if !s.on_home() { return }
+    let (across, n) = (shortcuts_across(width), s.shortcuts_shown(width))
+    // Each is a whole number of points wide, and the first few take what is left over.
+    let room = std.f32.floor(width) - 2.0 * PAGE_PAD - (across - 1).to_f32() * SHORTCUT_GAP
+    let least = std.f32.floor(room / across.to_f32())
+    let over = (room - least * across.to_f32()).to_u64()
+    v.col("shortcuts", ui.Box { gap: SHORTCUT_GAP, pad: ui.Insets.xy(PAGE_PAD, 0.0) }) { mut v =>
+        for r in 0..rows_for(n, across) {
+            v.row_ix(r, ui.Box { h: .Fixed { pt: SHORTCUT_H }, gap: SHORTCUT_GAP }) { mut v =>
+                for i in r * across..std.num.min((r + 1) * across, n) { shortcut(mut v, s, k, i, s.now_thing(s.home.shortcuts[i]), if i % across < over { least + 1.0 } else { least }) }
+            }
+        }
+    }
+}
+
+/// A small cover and a name, on a card of its own that is `wide` across.
+fn shortcut(mut v: ui.View<Msg>, s: App, k: Look, i: u64, t: Thing, wide: f32) {
+    let look = v.style(ui.Style { bg: .Some(k.c.field), hover_bg: .Some(k.c.muted), pressed_bg: .Some(k.c.pressed), pad: ui.Insets { left: SHORTCUT_PAD, top: SHORTCUT_PAD, right: SHORTCUT_END, bottom: SHORTCUT_PAD }, border_w: 1.0, border: .Some(k.c.border), ..v.lookup_style(k.row) })
+    v.stack_ix(i, ui.Box { w: .Fixed { pt: wide }, h: .Fill, style: look }) { mut v =>
+        v.row("says", ui.Box { h: .Fill, gap: 11.0, align: .Center }) { mut v =>
+            picture(mut v, "art", s, t.cover, s.thing_seed(t), SHORTCUT_ART, if is_artist(t.id) { SHORTCUT_ART / 2.0 } else { 6.0 }, true)
+            v.text_box("name", t.name, .Fill, .Fixed { pt: ONE_LINE }, k.strong)
+            // The button stays while it plays.
+            if s.can_play() && s.plays_now(t.id) { v.spacer("room", .Fixed { pt: SHORTCUT_PLAY }, .Fixed { pt: 1.0 }) }
+        }
+        // Over the end of a long name rather than beside it, so that names have all the room while nothing is pointed at.
+        v.row("corner", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v => play_corner(mut v, s, k, t, SHORTCUT_PLAY) }
+    }
+    opens(mut v, s, v.scope_id().index(i), t)
+}
+
+/// The heading `title` of a row of `across` covers, of which there are `n`. `all` shows them all, and says how many
+/// those are if they are `counted`.
+fn shelf_head(mut v: ui.View<Msg>, k: Look, title: str, n: u64, across: u64, move all: Msg, counted: bool = true, part: f32 = 1.0) {
+    v.row("head", ui.Box { h: .Fixed { pt: SHELF_HEAD_H }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: TILE_EDGE / 2.0, top: SHELF_HEAD_TOP, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.text_box("t", title, .Fill, .Fixed { pt: HEADING_LINE }, k.heading)
+        if n > across { word_button(mut v, "all", if counted { "See all $n" } else { "See all" }, SEE_ALL_H, part_seen(mut v, k.ghost, part), move all) }
+    }
+}
+
+/// For an account with nothing in it yet.
+fn first_step(mut v: ui.View<Msg>, s: App, k: Look) {
+    let sides = s.page_sides(v.width())
+    v.col("first", ui.Box { h: .Fill, gap: 15.0, pad: ui.Insets { left: PAGE_PAD + sides.left, top: COVER_TOP - NAME_IN, right: PAGE_PAD + sides.right, bottom: 0.0 } }) { mut v =>
+        v.text_box("name", s.greeting(), .Fill, .Fixed { pt: NAME_LINE }, k.page_name)
+        v.text_box("words", "Music you play and like appears here.", .Fill, .Hug, k.quiet)
+        word_button(mut v, "find", "Search for music", BUTTON_TALL, k.primary, .FocusSearch)
+    }
+}

@@ -1,0 +1,175 @@
+namespace sanguine
+
+priv const SEED: str = "spotify:track:1"
+priv const MIX: str = "spotify:playlist:r"
+
+/// `real`, with a song Spotify knows first in Liked Songs.
+priv fn ready() -> App {
+    let s = real()
+    s.library.put(0, sanguine.library.Song { uri: SEED.clone(), ..s.library.song(0) })
+    s
+}
+
+priv fn found() -> sanguine.library.Playlist { sanguine.library.Playlist { id: MIX.clone(), name: "Song a Radio", cover: "c", state: .Waiting } }
+
+/// Picks the choice called `words` from the menu for `about`.
+priv fn pick(mut s: App, move about: About, words: str) {
+    on(mut s, .OpenMenu { about, x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
+    for i in 0..s.menu.items.len() { if s.menu.items[i].words == words { on(mut s, .TakeChoice { more: false, at: i }); return } }
+    assert false
+}
+
+priv fn open_radio(mut s: App) { pick(mut s, .Row(0), "Go to song radio") }
+
+test "songs, artists and albums offer their radio, in a group with where else it goes" {
+    let s = ready()
+    pick(mut s, .Page { id: "spotify:artist:ann", name: "Ann", cover: "" }, "Go to artist radio")
+    pick(mut s, .Page { id: "spotify:album:x", name: "Album", cover: "" }, "Go to album radio")
+    assert s.asks == [sanguine.player.Ask.Radio("spotify:artist:ann"), sanguine.player.Ask.Radio("spotify:album:x")]
+    s.player.track = s.library.song(0)
+    pick(mut s, .Playing, "Go to song radio")
+    s.set_queue(lined_up([s.library.song(0)], ["queue"]))
+    pick(mut s, .Coming(0), "Go to song radio")
+    // An open album offers it from its header too.
+    on(mut s, .Visit { id: "spotify:album:x", name: "Album", cover: "" })
+    pick(mut s, .List("spotify:album:x"), "Go to album radio")
+    // Playlists, Liked Songs and a song that is only on this computer have none.
+    assert radio_choice("spotify:playlist:m", "Mix").len() == 0 && radio_choice(sanguine.library.LIKED, "Liked Songs").len() == 0 && radio_choice("spotify:local:a:b:c:1", "x").len() == 0
+}
+
+test "a radio opens at once, plays nothing, and becomes the playlist Spotify answers with" {
+    let s = ready()
+    open_radio(mut s)
+    assert s.library.playlists[s.open].name == "Song a Radio" && s.waits() && s.rows.len() == 0 && s.trail.len() == 1
+    // The menu it was opened from asked something of its own.
+    assert [a.clone() for a in s.asks if !(a is .Holders(_))] == [sanguine.player.Ask.Radio(SEED.clone())]
+    s.asks = []
+    s.radio_found(SEED, found())
+    assert s.library.playlists[s.open].id == MIX && s.library.playlists[s.open].cover == "c" && s.waits() && s.trail.len() == 1
+    assert s.asks == [sanguine.player.Ask.Maker(MIX.clone()), sanguine.player.Ask.Load(MIX.clone())]
+    s.add_songs(MIX, "Song a Radio", [song("x"), song("y")], true, true)
+    assert s.rows.len() == 2 && s.player.track.uri == ""
+    // It plays as any playlist does, so what follows its last song does too.
+    s.asks = []
+    on(mut s, .PlayRow(0))
+    assert wants(s) == [sanguine.player.Ask.PlayFrom { context: MIX.clone(), uri: "x", copy: 0 }]
+    // Back, and the same radio again: nothing is asked for twice.
+    on(mut s, .Back)
+    assert s.open == 0
+    s.asks = []
+    open_radio(mut s)
+    assert s.library.playlists[s.open].id == MIX && s.rows.len() == 2 && [a.clone() for a in s.asks if !(a is .Holders(_))] == [sanguine.player.Ask.Maker(MIX.clone())]
+    // It isn't in the library by itself.
+    assert offered(s.list_choices(s.open)) == ["Play", "Add to playlist", "Copy link"] && s.own_lists().len() == 3
+}
+
+test "a radio left before it was found keeps its step and loads when it is opened" {
+    let s = ready()
+    open_radio(mut s)
+    on(mut s, .Back)
+    s.asks = []
+    s.radio_found(SEED, found())
+    assert s.open == 0 && s.asks.len() == 0 && s.ahead.len() == 1
+    on(mut s, .Forward)
+    assert s.library.playlists[s.open].id == MIX && s.asks.len() == 2 && s.asks[1] == sanguine.player.Ask.Load(MIX.clone())
+}
+
+test "Play pressed while a radio is looked for plays it once its songs are here" {
+    let s = ready()
+    open_radio(mut s)
+    on(mut s, .PlayList { id: "${RADIO}$SEED", name: "", cover: "" })
+    s.radio_found(SEED, found())
+    s.asks = []
+    s.add_songs(MIX, "", [song("x")], true, true)
+    assert wants(s) == [sanguine.player.Ask.PlayFrom { context: MIX.clone(), uri: "x", copy: 0 }]
+}
+
+test "a radio that is there already is one page, not two" {
+    let s = ready()
+    let list = found()
+    list.name = "Kept"
+    s.set_playlists([list])
+    s.add_songs(MIX, "", [song("x")], true, true)
+    let pages = s.library.playlists.len()
+    open_radio(mut s)
+    s.radio_found(SEED, found())
+    assert s.library.playlists.len() == pages && s.open == 1 && s.library.playlists[1].name == "Kept" && s.rows.len() == 1 && s.trail.len() == 1
+    // Opened from its own page, that isn't a step either.
+    s.library.playlists[1].radio_of = ""
+    s.player.track = s.library.song(0)
+    pick(mut s, .Playing, "Go to song radio")
+    s.radio_found(SEED, found())
+    assert s.open == 1 && s.trail.len() == 1 && s.library.playlists.len() == pages
+}
+
+test "without a radio the page before is back, a note says so, and nothing is left behind" {
+    let s = ready()
+    on(mut s, .Open(1))
+    let pages = s.library.playlists.len()
+    s.library.put(1, sanguine.library.Song { uri: "spotify:track:2", ..s.library.song(1) })
+    pick(mut s, .Row(0), "Go to song radio")
+    on(mut s, .PlayList { id: "${RADIO}spotify:track:2", name: "", cover: "" })
+    s.no_radio("spotify:track:2", "No radio for this", "Try another one")
+    assert s.open == 1 && s.rows.len() == 2 && s.library.playlists.len() == pages && s.trail.len() == 1 && s.ahead.len() == 0 && s.play_next == ""
+    assert said(s) == "No radio for this. Try another one."
+    // Gone back already: the way forward goes with it.
+    pick(mut s, .Row(0), "Go to song radio")
+    on(mut s, .Back)
+    s.no_radio("spotify:track:2", "No connection", "Check your internet")
+    assert s.open == 1 && s.ahead.len() == 0 && s.library.playlists.len() == pages
+    // Words typed meanwhile stay, over the page before.
+    pick(mut s, .Row(0), "Go to song radio")
+    on(mut s, .Search("song"))
+    s.no_radio("spotify:track:2", "No connection", "Check your internet")
+    assert s.query == "song" && s.open == 1
+    on(mut s, .ClearSearch)
+    assert s.query == "" && s.open == 1 && s.rows.len() == 2 && s.trail.len() == 1
+}
+
+test "an engine that starts again looks for the radio again" {
+    let s = ready()
+    open_radio(mut s)
+    s.asks = []
+    s.engine_down("The player stopped. It’s starting again.")
+    assert s.asks == [sanguine.player.Ask.Radio(SEED.clone())]
+}
+
+test "a radio isn't offered to the library, but one that is there can be taken out" {
+    let s = ready()
+    for id in ["spotify:playlist:37i9dQZF1E4x", "spotify:playlist:37i9dQZF1E8x"] {
+        on(mut s, .Visit { id: id.clone(), name: "Song a Radio", cover: "" })
+        assert !s.addable(s.open) && offered(s.list_choices(s.open)) == ["Play", "Add to playlist", "Copy link"]
+    }
+    // Spotify's other playlists still are.
+    on(mut s, .Visit { id: "spotify:playlist:37i9dQZF1DXx", name: "Focus", cover: "" })
+    assert s.addable(s.open) && offered(s.list_choices(s.open)) == ["Play", "Add to playlist", "Add to library", "Copy link"]
+    s.set_playlists([sanguine.library.Playlist { id: "spotify:playlist:37i9dQZF1E8x", name: "Song a Radio" }])
+    assert offered(s.list_choices(1)) == ["Play", "Add to playlist", "Remove from library", "Copy link"]
+}
+
+test "someone else's playlist goes into the library and out again, and stays open" {
+    let s = ready()
+    on(mut s, .Visit { id: MIX.clone(), name: "Theirs", cover: "" })
+    s.add_songs(MIX, "", [song("x")], true, true)
+    s.asks = []
+    let mine = sanguine.library.Playlist { name: "Mine", id: "spotify:playlist:m", mine: true }
+    pick(mut s, .List(MIX.clone()), "Add to library")
+    // Asked twice, it would be there twice.
+    on(mut s, .KeepList { id: MIX.clone(), on: true })
+    assert s.asks == [sanguine.player.Ask.Keep { id: MIX.clone(), on: true }]
+    // It couldn't: the button is back, and so is the page.
+    s.set_playlists([mine.clone()])
+    assert s.library.playlists[s.open].id == MIX && s.library.playlists[s.open].visiting && s.keepable(s.open)
+    on(mut s, .KeepList { id: MIX.clone(), on: true })
+    s.set_playlists([found(), mine.clone()])
+    assert s.open == 1 && !s.library.playlists[1].visiting && s.rows.len() == 1 && s.library.playlists.len() == 4
+    s.asks = []
+    pick(mut s, .List(MIX.clone()), "Remove from library")
+    assert s.asks == [sanguine.player.Ask.Keep { id: MIX.clone(), on: false }] && s.own_lists().len() == 2 && s.library.playlists[s.open].id == MIX
+    s.set_playlists([mine.clone()])
+    assert s.library.playlists[s.open].id == MIX && s.library.playlists[s.open].visiting && s.rows.len() == 1
+    // One of your own is deleted instead.
+    s.asks = []
+    on(mut s, .KeepList { id: "spotify:playlist:m", on: false })
+    assert s.asks.len() == 0 && !s.keepable(1)
+}

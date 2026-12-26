@@ -1,0 +1,164 @@
+namespace sanguine
+
+/// Two songs, the open playlist "m" with the second of them, and `n` own playlists nothing was opened of.
+priv fn with_lists(n: u64) -> App {
+    let s = real()
+    let all: Vec<sanguine.library.Playlist> = [sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true, cover: "m.jpg" }]
+    for i in 0..n { all.push(sanguine.library.Playlist { name: "List $i", id: "l$i", state: .Waiting, mine: true, cover: "$i.jpg" }) }
+    s.set_playlists(all)
+    s.asks = []
+    s
+}
+
+priv fn open(mut s: App, move about: About) { on(mut s, .OpenMenu { about, x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() }) }
+
+priv fn known(songs: u64, on: bool) -> Standing { Standing { songs: .Some(songs), on: .Some(on) } }
+
+priv fn press_key(mut w: ui.Scene<Msg>, mut s: App, key: ui.KeyIn) {
+    w.input_with(mut s, .Key { key }, show, update_into)
+    w.invalidate()
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+}
+
+test "opening a song's menu asks once which playlists hold it, and shows only what is known" {
+    let s = with_lists(3)
+    open(mut s, .Row(0))
+    assert s.asks == [sanguine.player.Ask.Holders("a")]
+    // One that was opened needs no answer.
+    assert s.standing("m", "a") == known(2, false) && s.standing("l0", "a") == Standing {}
+    s.take_holders("a", [("l0", Holding { songs: 5, has: .Some(1) }), ("l1", Holding { songs: 7, has: .Some(0) }), ("l2", Holding { songs: 9 })])
+    assert s.standing("l0", "a") == known(5, true) && s.standing("l1", "a") == known(7, false) && s.standing("l2", "a") == Standing { songs: .Some(9) }
+    // Of another song only the numbers are still right, and a late answer about the first one changes no more than those.
+    open(mut s, .Row(1))
+    assert s.standing("l0", "b") == Standing { songs: .Some(5) }
+    s.take_holders("a", [("l0", Holding { songs: 6, has: .Some(2) })])
+    assert s.standing("l0", "b") == Standing { songs: .Some(6) }
+    // Opened for the same one again, all of it is there at once.
+    s.take_holders("b", [("l0", Holding { songs: 6, has: .Some(1) })])
+    open(mut s, .Row(1))
+    assert s.standing("l0", "b") == known(6, true)
+    // The song playing and one coming up are asked about just the same, and a playlist isn't.
+    s.asks = []
+    s.player.track = song("x")
+    s.set_queue(lined_up([song("y")], ["queue"]))
+    open(mut s, .Playing)
+    open(mut s, .Coming(0))
+    open(mut s, .List("m"))
+    assert s.asks == [sanguine.player.Ask.Holders("x"), sanguine.player.Ask.Holders("y")]
+}
+
+test "a click counts at once, goes back when it is refused, and the last of several is what stays" {
+    let s = with_lists(2)
+    open(mut s, .Row(0))
+    s.take_holders("a", [("l0", Holding { songs: 5, has: .Some(2) }), ("l1", Holding { songs: 7, has: .Some(0) })])
+    s.asks = []
+    on(mut s, .PutSong { spot: 0, id: "l0" })
+    on(mut s, .PutSong { spot: 0, id: "l1" })
+    assert s.menu.open && s.asks == [sanguine.player.Ask.Put { id: "l0", uri: "a", on: false }, sanguine.player.Ask.Put { id: "l1", uri: "a", on: true }]
+    // Both copies went.
+    assert s.standing("l0", "a") == known(3, false) && s.standing("l1", "a") == known(8, true)
+    // The first was made, the second not.
+    s.take_holders("a", [("l0", Holding { songs: 3, has: .Some(0) })])
+    s.put_over("l0", "a")
+    s.take_holders("a", [("l1", Holding { songs: 7, has: .Some(0) })])
+    s.put_over("l1", "a")
+    assert s.standing("l0", "a") == known(3, false) && s.standing("l1", "a") == known(7, false) && s.puts.len() == 0
+    // In, out and in again: what the engine says on its way there doesn't show.
+    for _ in 0..3 { on(mut s, .PutSong { spot: 0, id: "l1" }) }
+    for has in [1u64, 0, 1] {
+        assert s.standing("l1", "a").on == .Some(true)
+        s.take_holders("a", [("l1", Holding { songs: 7 + has, has: .Some(has) })])
+        s.put_over("l1", "a")
+    }
+    assert s.standing("l1", "a") == known(8, true)
+    // Where it isn't known, a click puts it in.
+    s.take_holders("a", [("l0", Holding { songs: 4 })])
+    s.asks = []
+    on(mut s, .PutSong { spot: 0, id: "l0" })
+    assert s.asks == [sanguine.player.Ask.Put { id: "l0", uri: "a", on: true }] && s.standing("l0", "a") == Standing { songs: .Some(4), on: .Some(true) }
+}
+
+test "the playlist on screen follows what is put in and taken out" {
+    let s = with_lists(0)
+    s.add_songs("m", "", [song("b"), song("c"), song("b")], true, true)
+    on(mut s, .Open(1))
+    open(mut s, .Row(0))
+    on(mut s, .PutSong { spot: 1, id: "m" })
+    assert [s.library.uri(i) for i in s.rows] == ["c"] && s.standing("m", "b") == known(1, false) && s.menu.open && s.menu.about is .None
+    on(mut s, .PutSong { spot: 1, id: "m" })
+    assert [s.library.uri(i) for i in s.rows] == ["c", "b"]
+    // The engine tells of the first change while the second is on its way.
+    s.add_songs("m", "", [song("c")], true, true)
+    assert [s.library.uri(i) for i in s.rows] == ["c", "b"]
+    s.put_over("m", "b")
+    s.put_over("m", "b")
+    s.add_songs("m", "", [song("c")], true, true)
+    assert [s.library.uri(i) for i in s.rows] == ["c"]
+    // The last row had the keys.
+    s.focus = row_id(0)
+    on(mut s, .PutSong { spot: s.rows[0], id: "m" })
+    assert s.rows.len() == 0
+    // An engine that stopped has forgotten it.
+    s.asks = []
+    s.engine_down("The player stopped. It’s starting again.")
+    assert s.puts.len() == 0 && s.asks.contains(sanguine.player.Ask.Load("m")) && s.asks.contains(sanguine.player.Ask.Holders("b"))
+}
+
+test "the covers of the playlists in sight are wanted while a song's menu is open" {
+    let s = with_lists(40)
+    s.view_h = LEAST_H
+    s.compact = true
+    assert !s.wanted_covers().contains("${SMALL}m.jpg")
+    let stamp = s.cover_stamp()
+    open(mut s, .Row(0))
+    assert s.menu_covers()[0] == "${SMALL}m.jpg" && s.menu_covers()[1] == "${SMALL}0.jpg" && s.menu_covers().len() < 30
+    assert s.cover_stamp() != stamp && s.wanted_covers().contains("${SMALL}5.jpg")
+    on(mut s, .Roll { area: .More, by: 9_000.0 })
+    let last = s.menu_covers()
+    assert last[last.len() - 1] == "${SMALL}39.jpg" && !last.contains("${SMALL}5.jpg")
+    on(mut s, .CloseMenu)
+    assert s.menu_covers().len() == 0
+}
+
+test "many playlists are found by their name, and Space and the arrows belong to what is typed" {
+    let s = with_lists(FILTER_FROM - 2)
+    open(mut s, .Row(0))
+    assert !s.menu.filters()
+    s = with_lists(40)
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Focus { id: row_id(1) }, show, update_into)
+    w.input_with(mut s, .Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    press_key(mut w, mut s, .Down)
+    press_key(mut w, mut s, .Right)
+    assert s.menu.filters() && s.menu.typed_in && s.menu.more_at == .Some(0)
+    on(mut s, .DialogDrawn)
+    w.input_with(mut s, .Focus { id: filter_id() }, show, update_into)
+    assert w.focused() == filter_id()
+    // With nothing typed, Space does what the submenu is at.
+    press_key(mut w, mut s, .Down)
+    s.asks = []
+    press_key(mut w, mut s, .Space)
+    assert s.asks == [sanguine.player.Ask.Put { id: "m", uri: "b", on: false }] && s.menu.filter == ""
+    on(mut s, .FilterLists("LIST 3"))
+    assert [c.words.clone() for c in s.menu.more] == ["New playlist", "List 3", "List 13", "List 23", "List 30", "List 31", "List 32", "List 33", "List 34", "List 35", "List 36", "List 37", "List 38", "List 39"]
+    assert s.menu.more_at == .Some(1) && s.menu.more[1].parted && !s.menu.more[2].parted
+    let tall = s.menu.more_tall(OPEN_H)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    press_key(mut w, mut s, .Space)
+    assert s.asks.len() == 1 && s.menu.open
+    press_key(mut w, mut s, .Enter)
+    assert s.asks.len() == 2 && s.asks[1] == sanguine.player.Ask.Put { id: "l3", uri: "b", on: true }
+    on(mut s, .FilterLists("nothing like it"))
+    assert s.menu.more.len() == 1 && (s.menu.more_at is .None) && s.menu.more_tall(OPEN_H) == tall
+    // Out by the keyboard, the keys go back to the row.
+    press_key(mut w, mut s, .Escape)
+    assert !s.menu.open && s.by_key
+    on(mut s, .DialogDrawn)
+    open(mut s, .Row(0))
+    assert s.menu.filter == "" && s.menu.more.len() == 42
+}

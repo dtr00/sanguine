@@ -1,0 +1,538 @@
+/// The menu under the profile button and the ones a right-click opens: what each offers, and what the
+/// pointer and the keys do to it. `view/menu.blood` draws it.
+namespace sanguine
+
+/// What a right-click was on.
+@derive(Eq, Show)
+pub enum About {
+    /// Row `row` of the list on screen.
+    Row { row: u64 }
+    /// Row `row`, and with it all that is selected. If it isn't among those, it is selected alone first.
+    Pick { row: u64 }
+    /// All the songs that are selected.
+    Picked
+    /// The same for song `n` coming up, and for those in the queue.
+    PickComing { n: u64 }
+    PickedComing
+    /// The song playing.
+    Playing
+    /// The `n`-th song coming up, counted from 0.
+    Coming { n: u64 }
+    /// Playlist `id` of the library, or the album or artist whose page is open.
+    List { id: str }
+    /// An album or artist named somewhere.
+    Page { id: str, name: str, cover: str }
+    /// A setting with a list to choose from.
+    Setting { picks: Picker }
+    /// Where to listen.
+    Devices
+}
+
+/// One line of a menu. `parted` from the one before it by a thin line, where another group begins.
+/// `on` when it is the one chosen now, in a list where one always is.
+/// `dead` when it can't be taken now, and `hint` is a quiet word at its end, such as why not.
+/// `under` is a quiet line under its words. `busy` when the hint, or a note, says what is awaited.
+@derive(Eq, Show)
+pub struct Choice { pub glyph: Glyph, pub words: str, pub does: Msg, pub on: bool = false, pub parted: bool = false, pub dead: bool = false, pub hint: str = "", pub busy: bool = false, pub under: str = "", pub kind: LineKind = .Pick }
+
+/// What a line of a menu is: a choice, the name of the group under it, or a sentence. The last two are `dead`.
+@derive(Copy, Eq, Show)
+pub enum LineKind { Pick, Head, Note }
+
+/// The menu that is open, or the last one, which is still seen while it fades.
+pub struct Menu {
+    pub open: bool = false
+    /// Whether it was opened with the keys, which then go back to where they were.
+    pub keyed: bool = false
+    /// Where it was asked for. The one under the profile button has its own place.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// Where its foot goes when there is only room above.
+    pub above: f32 = 0.0
+    /// Whether it is the one under the profile button, with the card at its top.
+    pub account: bool = false
+    /// Whether it hangs from its right end, under a setting.
+    pub ends: bool = false
+    /// Whether it left for a dialog. Then it goes at once, or it would still be fading over the dimmed window.
+    pub gone: bool = false
+    pub items: Vec<Choice> = []
+    /// The devices in the order they are listed, which stays while it is open.
+    pub own: Vec<Other> = []
+    pub near: Vec<NearOne> = []
+    /// The device the pointer is at. For as long as it is on the list that one doesn't move, and the menu may be only `tall`.
+    pub held: Option<u64> = .None
+    pub tall: Option<f32> = .None
+    pub glide: Glide<Choice> = Glide {}
+    /// When the pointer last had the network searched.
+    pub sought_ms: Option<u64> = .None
+    /// What it is for, which stays marked while it is open.
+    pub about: Option<About> = .None
+    /// Whether it is for what is selected, and whether anything was done from it. See `end_picks`.
+    pub picks: bool = false
+    pub used: bool = false
+    /// The songs it is for, by their places in the library.
+    pub songs: Vec<u64> = []
+    /// The list it is for, all of whose songs can go into a playlist, or "". They are in `songs` if they are all here.
+    pub source: str = ""
+    /// What the submenu holds, beside the choice that does `OpenMore`, and what shows of that: with something typed in
+    /// the field over them, only the playlists that match.
+    pub lists: Vec<Choice> = []
+    pub more: Vec<Choice> = []
+    pub filter: str = ""
+    /// Whether that field was given the keys.
+    pub typed_in: bool = false
+    /// The choice it is at, and the one the submenu is at. The submenu has the keys while it is at one.
+    pub at: Option<u64> = .None
+    pub more_at: Option<u64> = .None
+    pub more_open: bool = false
+    /// How far each is scrolled, when it is too tall for the window.
+    pub scroll: f32 = 0.0
+    pub more_scroll: f32 = 0.0
+    /// The choice under the pointer while the pointer seems to be on its way to the submenu, and when it last moved.
+    pub passing: Option<u64> = .None
+    pub passed_ms: u64 = 0
+    /// Where the pointer was a little before it left the choice with the submenu.
+    pub from_x: f32 = 0.0
+    pub from_y: f32 = 0.0
+}
+
+/// How many playlists below those in sight have their covers made ready.
+const MENU_AHEAD: u64 = 12
+
+const MENU_ROW: f32 = 35.0
+const MENU_PAD: f32 = 4.0
+
+/// The thin line between two groups, with the room above and below it.
+const MENU_PART: f32 = 9.0
+
+/// The name of a group, a sentence, and a choice with a second line.
+const MENU_HEAD: f32 = 27.0
+const MENU_NOTE: f32 = ONE_LINE + 8.0;
+const MENU_PAIR: f32 = 49.0
+
+/// The least room between a menu and the edge of the window.
+const MENU_EDGE: f32 = 9.0
+
+/// How long the pointer rests on a choice before its submenu opens, and how long the submenu waits for a
+/// pointer that stopped on its way there.
+const MORE_WAIT_MS: i64 = 150
+const PASSING_MS: i64 = 300
+
+/// How long after a press another one at the same place may still belong to it.
+const STRAY_MS: u64 = 700
+
+/// The height of a choice, with the line above it.
+fn Choice.tall(c: Choice) -> f32 { c.high() + (if c.parted { MENU_PART } else { 0.0 }) }
+
+/// The same without what is above it.
+fn Choice.high(c: Choice) -> f32 { match c.kind { .Head => MENU_HEAD, .Note => MENU_NOTE, .Pick => if c.under == "" { MENU_ROW } else { MENU_PAIR } } }
+
+/// How far down the first `n` choices reach.
+fn choices_tall(items: Vec<Choice>, n: u64) -> f32 {
+    let tall: f32 = 0.0
+    for i in 0..n { tall += items[i].tall() }
+    tall
+}
+
+/// The height of the menu they are in when the window is `h` tall.
+fn menu_tall(items: Vec<Choice>, h: f32) -> f32 { std.f32.min(choices_tall(items, items.len()) + 2.0 * MENU_PAD, h - 2.0 * MENU_EDGE) }
+
+/// The choice `y` down from the top of the first, and how far down it begins, line and all. Past the last there is none.
+fn choice_under(items: Vec<Choice>, y: f32) -> Option<(u64, f32)> {
+    let top: f32 = 0.0
+    for i in 0..items.len() {
+        if y < top + items[i].tall() { return .Some((i, top)) }
+        top += items[i].tall()
+    }
+    .None
+}
+
+/// The most room there is for the menu in a window `h` tall. The list of devices always ends over its button.
+fn Menu.most(m: Menu, h: f32) -> f32 { if m.about == .Some(.Devices) { std.f32.min(m.above, h - MENU_EDGE) - MENU_EDGE } else { h - 2.0 * MENU_EDGE } }
+
+/// The height of the menu, without the card.
+fn Menu.high(m: Menu, h: f32) -> f32 {
+    let whole = std.f32.min(choices_tall(m.items, m.items.len()) + 2.0 * MENU_PAD, m.most(h))
+    if m.tall is .Some(tall) { std.f32.min(tall, whole) } else { whole }
+}
+
+/// What shows of its choices.
+fn Menu.room(m: Menu, h: f32) -> Room { Room.new(m.high(h) - 2.0 * MENU_PAD, choices_tall(m.items, m.items.len()), m.scroll) }
+
+/// From how many playlists on there is a field to find one by its name, and how much room that takes over the choices.
+const FILTER_FROM: u64 = 13
+const FILTER_H: f32 = BUTTON + MENU_PAD;
+
+/// Whether the submenu has that field. A choice that makes a playlist is there beside them.
+fn Menu.filters(m: Menu) -> bool { m.lists.len() > FILTER_FROM }
+
+/// Whether something is typed in it, so that Space and the arrows to the sides belong to it.
+fn Menu.types(m: Menu) -> bool { m.open && m.more_open && m.filter != "" }
+
+fn Menu.more_head(m: Menu) -> f32 { if m.filters() { FILTER_H } else { 0.0 } }
+
+/// The height of the submenu. It stays while fewer playlists match.
+fn Menu.more_tall(m: Menu, h: f32) -> f32 { m.more_head() + menu_tall(m.lists, h - m.more_head()) }
+
+/// What shows of its choices.
+fn Menu.more_room(m: Menu, h: f32) -> Room { Room.new(m.more_tall(h) - m.more_head() - 2.0 * MENU_PAD, choices_tall(m.more, m.more.len()), m.more_scroll) }
+
+/// Leaves only the playlists whose name has every word of `text`, and goes to the first of them.
+fn Menu.filter_lists(mut m: Menu, text: str) {
+    m.filter = text.clone()
+    m.more_scroll = 0.0
+    let words = sanguine.library.needles(text)
+    if words.len() == 0 { m.more = m.lists.clone(); m.more_at = .None; return }
+    m.more = []
+    for i in 0..m.lists.len() {
+        let name = if i == 0 { "" } else { sanguine.library.plain(m.lists[i].words) }
+        let fits = true
+        for w in words { if !name.contains(w) { fits = false } }
+        if i == 0 || fits { m.more.push(Choice { parted: m.more.len() == 1, ..m.lists[i].clone() }) }
+    }
+    m.more_at = if m.more.len() > 1 { .Some(1) } else { .None }
+}
+
+/// The covers of the playlists in the submenu, those in sight first, then the next few.
+fn App.menu_covers(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    if !s.menu.open || s.menu.lists.len() == 0 { return out }
+    let r = s.menu.more_room(s.view_h)
+    let (first, _) = choice_under(s.menu.more, r.at) ?? (0, 0.0)
+    for i in first..std.num.min(first + (r.high / MENU_ROW).to_u64() + 2 + MENU_AHEAD, s.menu.more.len()) {
+        if s.menu.more[i].does is .PutSong { id, .. } | .PutMany { id } && s.library.find(id) is .Some(at) && s.library.playlists[at].cover != "" { out.push("${SMALL}${s.library.playlists[at].cover}") }
+    }
+    out
+}
+
+/// `scroll` for choices of which `high` shows, moved no further than it takes to show choice `at`.
+fn scrolled_to(scroll: f32, at: u64, items: Vec<Choice>, high: f32) -> f32 {
+    let top = choices_tall(items, at)
+    let low = choices_tall(items, at + 1) - high
+    std.f32.max(std.f32.min(std.f32.max(scroll, low), top), 0.0)
+}
+
+/// The choice after `at`, or before it, past those that can't be taken.
+fn stepped(at: Option<u64>, items: Vec<Choice>, down: bool) -> u64 {
+    let n = items.len()
+    let to = at ?? (if down { n - 1 } else { 0 })
+    for _ in 0..n {
+        to = if down { (to + 1) % n } else { (to + n - 1) % n }
+        if !items[to].dead { break }
+    }
+    to
+}
+
+fn choice(glyph: Glyph, words: str, move does: Msg) -> Choice { Choice { glyph, words: words.clone(), does } }
+
+/// The groups one under the other, with a line between every two that have anything in them.
+fn grouped(groups: Vec<Vec<Choice>>) -> Vec<Choice> {
+    let all: Vec<Choice> = []
+    for group in groups {
+        for i in 0..group.len() { all.push(Choice { parted: i == 0 && all.len() > 0, ..group[i].clone() }) }
+    }
+    all
+}
+
+/// The web address of a song, playlist, album or artist. Liked Songs has none.
+fn link_of(uri: str) -> Option<str> {
+    for kind in ["track", "playlist", "album", "artist"] {
+        let start = "spotify:$kind:"
+        if uri.starts_with(start) && uri.len() > start.len() { return .Some("https://open.spotify.com/$kind/${uri[start.len()..]}") }
+    }
+    .None
+}
+
+fn copy_choice(uri: str) -> Vec<Choice> { if link_of(uri) is .Some(link) { [choice(.Link, "Copy link", .CopyLink(link))] } else { [] } }
+
+/// The choice that is chosen now.
+fn Menu.chosen(m: Menu) -> Option<u64> {
+    for i in 0..m.items.len() { if m.items[i].on { return .Some(i) } }
+    .None
+}
+
+fn App.account_choices(s: App) -> Vec<Choice> {
+    let profile = choice(.Person, "View profile", .Visit { id: ME, name: s.me_name.clone(), cover: s.me_cover.clone() })
+    let items = grouped([[profile, choice(.Settings, "Settings", .OpenSettings)], [choice(.LogOut, "Log out", .AskSignOut)]])
+    // The card is above them.
+    items[0].parted = true
+    items
+}
+
+/// Opens the menu under the profile button.
+fn App.open_account(mut s: App) {
+    s.leave_seam()
+    s.menu = Menu { open: true, account: true, items: s.account_choices() }
+    s.read_card()
+}
+
+/// What can be done with song `spot` of the library, what it does first, then where it goes. `row` is where it is on screen, or `NO_ROW`.
+fn App.song_choices(s: App, spot: u64, row: u64) -> Vec<Choice> {
+    let song = s.library.song(spot)
+    let does: Vec<Choice> = []
+    if s.can_play() {
+        let liked = s.library.is_liked(song.uri)
+        does.push(choice(if liked { .Heart } else { .HeartOutline }, if liked { "Remove from Liked Songs" } else { "Add to Liked Songs" }, .Like(song.uri.clone())))
+    }
+    does.push(choice(.ListPlus, "Add to playlist", .OpenMore))
+    if s.can_remove(spot, row) { does.push(choice(.ListMinus, "Remove from this playlist", .RemoveSong { spot, row })) }
+    if s.can_play() && !s.barred(song) { does.push(Choice { dead: s.barred_there("queue"), hint: if s.barred_there("queue") { NOT_THERE } else { "" }, ..choice(.ListEnd, "Add to queue", .QueueSong(spot)) }) }
+    let goes = radio_choice(song.uri, song.title)
+    if s.elsewhere(song.artist_uri) { goes.push(choice(.Person, "Go to artist", .Visit { id: song.artist_uri.clone(), name: first_name(song.artist), cover: song.cover.clone() })) }
+    if s.elsewhere(song.album_uri) { goes.push(choice(.Disc, "Go to album", .Visit { id: song.album_uri.clone(), name: song.album.clone(), cover: song.cover.clone() })) }
+    grouped([does, goes, copy_choice(song.uri)])
+}
+
+/// Whether there is a page `id` and it isn't the one on screen.
+fn App.elsewhere(s: App, id: str) -> bool { id != "" && !(s.library.find(id) is .Some(i) && s.is_open(i)) }
+
+/// A new playlist for song `spot`, and those it can go into or be taken out of.
+fn App.playlist_choices(s: App, spot: u64) -> Vec<Choice> {
+    let own: Vec<Choice> = []
+    for i in 0..s.library.playlists.len() {
+        if s.editable(i) { own.push(choice(.List, s.library.playlists[i].name, .PutSong { spot, id: s.library.playlists[i].id.clone() })) }
+    }
+    grouped([[choice(.Plus, "New playlist", .NewPlaylistWith(spot))], own])
+}
+
+fn App.list_choices(s: App, i: u64) -> Vec<Choice> {
+    let p = s.library.playlists[i]
+    let does: Vec<Choice> = []
+    // One that is empty has nothing to play. One not looked into yet may have.
+    if s.can_play() && (p.songs.len() > 0 || !(p.state is .Done)) { does.push(choice(.Play, "Play", .PlayList { id: p.id.clone(), name: p.name.clone(), cover: p.cover.clone() })) }
+    if s.gives_songs(p.id) { does.push(choice(.ListPlus, "Add to playlist", .OpenMore)) }
+    let ends: Vec<Choice> = []
+    if s.editable(i) {
+        does.push(choice(.Pencil, "Rename playlist", .RenameList(p.id.clone())))
+        ends.push(choice(.Trash, "Delete playlist", .AskDelete(p.id.clone())))
+    }
+    if s.addable(i) { does.push(choice(.Keep, "Add to library", .KeepList { id: p.id.clone(), on: true })) }
+    if s.keepable(i) && !p.visiting { does.push(choice(.Unkeep, "Remove from library", .KeepList { id: p.id.clone(), on: false })) }
+    grouped([does, radio_choice(p.id, p.name), copy_choice(p.id), ends])
+}
+
+fn App.page_choices(s: App, id: str, name: str, cover: str) -> Vec<Choice> {
+    let does: Vec<Choice> = []
+    if s.can_play() { does.push(choice(.Play, "Play", .PlayList { id: id.clone(), name: name.clone(), cover: cover.clone() })) }
+    if s.gives_songs(id) { does.push(choice(.ListPlus, "Add to playlist", .OpenMore)) }
+    let goes = radio_choice(id, name)
+    if s.elsewhere(id) {
+        let (glyph, words): (Glyph, str) = match page_kind(id) {
+            .Artist => (.Person, "Go to artist")
+            .Album => (.Disc, "Go to album")
+            .Likes => (.Heart, "Go to Liked Songs")
+            _ => (.List, "Go to playlist")
+        }
+        goes.push(choice(glyph, words, .Visit { id: id.clone(), name: name.clone(), cover: cover.clone() }))
+    }
+    grouped([does, goes, copy_choice(id)])
+}
+
+/// The song `about` stands for: where it is in the library, and its row on screen.
+fn App.song_about(mut s: App, about: About) -> Option<(u64, u64)> {
+    match about {
+        .Row(row) => if row < s.rows.len() { .Some((s.rows[row], row)) } else { .None }
+        .Playing => if s.player.track.uri != "" { .Some((s.library.place(s.player.track.clone()), NO_ROW)) } else { .None }
+        .Coming(n) => if n >= s.coming() { .None } else { .Some((s.library.place(s.up_next[n].song.clone()), NO_ROW)) }
+        _ => .None
+    }
+}
+
+/// What the menu for `about` offers, and what its submenu does.
+fn App.menu_for(mut s: App, about: About) -> (Vec<Choice>, Vec<Choice>) {
+    match about {
+        .List(id) => return (match s.library.find(id) { .Some(i) => s.list_choices(i), .None => [] }, if s.gives_songs(id) { s.many_lists(id) } else { [] })
+        .Page { id, name, cover } => return (s.page_choices(id, name, cover), if s.gives_songs(id) { s.many_lists(id) } else { [] })
+        .Setting(picks) => return (s.picks(picks), [])
+        .Devices => return (s.device_choices(s.others.list, s.others.near), [])
+        .Picked => return if s.menu.songs.len() == 0 { ([], []) } else { (s.many_choices(s.menu.songs, false), s.many_lists("")) }
+        .PickedComing => return if s.menu.songs.len() == 0 { ([], []) } else { (s.many_choices(s.menu.songs, true), s.many_lists("")) }
+        _ => ()
+    }
+    let .Some((spot, row)) = s.song_about(about) else { return ([], []) }
+    let all = s.song_choices(spot, row)
+    if about is .Coming(n) && s.can_play() {
+        // Where a playlist's song has the same.
+        for i in 0..all.len() { if all[i].does == Msg.OpenMore { all.insert(i + 1, Choice { dead: s.barred_there("unqueue"), hint: if s.barred_there("unqueue") { NOT_THERE } else { "" }, ..choice(.QueueLess, "Remove from queue", .Unqueue { n, uri: s.up_next[n].song.uri.clone(), uid: s.up_next[n].uid.clone(), by_key: false }) }) ?? (); break } }
+    }
+    (all, s.playlist_choices(spot))
+}
+
+/// Opens the menu for `about` at `x`, `y`, or up from `above`, in place of any that is open. With nothing to offer there is none.
+fn App.open_menu(mut s: App, about: About, x: f32, y: f32, above: f32) {
+    s.menu.open = false
+    s.end_picks()
+    s.leave_side()
+    s.leave_seam()
+    let about = s.settled_about(about)
+    if about is .Picked { s.menu.songs = [s.rows[row] for row in s.picked_rows()] }
+    if about is .PickedComing { s.menu.songs = s.coming_spots(s.picked_coming()) }
+    let picks = match about { .Picked | .PickedComing => true, .Row(row) => s.is_picked(row), .Coming(n) => s.is_picked_coming(n), _ => false }
+    let source = match about { .List(id) | .Page { id, .. } => if s.gives_songs(id) { id.clone() } else { "" }, _ => "" }
+    if source != "" { s.menu.songs = s.whole_list(source) }
+    let (items, lists) = s.menu_for(about)
+    let songs = s.menu.songs.clone()
+    // Asked now, so that it is here when the submenu opens.
+    if lists.len() > 1 && lists[1].does is .PutSong { spot, .. } { s.ask_holders(s.library.uri(spot)) }
+    let any = items.len() > 0
+    if any { s.menu = Menu { open: true, x: std.f32.floor(x), y: std.f32.floor(y), above: std.f32.floor(above), ends: about is .Setting(_) | .Devices, about: .Some(about.clone()), own: s.others.list.clone(), near: s.others.near.clone(), songs, source, picks, items, more: lists.clone(), lists } }
+    if any && s.menu.source != "" { s.among = Among {} }
+    if any && about is .Picked | .PickedComing { s.ask_among() }
+}
+
+/// What the menu for `about` is really for: a row stands for all that are selected, where it is one of several. One that isn't
+/// selected only looks so while its menu is open, and ends the selection of others.
+fn App.settled_about(mut s: App, about: About) -> About {
+    if about is .PickComing(n) {
+        if s.line_in(true, n) is .None { return .Coming(n) }
+        if !s.is_picked_coming(n) { s.clear_picks() }
+        return if s.picks.count > 1 { .PickedComing } else { .Coming(n) }
+    }
+    let .Pick(row) = about else { return about.clone() }
+    if s.line_of(row) is .None { return .Row(row) }
+    if !s.is_picked(row) { s.clear_picks() }
+    if s.picks.count > 1 { .Picked } else { .Row(row) }
+}
+
+/// The arrow keys: to the next choice, or the one before.
+fn App.menu_step(mut s: App, down: bool) {
+    let h = s.view_h
+    s.menu.passing = .None
+    s.menu.held = .None
+    if s.menu.more_at is .Some(_) {
+        let to = stepped(s.menu.more_at, s.menu.more, down)
+        s.menu.more_at = .Some(to)
+        s.menu.more_scroll = scrolled_to(s.menu.more_scroll, to, s.menu.more, s.menu.more_room(h).high)
+    } else {
+        let to = stepped(s.menu.at, s.menu.items, down)
+        s.menu.at = .Some(to)
+        s.menu.shut_more()
+        s.menu.scroll = scrolled_to(s.menu.scroll, to, s.menu.items, s.menu.room(h).high)
+    }
+}
+
+/// The first choice that can be taken.
+fn Menu.first_alive(m: Menu) -> u64 { for i in 0..m.items.len() { if !m.items[i].dead { return i } }; 0 }
+
+fn Menu.has_more(m: Menu, at: u64) -> bool { at < m.items.len() && m.items[at].does == Msg.OpenMore }
+
+fn App.open_more(mut s: App, by_key: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(at) = s.menu.at else { return }
+    if !s.menu.has_more(at) { return }
+    s.menu.passing = .None
+    if by_key { s.menu.more_at = .Some(0) }
+    if s.menu.more_open { return }
+    s.menu.more_open = true
+    // Only now, as a list may be long and its menu is often opened for something else.
+    if s.menu.source != "" && s.menu.songs.len() > 0 && s.among.spots.len() == 0 { s.ask_among() }
+    if !s.menu.filters() { return }
+    // A name can be typed at once, as soon as the field is drawn.
+    s.menu.typed_in = true
+    cmds.after(std.time.millis(0), .DialogDrawn)
+}
+
+fn Menu.shut_more(mut m: Menu) {
+    if m.filter != "" { m.filter_lists("") }
+    m.more_open = false
+    m.more_at = .None
+    m.more_scroll = 0.0
+}
+
+/// The right arrow goes into a submenu, and the left one back out.
+fn App.menu_side(mut s: App, into: bool, mut cmds: ui.Cmds<Msg>) {
+    if into { s.open_more(true, mut cmds) } else if s.menu.more_at is .Some(_) { s.menu.shut_more() }
+}
+
+/// The pointer is over choice `at`, at `x`, `y`. `towards` when it seems to be on its way to the submenu.
+fn App.menu_over(mut s: App, at: u64, x: f32, y: f32, towards: bool, mut cmds: ui.Cmds<Msg>) {
+    let now = s.now_ms
+    s.menu.more_at = .None
+    if s.menu.about == .Some(.Devices) { s.menu.held = .Some(at) }
+    if s.menu.at == .Some(at) {
+        s.menu.passing = .None
+        // Kept a little behind, so that there is a direction to read once it leaves.
+        if std.f32.abs(x - s.menu.from_x) + std.f32.abs(y - s.menu.from_y) > 8.0 { s.menu.from_x = x; s.menu.from_y = y }
+        return
+    }
+    if s.menu.more_open && towards {
+        let waiting = s.menu.passing is .Some(_)
+        s.menu.passing = .Some(at)
+        s.menu.passed_ms = now
+        if waiting { return }
+        s.menu_waits += 1
+        cmds.after(std.time.millis(PASSING_MS), .MenuDue(s.menu_waits))
+        return
+    }
+    s.menu.settle(at)
+    s.menu.from_x = x
+    s.menu.from_y = y
+    if !s.menu.has_more(at) { return }
+    s.menu_waits += 1
+    cmds.after(std.time.millis(MORE_WAIT_MS), .MenuDue(s.menu_waits))
+}
+
+/// Goes to choice `at` with the submenu shut.
+fn Menu.settle(mut m: Menu, at: u64) {
+    m.at = .Some(at)
+    m.passing = .None
+    m.shut_more()
+}
+
+/// A wait of the pointer's is over: for the submenu to open, or for one to give way.
+fn App.menu_due(mut s: App, wait: u64, mut cmds: ui.Cmds<Msg>) {
+    let now = s.now_ms
+    if !s.menu.open || wait != s.menu_waits { return }
+    let .Some(at) = s.menu.passing else { s.open_more(false, mut cmds); return }
+    if now - std.num.min(s.menu.passed_ms, now) < 100 {
+        // Still moving, so it may yet get there.
+        cmds.after(std.time.millis(100), .MenuDue(wait))
+        return
+    }
+    s.menu.settle(at)
+    s.open_more(false, mut cmds)
+}
+
+/// The pointer is over choice `at` of the submenu.
+fn App.more_over(mut s: App, at: u64) {
+    s.menu.passing = .None
+    s.menu.more_at = .Some(at)
+}
+
+/// Does choice `at` of the menu, or of its submenu.
+fn App.take_choice(mut s: App, more: bool, at: u64, by_key: bool, mut cmds: ui.Cmds<Msg>) {
+    if at >= (if more { s.menu.more.len() } else { s.menu.items.len() }) { return }
+    if (if more { s.menu.more[at].dead } else { s.menu.items[at].dead }) { return }
+    if !more && s.menu.has_more(at) {
+        if s.menu.at != .Some(at) { s.menu.settle(at) }
+        s.open_more(by_key, mut cmds)
+        return
+    }
+    let does = if more { s.menu.more[at].does.clone() } else { s.menu.items[at].does.clone() }
+    // The second half of a double click is not for a device that came under the pointer meanwhile.
+    if !by_key && (does is .MoveTo(_)) && s.menu.at is .None && s.menu.sought_ms is .Some(then) && s.now_ms < then + STRAY_MS { return }
+    // Where the keys go on from here depends on it.
+    if does is .Unqueue { n, uri, uid, .. } { does = .Unqueue { n, uri: uri.clone(), uid: uid.clone(), by_key } }
+    // One song can go into several playlists, one click after another.
+    if !(does is .PutSong { .. } | .PutMany(_) | .FindNearby) { s.menu.open = false }
+    // A new playlist still has to be named and made.
+    let names = does is .NewPlaylistWith(_) | .NewPlaylistWithMany
+    let serial = if s.menu.picks { s.picks.serial } else { 0 }
+    let had = s.has_dialog()
+    // The heart itself says it where it is seen, which it isn't from here.
+    let liked = if does is .Like(uri) { Option<str>.Some(uri.clone()) } else { Option<str>.None }
+    // Not `update`, which ends the selection of a menu that is shut and was used before, and this may be about that selection.
+    act(mut s, move does, mut cmds)
+    if liked is .Some(uri) {
+        let on = s.library.is_liked(uri)
+        s.by_key = by_key
+        s.say_done(if on { "Song added to Liked Songs" } else { "Song removed from Liked Songs" }, if on { "songs added to Liked Songs" } else { "songs removed from Liked Songs" }, .Like { uri: uri.clone(), on }, .None)
+    }
+    if names { s.new_picks = serial } else if s.menu.picks { s.menu.used = true; s.end_picks() }
+    if !had && s.has_dialog() { s.menu.gone = true }
+}
+
+/// Does what the keyboard is at.
+fn App.pick_choice(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    let (at, more_at) = (s.menu.at, s.menu.more_at)
+    if more_at is .Some(i) { s.take_choice(true, i, true, mut cmds) } else if at is .Some(i) { s.take_choice(false, i, true, mut cmds) }
+}

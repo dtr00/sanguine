@@ -1,0 +1,289 @@
+/// The light a cover throws on the top of its page: the cover itself, enlarged and strongly blurred, brightest beside the
+/// real one and fading to the right and downwards. It is worked out once for each page, small and with the page's colour in
+/// it, and only drawn enlarged; the grain that keeps it free of rings is added there (`draw_image_rows` in the toolkit).
+/// `view/light.blood` draws it.
+namespace sanguine
+
+// How it looks, in points where not said otherwise.
+/// How far it reaches to the right of the cover's middle where there is room, and how steeply it falls on the way.
+const LIGHT_REACH: f32 = 1150.0
+const LIGHT_FALL: f32 = 2.1
+/// The share of the blurred cover in it where it is brightest.
+const LIGHT_DARK: f32 = 0.74
+const LIGHT_PALE: f32 = 0.6
+/// How large the blurred cover is, how far it starts before the real one, and how far it is blurred as a share of its size.
+const LIGHT_COVER: f32 = 1180.0
+const LIGHT_BEFORE: f32 = 40.0
+const LIGHT_BLUR: f32 = 0.058
+/// The colours are that much stronger than the cover's.
+const LIGHT_COLOUR: f32 = 1.45
+const LIGHT_COLOUR_PALE: f32 = 1.6
+/// Left of the cover it rises to half over this much, and to all of it over the cover's first part.
+const LIGHT_EDGE: f32 = 24.0
+const LIGHT_RISE: f32 = 110.0
+
+/// How far down the first grey words of any header are. From there on it is held back enough for them to be read.
+const GREYS_AT: f32 = 72.0
+const GREYS_CLEAR: f32 = 4.65
+
+/// How long one takes to change into the next.
+const LIGHT_NS: u64 = 160_000_000
+
+/// How large a part of it each of its pixels is. The toolkit adds the grain to what is enlarged this much.
+const LIGHT_STEP_X: f32 = 6.0
+const LIGHT_STEP_Y: f32 = 8.0
+
+/// What is kept of a cover for it: colours of the middle half of its height.
+const TONES_W: u64 = 16
+const TONES_H: u64 = 8
+pub const TONES_BYTES: u64 = TONES_W * TONES_H * 3;
+
+/// The size of the light, of the picture it comes from, and the look it is for. With `cut` its page begins at the wall, which cuts
+/// it off, and it doesn't fade there.
+@derive(Copy, Eq)
+pub struct LightShape { pub wide: f32, pub tall: f32, pub art: f32, pub dark: bool, pub cut: bool = false }
+
+/// A light on the page: of which picture, when it began to show on the host's clock, or 0 when it was just there, and the
+/// colour under the grey words. One without a picture is the page without light.
+pub struct Light {
+    pub id: ui.ImageId = ui.ImageId.none()
+    pub of: str = ""
+    pub shape: LightShape
+    pub at: u64 = 0
+    pub under: ui.Color
+}
+
+fn mean_of(rgba: [u8], side: u64, x0: u64, y0: u64, x1: u64, y1: u64, part: u64) -> u8 {
+    let sum: u64 = 0
+    for y in y0..y1 { for x in x0..x1 { sum += rgba[(y * side + x) * 4 + part].to_u64() } }
+    (sum / ((x1 - x0) * (y1 - y0))).to_u8()
+}
+
+/// The tones of a picture `side` pixels each way.
+pub fn tones_of(rgba: [u8], side: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for r in 0..TONES_H {
+        let (y0, y1) = (side * (r + TONES_H / 2) / (2 * TONES_H), side * (r + TONES_H / 2 + 1) / (2 * TONES_H))
+        for c in 0..TONES_W { for part in 0..3u64 { out.push(mean_of(rgba, side, side * c / TONES_W, y0, side * (c + 1) / TONES_W, y1, part)) } }
+    }
+    out
+}
+
+/// Those of the coloured tile a page has without a picture.
+fn tile_tones(seed: u64) -> Vec<u8> {
+    let t = sanguine.theme.tile(seed)
+    let out: Vec<u8> = []
+    for r in 0..TONES_H {
+        let c = sanguine.theme.tint(t.from, t.to, (r.to_f32() + TONES_H.to_f32() / 2.0 + 0.5) / (2.0 * TONES_H.to_f32()))
+        for _ in 0..TONES_W { for part in [c.r, c.g, c.b] { out.push(std.f32.round(from_linear(part)).to_u8()) } }
+    }
+    out
+}
+
+fn smooth_step(t: f32) -> f32 { let u = ui.clamp01(t); u * u * (3.0 - 2.0 * u) }
+
+/// `ui.Color` counts in linear light, pixels don't.
+fn to_linear(v: f32) -> f32 { let c = v / 255.0; if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) } }
+fn from_linear(v: f32) -> f32 { 255.0 * (if v <= 0.0031308 { v * 12.92 } else { 1.055 * std.f32.pow(v, 1.0 / 2.4) - 0.055 }) }
+fn brightness(r: f32, g: f32, b: f32) -> f32 { 0.2126 * r + 0.7152 * g + 0.0722 * b }
+fn brightness_of(c: ui.Color) -> f32 { brightness(c.r, c.g, c.b) }
+
+/// How much each of `n` tones counts at `u`, both from 0 to 1 across the cover, `from` being the first one's place.
+fn weights(u: f32, n: u64, from: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let sum: f32 = 0.0
+    // Past the cover's edge the last tones go on.
+    let u = std.f32.clamp(u, from, from + (n - 1).to_f32() / TONES_W.to_f32())
+    for i in 0..n {
+        let far = (u - from - i.to_f32() / TONES_W.to_f32()) / LIGHT_BLUR
+        let w = std.f32.pow(2.7182818, 0.0 - 0.5 * far * far)
+        out.push(w)
+        sum += w
+    }
+    for i in 0..n { out[i] = out[i] / sum }
+    out
+}
+
+/// How many pixels the light has across and down.
+pub fn LightShape.pixels(d: LightShape) -> (u64, u64) { (std.num.max(std.f32.round(d.wide / LIGHT_STEP_X).to_u64(), 2), std.num.max(std.f32.round(d.tall / LIGHT_STEP_Y).to_u64(), 2)) }
+
+/// Whether a light made for `d` can be stretched to `other` without that being seen.
+fn LightShape.fits(d: LightShape, other: LightShape) -> bool { d.dark == other.dark && d.cut == other.cut && d.art == other.art && d.tall == other.tall && std.f32.abs(d.wide - other.wide) <= other.wide * 0.01 }
+
+/// Adds the colour `rgb` on `page` as a pixel. Whole shades would show as rings once enlarged. So with `fine` it is the
+/// strongest colour that comes to the same with the least opacity, which leaves an error of a fraction of a shade.
+fn put_shade(mut out: Vec<u8>, rgb: [f32; 3], page: [f32], fine: bool) {
+    if !fine { for k in 0..3u64 { out.push(std.f32.round(std.f32.clamp(rgb[k], 0.0, 255.0)).to_u8()) }; out.push(255); return }
+    let most: f32 = 0.0
+    for k in 0..3u64 { let off = rgb[k] - page[k]; most = std.f32.max(most, if off > 0.0 { off / (255.0 - page[k]) } else { (0.0 - off) / page[k] }) }
+    let part = std.f32.ceil(std.f32.min(most, 1.0) * 255.0 - 0.02)
+    if part < 1.0 { for _ in 0..4u64 { out.push(0) }; return }
+    for k in 0..3u64 { out.push(std.f32.round(std.f32.clamp(page[k] + (rgb[k] - page[k]) * 255.0 / part, 0.0, 255.0)).to_u8()) }
+    out.push(part.to_u8())
+}
+
+/// The colour that pixel `i` of `pixels` comes to on the page, as shades from 0 to 255.
+fn shade_at(pixels: [u8], i: u64, dark: bool) -> [f32; 3] {
+    let c = sanguine.theme.colors(dark).background
+    let part = pixels[i * 4 + 3].to_f32() / 255.0
+    let page: [f32; 3] = [std.f32.round(from_linear(c.r)), std.f32.round(from_linear(c.g)), std.f32.round(from_linear(c.b))]
+    let out = page
+    for k in 0..3u64 { out[k] = page[k] + (pixels[i * 4 + k].to_f32() - page[k]) * part }
+    out
+}
+
+/// The pixels of the light a cover with `tones` throws, with their opacity in them. Where there is none they are clear.
+/// Without `fine` they are whole shades, with the page's colour in them.
+pub fn light_pixels(tones: [u8], d: LightShape, fine: bool) -> Vec<u8> {
+    let look = sanguine.theme.colors(d.dark)
+    let (cols, rows) = d.pixels()
+    let (mid, half) = (LIGHT_EDGE + d.art / 2.0, COVER_TOP + d.art / 2.0)
+    let part = (d.wide - mid) / LIGHT_REACH
+    let page: Vec<f32> = [std.f32.round(from_linear(c)) for c in [look.background.r, look.background.g, look.background.b]]
+
+    // The cover, blurred.
+    let across: Vec<Vec<f32>> = [weights((((c.to_f32() + 0.5) * d.wide / cols.to_f32()) - LIGHT_EDGE + LIGHT_BEFORE) / (LIGHT_COVER * part), TONES_W, 0.5 / TONES_W.to_f32()) for c in 0..cols]
+    let blurred: Vec<f32> = []
+    let (sum, low, count): (f32, f32, f32) = (0.0, 0.0, 0.0)
+    for r in 0..rows {
+        let down = weights(0.5 + ((r.to_f32() + 0.5) * d.tall / rows.to_f32() - half) / LIGHT_COVER, TONES_H, (TONES_H.to_f32() / 2.0 + 0.5) / TONES_W.to_f32())
+        let line: Vec<f32> = [0.0 for _ in 0..TONES_W * 3]
+        for j in 0..TONES_H { for i in 0..TONES_W * 3 { line[i] = line[i] + down[j] * tones[j * TONES_W * 3 + i].to_f32() } }
+        for c in 0..cols {
+            let rgb: [f32; 3] = [0.0, 0.0, 0.0]
+            for i in 0..TONES_W { let w = across[c][i]; for k in 0..3u64 { rgb[k] = rgb[k] + w * line[i * 3 + k] } }
+            let grey = (rgb[0] + rgb[1] + rgb[2]) / 3.0
+            for k in 0..3u64 { rgb[k] = std.f32.clamp(grey + (rgb[k] - grey) * (if d.dark { LIGHT_COLOUR } else { LIGHT_COLOUR_PALE }), 0.0, 255.0); blurred.push(rgb[k]) }
+            let x = (c.to_f32() + 0.5) * d.wide / cols.to_f32()
+            if x > mid - 60.0 && x < mid + 500.0 * part { sum += brightness(rgb[0], rgb[1], rgb[2]); low += std.f32.min(rgb[0], std.f32.min(rgb[1], rgb[2])); count += 1.0 }
+        }
+    }
+
+    // One lift for all of it, so that a dark cover shows on the dark page. On the light one all covers are made pale.
+    let (mean, low) = (sum / std.f32.max(count, 1.0), low / std.f32.max(count, 1.0))
+    let lift = std.f32.clamp(105.0 / std.f32.max(mean, 1.0), 0.75, 2.0)
+    let pale = std.f32.min(1.0, std.f32.min(65.0 / std.f32.max(255.0 - mean, 1.0), 125.0 / std.f32.max(255.0 - low, 1.0)))
+
+    // How far from the page's brightness it may go: at the top as far as the page's name allows, from the first grey words
+    // on as far as they do.
+    let (own, grey) = (brightness_of(look.background), brightness_of(look.muted_foreground))
+    let most = if d.dark { (brightness_of(look.foreground) + 0.05) / GREYS_CLEAR - 0.05 - own } else { 0.3f32 }
+    let least = if d.dark { (grey + 0.05) / GREYS_CLEAR - 0.05 - own } else { own - ((grey + 0.05) * GREYS_CLEAR - 0.05) }
+
+    let linear: Vec<f32> = [to_linear(i.to_f32()) for i in 0..257u64]
+    let sides: Vec<f32> = []
+    for c in 0..cols {
+        let x = (c.to_f32() + 0.5) * d.wide / cols.to_f32()
+        let fall = std.f32.pow(1.0 - ui.clamp01((x - mid) / (d.wide - mid)), LIGHT_FALL)
+        sides.push(fall * (if d.cut { 1.0f32 } else if x < LIGHT_EDGE { 0.5 * smooth_step(x / LIGHT_EDGE) } else { 0.5 + 0.5 * smooth_step((x - LIGHT_EDGE) / LIGHT_RISE) }) * (if d.dark { LIGHT_DARK } else { LIGHT_PALE }))
+    }
+    let out: Vec<u8> = []
+    for r in 0..rows {
+        let y = (r.to_f32() + 0.5) * d.tall / rows.to_f32()
+        let foot = d.tall - 2.0
+        let down = std.f32.pow(2.7182818, 0.0 - 0.75 * std.f32.pow(std.f32.abs(y - half * 0.55) / 190.0, 2.2)) * std.f32.pow(1.0 - smooth_step((y - foot * 0.35) / (foot * 0.65)), 0.8)
+        let may = most * std.f32.pow(least / most, smooth_step((y + 12.0) / (GREYS_AT + 12.0)))
+        for c in 0..cols {
+            let share = down * sides[c]
+            let rgb: [f32; 3] = [0.0, 0.0, 0.0]
+            let lin: [f32; 3] = [0.0, 0.0, 0.0]
+            for k in 0..3u64 {
+                let b = blurred[(r * cols + c) * 3 + k]
+                let b = if d.dark { std.f32.min(b * lift, 255.0) } else { 255.0 - (255.0 - b) * pale }
+                rgb[k] = page[k] + (b - page[k]) * share
+                let at = std.f32.floor(rgb[k])
+                let i = at.to_u64()
+                lin[k] = linear[i] + (linear[i + 1] - linear[i]) * (rgb[k] - at)
+            }
+            // Held back softly, from half of what it may on.
+            let goes = std.f32.abs(brightness(lin[0], lin[1], lin[2]) - own) / may
+            if goes > 0.5 {
+                let keep = (1.0 - 0.5 * std.f32.pow(2.7182818, 1.0 - 2.0 * goes)) / goes
+                for k in 0..3u64 { let own = to_linear(page[k]); rgb[k] = from_linear(own + (lin[k] - own) * keep) }
+            }
+            put_shade(mut out, rgb, page, fine)
+        }
+    }
+    out
+}
+
+/// The colour of `pixels` where the grey words of a page start.
+pub fn light_under(pixels: [u8], d: LightShape) -> ui.Color {
+    let (cols, rows) = d.pixels()
+    let c = std.num.min(((LIGHT_EDGE + d.art + COVER_GAP + 60.0) / d.wide * cols.to_f32()).to_u64(), cols - 1)
+    let r = std.num.min(((GREYS_AT + 20.0) / d.tall * rows.to_f32()).to_u64(), rows - 1)
+    let at = shade_at(pixels, r * cols + c, d.dark)
+    ui.Color { r: to_linear(at[0]), g: to_linear(at[1]), b: to_linear(at[2]), a: 1.0 }
+}
+
+/// How large the light is on the page that is open, with a picture `art` across in a header `tall`.
+fn App.light_shape(s: App, w: f32, tall: f32, art: f32) -> LightShape { LightShape { wide: std.f32.min(s.page_width(w), LIGHT_EDGE + art / 2.0 + LIGHT_REACH), tall, art, dark: s.dark, cut: s.page_sides(w).left == 0.0 } }
+
+/// The page with a header that is on screen, or "".
+pub fn App.lit_page(s: App) -> str {
+    let id = s.open_id()
+    if s.at_login() || s.lyrics.open || s.query != "" { return "" }
+    match page_kind(id) { .Home | .Shelf => "", _ => id }
+}
+
+/// What throws a light on that page and how large it is, or nothing while its picture is on its way.
+pub fn App.lamp(s: App) -> Option<(str, LightShape)> {
+    if s.lit_page() == "" { return .None }
+    let p = s.library.playlists[s.open]
+    let (url, seed, due, tall, art) = match page_kind(p.id) {
+        .Artist => { let d = s.artist_page(s.view_w, s.view_h); (s.page_picture(), seed_of(p.id), s.releases_due(), COVER_TOP + d.photo + PAGE_PAD, d.photo) }
+        .Person => (p.cover.clone(), seed_of(p.id), s.lists_due(), PERSON_H, PERSON_ART)
+        _ => { let d = s.header(s.view_w, s.view_h); (p.cover.clone(), list_seed(p), s.cover_due(), d.tall(), d.art) }
+    }
+    let shape = s.light_shape(s.view_w, tall, art)
+    if s.tones.contains(url) { return .Some((url, shape)) }
+    if url == "" && !due || s.gone.contains(url) { .Some(("tile $seed", shape)) } else { .None }
+}
+
+/// The tones of what `of` names in `lamp`.
+pub fn App.tones_for(s: App, of: str) -> Vec<u8> {
+    if s.tones.lookup(of) is .Some(t) { return t.clone() }
+    tile_tones(std.num.parse_u64(of["tile ".len()..]) ?? 0)
+}
+
+/// Takes out the lights that one over them hides at `now` and answers their pictures.
+pub fn App.spent_lights(mut s: App, now: u64) -> Vec<ui.ImageId> {
+    let from: u64 = 0
+    for i in 0..s.lights.len() { if now >= s.lights[i].at + LIGHT_NS || i + MOST_LIGHTS < s.lights.len() { from = i } }
+    if from == 0 { return [] }
+    let out = [s.lights[i].id for i in 0..from]
+    s.lights = [Light { id: x.id, of: x.of.clone(), shape: x.shape, at: x.at, under: x.under } for x in s.lights[from..]]
+    out
+}
+
+/// How many can be changing into each other when pages are opened quickly.
+const MOST_LIGHTS: u64 = 4
+
+/// What `tend_light` is to do for the page to be lit as it should.
+pub enum LightStep {
+    Stay
+    /// All of them go at once.
+    Out
+    /// The one on top is made again for another size.
+    Fit(str, LightShape)
+    /// Another one takes over, or none at all, from the moment given on, or at once with 0.
+    Turn(Option<(str, LightShape)>, u64)
+}
+
+pub fn App.light_step(mut s: App) -> LightStep {
+    let page = s.lit_page()
+    let turned = page != s.light_page
+    s.light_page = page.clone()
+    let n = s.lights.len()
+    if page == "" { return if n > 0 { .Out } else { .Stay } }
+    let lamp = s.lamp()
+    if n == 0 {
+        // One that is ready is there with its page. One that comes later comes up softly.
+        return if lamp is .None { .Stay } else { .Turn(lamp, if turned || !s.glides() { 0 } else { s.clock }) }
+    }
+    let (of, had) = (s.lights[n - 1].of.clone(), s.lights[n - 1].shape)
+    match lamp {
+        .None => if of == "" { .Stay } else { .Turn(.None, if s.glides() { s.clock } else { 0 }) }
+        .Some((url, shape)) => if url != of { .Turn(.Some((url, shape)), if s.glides() && had.dark == shape.dark { s.clock } else { 0 }) } else if had.fits(shape) { .Stay } else { .Fit(url, shape) }
+    }
+}

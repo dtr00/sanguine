@@ -1,0 +1,190 @@
+/// The shapes that stand in for what is on its way: flat, softly rounded and gently pulsing, each where and as large as what
+/// takes over from it. `waits.blood` says when.
+namespace sanguine
+
+/// How thick the bar in a line of words is.
+const BONE: f32 = 9.0
+
+/// It pulses towards `on`, the colour it lies on, which is the page's unless said otherwise.
+fn bone(mut v: ui.View<Msg>, k: Look, key: str, w: f32, h: f32, radius: f32, on: Option<ui.Color> = .None) {
+    v.rect(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(k.c.muted), radius, pulse: .Some(on ?? k.c.background) }) })
+}
+
+/// Stands in for one line of words, in a line `tall`, with its middle where that of the capitals is.
+fn bone_words(mut v: ui.View<Msg>, k: Look, key: str, w: f32, tall: f32, on: Option<ui.Color> = .None) {
+    v.row(key, ui.Box { h: .Fixed { pt: tall }, pad: ui.Insets { left: 0.0, top: std.f32.floor((tall - BONE) / 2.0), right: 0.0, bottom: 0.0 } }) { mut v => bone(mut v, k, "bar", std.f32.round(w), BONE, BONE / 2.0, on) }
+}
+
+/// Draws `shapes` from this place on, under what comes next in the same row or column, which must have no gap. They take no room.
+fn under(mut v: ui.View<Msg>, wide: f32, shapes: |mut ui.View<Msg>| -> ()) {
+    v.col("bones", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 } }) { mut v => v.col("in", ui.Box { w: .Fixed { pt: wide }, h: .Hug }) { mut v => shapes(mut v) } }
+}
+
+/// `style` with only `part` of it to be seen.
+fn part_seen(mut v: ui.View<Msg>, style: ui.StyleId, part: f32) -> ui.StyleId {
+    if part >= 1.0 { return style }
+    let st = v.lookup_style(style)
+    v.style(ui.Style { opacity: st.opacity * part, ..st })
+}
+
+fn still(mut v: ui.View<Msg>, part: f32) -> ui.StyleId { part_seen(mut v, ui.StyleId.none(), part) }
+
+/// The picture of thing `i` in `x`, over its shape, which stays until the picture is here or has taken too long.
+fn landing_picture(mut v: ui.View<Msg>, key: str, s: App, x: Slot, i: u64, url: str, seed: u64, size: f32, radius: f32, fades: bool) {
+    let now = v.now_ns
+    if s.awaits_picture(x, i, url, now) {
+        // Named as `picture` names it, for that to fade in from here.
+        let _ = v.spring("$key $url", 0.0, ui.motion.SWIFT)
+        v.spacer(key, .Fixed { pt: size }, .Fixed { pt: size })
+    } else { picture(mut v, key, s, url, seed, size, radius, fades || s.lands(x, now.saturating_sub(PICTURE_NS))) }
+}
+
+/// A line of quiet words in `x`, over the bar `wide` across that stands in for it while it is `due`.
+fn landing_line(mut v: ui.View<Msg>, s: App, k: Look, x: Slot, turn: u64, due: bool, wide: f32, words: str, more: bool = false) {
+    if due || s.lands(x, v.now_ns) { under(mut v, wide) { mut v => v.row("line", ui.Box { style: still(mut v, s.left(mut v, x, 0, turn, due)) }) { mut v => bone_words(mut v, k, "t", wide, ONE_LINE) } } }
+    let look = part_seen(mut v, k.quiet, s.comes(mut v, x, 0, turn))
+    if !more { v.text_box("t", words, .Fill, .Fixed { pt: ONE_LINE }, look); return }
+    let begins = "$words  ·  "
+    v.text_box("t", begins, .Fixed { pt: snug(mut v, begins, k.quiet) }, .Fixed { pt: ONE_LINE }, look)
+    awaited(mut v, "more", "Loading more", 160.0, k.quiet)
+}
+
+/// The one picture in `x`, over the shape that stands in for it while it is `due`.
+fn landing_art(mut v: ui.View<Msg>, key: str, s: App, k: Look, x: Slot, turn: u64, due: bool, url: str, seed: u64, size: f32, radius: f32, on: Option<ui.Color> = .None) {
+    v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+        if due || s.lands(x, v.now_ns) {
+            let left = if due { 1.0 } else { s.art_leaves(mut v, x, 0, turn, url, false) }
+            v.row("shape", ui.Box { style: still(mut v, left) }) { mut v => bone(mut v, k, "art", size, size, radius, on) }
+        }
+        if !due { v.row("photo", ui.Box { style: still(mut v, s.comes(mut v, x, 0, turn)) }) { mut v => landing_picture(mut v, "art", s, x, 0, url, seed, size, radius, true) } }
+    }
+}
+
+fn App.awaits_picture(s: App, x: Slot, i: u64, url: str, now: u64) -> bool { s.picture_due(x, i, now) && url != "" && !s.has_cover(url) && !s.gone.contains(url) }
+
+/// How much of the shape of a picture is left: all of it under the picture until that is whole, but for `odd` ones, whose shape it doesn't cover.
+fn App.art_leaves(s: App, mut v: ui.View<Msg>, x: Slot, i: u64, turn: u64, url: str, odd: bool) -> f32 {
+    let now = v.now_ns
+    if s.awaits_picture(x, i, url, now) || !odd && s.comes(mut v, x, i, turn) < 1.0 { 1.0 } else { s.leaves(mut v, x, i, turn) }
+}
+
+/// How long the words of row `i` are: a few lengths in turn, as titles have.
+fn bone_length(i: u64) -> f32 {
+    let some: [f32; 5] = [145.0, 106.0, 169.0, 123.0, 92.0]
+    some[i % some.len()]
+}
+
+/// The length of a song, `room` wide. Beside a heart it ends where the numbers do.
+fn bone_time(mut v: ui.View<Msg>, k: Look, room: f32, at_end: bool) { v.row("time", ui.Box { w: .Fixed { pt: room }, justify: if at_end { .End } else { .Start } }) { mut v => v.row("in", ui.Box { w: .Hug }) { mut v => bone_words(mut v, k, "t", 29.0, ONE_LINE) } } }
+
+/// A title over its artist, for row `i`.
+fn bone_pair(mut v: ui.View<Msg>, k: Look, i: u64) {
+    v.col("song", ui.Box { pad: PAIR_PAD }) { mut v =>
+        bone_words(mut v, k, "title", bone_length(i), PAIR_H)
+        bone_words(mut v, k, "artist", bone_length(i + 3) * 0.7, PAIR_H)
+    }
+}
+
+/// The best match, inside its card.
+fn top_bones(mut v: ui.View<Msg>, s: App, k: Look, wide: f32) {
+    let on = Option<ui.Color>.Some(k.c.card)
+    let url = if s.best() is .Some(top) { top.thing.cover.clone() } else { "" }
+    let art = if s.best() is .None { 1.0 } else { s.art_leaves(mut v, .Top, 0, 0, url, true) }
+    let (name, line) = if s.best() is .None { (1.0f32, 1.0f32) } else { (s.leaves(mut v, .Top, 0, 1), s.leaves(mut v, .Top, 0, 2)) }
+    v.row("art", ui.Box { h: .Fixed { pt: TOP_ART }, style: still(mut v, art) }) { mut v => bone(mut v, k, "shape", TOP_ART, TOP_ART, 9.0, on) }
+    v.row("foot", ui.Box { h: .Fixed { pt: TOP_H - 2.0 * TOP_PAD - TOP_ART }, align: .End }) { mut v =>
+        v.stack("words", ui.Box { h: .Fill }) { mut v =>
+            v.row("name", ui.Box { pad: ui.Insets { left: 0.0, top: TOP_NAME + std.f32.floor((NAME_LINE - TOP_NAME_BONE) / 2.0), right: 0.0, bottom: 0.0 }, style: still(mut v, name) }) { mut v => bone(mut v, k, "shape", std.f32.round(std.f32.min(wide * 0.5, 158.0)), TOP_NAME_BONE, 6.0, on) }
+            v.col("line", ui.Box { pad: ui.Insets { left: 0.0, top: TOP_H - 2.0 * TOP_PAD - TOP_ART - PAIR_H, right: 0.0, bottom: 0.0 }, style: still(mut v, line) }) { mut v => bone_words(mut v, k, "t", 62.0, PAIR_H, on) }
+        }
+        if s.can_play() { v.row("play", ui.Box { w: .Hug, style: still(mut v, line) }) { mut v => bone(mut v, k, "shape", TOP_PLAY, TOP_PLAY, TOP_PLAY / 2.0, on) } }
+    }
+}
+
+/// How tall the bar for the name on the card is, as its letters are larger.
+const TOP_NAME_BONE: f32 = 16.0
+
+/// Song `i` beside it.
+fn found_bones(mut v: ui.View<Msg>, s: App, k: Look, i: u64) {
+    let here = i < s.hits.songs.len()
+    let url = if here { s.library.cover(s.hits.songs[i]) } else { "" }
+    let (art, words) = if s.searching() && !here { (1.0f32, 1.0f32) } else { (if here { s.art_leaves(mut v, .Found, i, 2 + i, url, false) } else { s.leaves(mut v, .Found, i, 2 + i) }, s.leaves(mut v, .Found, i, 2 + i)) }
+    v.row_ix(i, ui.Box { h: .Fixed { pt: TOP_ROW }, gap: CELL_GAP, align: .Center, pad: ui.Insets.xy(LOOSE_PAD, 0.0) }) { mut v =>
+        v.row("what", ui.Box { gap: CELL_GAP, align: .Center }) { mut v =>
+            v.row("art", ui.Box { w: .Fixed { pt: ROW_ART }, style: still(mut v, art) }) { mut v => bone(mut v, k, "shape", ROW_ART, ROW_ART, ROW_ART_R) }
+            v.row("words", ui.Box { style: still(mut v, words) }) { mut v => bone_pair(mut v, k, i) }
+        }
+        v.row("end", ui.Box { w: .Hug, style: still(mut v, words) }) { mut v => bone_time(mut v, k, TIME_SHORT, true) }
+        v.spacer("dots", .Fixed { pt: MORE_W }, .Fixed { pt: 1.0 })
+    }
+}
+
+/// The tiles of a row that are on their way, or taking over: those after the first `had`. `urls` are the covers of the ones that are here.
+fn tile_bones(mut v: ui.View<Msg>, s: App, k: Look, t: Tiles, x: Slot, due: bool, had: u64, turn: u64, round: bool, from: u64, urls: Vec<str>) {
+    v.row("tiles", ui.Box {}) { mut v =>
+        for i in 0..t.across {
+            tile_gap(mut v, t, i)
+            if i < had { v.spacer("had $i", .Fixed { pt: t.size + TILE_EDGE }, .Fixed { pt: 1.0 }); continue }
+            let (art, words) = if due && i >= urls.len() { (1.0f32, 1.0f32) } else { (if i < urls.len() { s.art_leaves(mut v, x, from + i, turn, urls[i], false) } else { s.leaves(mut v, x, from + i, turn) }, s.leaves(mut v, x, from + i, turn)) }
+            bone_tile(mut v, k, i, t.size, round, art, words)
+        }
+    }
+}
+
+/// A tile with a cover `size` across, of which `art` and `words` are left.
+fn bone_tile(mut v: ui.View<Msg>, k: Look, i: u64, size: f32, round: bool, art: f32, words: f32) {
+    v.col_ix(i, ui.Box { w: .Fixed { pt: size + TILE_EDGE }, gap: TILE_UNDER, pad: ui.Insets.xy(TILE_EDGE / 2.0, 4.0) }) { mut v =>
+        v.row("art", ui.Box { h: .Fixed { pt: size }, style: still(mut v, art) }) { mut v => bone(mut v, k, "shape", size, size, if round { size / 2.0 } else { 9.0 }) }
+        v.col("words", ui.Box { style: still(mut v, words) }) { mut v =>
+            bone_words(mut v, k, "name", size * 0.7, PAIR_H)
+            bone_words(mut v, k, "by", size * 0.45, PAIR_H)
+        }
+    }
+}
+
+/// What a row of tiles is part of, for those that take over from shapes: its place, the number of its first tile there, and its turn.
+@derive(Copy)
+struct Lands { x: Slot, from: u64, turn: u64 }
+
+/// As many rows as the list has room for.
+fn song_bones(mut v: ui.View<Msg>, s: App, k: Look, narrow: bool, due: bool) {
+    let h = s.list_height(v.width(), v.height())
+    let covers = s.has_row_covers(v.width())
+    v.col("bones", ui.Box { h: .Fixed { pt: h }, pad: s.page_sides(v.width()), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        for i in 0..(h / ROW_H).to_u64() + 1 {
+            let words = s.left(mut v, .Songs, i, 2 + i, due)
+            let art = if due { 1.0 } else if i < s.rows.len() { s.art_leaves(mut v, .Songs, i, 2 + i, s.library.cover(s.rows[i]), false) } else { words }
+            v.col_ix(i, ui.Box { h: .Fixed { pt: ROW_H } }) { mut v =>
+                v.row("cells", ui.Box { h: .Fixed { pt: ROW_H - 1.0 }, gap: CELL_GAP, align: .Center, pad: ui.Insets.xy(PAGE_PAD, 0.0) }) { mut v =>
+                    v.row("n", ui.Box { w: .Fixed { pt: NUM_W }, justify: .Center, style: still(mut v, words) }) { mut v => v.row("in", ui.Box { w: .Hug }) { mut v => bone_words(mut v, k, "t", 11.0, ONE_LINE) } }
+                    v.row("what", ui.Box { gap: CELL_GAP, align: .Center }) { mut v =>
+                        if covers { v.row("art", ui.Box { w: .Fixed { pt: ROW_ART }, style: still(mut v, art) }) { mut v => bone(mut v, k, "shape", ROW_ART, ROW_ART, ROW_ART_R) } }
+                        v.row("words", ui.Box { style: still(mut v, words) }) { mut v => bone_pair(mut v, k, i) }
+                    }
+                    if !narrow { v.row("album", ui.Box { style: still(mut v, words) }) { mut v => bone_words(mut v, k, "t", bone_length(i + 1), ONE_LINE) } }
+                    v.spacer("tools", .Fixed { pt: TOOLS_W }, .Fixed { pt: 1.0 })
+                    v.row("end", ui.Box { w: .Hug, style: still(mut v, words) }) { mut v => bone_time(mut v, k, TIME_W, false) }
+                    if !s.page_tight(v.width()) { v.spacer("dots", .Fixed { pt: MORE_W }, .Fixed { pt: 1.0 }) }
+                }
+                rule(mut v, k)
+            }
+        }
+    }
+}
+
+/// The songs an artist's page starts with.
+fn popular_bones(mut v: ui.View<Msg>, s: App, k: Look, due: bool) {
+    for i in 0..POPULAR {
+        let words = s.left(mut v, .Songs, i, 1 + i, due)
+        let art = if due { 1.0 } else if i < s.rows.len() { s.art_leaves(mut v, .Songs, i, 1 + i, s.library.cover(s.rows[i]), false) } else { words }
+        v.row_ix(i, ui.Box { h: .Fixed { pt: POPULAR_ROW }, gap: CELL_GAP, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: LOOSE_PAD, bottom: 0.0 } }) { mut v =>
+            v.row("n", ui.Box { w: .Fixed { pt: NUM_W }, justify: .Center, style: still(mut v, words) }) { mut v => v.row("in", ui.Box { w: .Hug }) { mut v => bone_words(mut v, k, "t", 11.0, ONE_LINE) } }
+            v.row("song", ui.Box { gap: CELL_GAP, align: .Center }) { mut v =>
+                v.row("art", ui.Box { w: .Fixed { pt: ROW_ART }, style: still(mut v, art) }) { mut v => bone(mut v, k, "shape", ROW_ART, ROW_ART, ROW_ART_R) }
+                v.row("words", ui.Box { style: still(mut v, words) }) { mut v => bone_words(mut v, k, "title", bone_length(i), ONE_LINE) }
+            }
+            v.row("end", ui.Box { w: .Hug, style: still(mut v, words) }) { mut v => bone_time(mut v, k, TIME_SHORT, true) }
+            v.spacer("dots", .Fixed { pt: MORE_W }, .Fixed { pt: 1.0 })
+        }
+    }
+}

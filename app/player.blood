@@ -1,0 +1,353 @@
+/// What is playing, and how to change it. Pure, so every rule here is tested without Spotify.
+/// `bridge.blood` carries these to and from the engine.
+namespace sanguine.player
+
+@derive(Copy, Eq, Show)
+pub enum Status { Idle, Loading, Playing, Paused }
+
+@derive(Copy, Eq, Show)
+pub enum Repeat { Off, Context, Track }
+
+/// Everything the player bar draws. `position_ms` was true at `at_ms` (Unix time).
+@derive(Eq, Show)
+pub struct Player {
+    pub status: Status = .Idle
+    pub track: sanguine.library.Song = sanguine.library.Song.none()
+    pub position_ms: u64 = 0
+    pub at_ms: u64 = 0
+    pub volume: u64 = 60
+    pub shuffle: bool = false
+    pub repeat: Repeat = .Off
+    pub error: str = ""
+    /// The page it plays from, or "" for songs that were handed over as they are.
+    pub context: str = ""
+}
+
+/// How loud songs are when all are brought to one volume.
+@derive(Copy, Eq, Show)
+pub enum Level { Quiet, Normal, Loud }
+
+pub fn Level.word(l: Level) -> str {
+    match l { .Quiet => "quiet", .Normal => "normal", .Loud => "loud" }
+}
+
+/// How well songs can be streamed, as Spotify counts them.
+pub const QUALITIES: [str; 6] = ["Automatic", "Low", "Normal", "High", "Very high", "Lossless"];
+
+/// What is set and kept by the engine, most of it told to the player when that starts.
+@derive(Eq, Show)
+pub struct Kept {
+    /// Whether songs are brought to one volume. The level is kept while it is off.
+    pub normalize: bool = true
+    pub level: Level = .Normal
+    /// The system's name for where the sound goes and the one people know. Empty for its own choice.
+    pub device: str = ""
+    pub device_name: str = ""
+    /// Whether no other app may play on that device.
+    pub exclusive: bool = false
+    /// Whether it always plays as loud as it can, for a device with a volume of its own.
+    pub full_volume: bool = false
+    /// How much room saved songs may take, in MB. 0 is no limit.
+    pub room: u64 = 1024
+    /// Whether the desktop says so when the song changes.
+    pub notify: bool = false
+    /// Whether similar songs follow when the music ends, and whether explicit songs may play.
+    pub autoplay: bool = true
+    pub explicit: bool = true
+    /// Whether playlists made here show on the person's profile.
+    pub publish: bool = false
+}
+
+/// Something about the sound that Spotify keeps, and what it is set to.
+@derive(Copy, Eq, Show)
+pub enum Tune {
+    Gapless { on: bool }
+    Crossfade { on: bool }
+    /// In seconds.
+    CrossfadeFor { seconds: u64 }
+}
+
+pub fn Tune.word(t: Tune) -> str { match t { .Gapless(_) => "gapless", .Crossfade(_) => "crossfade", .CrossfadeFor(_) => "crossfade_for" } }
+
+/// What only Spotify's website can change about the account.
+@derive(Copy, Eq, Show)
+pub enum AccountPage { Overview, LoginMethods, Apps, Privacy }
+
+pub fn AccountPage.word(p: AccountPage) -> str { match p { .Overview => "overview", .LoginMethods => "login_methods", .Apps => "apps", .Privacy => "privacy" } }
+
+/// Somewhere the sound can go.
+@derive(Eq, Show)
+pub struct Device { pub id: str, pub name: str }
+
+/// How Sanguine opens when the person logs in to the computer.
+@derive(Copy, Eq, Show)
+pub enum AtLogin { No, Minimized, Yes }
+
+pub fn AtLogin.word(a: AtLogin) -> str { match a { .No => "no", .Minimized => "minimized", .Yes => "yes" } }
+
+/// What the engine says about the computer. `offset` is how many minutes its clock is ahead of UTC.
+/// `at_login` is nothing where that can't be set.
+@derive(Eq, Show)
+pub struct Computer { pub version: str = "", pub offset: i64 = 0, pub at_login: Option<AtLogin> = .None, pub notifies: bool = false }
+
+/// What the window asks the engine to do.
+@derive(Eq, Show)
+pub enum Ask {
+    Connect
+    SignOut
+    Load { id: str }
+    /// Load a page that may be about to be opened: what is saved of it at once, and the rest if Spotify may be asked for it now.
+    Guess { id: str }
+    /// What is on screen that may be opened next, the likeliest first, to be read ahead of time. `seen` is whether anyone sees the
+    /// window, and `front` whether it is in use. `open` is the page on screen, and `held` those that are ready.
+    Warm { ids: Vec<str>, seen: bool, front: bool, open: str = "", held: Vec<str> = [] }
+    /// Who made a playlist or an album.
+    Maker { id: str }
+    /// The picture of a person or an artist.
+    Face { id: str }
+    /// How many people listen to an artist.
+    Listeners { id: str }
+    /// Someone's profile.
+    Person { id: str }
+    /// The lyrics of a song.
+    Lyrics { uri: str }
+    /// Find the radio of a song, an artist or an album.
+    Radio { of: str }
+    /// One part of a search. It takes the place of the last one of its part.
+    Search { words: str, part: sanguine.Half }
+    /// The rest of what a search found.
+    SearchMore { words: str, part: sanguine.Half }
+    /// Have the servers of a search ready.
+    WarmSearch
+    /// A playlist, album, artist or `liked`, from one of its songs on.
+    PlayFrom { context: str, uri: str, copy: u64 }
+    /// `found_by` are the words of a search that found more songs than `uris`.
+    PlayList { uris: Vec<str>, at: u64, found_by: str = "" }
+    Resume
+    Pause
+    Next
+    Previous
+    Seek { ms: u64 }
+    Volume { percent: u64 }
+    Shuffle { on: bool }
+    Repeat { mode: Repeat }
+    Queue { uri: str }
+    Like { uri: str, on: bool }
+    /// Ask for the songs coming up.
+    ShowQueue
+    /// Takes the song at `n`, counted from 0, out of what is coming up. It is named as well, since the queue may have
+    /// moved on by then. `asked` numbers these, and comes back with the next queue.
+    RemoveFromQueue { n: u64, uri: str, uid: str, asked: u64 }
+    /// Puts the same at place `to`, counted without it.
+    MoveInQueue { n: u64, uri: str, uid: str, to: u64, asked: u64 }
+    /// Has the song that removal `removed` took out come up again where it was.
+    PutBack { removed: u64, asked: u64 }
+    /// Takes several out in one change. Each is named as it is once those before it are out, and they are numbered from `asked` on.
+    RemoveAllFromQueue { songs: Vec<(u64, str, str)>, asked: u64 }
+    /// The same as `PutBack` for several, in their order.
+    PutAllBack { removed: Vec<u64>, asked: u64 }
+    /// Plays the same now, with all the others still coming up.
+    PlayFromQueue { n: u64, uri: str, uid: str, asked: u64 }
+    /// Jump `n` songs ahead.
+    SkipTo { n: u64 }
+    NewPlaylist { name: str }
+    /// Put someone else's playlist in the library, or take it out.
+    Keep { id: str, on: bool }
+    DeletePlaylist { id: str }
+    /// Puts one that was just taken out, or deleted, back just before another, or last when `before` is "".
+    BringBack { id: str, before: str }
+    AddTo { id: str, uris: Vec<str> }
+    /// Which of the account's own playlists hold a song.
+    Holders { uri: str }
+    /// The same for several songs. `asked` is a number of the window's, here and in the four after this.
+    HoldersOf { uris: Vec<str>, asked: u64 }
+    /// Has all of `uris` in a playlist, those it lacks at its end, or takes every copy of them out.
+    PutAll { id: str, uris: Vec<str>, on: bool, asked: u64 }
+    /// Removes several rows, each named as in `RemoveFrom`.
+    RemoveRows { id: str, rows: Vec<(str, u64)>, asked: u64 }
+    /// Likes all of `uris`, the first of them the newest, or none.
+    LikeAll { uris: Vec<str>, on: bool, asked: u64 }
+    /// Queues songs in their order.
+    QueueAll { uris: Vec<str>, asked: u64 }
+    /// Takes back what one of the last four did to page `id`.
+    Restore { id: str, asked: u64 }
+    /// Has a song in a playlist, once, or takes every copy of it out.
+    Put { id: str, uri: str, on: bool }
+    /// Removes the `copy`-th row holding `uri`, counted from 0. `asked` is a number of the window's for `InsertIn`.
+    RemoveFrom { id: str, uri: str, copy: u64, asked: u64 }
+    /// Moves a row to just before another, or to the end when `before` is "". Rows are named as in
+    /// `RemoveFrom`.
+    MoveIn { id: str, uri: str, copy: u64, before: str, before_copy: u64 }
+    /// Adds the song that removal `removed` took out just before a row, named as in `MoveIn`, or at the end.
+    InsertIn { id: str, uri: str, before: str, before_copy: u64, removed: u64 }
+    Rename { id: str, name: str }
+    /// Moves a playlist to just before another in the library, or to the end when `before` is "".
+    MovePlaylist { id: str, before: str }
+    /// Look whether anything changed elsewhere, on page `open` too.
+    CatchUp { open: str }
+    /// Look whether playlist `id`, which is here already, changed.
+    LookAt { id: str }
+    /// Find the picture at `url`. The answer carries `key` back.
+    Cover { key: str, url: str, download: bool }
+    SoloistKey { key: str }
+    OpenKeyPage
+    /// Open a page of Spotify's website about the account.
+    OpenAccountPage { page: AccountPage }
+    Set { kept: Kept }
+    /// How well songs are streamed, as a place in `QUALITIES`.
+    Quality { value: u64 }
+    Tune { tune: Tune }
+    /// Start the player again at once for what waits for that.
+    ApplyNow
+    /// Keep the list of the account's other devices up to date while someone looks at it.
+    WatchOthers { on: bool }
+    /// Search the home network once for speakers and TVs.
+    FindNearby
+    /// Move the music to one of them, or to this computer when `id` is "".
+    MoveTo { id: str }
+    /// Look up where the sound can go, and how much room everything takes.
+    LookAround
+    ClearCache
+    /// Notes on this computer that something was played. `started` when it was itself, and not a song of it in another list.
+    Played { thing: sanguine.Thing, started: bool }
+    /// Spotify's own home, if what is known of it is old.
+    Home
+    OpenAtLogin { how: AtLogin }
+    /// Show the text file at `path`.
+    OpenText { path: str }
+}
+
+pub fn Player.busy(p: Player) -> bool { (p.status is .Playing) || (p.status is .Loading) }
+
+/// Position at Unix time `now_ms`, moved forward while playing and never past the end.
+pub fn Player.position_at(p: Player, now_ms: u64) -> u64 {
+    let ran: u64 = if (p.status is .Playing) && now_ms > p.at_ms { now_ms - p.at_ms } else { 0 }
+    let at = p.position_ms + ran
+    if p.track.duration_ms > 0 && at > p.track.duration_ms { p.track.duration_ms } else { at }
+}
+
+/// Pins the shown position, so a seek or pause looks instant while the engine catches up.
+pub fn Player.pin(mut p: Player, ms: u64, now_ms: u64) {
+    p.position_ms = ms
+    p.at_ms = now_ms
+}
+
+pub fn Repeat.next(r: Repeat) -> Repeat {
+    match r { .Off => .Context, .Context => .Track, .Track => .Off }
+}
+
+pub fn Repeat.word(r: Repeat) -> str {
+    match r { .Off => "off", .Context => "context", .Track => "track" }
+}
+
+/// One line for the engine, without the newline.
+pub fn Ask.encode(a: Ask) -> str {
+    match a {
+        .Connect => object("connect", [])
+        .SignOut => object("sign_out", [])
+        .Load(id) => object("load", [("id", std.json.encode(id))])
+        .Guess(id) => object("guess", [("id", std.json.encode(id))])
+        .Warm { ids, seen, front, open, held } => object("warm", [("ids", std.json.encode(ids)), ("seen", "$seen"), ("front", "$front"), ("open", std.json.encode(open)), ("held", std.json.encode(held))])
+        .Maker(id) => object("maker", [("id", std.json.encode(id))])
+        .Face(id) => object("face", [("id", std.json.encode(id))])
+        .Listeners(id) => object("listeners", [("id", std.json.encode(id))])
+        .CatchUp(open) => object("catch_up", [("open", std.json.encode(open))])
+        .LookAt(id) => object("look_at", [("id", std.json.encode(id))])
+        .Person(id) => object("person", [("id", std.json.encode(id))])
+        .Lyrics(uri) => object("lyrics", [("uri", std.json.encode(uri))])
+        .Radio(of) => object("radio", [("of", std.json.encode(of))])
+        .Search { words, part } => object("search", [("q", std.json.encode(words)), ("part", std.json.encode(part.word()))])
+        .SearchMore { words, part } => object("search_more", [("q", std.json.encode(words)), ("part", std.json.encode(part.word()))])
+        .WarmSearch => object("warm_search", [])
+        .PlayFrom { context, uri, copy } => object("play", [("context", std.json.encode(context)), ("uri", std.json.encode(uri)), ("copy", "$copy")])
+        .PlayList { uris, at, found_by } => {
+            let fields: Vec<(str, str)> = [("uris", std.json.encode(uris)), ("at", "$at")]
+            if found_by != "" { fields.push(("found_by", std.json.encode(found_by))) }
+            object("play", fields)
+        }
+        .Resume => object("resume", [])
+        .Pause => object("pause", [])
+        .Next => object("next", [])
+        .Previous => object("previous", [])
+        .Seek(ms) => object("seek", [("ms", "$ms")])
+        .Volume(percent) => object("volume", [("percent", "$percent")])
+        .Shuffle(on) => object("shuffle", [("on", "$on")])
+        .Repeat(mode) => object("repeat", [("mode", std.json.encode(mode.word()))])
+        .Queue(uri) => object("queue", [("uri", std.json.encode(uri))])
+        .Like { uri, on } => object("like", [("uri", std.json.encode(uri)), ("on", "$on")])
+        .ShowQueue => object("show_queue", [])
+        .RemoveFromQueue { n, uri, uid, asked } => object("remove_from_queue", [("n", "$n"), ("uri", std.json.encode(uri)), ("uid", std.json.encode(uid)), ("asked", "$asked")])
+        .MoveInQueue { n, uri, uid, to, asked } => object("move_in_queue", [("n", "$n"), ("uri", std.json.encode(uri)), ("uid", std.json.encode(uid)), ("to", "$to"), ("asked", "$asked")])
+        .RemoveAllFromQueue { songs, asked } => object("remove_all_from_queue", [("songs", "[${std.text.join(["[$n,${std.json.encode(uri)},${std.json.encode(uid)}]" for (n, uri, uid) in songs], ",")}]"), ("asked", "$asked")])
+        .PutAllBack { removed, asked } => object("put_all_back", [("removed", "[${std.text.join(["$n" for n in removed], ",")}]"), ("asked", "$asked")])
+        .PutBack { removed, asked } => object("put_back", [("removed", "$removed"), ("asked", "$asked")])
+        .PlayFromQueue { n, uri, uid, asked } => object("play_from_queue", [("n", "$n"), ("uri", std.json.encode(uri)), ("uid", std.json.encode(uid)), ("asked", "$asked")])
+        .SkipTo(n) => object("skip_to", [("n", "$n")])
+        .NewPlaylist(name) => object("new_playlist", [("name", std.json.encode(name))])
+        .Keep { id, on } => object("keep", [("id", std.json.encode(id)), ("on", "$on")])
+        .DeletePlaylist(id) => object("delete_playlist", [("id", std.json.encode(id))])
+        .BringBack { id, before } => object("bring_back", [("id", std.json.encode(id)), ("before", std.json.encode(before))])
+        .InsertIn { id, uri, before, before_copy, removed } => object("insert_in", [("id", std.json.encode(id)), ("uri", std.json.encode(uri)), ("before", std.json.encode(before)), ("before_copy", "$before_copy"), ("removed", "$removed")])
+        .AddTo { id, uris } => object("add_to", [("id", std.json.encode(id)), ("uris", std.json.encode(uris))])
+        .Holders(uri) => object("holders", [("uri", std.json.encode(uri))])
+        .HoldersOf { uris, asked } => object("holders_of", [("uris", std.json.encode(uris)), ("asked", "$asked")])
+        .PutAll { id, uris, on, asked } => object("put_all", [("id", std.json.encode(id)), ("uris", std.json.encode(uris)), ("on", "$on"), ("asked", "$asked")])
+        .RemoveRows { id, rows, asked } => object("remove_rows", [("id", std.json.encode(id)), ("rows", "[${std.text.join(["[${std.json.encode(uri)},$copy]" for (uri, copy) in rows], ",")}]"), ("asked", "$asked")])
+        .LikeAll { uris, on, asked } => object("like_all", [("uris", std.json.encode(uris)), ("on", "$on"), ("asked", "$asked")])
+        .QueueAll { uris, asked } => object("queue_all", [("uris", std.json.encode(uris)), ("asked", "$asked")])
+        .Restore { id, asked } => object("restore", [("id", std.json.encode(id)), ("asked", "$asked")])
+        .Put { id, uri, on } => object("put", [("id", std.json.encode(id)), ("uri", std.json.encode(uri)), ("on", "$on")])
+        .RemoveFrom { id, uri, copy, asked } => object("remove_from", [("id", std.json.encode(id)), ("uri", std.json.encode(uri)), ("copy", "$copy"), ("asked", "$asked")])
+        .MoveIn { id, uri, copy, before, before_copy } => object("move_in", [("id", std.json.encode(id)), ("uri", std.json.encode(uri)), ("copy", "$copy"), ("before", std.json.encode(before)), ("before_copy", "$before_copy")])
+        .Cover { key, url, download } => object("cover", [("key", std.json.encode(key)), ("url", std.json.encode(url)), ("download", std.json.encode(download))])
+        .Rename { id, name } => object("rename", [("id", std.json.encode(id)), ("name", std.json.encode(name))])
+        .MovePlaylist { id, before } => object("move_playlist", [("id", std.json.encode(id)), ("before", std.json.encode(before))])
+        .SoloistKey(key) => object("soloist_key", [("key", std.json.encode(key))])
+        .OpenKeyPage => object("open_key_page", [])
+        .OpenAccountPage(page) => object("open_account_page", [("page", std.json.encode(page.word()))])
+        .Set(k) => object("set", [("settings", settings_text(k))])
+        .Quality(value) => object("quality", [("value", "$value")])
+        .Tune(tune) => object("tune", [("what", std.json.encode(tune.word())), ("to", tune_text(tune))])
+        .ApplyNow => object("apply_now", [])
+        .FindNearby => object("find_nearby", [])
+        .WatchOthers(on) => object("watch_others", [("on", "$on")])
+        .MoveTo(id) => object("move_to", [("id", std.json.encode(id))])
+        .LookAround => object("look_around", [])
+        .ClearCache => object("clear_cache", [])
+        .Played { thing, started } => object("played", [("id", std.json.encode(thing.id)), ("name", std.json.encode(thing.name)), ("by", std.json.encode(thing.by)), ("by_uri", std.json.encode(thing.by_uri)), ("cover", std.json.encode(thing.cover)), ("started", "$started")])
+        .Home => object("home", [])
+        .OpenAtLogin(how) => object("at_login", [("how", std.json.encode(how.word()))])
+        .OpenText(path) => object("open_text", [("path", std.json.encode(path))])
+    }
+}
+
+priv fn tune_text(t: Tune) -> str { match t { .Gapless(on) => "$on", .Crossfade(on) => "$on", .CrossfadeFor(seconds) => "$seconds" } }
+
+priv fn settings_text(k: Kept) -> str {
+    let level = std.json.encode(k.level.word())
+    let (device, name) = (std.json.encode(k.device), std.json.encode(k.device_name))
+    "{\"normalize\":${k.normalize},\"level\":$level,\"device\":$device,\"device_name\":$name,\"exclusive\":${k.exclusive},\"full_volume\":${k.full_volume},\"cache_mb\":${k.room},\"notify\":${k.notify},\"autoplay\":${k.autoplay},\"explicit\":${k.explicit},\"publish\":${k.publish}}"
+}
+
+priv fn object(name: str, fields: Vec<(str, str)>) -> str {
+    let out = r#"{"do":""#
+    out.push(name)
+    out.push(r#"""#)
+    for (k, v) in fields {
+        out.push(r#",""#)
+        out.push(k)
+        out.push(r#"":"#)
+        out.push(v)
+    }
+    out.push("}")
+    out
+}
+
+/// `m:ss`, or `h:mm:ss` from an hour up.
+pub fn clock_text(ms: u64) -> str {
+    let s = ms / 1000
+    let two = two_digits(s % 60)
+    if s >= 3600 { "${s / 3600}:${two_digits(s / 60 % 60)}:$two" } else { "${s / 60}:$two" }
+}
+
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }

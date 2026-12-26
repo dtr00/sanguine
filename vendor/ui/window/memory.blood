@@ -1,0 +1,13 @@
+/// What a thread can hand back to the system while it waits.
+namespace ui
+
+/// Native memory requests, each about the calling thread alone, so any thread may make them. Linux
+/// only; on other hosts they do nothing.
+pub shareable extern service MemoryHost {
+    priv fn rest_stack() = "blood_linux_rest_stack"
+}
+
+/// Hands back the pages of the calling thread's stack below where it stands, which a deep call wrote
+/// and nothing uses any more. They come back, zeroed, as soon as the stack grows down there again.
+/// For a worker thread about to wait, not the main thread.
+pub fn rest_thread_stack() needs { ui.MemoryHost } { ui.MemoryHost.rest_stack() }

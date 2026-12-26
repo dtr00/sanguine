@@ -1,0 +1,53 @@
+#!/bin/sh
+# Installs Sanguine for this user. Run it again to update. `./install --remove` takes it off.
+set -eu
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+share="${XDG_DATA_HOME:-$HOME/.local/share}"
+home="$HOME/.local/share/sanguine"
+app="$home/app"
+menu="$share/applications/sanguine.desktop"
+icon="$share/icons/hicolor/scalable/apps/sanguine.svg"
+say() { printf '%s\n' "$*"; }
+
+if [ "${1:-}" = "--remove" ]; then
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/sanguine.desktop"
+  rm -rf "$app" "$home/soloist/bin" "$menu" "$icon" "$HOME/.local/bin/sanguine"
+  say "Sanguine removed. Your login is still in $home/engine. Delete that folder to remove it too."
+  exit 0
+fi
+[ "$(uname -s) $(uname -m)" = "Linux x86_64" ] || { say "Sanguine needs 64-bit Linux on an Intel or AMD computer."; exit 1; }
+for tool in curl tar setpriv; do command -v $tool >/dev/null || { say "Sanguine needs '$tool'. Install it, then run ./install again."; exit 1; }; done
+missing=$(LD_LIBRARY_PATH='' ldd "$here/sanguine" | awk '/not found/{print $1}')
+[ -z "$missing" ] || { say "Sanguine needs these libraries: $(echo $missing). Install them, then run ./install again."; exit 1; }
+
+# The sound: Spotify's own player, Soloist. Spotify asks that it be downloaded from them, not passed
+# on. Sanguine fetches it by itself too; doing it here just makes the first start quicker. Sanguine
+# asks for the person's Soloist key the first time it opens.
+solo="$home/soloist"
+if [ ! -x "$solo/bin/soloist" ]; then
+  say "Downloading Spotify's player (15 MB, only this once)..."
+  mkdir -p "$solo/bin" "$solo/data"; chmod 700 "$solo/data"
+  tmp=$(mktemp -d "$home/.new.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
+  curl -fL --progress-bar https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz -o "$tmp/soloist.tar.gz"
+  tar -xzf "$tmp/soloist.tar.gz" -C "$tmp" soloist CHANGELOG.md THIRD_PARTY_LICENSES.txt
+  "$tmp/soloist" --version >/dev/null || { say "The download was damaged. Run ./install again."; exit 1; }
+  mv -f "$tmp/soloist" "$tmp/CHANGELOG.md" "$tmp/THIRD_PARTY_LICENSES.txt" "$solo/bin/"
+fi
+
+rm -rf "$app.new"; mkdir -p "$app.new" "$(dirname "$menu")" "$(dirname "$icon")" "$HOME/.local/bin"
+cp -r "$here/sanguine" "$here/sanguine-engine" "$here/fonts" "$here/licenses.txt" "$app.new/"
+rm -rf "$app"; mv "$app.new" "$app"
+cp "$here/sanguine.svg" "$icon"
+ln -sf "$app/sanguine" "$HOME/.local/bin/sanguine"
+cat > "$menu" <<M
+[Desktop Entry]
+Type=Application
+Name=Sanguine
+Comment=Play your Spotify music
+Exec="$app/sanguine"
+Icon=sanguine
+Categories=AudioVideo;Audio;Player;
+Terminal=false
+M
+command -v update-desktop-database >/dev/null && update-desktop-database "$(dirname "$menu")" 2>/dev/null || true
+say "Sanguine installed. Open it from your app menu."

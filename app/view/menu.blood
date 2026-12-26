@@ -1,0 +1,367 @@
+/// Every menu: the one under the profile button, and those a right-click opens at the pointer.
+namespace sanguine
+
+/// How wide a menu or a submenu is at least and at most.
+const MENU_LEAST: f32 = 145.0
+const MENU_MOST: f32 = 264.0
+
+/// The list of devices has room for longer names, and for why one can't be used beside them.
+const DEVICES_W: f32 = 312.0
+
+/// The room from the edge of a menu to its words, with the icon in it, and after them.
+const MENU_BEFORE: f32 = MENU_PAD + MENU_IN + ICON + ICON_GAP;
+const MENU_AFTER: f32 = 13.0 + MENU_PAD;
+
+/// The room in a choice before its icon.
+const MENU_IN: f32 = 9.0
+
+/// The room between a menu and its submenu.
+const MORE_GAP: f32 = 4.0
+
+/// The widest a submenu of playlists is, the cover in its rows and the room before that, which is as much as over it.
+const LISTS_MOST: f32 = 330.0
+const LIST_ART: f32 = 25.0
+const LIST_IN: f32 = (MENU_ROW - LIST_ART) / 2.0;
+
+/// The room from the edge of that submenu to its words.
+const LIST_BEFORE: f32 = MENU_PAD + LIST_IN + LIST_ART + ICON_GAP;
+
+/// How far a menu moves away from the pointer as it opens.
+const MENU_RISE: f32 = 4.0
+
+/// Gives the part just closed, whose id is `id`, a menu: at the pointer for the right button, and under
+/// the part for the Menu key or Shift+F10. `rest` answers everything else.
+fn offers(mut v: ui.View<Msg>, s: App, id: ui.Id, about: About, rest: |ui.InputEvent| -> ui.Reply<Msg>) {
+    v.on_input { move e =>
+        match e.kind {
+            // While something is dragged it does nothing, or the drag would end unheard.
+            .Down { button: .Right, .. } => if s.hands_full() { .Pass } else { .Send(.OpenMenu { about: about.clone(), x: e.rect.x + e.x, y: e.rect.y + e.y, above: e.rect.y + e.y, by_key: false, from: id }) }
+            .Key { key: .F { n: 10 }, .. } if e.mods.shift => .Send(.OpenMenu { about: about.clone(), x: e.rect.x + 13.0, y: e.rect.y + e.rect.h, above: e.rect.y, by_key: true, from: id })
+            _ => match rest(e) { .Pass => shuts_menu(s, e), done => done }
+        }
+    }
+}
+
+/// Three dots that open the menu for `about` under them. `rest` answers everything else.
+fn more_button(mut v: ui.View<Msg>, s: App, k: Look, size: f32, about: About, rest: |ui.InputEvent| -> ui.Reply<Msg>) {
+    let id = v.scope_id().child("more")
+    icon_button(mut v, "more", k.icon_round, size, .Wake) { mut c => paint(mut c, .More, size, k.c.muted_foreground, 1.0) }
+    v.describe(0, "More options")
+    opens_menu(mut v, s, id, about, false, rest)
+}
+
+/// The button just closed, whose id is `id`, opens the menu for `about` when it is pressed: under it, from its left
+/// edge or up to its right one. `rest` answers everything else.
+fn opens_menu(mut v: ui.View<Msg>, s: App, id: ui.Id, about: About, to_right: bool, rest: |ui.InputEvent| -> ui.Reply<Msg>) {
+    v.on_input { move e =>
+        // Once a menu is open the keys are its own.
+        let by_key = !s.menu.open && e.kind is .Key { key: .Enter | .Space | .Down, .. }
+        if by_key || (e.kind is .Down { button: .Left, .. }) {
+            .Send(.OpenMenu { about: about.clone(), x: if to_right { e.rect.x + e.rect.w } else { e.rect.x }, y: e.rect.y + e.rect.h + 4.0, above: e.rect.y - 4.0, by_key, from: id })
+        } else {
+            match rest(e) { .Pass => shuts_menu(s, e), done => done }
+        }
+    }
+}
+
+/// The wheel and the right button shut an open menu wherever they do nothing else. Only the innermost part
+/// with a handler hears them, so each one that has no use for them asks this.
+fn shuts_menu(s: App, e: ui.InputEvent) -> ui.Reply<Msg> { if s.menu.open && (e.kind is .Wheel { .. } | .Down { button: .Right, .. }) { .Send(.CloseMenu) } else { .Pass } }
+
+/// Whether the pointer is dragging something.
+fn App.hands_full(s: App) -> bool { (s.drag is .Some(_)) || (s.queue_drag is .Some(_)) || (s.scrub is .Some(_)) || s.bar_held || (s.pull is .Some(_)) || (s.side_drag is .Some(_)) || (s.slide is .Some(_)) || s.holds_list() }
+
+fn nothing_else(_e: ui.InputEvent) -> ui.Reply<Msg> { .Pass }
+
+/// Where `wide` by `tall` goes in a window `w` by `h` when asked for at `x`, `y`: right and down from there,
+/// or to the left and up from `above` where there is no room. Answers whether it went up, too.
+fn menu_place(x: f32, y: f32, above: f32, wide: f32, tall: f32, w: f32, h: f32) -> (ui.Rect, bool) {
+    let left = if x + wide <= w - MENU_EDGE { x } else { x - wide }
+    let up = y + tall > h - MENU_EDGE && above - tall >= MENU_EDGE
+    let top = if up { above - tall } else { y }
+    (ui.Rect.new(std.f32.clamp(left, MENU_EDGE, std.f32.max(w - MENU_EDGE - wide, MENU_EDGE)), std.f32.clamp(top, MENU_EDGE, std.f32.max(h - MENU_EDGE - tall, MENU_EDGE)), wide, tall), up)
+}
+
+/// Where the submenu goes: beside its choice, whose top is at `y`, on the right of `menu` or else on the left.
+fn more_place(menu: ui.Rect, y: f32, wide: f32, tall: f32, w: f32, h: f32) -> ui.Rect {
+    let right = menu.x + menu.w + MORE_GAP
+    let left = std.f32.max(menu.x - MORE_GAP - wide, MENU_EDGE)
+    // With no room on either side it lies over the menu.
+    let over = std.f32.max(w - MENU_EDGE - wide, MENU_EDGE)
+    ui.Rect.new(if right + wide <= w - MENU_EDGE { right } else if menu.x - MORE_GAP - wide >= MENU_EDGE { left } else { over }, std.f32.clamp(y - MENU_PAD, MENU_EDGE, std.f32.max(h - MENU_EDGE - tall, MENU_EDGE)), wide, tall)
+}
+
+/// How far down the menu choice `at` itself begins, under the line above it.
+fn Menu.row_top(m: Menu, at: u64) -> f32 { choices_tall(m.items, at + 1) - m.items[at].high() }
+
+/// Whether a pointer that came from `m.from_x`, `m.from_y` to `x`, `y` would reach the submenu at `to` by going on.
+fn Menu.heads_for(m: Menu, x: f32, y: f32, to: ui.Rect) -> bool {
+    let edge = if to.x > m.from_x { to.x } else { to.x + to.w }
+    let (gone, whole) = (x - m.from_x, edge - m.from_x)
+    if gone * whole <= 0.0 { return false }
+    let lands = m.from_y + (y - m.from_y) * whole / gone
+    lands >= to.y - MENU_ROW && lands <= to.y + to.h + MENU_ROW
+}
+
+/// Lies over the whole window, so that a press anywhere else shuts it. The right button goes through it, to
+/// open the menu of what is there instead.
+fn menus(mut v: ui.View<Msg>, s: App, k: Look) {
+    let live = s.menu.open
+    let there: f32 = if live { 1.0 } else { 0.0 }
+    let slide = v.spring("menu", there, s.pace(ui.motion.INSTANT))
+    // For a key, not even one frame is on the way.
+    let shown = if s.by_key { there } else { landed(slide) }
+    if !live && (shown <= 0.0 || s.menu.gone) { return }
+    let m = s.menu
+    let (w, h) = (v.width(), v.height())
+    // What lies under it catches every press. Were the layer itself to, the button would lose the keyboard.
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    let head = if m.account { CARD_H } else { 0.0 }
+    // The list of devices is as wide for a few as for many, as they come while it is open.
+    let wide = if m.account { CARD_W } else if m.about == .Some(.Devices) { DEVICES_W } else { menu_wide(mut v, k, m.items) }
+    let tall = head + m.high(h - head)
+    let buttons = if s.frame.drawn_by_app { 3.0 * (TITLE_PART + 4.0) } else { 0.0 }
+    let (at, up) = if m.account { (ui.Rect.new(w - TITLE_EDGE - buttons - wide, TITLE_H - 4.0, wide, tall), false) } else { menu_place(if m.ends { m.x - wide } else { m.x }, m.y, m.above, wide, tall, w, h) }
+    // As it grows or shrinks its lower edge stays where it is.
+    let over = if v.until(m.glide.ends) { s.whole(m.glide.off(UPPER, v.now_ns)) } else { 0.0 }
+    // Only measured while it shows, as there can be many playlists in it.
+    let beside = if m.more_open { more_place(at, at.y + MENU_PAD + m.row_top(m.at ?? 0) - m.scroll, lists_wide(mut v, s, k), m.more_tall(h), w, h) } else { ui.Rect.zero() }
+    v.stack("menu", ui.Box { h: .Fixed { pt: 0.0 } }) { mut v =>
+        if live {
+            // Under the whole window, for the right button and the wheel where nothing else hears them.
+            v.rect("under", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } })
+            v.on_input { move e => shuts_menu(s, e) }
+        }
+        v.stack("window", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: layer }) { mut v =>
+            if live {
+                v.key(.Down, ui.Mods {}, .ByKey(.MenuDown))
+                v.key(.Up, ui.Mods {}, .ByKey(.MenuUp))
+                v.key(.Enter, ui.Mods {}, .ByKey(.MenuPick))
+                if !m.types() {
+                    v.key(.Right, ui.Mods {}, .ByKey(.MenuInto))
+                    v.key(.Left, ui.Mods {}, .ByKey(.MenuOut))
+                    v.key(.Space, ui.Mods {}, .ByKey(.MenuPick))
+                }
+                v.key(.Tab, ui.Mods {}, .ByKey(.CloseMenu))
+                v.key(.Escape, ui.Mods {}, .ByKey(.CloseMenu))
+                zoom_keys(mut v)
+                v.rect("outside", ui.Box { h: .Fill })
+                v.on_click(.CloseMenu)
+                v.decorative()
+            }
+            // It comes from where it was asked for.
+            let rise = std.f32.round(MENU_RISE * (1.0 - shown)) * (if up { 1.0 } else { -1.0 })
+            let marked = m.at
+            menu_sheet(mut v, s, k, "sheet", m.items, marked, ui.Rect.new(at.x, at.y + rise + over, at.w, at.h - over), m.scroll, shown, live, false, head, over) { i, x, y =>
+                // The devices hear it again when the pointer comes back to the one it left.
+                if marked == .Some(i) && !m.more_open && (m.about != .Some(.Devices) || m.held == .Some(i)) && (m.items[i].does != Msg.OpenMore) { return .None }
+                .Some(.MenuOver { at: i, x, y, towards: m.more_open && m.heads_for(x, y, beside) })
+            }
+            if m.more.len() == 0 { return }
+            let open: f32 = if m.more_open { 1.0 } else { 0.0 }
+            let more = v.spring("more", open, s.pace(ui.motion.INSTANT))
+            let seen = if s.by_key { open } else { landed(more) }
+            // Another choice takes its place at once.
+            if !m.more_open { return }
+            menu_sheet(mut v, s, k, "more", m.more, m.more_at, beside, m.more_scroll, shown * seen, live, true, m.more_head(), 0.0) { i, _, _ => if m.more_at == .Some(i) { .None } else { .Some(.MoreOver(i)) } }
+        }
+    }
+}
+
+/// As wide as its longest words need.
+fn menu_wide(mut v: ui.View<Msg>, k: Look, items: Vec<Choice>) -> f32 {
+    let font = v.lookup_style(k.strong).font
+    let (wide, most) = (MENU_LEAST, MENU_MOST)
+    for item in items {
+        // Why something can't be taken now is said beside all of its words.
+        if item.kind == .Pick && item.dead && item.hint != "" { most = LISTS_MOST }
+        let end = if item.hint == "" { 0.0 } else { ICON_GAP + std.f32.ceil(v.measure_text(item.hint, v.lookup_style(k.hint).font)) + 1.0 + if item.busy { ICON + SPINNER_GAP } else { 0.0 } }
+        let arrow: f32 = end + if item.on || item.does == Msg.OpenMore { ICON + 4.0 } else { 0.0 }
+        wide = std.f32.max(wide, std.f32.ceil(v.measure_text(item.words, font)) + 1.0 + MENU_BEFORE + arrow + MENU_AFTER)
+    }
+    std.f32.min(wide, most)
+}
+
+/// One menu with its choices, `at` and no larger, `shown` from 0 to 1, under a card or a field `head` tall if there is one. `late` is how
+/// much lower it begins than it will. `over` is told which choice the pointer is over and where.
+fn menu_sheet(mut v: ui.View<Msg>, s: App, k: Look, key: str, items: Vec<Choice>, marked: Option<u64>, at: ui.Rect, scroll: f32, shown: f32, live: bool, more: bool, head: f32, late: f32, over: |u64, f32, f32| -> Option<Msg>) {
+    // What can't be seen at all can't be pressed either, and it can be from the start.
+    // It is cut within its outline, which a choice on its way would cover with its ground.
+    // The choices have the room at the sides, so that a line between groups reaches from edge to edge.
+    let sheet = v.style(ui.Style { opacity: std.f32.max(shown, 0.01), whole: true, clip_children: true, pad: ui.Insets.xy(0.0, MENU_PAD), ..v.lookup_style(k.menu) })
+    let clip = v.style(ui.Style { clip_children: true })
+    let inside = at.h - 2.0 * MENU_PAD - head
+    let (first, top) = choice_under(items, scroll) ?? (0, 0.0)
+    let end = std.num.min(first + (inside / MENU_ROW).to_u64() + 2, items.len())
+    let places = if more { [] } else { s.menu_places(mut v, late) }
+    v.row("${key}_place", ui.Box { pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col(key, ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: at.h }, style: sheet }) { mut v =>
+            if head > 0.0 { if more { filter_field(mut v, s, k) } else { card(mut v, s, k) } }
+            let area: Area = if more { .More } else { .Menu }
+            v.stack("choices", ui.Box { h: .Fixed { pt: inside } }) { mut v =>
+                v.list("items", ui.Box { h: .Fill, style: clip }, starts(places, ui.ListAt { first, end, anchor: first, top: top - s.on_pixel(scroll), sticky: .None, count: items.len() })) { mut v =>
+                    rows_at(mut v, places, first, end, k.c.card, { mut v, i, style =>
+                        v.col_ix(i, ui.Box { h: .Fixed { pt: items[i].tall() }, style }) { mut v =>
+                            menu_line(mut v, s, k, items[i], marked == .Some(i), more, if live { i } else { NO_ROW })
+                            if live && items[i].kind == .Pick && items[i].dead { v.describe(ui.DISABLED, "${items[i].words}, ${items[i].hint}") } else if live && items[i].kind == .Pick { v.on_click(.TakeChoice { more, at: i }); if items[i].under != "" { v.describe(0, "${items[i].words}, ${items[i].under}") } }
+                        }
+                    }) { mut v, n => menu_line(mut v, s, k, s.menu.glide.gone[n].what, false, false, NO_ROW) }
+                }
+                if more && s.menu.filter.trim() != "" && items.len() == 1 {
+                    v.row("none", ui.Box { pad: ui.Insets { left: LIST_BEFORE, top: MENU_ROW + (MENU_ROW - ONE_LINE) / 2.0, right: MENU_AFTER, bottom: 0.0 } }) { mut v => v.text_box("t", "No playlists match “${s.menu.filter.trim()}”.", .Fill, .Hug, k.hint) }
+                }
+                scroll_bar(mut v, s, k, area)
+            }
+            if live { area_hears(mut v, s, area) }
+        }
+        if !live { return }
+        v.on_input { move e =>
+            match e.kind {
+                .Move => {
+                    let y = e.y - MENU_PAD - head
+                    if y < 0.0 && head > 0.0 {
+                        return if more || s.menu.at is .None { .Take } else { .Send(.CardOver) }
+                    }
+                    if y < 0.0 || y >= inside { return .Take }
+                    // By where the choices are going. Those the pointer is among are there.
+                    let y = y + late + scroll
+                    let .Some((i, top)) = choice_under(items, y) else { return .Take }
+                    // On the line between two groups it stays at the choice it came from.
+                    if y < top + items[i].tall() - items[i].high() { return .Take }
+                    // There is no device at a sentence that could be about to be pressed.
+                    if !more && items[i].kind == .Note && s.menu.held is .Some(_) { return .Send(.MenuLeft) }
+                    if items[i].dead { return .Take }
+                    // Of a line with a button only that is pressed, and it lights up by itself.
+                    if items[i].kind != .Pick { return if s.menu.at is .Some(_) && e.x >= at.w - AGAIN_END - AGAIN { .Send(.CardOver) } else { .Take } }
+                    match over(i, e.rect.x + e.x, e.rect.y + e.y) { .Some(msg) => .Send(move msg), .None => .Take }
+                }
+                .Leave if !more && s.menu.held is .Some(_) => .Send(.MenuLeft)
+                .Wheel { dy, .. } => .Send(.Roll { area: if more { .More } else { .Menu }, by: dy })
+                // Nothing under it hears the right button.
+                .Down { button: .Right, .. } => .Take
+                _ => .Pass
+            }
+        }
+    }
+}
+
+/// The thin line between two groups, from edge to edge.
+fn parting(mut v: ui.View<Msg>, k: Look) {
+    v.row("part", ui.Box { h: .Fixed { pt: MENU_PART }, align: .Center }) { mut v => rule(mut v, k) }
+}
+
+/// How large the button at the end of a line is, and the room after it, which has its icon in line with the checks above it.
+const AGAIN: f32 = 25.0
+const AGAIN_END: f32 = MENU_PAD + MENU_IN - (AGAIN - ICON) / 2.0;
+
+/// The room at the sides of a name or a sentence, which may have a button at its end.
+fn line_pad(item: Choice) -> ui.Insets { ui.Insets { left: MENU_PAD + MENU_IN, top: 0.0, right: if item.again() { AGAIN_END } else { MENU_PAD + MENU_IN }, bottom: 0.0 } }
+
+/// Searches the network again. While it does, the spinner is where the icon was.
+fn again_button(mut v: ui.View<Msg>, k: Look, item: Choice, on: bool, at: u64) {
+    if item.busy {
+        v.row("searches", ui.Box { w: .Fixed { pt: AGAIN }, h: .Fixed { pt: AGAIN }, align: .Center, justify: .Center }) { mut v => spinner(mut v, "wait", k.c.muted_foreground) }
+        return
+    }
+    if at == NO_ROW { icon(mut v, "again", .Again, AGAIN, k.c.muted_foreground); return }
+    icon_button(mut v, "again", if on { v.style(ui.Style { bg: .Some(k.c.muted), ..v.lookup_style(k.icon) }) } else { k.icon }, AGAIN, .TakeChoice { more: false, at }) { mut c => paint(mut c, .Again, AGAIN, k.c.muted_foreground, 1.0) }
+    v.describe(0, SEARCH_AGAIN)
+}
+
+/// What the choices under it have in common.
+fn group_head(mut v: ui.View<Msg>, k: Look, item: Choice, on: bool, at: u64) {
+    v.row("head", ui.Box { h: .Fixed { pt: MENU_HEAD }, align: .Center, pad: line_pad(item) }) { mut v =>
+        v.text_box("t", item.words, .Fill, .Fixed { pt: ONE_LINE }, k.tag)
+        if item.hint != "" { hint_of(mut v, k, Choice { busy: false, ..item.clone() }) }
+        if item.again() { again_button(mut v, k, item, on, at) }
+    }
+}
+
+/// The quiet word at the end of a line.
+fn hint_of(mut v: ui.View<Msg>, k: Look, item: Choice) {
+    if item.busy { awaited(mut v, "hint", item.hint, MENU_MOST, k.hint); return }
+    v.text_box("hint", item.hint, .Fixed { pt: snug(mut v, item.hint, k.hint) + 1.0 }, .Fixed { pt: ONE_LINE }, k.hint)
+}
+
+/// A sentence, as far from the edges under it as at the sides. Another one in its place fades in.
+fn menu_note(mut v: ui.View<Msg>, s: App, k: Look, item: Choice, on: bool, at: u64) {
+    v.row("note", ui.Box { h: .Fixed { pt: MENU_NOTE }, align: .Center, pad: line_pad(item) }) { mut v =>
+        v.row("words ${item.words}", ui.Box { w: .Fill, h: .Fixed { pt: ONE_LINE }, style: if s.by_key { ui.StyleId.none() } else { k.arrive } }) { mut v => if item.busy && !item.again() { awaited(mut v, "t", item.words, MENU_MOST, k.hint) } else { v.text_box("t", item.words, .Fill, .Fixed { pt: ONE_LINE }, k.hint) } }
+        if item.again() { again_button(mut v, k, item, on, at) }
+    }
+}
+
+/// Line `item` of a menu or of its submenu, under the thin line if there is one. `on` when it is the one marked, and `at` is
+/// where it is, or `NO_ROW` when it can only be looked at.
+fn menu_line(mut v: ui.View<Msg>, s: App, k: Look, item: Choice, on: bool, more: bool, at: u64) {
+    if item.parted { parting(mut v, k) }
+    match item.kind {
+        .Head => group_head(mut v, k, item, on, at)
+        .Note => menu_note(mut v, s, k, item, on, at)
+        .Pick => v.row("side", ui.Box { h: .Fixed { pt: item.high() }, pad: ui.Insets.xy(MENU_PAD, 0.0) }) { mut v => if more { list_row(mut v, s, k, item, on) } else { menu_row(mut v, k, item, on) } }
+    }
+}
+
+fn menu_row(mut v: ui.View<Msg>, k: Look, item: Choice, on: bool) {
+    v.row("choice", ui.Box { h: .Fixed { pt: item.high() }, gap: ICON_GAP, align: .Center, style: if on { k.menu_row_on } else { k.menu_row } }) { mut v =>
+        icon(mut v, "icon", item.glyph, ICON, if item.dead { k.c.disabled } else { k.c.muted_foreground })
+        let words = if item.dead { k.quiet } else { k.strong }
+        if item.under == "" { v.text_box("t", item.words, .Fill, .Fixed { pt: ONE_LINE }, words) } else {
+            v.col("pair", ui.Box { pad: PAIR_PAD }) { mut v =>
+                v.text_box("t", item.words, .Fill, .Fixed { pt: PAIR_H }, words)
+                v.text_box("under", item.under, .Fill, .Fixed { pt: PAIR_H }, k.hint)
+            }
+        }
+        // The words come first: why it can't be taken now is left out where there is no room for all of it.
+        let room = LISTS_MOST - MENU_BEFORE - MENU_AFTER - ICON_GAP - snug(mut v, item.words, k.quiet)
+        if item.hint != "" && !(item.dead && snug(mut v, item.hint, k.hint) + 1.0 > room) { hint_of(mut v, k, item) }
+        if item.on { icon(mut v, "on", .Check, ICON, k.c.foreground) }
+        if item.does == Msg.OpenMore { icon(mut v, "more", .Right, ICON, k.c.muted_foreground) }
+    }
+}
+
+/// Finds a playlist by its name. Its glass and words are in line with the covers and names under it.
+fn filter_field(mut v: ui.View<Msg>, s: App, k: Look) {
+    let look = v.style(ui.Style { radius: 7.0, pad: ui.Insets { left: LIST_BEFORE - MENU_PAD, top: 4.0, right: 9.0, bottom: 4.0 }, ..v.lookup_style(if s.menu.filter == "" { k.search_small_empty } else { k.search_small }) })
+    v.stack("filter", ui.Box { h: .Fixed { pt: FILTER_H }, pad: ui.Insets { left: MENU_PAD, top: 0.0, right: MENU_PAD, bottom: MENU_PAD } }) { mut v =>
+        v.field("field", "Search playlists", s.menu.filter, ui.FieldSpec { h: .Fixed { pt: BUTTON }, style: look }) { move text => .FilterLists(text) }
+        v.row("glass", ui.Box { h: .Fixed { pt: BUTTON }, align: .Center, pad: ui.Insets.xy(LIST_IN, 0.0) }) { mut v => icon(mut v, "icon", .Search, LIST_ART, k.c.muted_foreground) }
+    }
+}
+
+/// The submenu is as wide as its longest name needs, beside the check.
+fn lists_wide(mut v: ui.View<Msg>, s: App, k: Look) -> f32 {
+    let wide = MENU_LEAST
+    let after = ICON_GAP + ICON + MENU_IN + MENU_PAD
+    for item in s.menu.lists { wide = std.f32.max(wide, LIST_BEFORE + snug(mut v, item.words, k.strong) + after) }
+    std.f32.min(wide, LISTS_MOST)
+}
+
+/// A short line where the check would be: some of the songs are in there.
+fn some_mark(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let middle = ICON / 2.0
+    c.line(ui.canvas.Pt.new(middle - 4.0, middle), ui.canvas.Pt.new(middle + 4.0, middle), ui.canvas.StrokeStyle { width: 1.5, ink, caps: ui.CAP_ROUND })
+}
+
+/// A playlist a song can go into: its cover, its name, and a check when the song is in it, or all of several are. The check
+/// has a place of its own, so nothing moves when it comes or goes. The choice that makes a playlist is in line with them.
+fn list_row(mut v: ui.View<Msg>, s: App, k: Look, item: Choice, on: bool) {
+    let look = v.style(ui.Style { pad: ui.Insets { left: LIST_IN, top: 0.0, right: MENU_IN, bottom: 0.0 }, ..v.lookup_style(if on { k.menu_row_on } else { k.menu_row }) })
+    v.row("choice", ui.Box { h: .Fixed { pt: MENU_ROW }, gap: ICON_GAP, align: .Center, style: look }) { mut v =>
+        let (id, share): (str, Option<Share>) = match item.does {
+            .PutSong { spot, id } => (id.clone(), if s.standing(id, s.library.uri(spot)).on is .Some(on) { .Some(if on { .All } else { .None }) } else { .None })
+            .PutMany(id) => (id.clone(), s.share(id))
+            _ => ("", .None)
+        }
+        if id == "" {
+            icon(mut v, "icon", item.glyph, LIST_ART, k.c.muted_foreground)
+            v.text_box("t", item.words, .Fill, .Fixed { pt: ONE_LINE }, k.strong)
+            return
+        }
+        let cover = if s.library.find(id) is .Some(i) { s.library.playlists[i].cover.clone() } else { "" }
+        picture(mut v, "art", s, cover, seed_of(id), LIST_ART, 4.0, true)
+        v.text_box("t", item.words, .Fill, .Fixed { pt: ONE_LINE }, k.strong)
+        let is_in = turned(mut v, s, "in $id", share == .Some(.All))
+        if is_in > 0.0 { v.canvas("in", ui.Size { w: ICON, h: ICON }) { mut c, _ => paint_turn(mut c, .Checked, is_in, ICON, k.c.foreground) } } else if share == .Some(.Some) { v.canvas("some", ui.Size { w: ICON, h: ICON }) { mut c, _ => some_mark(mut c, k.c.muted_foreground) } } else { v.spacer("out", .Fixed { pt: ICON }, .Fixed { pt: 1.0 }) }
+    }
+}

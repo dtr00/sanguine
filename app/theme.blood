@@ -1,0 +1,103 @@
+/// Every colour choice in one place, for the dark look and the light one: greys, with green as the
+/// main colour.
+namespace sanguine.theme
+
+@derive(Copy, Eq)
+pub struct Colors {
+    pub background: ui.Color
+    pub foreground: ui.Color
+    pub card: ui.Color
+    /// The window around the page.
+    pub sidebar: ui.Color
+    /// Fills buttons, bars and switches. Icons and words on the page itself have their own, as the light look needs them
+    /// darker to be seen and read.
+    pub primary: ui.Color
+    pub primary_icon: ui.Color
+    pub primary_text: ui.Color
+    pub primary_hover: ui.Color
+    pub primary_foreground: ui.Color
+    pub muted: ui.Color
+    pub muted_foreground: ui.Color
+    /// A line of the lyrics that was sung already. They are large, so it needs less contrast.
+    pub sung: ui.Color
+    /// An icon that can't be pressed now.
+    pub disabled: ui.Color
+    /// The faint band behind a table's headings.
+    pub band: ui.Color
+    pub border: ui.Color
+    /// The edge of a box to type in, and of an outlined button.
+    pub input: ui.Color
+    pub field: ui.Color
+    /// A row or a quiet button under the pointer, then while it is held down.
+    pub hover: ui.Color
+    pub pressed: ui.Color
+    /// A song that is selected, then under the pointer, and while it is held down.
+    pub selected: ui.Color
+    pub selected_hover: ui.Color
+    pub selected_pressed: ui.Color
+    pub destructive: ui.Color
+    pub destructive_fill: ui.Color
+    pub destructive_hover: ui.Color
+    /// The scroll bar at rest, under the pointer and in hand. These and `scrim` let what is under them through.
+    pub bar: ui.Color
+    pub bar_hover: ui.Color
+    pub bar_held: ui.Color
+    /// Lies over the window while a dialog is open.
+    pub scrim: ui.Color
+    /// Lies over a small cover under an icon, whatever the picture and the look, and that icon.
+    pub shade: ui.Color
+    pub on_shade: ui.Color
+}
+
+fn hex(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+/// How much of the ink is in a selected song's row, in the dark look and in the light one: a grey well apart from that under the
+/// pointer. Never the main colour, which is for what plays.
+const SELECTED_DARK: f32 = 0.16
+const SELECTED_LIGHT: f32 = 0.1
+
+pub fn colors(dark: bool) -> Colors {
+    let c = plain_colors(dark)
+    c.selected = ui.Color.mix_srgb(c.background, c.foreground, if dark { SELECTED_DARK } else { SELECTED_LIGHT })
+    c.selected_hover = ui.Color.mix_srgb(c.selected, c.foreground, 0.05)
+    c.selected_pressed = ui.Color.mix_srgb(c.selected, c.foreground, 0.1)
+    c
+}
+
+fn plain_colors(dark: bool) -> Colors {
+    let none = ui.Color.clear()
+    if dark {
+        Colors {
+            background: hex(0x0e0e0f), foreground: hex(0xf5f5f5), card: hex(0x131314), sidebar: hex(0x060607),
+            primary: hex(0x00eb97), primary_icon: hex(0x00eb97), primary_text: hex(0x00eb97), primary_hover: hex(0x00c47e), primary_foreground: hex(0x001c12),
+            muted: hex(0x232324), muted_foreground: hex(0x9e9e9f), sung: hex(0x666667), disabled: hex(0x515152), band: hex(0x161617),
+            border: hex(0x232324), input: hex(0x363637), field: hex(0x1a1a1b), hover: hex(0x1a1a1b), pressed: hex(0x2a2a2b), selected: none, selected_hover: none, selected_pressed: none,
+            destructive: hex(0xff6467), destructive_fill: hex(0xe7000b), destructive_hover: hex(0xc10007), scrim: ui.Color.from_rgb(0x000000, 0.6), shade: ui.Color.from_rgb(0x000000, 0.6), on_shade: hex(0xffffff),
+            bar: ui.Color.from_rgb(0xf5f5f5, 0.36), bar_hover: ui.Color.from_rgb(0xf5f5f5, 0.52), bar_held: ui.Color.from_rgb(0xf5f5f5, 0.68),
+        }
+    } else {
+        Colors {
+            background: hex(0xfafafa), foreground: hex(0x0a0a0a), card: hex(0xffffff), sidebar: hex(0xf5f5f5),
+            primary: hex(0x00985e), primary_icon: hex(0x00985e), primary_text: hex(0x008353), primary_hover: hex(0x008754), primary_foreground: hex(0xffffff),
+            muted: hex(0xe6e6e6), muted_foreground: hex(0x6b6b6b), sung: hex(0x919191), disabled: hex(0xb4b4b4), band: hex(0xf2f2f2),
+            border: hex(0xe5e5e5), input: hex(0xdedede), field: hex(0xffffff), hover: hex(0xededed), pressed: hex(0xdedede), selected: none, selected_hover: none, selected_pressed: none,
+            destructive: hex(0xe7000b), destructive_fill: hex(0xe7000b), destructive_hover: hex(0xc10007), scrim: ui.Color.from_rgb(0x000000, 0.3), shade: ui.Color.from_rgb(0x000000, 0.6), on_shade: hex(0xffffff),
+            bar: ui.Color.from_rgb(0x0a0a0a, 0.44), bar_hover: ui.Color.from_rgb(0x0a0a0a, 0.58), bar_held: ui.Color.from_rgb(0x0a0a0a, 0.72),
+        }
+    }
+}
+
+/// The seed of the tile Liked Songs has until its cover is here, in that cover's colours.
+pub const LIKED_TILE: u64 = 1_000_003
+
+/// Two colours for the artwork tile of `seed`, used when there is no cover image.
+pub fn tile(seed: u64) -> ui.Gradient {
+    let pairs: [(u32, u32); 8] = [(0x1ff0a2, 0x006b46), (0xf2b84b, 0xa8432b), (0x5fb3a1, 0x1f4a5c), (0x8c7ae6, 0x3a2a6b), (0xe86a8a, 0x5c2350), (0x6fa8dc, 0x274472), (0xa3b86c, 0x3d5230), (0xd9a78b, 0x6b4636)]
+    let p = if seed == LIKED_TILE { (0x4a2fd3u32, 0x9cc6c9u32) } else { pairs[seed % 8] }
+    ui.Gradient { from: hex(p.0), to: hex(p.1), vertical: true }
+}
+
+/// `over` with a little of `c` in it: `part` runs from 0, none, to 1.
+pub fn tint(over: ui.Color, c: ui.Color, part: f32) -> ui.Color {
+    ui.Color { r: over.r + (c.r - over.r) * part, g: over.g + (c.g - over.g) * part, b: over.b + (c.b - over.b) * part, a: 1.0 }
+}

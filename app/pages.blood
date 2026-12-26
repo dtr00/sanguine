@@ -1,0 +1,37 @@
+/// The kinds of pages there are, by their addresses, and which way of drawing one is on screen.
+namespace sanguine
+
+/// What an address leads to. `Shelf` is one of Home's shown whole, `Person` someone's profile, `Likes` the liked songs of one artist, and
+/// `Playlist` everything else that holds songs.
+@derive(Copy, Eq, Show)
+pub enum PageKind { Home, Shelf, Person, Artist, Album, Likes, Playlist }
+
+/// What starts someone's address, and the address of whose library this is.
+const PERSON: str = "spotify:user:"
+pub const ME: str = "spotify:user:me"
+
+fn page_kind(id: str) -> PageKind {
+    if id == HOME { return .Home }
+    if id.starts_with(SHELF) { return .Shelf }
+    if id.starts_with(PERSON) { return .Person }
+    if id.starts_with("spotify:artist:") { return .Artist }
+    if id.starts_with("spotify:album:") { return .Album }
+    if id.starts_with(LIKES) { .Likes } else { .Playlist }
+}
+
+fn is_artist(id: str) -> bool { page_kind(id) == .Artist }
+
+/// How the page on screen is drawn. A shelf shown whole and a profile are drawn as Home is, and all the songs
+/// a search found as those of a list.
+@derive(Copy, Eq, Show)
+pub enum Showing { Home, Artist, Songs, Found }
+
+fn App.showing(s: App) -> Showing {
+    if s.query != "" { return if s.hits.chip == .Songs { .Songs } else { .Found } }
+    match page_kind(s.open_id()) { .Home | .Shelf | .Person => .Home, .Artist => .Artist, _ => .Songs }
+}
+
+/// The address of the open page, whether or not a search lies over it.
+fn App.open_id(s: App) -> str { s.library.playlists[s.open].id.clone() }
+
+fn App.on_artist(s: App) -> bool { s.showing() == .Artist }

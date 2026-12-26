@@ -1,0 +1,192 @@
+/// The scroll bar, one for every part of the window that scrolls. It lies over the right edge of what
+/// it scrolls, is there only while the pointer is over that part or holds it, and is not drawn otherwise.
+namespace sanguine
+
+/// How wide it is, how far from the edge, and how wide the strip that can be grabbed is.
+const BAR_W: f32 = 7.0
+const BAR_GAP: f32 = 3.0
+const BAR_GRAB: f32 = 13.0
+
+/// How wide it is beside the library's icons and in a menu. In the library it is in the middle of the edge between the
+/// playlists and the page, and only that edge can be grabbed.
+const BAR_W_SLIM: f32 = 5.0
+
+/// How far it stays from the top and bottom, which keeps it clear of the page's round corners.
+const BAR_END: f32 = 7.0
+
+/// Its least height, so that it can still be caught in a list of thousands.
+const BAR_LEAST: f32 = 35.0
+
+/// How much of a part shows: `high` of the `all` there is, from `at` on.
+@derive(Copy)
+struct Room { high: f32, all: f32, at: f32 }
+
+fn Room.new(high: f32, all: f32, at: f32) -> Room { Room { high, all, at: std.f32.clamp(at, 0.0, std.f32.max(all - high, 0.0)) } }
+
+/// How far it can be scrolled.
+fn Room.most(r: Room) -> f32 { std.f32.max(r.all - r.high, 0.0) }
+
+/// Which of `count` parts, each `tall` and the first `from` down the page, show in `r`: the first, and the one after
+/// the last.
+fn Room.parts(r: Room, from: f32, tall: f32, count: u64) -> (u64, u64) {
+    let first = std.num.min((std.f32.max(r.at - from, 0.0) / tall).to_u64(), count)
+    (first, std.num.min((std.f32.max(r.at + r.high - from, 0.0) / tall).to_u64() + 1, count))
+}
+
+/// The bar in its strip: how tall it is, and how far down it can go.
+@derive(Copy)
+struct Thumb { tall: f32, free: f32 }
+
+fn Room.bar(r: Room) -> Thumb {
+    let strip = std.f32.max(r.high - 2.0 * BAR_END, 1.0)
+    let tall = std.f32.round(std.f32.min(std.f32.max(strip * r.high / std.f32.max(r.all, 1.0), BAR_LEAST), strip))
+    Thumb { tall, free: strip - tall }
+}
+
+/// How far it is scrolled when the bar is `top` down its strip: by whole points, so that letters stay
+/// sharp, and to the very end.
+fn Room.under(r: Room, top: f32) -> f32 {
+    let free = r.bar().free
+    if top >= free { r.most() } else { std.f32.round(top / free * r.most()) }
+}
+
+/// What the part `area` shows in a window of `w` by `h`.
+fn App.room(s: App, area: Area, w: f32, h: f32) -> Room {
+    match area {
+        .Songs => match s.showing() {
+            .Home => s.home_room(w, h)
+            .Artist => s.artist_page(w, h).room(h, s.scroll)
+            .Found => s.found_room(w, h)
+            .Songs => Room.new(s.list_height(w, h), s.rows.len().to_f32() * ROW_H + LIST_END, s.scroll)
+        }
+        .Lists => Room.new(s.lists_height(h), s.own_lists().len().to_f32() * s.side_row(), s.side_scroll)
+        .Queue => Room.new(queue_height(h), s.coming().to_f32() * QUEUE_ROW, s.queue_scroll)
+        .Settings => Room.new(settings_size(w, h).1 - s.waits_tall(), s.settings_tall, s.settings_scroll)
+        .Found => Room.new(found_height(h), s.found_settings().len().to_f32() * FOUND_ROW, s.found_scroll)
+        .Menu => s.menu.room(h)
+        .More => s.menu.more_room(h)
+        .Lyrics => s.lyrics_room(h)
+    }
+}
+
+/// Scrolls the part `area` to `to`.
+fn App.roll_to(mut s: App, area: Area, to: f32) {
+    let at = std.f32.clamp(to, 0.0, s.room(area, s.view_w, s.view_h).most())
+    match area {
+        .Songs => { let by = at - s.scroll; s.scroll = at; s.lead_covers(by) }
+        .Lists => { s.side_scroll = at; s.side_over = .None }
+        .Queue => s.queue_scroll = at
+        .Settings => s.settings_scroll = at
+        .Found => s.found_scroll = at
+        .Menu => s.menu.scroll = at
+        .More => s.menu.more_scroll = at
+        .Lyrics => s.scroll_lyrics(at)
+    }
+}
+
+/// Moves the bar of `area`, which was `from` down its strip when it was pressed, `by` from there.
+fn App.pull_bar(mut s: App, area: Area, from: f32, by: f32, stage: ui.DragKind) {
+    let r = s.room(area, s.view_w, s.view_h)
+    let free = r.bar().free
+    match stage {
+        .Start => {
+            s.pull = .Some(Pull { area, from, top: from })
+            // A press beside the bar brings it there. One on it moves nothing yet.
+            if free > 0.0 && std.f32.abs(from - r.at / r.most() * free) > 0.5 { s.roll_to(area, r.under(from)) }
+        }
+        .Move => {
+            let .Some(p) = s.pull else { return }
+            let top = std.f32.clamp(p.from + by, 0.0, free)
+            s.pull = .Some(Pull { top, ..p })
+            if free > 0.0 { s.roll_to(area, r.under(top)) }
+        }
+        .End | .Cancel => s.pull = .None
+    }
+}
+
+/// Whether the part `area` is there to be scrolled.
+fn App.has_area(s: App, area: Area) -> bool {
+    match area {
+        .Songs => !s.lyrics.open && (s.rows.len() > 0 || s.showing() != .Songs)
+        .Lyrics => s.lyrics.open
+        .Lists => true
+        .Queue => s.panel is .Queue
+        .Settings => s.settings
+        .Menu => s.menu.open
+        .Found => s.settings && s.settings_query.trim() != ""
+        .More => s.menu.open && s.menu.more_open
+    }
+}
+
+/// Forgets the pointer was over a part that is gone, or held its bar: a part that goes doesn't say so.
+fn App.leave_gone(mut s: App) {
+    if s.over is .Some(area) && !s.has_area(area) { s.over = .None }
+    if s.pull is .Some(p) && !s.has_area(p.area) { s.pull = .None }
+}
+
+/// What the pointer does over the part `area`, just drawn: its bar comes and goes, and the wheel rolls it.
+fn area_hears(mut v: ui.View<Msg>, s: App, area: Area) {
+    v.on_input { move e =>
+        match e.kind {
+            .Move if s.over != .Some(area) => .Send(.OverArea(area))
+            .Leave => .Send(.LeftArea(area))
+            // The window knows again what is under the pointer.
+            .Move if area == .Lists && s.side_over is .Some(_) => .Send(.SideMoved)
+            // Nothing under a menu hears the right button.
+            .Down { button: .Right, .. } if area is .Menu | .More => .Take
+            .Down { button: .Left, .. } if area is .Songs | .Queue => lets_go(s, e)
+            _ => match rolls(area, e) { .Pass => shuts_menu(s, e), done => done }
+        }
+    }
+    // It hears the wheel and the pointer, and has nothing to do for the keys: Tab goes on to what is in it.
+    v.passed_by()
+}
+
+/// The wheel over the part `area`. It is heard by the innermost part with a handler, so each one in there asks this.
+fn rolls(area: Area, e: ui.InputEvent) -> ui.Reply<Msg> {
+    match area {
+        .Songs => scrolls_songs(e)
+        .Lists => scrolls_side(e, 0.0)
+        _ => match e.kind { .Wheel { dy, .. } => .Send(.Roll { area, by: dy }), _ => .Pass }
+    }
+}
+
+/// The bar of the part `area`, drawn last in the stack that holds the part. `area_hears` goes after that.
+fn scroll_bar(mut v: ui.View<Msg>, s: App, k: Look, area: Area) {
+    let r = s.room(area, v.width(), v.height())
+    if r.most() <= 0.0 { return }
+    let held = s.pull is .Some(p) && p.area == area
+    let there = held || s.over == .Some(area)
+    let shown = landed(v.spring("bar", if there { 1.0 } else { 0.0 }, BAR_PACE))
+    if !there && shown <= 0.0 { return }
+    let bar = r.bar()
+    // In hand it is where the hand is, even where the list moves by less than a point.
+    let top = if s.pull is .Some(p) && held { std.f32.min(p.top, bar.free) } else { r.at / r.most() * bar.free }
+    let (wide, gap, grab) = match area {
+        .Lists => { let w = if s.side_small(v.width()) { BAR_W_SLIM } else { BAR_W }; (w, (SIDE_EDGE - w) / 2.0, SIDE_EDGE) }
+        // In the room after a choice's words.
+        .Menu | .More => (BAR_W_SLIM, 2.0f32, 11.0f32)
+        _ => (BAR_W, BAR_GAP, BAR_GRAB)
+    }
+    let look = v.style(ui.Style {
+        bg: .Some(if held { k.c.bar_held } else { k.c.bar }), hover_bg: .Some(if held { k.c.bar_held } else { k.c.bar_hover }),
+        inherit_hover: true, corners: .Capsule, opacity: shown,
+    })
+    v.row("bar", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        v.stack("strip", ui.Box { w: .Fixed { pt: grab }, h: .Fill }) { mut v =>
+            v.rect("beside", ui.Box { h: .Fill })
+            v.on_drag { ev =>
+                let from = std.f32.clamp(ev.start_y - ev.rect.y - BAR_END - bar.tall / 2.0, 0.0, bar.free)
+                .Some(.PullBar { area, from, by: ev.dy, stage: ev.kind })
+            }
+            v.decorative()
+            v.col("place", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: BAR_END + std.f32.round(top), right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.row("grip", ui.Box { h: .Fixed { pt: bar.tall }, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: gap, bottom: 0.0 } }) { mut v =>
+                    v.rect("thumb", ui.Box { w: .Fixed { pt: wide }, h: .Fill, style: look })
+                }
+                v.on_drag { ev => .Some(.PullBar { area, from: top, by: ev.dy, stage: ev.kind }) }
+                v.decorative()
+            }
+        }
+    }
+}

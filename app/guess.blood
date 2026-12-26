@@ -1,0 +1,387 @@
+/// Having ready what may be opened next. The page behind the link the pointer is on, or is about to reach, is held here, so
+/// that it opens in the same frame. What else is on screen is only named to the engine, the likeliest first: it reads that
+/// ahead and saves it, as far as Spotify may be asked, and keeps count of that. See `engine/src/ahead.rs`.
+namespace sanguine
+
+/// How long the pointer rests on a link before its page is asked for. Someone who crosses a list is on each row for less.
+pub const REST_MS: i64 = 50
+
+/// Pages held that were never opened.
+const MOST_READY: u64 = 6
+
+/// What a link leads to. `words` say so beside one that is only a name.
+@derive(Eq, Show)
+pub struct Link { pub id: str, pub cover: str, pub words: str = "" }
+
+/// A page loaded before it was opened. It is no part of the library yet, so letting go of it frees all
+/// of it.
+struct Ready {
+    link: Link
+    songs: Vec<sanguine.library.Song> = []
+    /// Whether the songs are all here.
+    done: bool = false
+    albums: Option<Vec<sanguine.library.Album>> = .None
+    photo: str = ""
+    /// Who made it, as a playlist of the library would have it.
+    maker: Option<sanguine.library.Playlist> = .None
+    /// Whether the engine has said that this is how it stands at Spotify. Until then it may be a copy saved long ago.
+    sure: bool = false
+    /// When it was asked for, in ms.
+    at: u64 = 0
+}
+
+/// The buttons of the player bar that open something, and the field to search in.
+@derive(Copy, Eq, Show)
+pub enum Near { Neither, Lyrics, Queue, Search }
+
+pub struct Guesses {
+    /// The link under the pointer.
+    link: Option<Link> = .None
+    /// The pages the engine has yet to answer for.
+    out: Vec<str> = []
+    /// Oldest first.
+    ready: Vec<Ready> = []
+    /// Goes up whenever `ready` changes.
+    rev: u64 = 0
+    /// What the engine was last told is on screen, and what that was worked out from.
+    wished: Option<sanguine.player.Ask> = .None
+    stamp: Option<WishStamp> = .None
+}
+
+/// Where the pointer was, and how fast it moved, in points a ms.
+@derive(Copy)
+pub struct Trail { pub x: f32 = -1.0, pub y: f32 = -1.0, pub at: u64 = 0, pub speed: f32 = 0.0, pub fastest: f32 = 0.0 }
+
+/// A hand that slows down is about to stop: it then comes about this much further, in ms at its speed.
+const SLOWS_TO: f32 = 0.7
+const COMES_IN: f32 = 90.0
+
+/// Slower than this it is as good as there, in points a ms, and after a pause as long as this, in ms, it moves anew.
+const CREEPS: f32 = 0.15
+const MOVES_ANEW: u64 = 80
+
+/// The pointer is at `x`, `y` now. Answers where it is about to stop, once it slows down on its way there.
+pub fn Trail.follow(mut t: Trail, x: f32, y: f32, now: u64) -> Option<(f32, f32)> {
+    if x == t.x && y == t.y { return .None }
+    let (dx, dy, ms) = (x - t.x, y - t.y, now.saturating_sub(t.at))
+    if ms == 0 { return .None }
+    let before = t
+    t = Trail { x, y, at: now }
+    if before.x < 0.0 || ms > MOVES_ANEW { return .None }
+    t.speed = std.f32.sqrt(dx * dx + dy * dy) / ms.to_f32()
+    t.fastest = std.f32.max(before.fastest, t.speed)
+    if t.speed < CREEPS || t.speed > t.fastest * SLOWS_TO { return .None }
+    .Some((x + dx / ms.to_f32() * COMES_IN, y + dy / ms.to_f32() * COMES_IN))
+}
+
+/// Notes the link the pointer is on now. A press on it doesn't wait for the pointer to rest.
+pub fn App.point_at(mut s: App, move link: Option<Link>, pressed: bool) {
+    s.guesses.link = move link
+    if pressed { s.guess_link() }
+}
+
+/// Notes that the pointer is on the part `id` of the window, or presses it. The player lists the songs coming up without
+/// asking Spotify, so that is done at once.
+pub fn App.come_near(mut s: App, id: ui.Id, pressed: bool) {
+    let near: Near = if id == lyrics_id() { .Lyrics } else if id == queue_id() { .Queue } else if id == search_id() { .Search } else { .Neither }
+    // Without a song the player may not be there, and the engine would say so.
+    if near == .Queue && s.near != near && s.panel is .None && s.can_play() && s.player.track.uri != "" && !s.applying { s.ask(.ShowQueue) }
+    s.near = near
+    if pressed && near == .Lyrics && !s.lyrics.open && s.can_play() { s.want_words(s.player.track.uri.clone()) }
+}
+
+/// The small covers of the first songs coming up, for a queue that is about to be opened.
+fn App.queue_ahead(s: App) -> Vec<str> {
+    if s.near != .Queue || !(s.panel is .None) { return [] }
+    ["${SMALL}${s.up_next[i].song.cover}" for i in 0..std.num.min(s.up_next.len(), QUEUE_AHEAD) if s.up_next[i].song.cover != ""]
+}
+
+/// As many as show in a window of the usual size.
+const QUEUE_AHEAD: u64 = 12
+
+/// What to look at once the pointer has rested on it: the page behind a link, or the servers of a search.
+pub fn App.aimed(s: App) -> Option<str> {
+    if s.near == .Search && s.may_warm() { return .Some("search") }
+    let link = s.guesses.link.clone()?
+    if s.worth_guessing(link.id) { .Some(link.id.clone()) } else { .None }
+}
+
+fn App.guess_link(mut s: App) {
+    if s.near == .Search { s.warm_search(); return }
+    if s.guesses.link.clone() is .Some(link) { s.guess(move link) }
+}
+
+/// Asks for page `link` unless it is here. The engine sends what is saved of it at once, whether or not Spotify may be asked.
+pub fn App.guess(mut s: App, move link: Link) {
+    if !s.worth_guessing(link.id) { return }
+    s.ask(.Guess(link.id.clone()))
+    if !s.guesses.out.contains(link.id) { s.guesses.out.push(link.id.clone()) }
+    if s.guesses.ready.len() >= MOST_READY { let _ = s.let_go(0) }
+    s.guesses.ready.push(Ready { link: move link, at: s.now_ms })
+    s.guesses.rev += 1
+}
+
+/// Whether `id` is a page of songs that isn't here.
+fn App.leads_to_songs(s: App, id: str) -> bool {
+    if id == "" || id == sanguine.library.LIKED || id.starts_with(RADIO) || page_kind(id) is .Likes | .Person | .Home | .Shelf { return false }
+    !(s.library.find(id) is .Some(i)) || (s.library.playlists[i].state is .Waiting)
+}
+
+fn App.worth_guessing(s: App, id: str) -> bool { s.inside && s.leads_to_songs(id) && s.ready_at(id) is .None }
+
+/// What the list of what is on screen is worked out from.
+@derive(Eq)
+struct WishStamp {
+    open: u64
+    lists: u64
+    home: u64
+    rows: u64
+    albums: u64
+    top: u64
+    side: u64
+    song: str
+    next: str
+    lyrics: bool
+    waits: bool
+    seen: bool
+    front: bool
+    wide: u64
+    high: u64
+    query: str
+    chip: Chip
+    more: ArtistMore
+    radio: bool
+    menu: Vec<str>
+    held: u64
+}
+
+/// Rows are looked at again each time this much of a page went by, in points.
+const PASSES_BY: f32 = 60.0
+
+/// How long a song plays before its radio is worth having, in ms.
+const RADIO_AFTER: u64 = 30_000
+
+/// Tells the engine what is on screen, whenever that is something else. `front` is whether the window has the keyboard.
+pub fn App.wish(mut s: App, front: bool) {
+    let seen = s.can_play() && s.inside && !s.frame.unseen
+    let stamp = WishStamp {
+        open: s.open, lists: s.library.rev, home: s.home.rev, rows: s.rows_rev, albums: s.library.albums.len(), top: (s.scroll / PASSES_BY).to_u64(), side: (s.side_scroll / PASSES_BY).to_u64(),
+        song: s.player.track.uri.clone(), next: if s.up_next.len() > 0 { s.up_next[0].song.uri.clone() } else { "" }, lyrics: s.near == .Lyrics,
+        waits: s.waits(), seen, front, wide: s.view_w.to_u64(), high: s.view_h.to_u64(), query: s.query.clone(), chip: s.hits.chip, more: s.more, radio: s.radio_worth(), menu: s.menu_leads(), held: s.guesses.rev,
+    }
+    if s.guesses.stamp is .Some(last) && last == stamp { return }
+    s.guesses.stamp = .Some(move stamp)
+    let ask = sanguine.player.Ask.Warm { ids: if seen { s.wishes() } else { [] }, seen, front, open: s.open_id(), held: [r.link.id.clone() for r in s.guesses.ready] }
+    if s.guesses.wished is .Some(last) && last == ask { return }
+    s.guesses.wished = .Some(ask.clone())
+    s.ask(move ask)
+}
+
+fn App.radio_worth(s: App) -> bool { is_song(s.player.track.uri) && s.player.position_at(s.now_ms) >= RADIO_AFTER }
+
+/// Addresses of what may be opened next, the likeliest first: what the song playing leads to, what is on the page, and the
+/// playlists of the library in sight. `lyrics ` and `radio ` go before a song's, and `own` is all of the account's own playlists.
+fn App.wishes(s: App) -> Vec<str> {
+    let song = s.player.track
+    let all: Vec<str> = []
+    // What an open menu leads to comes before all: the hand is on its way there.
+    for id in s.menu_leads() { all.push(id.clone()) }
+    if is_song(song.uri) {
+        all.push("lyrics ${song.uri}")
+        if s.up_next.len() > 0 && is_song(s.up_next[0].song.uri) { all.push("lyrics ${s.up_next[0].song.uri}") }
+    }
+    // The page itself comes first, and while someone types nothing on it stays.
+    if s.waits() { return all }
+    if s.near != .Lyrics || s.lyrics.open { all.push(song.artist_uri.clone()); all.push(song.album_uri.clone()) }
+    if s.query == "" { all.push(s.maker()) }
+    let own = s.own_lists()
+    let sight = s.sight(.Lists, s.side_row())
+    let first = (sight.at / sight.step).to_u64()
+    let lists = [s.library.playlists[own[i]].id.clone() for i in first..std.num.min(first + (sight.high / sight.step).to_u64() + 2, own.len())]
+    let page = s.on_page()
+    // Home is where people come to choose, there or in the library beside it. On any other page they are in the middle of something.
+    let (both, turns) = (s.on_home(), std.num.max(page.len(), lists.len()))
+    for i in 0..turns { if i < page.len() { all.push(page[i].clone()) }; if both && i < lists.len() { all.push(lists[i].clone()) } }
+    if !both { for id in lists { all.push(id.clone()) } }
+    let seen: Set<str> = Set.new()
+    let open = s.open_id()
+    let out: Vec<str> = []
+    for id in all { if may_be_read(id) && !(id == open && s.query == "") && seen.insert(id.clone()) { out.push(id.clone()) } }
+    out.push("own")
+    if s.radio_worth() && seen.insert("radio ${song.uri}") { out.push("radio ${song.uri}") }
+    out
+}
+
+/// Whether there is something at Spotify to read of `id` ahead of time. The account's own profile is made of its library.
+fn may_be_read(id: str) -> bool { id.starts_with("spotify:") && id != ME && !id.starts_with("spotify:track:") || id.starts_with("lyrics ") || id.starts_with("radio ") }
+
+/// The pages the open menu has choices for, a radio by what it goes with.
+fn App.menu_leads(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    if !s.menu.open { return out }
+    for c in s.menu.items { if c.does is .Visit { id, .. } { out.push(if id.starts_with(RADIO) { "radio ${id[RADIO.len()..]}" } else { id.clone() }) } }
+    out
+}
+
+/// Where what is in sight on the page leads. A row of a list plays; what else it leads to is only known when the pointer comes.
+fn App.on_page(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    match s.showing() {
+        .Home => {
+            if s.on_home() { for t in s.home.shortcuts { out.push(t.id.clone()) } }
+            let (first, end) = s.home_rows(s.view_w, s.view_h)
+            for r in first..end { for t in s.home_row(r, tiles_across(s.page_width(s.view_w))) { out.push(t.id.clone()) } }
+        }
+        .Artist => { for a in s.releases_near() { out.push(a.id.clone()) } }
+        .Found => {
+            if s.hits.top is .Some(top) { out.push(top.thing.id.clone()) }
+            let (first, end) = s.found_rows(s.view_w, s.view_h)
+            for r in first..end { for t in s.found_row(r, s.found_page(s.view_w).across) { out.push(t.id.clone()) } }
+        }
+        .Songs => ()
+    }
+    out
+}
+
+/// Keeps who made a page that isn't open yet.
+fn App.keep_maker(mut s: App, id: str, by: str, by_uri: str, year: u64, kind: str, public: Option<bool>) {
+    if s.ready_at(id) is .Some(i) { s.guesses.ready[i].maker = .Some(sanguine.library.Playlist { name: "", by: by.clone(), by_uri: by_uri.clone(), year, kind: kind.clone(), public }) }
+}
+
+fn App.ready_at(s: App, id: str) -> Option<u64> {
+    for i in 0..s.guesses.ready.len() { if s.guesses.ready[i].link.id == id { return .Some(i) } }
+    .None
+}
+
+/// Since when page `id`, which is being opened, has been asked for.
+fn App.asked_since(s: App, id: str) -> u64 {
+    if s.ready_at(id) is .Some(i) { s.guesses.ready[i].at } else { s.now_ms }
+}
+
+fn App.let_go(mut s: App, i: u64) -> Option<Ready> {
+    s.guesses.rev += 1
+    (try s.guesses.ready.remove(i)).ok()
+}
+
+/// Keeps songs of a page that isn't open yet. Answers whether they were for one.
+fn App.keep_guessed(mut s: App, id: str, songs: Vec<sanguine.library.Song>, first: bool, done: bool) -> bool {
+    let .Some(i) = s.ready_at(id) else { return false }
+    if first { s.guesses.ready[i].songs = [] }
+    for song in songs { s.guesses.ready[i].songs.push(song.clone()) }
+    s.guesses.ready[i].done = done
+    s.guesses.rev += 1
+    true
+}
+
+/// An artist's photo and albums that arrived.
+pub fn App.set_albums(mut s: App, id: str, photo: str, move albums: Vec<sanguine.library.Album>) {
+    if s.ready_at(id) is .Some(i) {
+        s.guesses.ready[i].albums = .Some(move albums)
+        s.guesses.ready[i].photo = photo.clone()
+        s.guesses.rev += 1
+    } else {
+        s.keep_albums(id, photo, move albums)
+    }
+}
+
+fn App.keep_albums(mut s: App, id: str, photo: str, move albums: Vec<sanguine.library.Album>) {
+    if id == s.open_id() && s.rest_part() == .Bones { s.land(.Releases, 0) }
+    s.library.photos.insert(id.clone(), photo.clone())
+    s.library.albums.insert(id.clone(), move albums)
+    s.scroll_to(s.scroll)
+}
+
+/// They couldn't be had. Those from before are better than none, and without any the page stops waiting.
+pub fn App.albums_failed(mut s: App, id: str) {
+    if !s.library.albums.contains(id) { s.library.albums.insert(id.clone(), []); s.scroll_to(s.scroll) }
+}
+
+/// The open page takes in what was guessed of it.
+fn App.open_guessed(mut s: App) {
+    s.guesses.link = .None
+    s.use_guessed(s.library.playlists[s.open].id.clone())
+}
+
+/// Moves what was guessed of page `id` into the library. Unless that is sure, the engine is still to be asked for it: it knows best
+/// whether it is reading the page already.
+fn App.use_guessed(mut s: App, id: str) {
+    let .Some(i) = s.ready_at(id) else { return }
+    let .Some(page) = s.let_go(i) else { return }
+    let coming = s.guesses.out.contains(id)
+    // The rest of a list that has come in part follows it there.
+    if page.done { s.library.add_songs(id, page.songs, true, true) } else if coming { s.library.gather(id, page.songs, true) }
+    if !(page.done && page.sure) { s.library.set_state(id, .Waiting) }
+    if page.maker is .Some(m) { s.set_maker(id, m.by, m.by_uri, m.year, m.kind, m.public) }
+    if page.albums is .Some(albums) { s.keep_albums(id, page.photo, albums.clone()) }
+}
+
+/// The engine is done with a guess. When not all of the page came, what is here of it may be old, and it is asked for when it is opened.
+pub fn App.guess_over(mut s: App, id: str, done: bool) {
+    s.guesses.out.retain { o => o != id }
+    let .Some(i) = s.ready_at(id) else { return }
+    s.guesses.ready[i].sure = done
+    if !done && !s.guesses.ready[i].done && s.guesses.ready[i].albums is .None { let _ = s.let_go(i) }
+}
+
+/// The engine stopped, so what it was busy with won't come, and it has to be told again what is on screen.
+fn App.drop_guess(mut s: App) {
+    for id in std.mem.take(mut s.guesses.out) { if s.ready_at(id) is .Some(i) { let _ = s.let_go(i) } }
+    s.guesses.wished = .None
+    s.guesses.stamp = .None
+}
+
+/// The large covers of the pages that are ready, and for the newest what else shows when it opens: the
+/// albums at the top of an artist's, and the small covers of the first songs.
+fn App.guessed_covers(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = s.guesses.ready.len()
+    for r in s.guesses.ready { out.push(r.link.cover.clone()) }
+    if n == 0 { return out }
+    let page = s.guesses.ready[n - 1]
+    if page.albums is .Some(albums) {
+        out.push(page.photo.clone())
+        for i in 0..std.num.min(tiles_across(s.page_width(s.view_w)), albums.len()) { out.push(albums[i].cover.clone()) }
+    }
+    if s.room_for_covers(s.view_w) && page_kind(page.link.id) != .Album {
+        let rows = if is_artist(page.link.id) { POPULAR } else { (s.list_height(s.view_w, s.view_h) / ROW_H).to_u64() + 2 }
+        for i in 0..std.num.min(rows, page.songs.len()) { if page.songs[i].cover != "" { out.push("${SMALL}${page.songs[i].cover}") } }
+    }
+    out
+}
+
+/// Where what the keyboard is at in the open menu leads, or what the pointer is on there.
+pub fn App.menu_link(s: App) -> Option<Link> {
+    if !s.menu.open { return .None }
+    let at = s.menu.at?
+    if at < s.menu.items.len() && s.menu.items[at].does is .Visit { id, cover, .. } { .Some(Link { id: id.clone(), cover: cover.clone() }) } else { .None }
+}
+
+/// Where the part `id` of the window leads, if it is a link to a page.
+pub fn App.link_at(s: App, id: ui.Id) -> Option<Link> {
+    if id.is_none() || (s.carry is .Some(c) && !(c.stage is .Pressed)) { return .None }
+    let body = ui.key("root").child("body")
+    let lists = body.child("side").child("covers").child("lists")
+    for i in s.own_lists() {
+        if id == lists.index(i).child("row") { return .Some(Link { id: s.library.playlists[i].id.clone(), cover: s.library.playlists[i].cover.clone() }) }
+    }
+    let page = body.child("page")
+    if id == maker_id() { return .Some(Link { words: if page_kind(s.maker()) == .Person { "View profile" } else { "View artist" }, id: s.maker(), cover: s.library.playlists[s.open].cover.clone() }) }
+    let now = playing_id().child("song")
+    let track = s.player.track
+    if id == now.child("cover") { return s.source() }
+    if id == now.child("words ${track.uri}").child("title") { return if track.album_uri == "" { .None } else { .Some(Link { id: track.album_uri.clone(), cover: s.player_cover(), words: "View album" }) } }
+    if id == now.child("words ${track.uri}").child("artist") { return if track.artist_uri == "" { .None } else { .Some(Link { id: track.artist_uri.clone(), cover: s.player_cover(), words: "View artist" }) } }
+    match s.showing() { .Home => return s.home_link_at(id), .Artist => return s.artist_link_at(id), .Found => return s.found_link_at(id), .Songs => () }
+    let (first, end) = s.rows_in_view(s.list_height(s.view_w, s.view_h))
+    for i in first..end {
+        let cells = page.child("songs_area").child("songs").index(i).child("cells")
+        let spot = s.rows[i]
+        if id == cells.child("what").child("song").child("artist") { return .Some(s.artist_link(spot)) }
+        if id == cells.child("album_cell").child("album") { return .Some(s.album_link(spot)) }
+    }
+    .None
+}
+
+fn App.artist_link(s: App, spot: u64) -> Link { Link { id: s.library.song(spot).artist_uri.clone(), cover: s.library.cover(spot), words: "View artist" } }
+
+fn App.album_link(s: App, spot: u64) -> Link { Link { id: s.library.song(spot).album_uri.clone(), cover: s.library.cover(spot), words: "View album" } }

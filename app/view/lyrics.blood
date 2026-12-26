@@ -1,0 +1,105 @@
+/// The page of the lyrics: the lines, large, with who has them under the last, or why there are none.
+namespace sanguine
+
+fn lyrics_page(mut v: ui.View<Msg>, s: App, k: Look) {
+    let .Some(i) = s.words_at() else { no_lyrics(mut v, s, k); return }
+    if s.lyrics.laid.of != s.player.track.uri { no_lyrics(mut v, s, k); return }
+    let look = line_look(s.page_width(v.width()))
+    let room = s.lyrics_room(v.height())
+    let glides = s.lyrics.glide
+    let token = if glides { ui.motion.LEAD } else { AT_ONCE }
+    // Named after the song, so that another one's starts where it is. What is there at once doesn't wait for the spring,
+    // which lands a frame later. By whole points, so that letters stay sharp.
+    let spring = v.spring("at ${s.lyrics.song}", room.at, token)
+    let slide = if glides { spring } else { room.at }
+    let at = if s.zoomed == 100 { std.f32.round(slide) } else { s.on_pixel(slide) }
+    // Counts lines, and is between two of them while one takes over from the other.
+    let turn = line_after(s.lyrics.line).to_f32()
+    let turned = v.spring("line ${s.lyrics.song}", turn, token)
+    let fresh = if glides { ui.clamp01(1.0 - std.f32.abs(turn - turned)) } else { 1.0 }
+    let (first, end) = s.lines_in_view(at, room.high)
+    let sides = s.page_sides(v.width())
+    let beside = look.beside - LINE_PAD
+    let pad = ui.Insets { left: sides.left + beside, top: 0.0, right: sides.right + beside, bottom: 0.0 }
+    let n = s.lyrics.laid.spots.len()
+    let top = if first < n { s.lyrics.laid.spots[first].top } else { s.lyrics.laid.tall - LYRICS_END - ONE_LINE - LYRICS_BY_GAP }
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("lyrics_area", ui.Box { h: .Fill }) { mut v =>
+        if s.lands(.Words, v.now_ns) { lyrics_bones(mut v, s, k, look, false) }
+        v.list("lines", ui.Box { h: .Fill, pad, style: clip }, ui.ListAt { first, end, anchor: first, top: top - at, sticky: .None, count: n + 1 }) { mut v =>
+            for l in first..end { if l < n { lyrics_line(mut v, s, k, s.lyrics.kept[i], l, look, fresh, l - first) } else { lyrics_by(mut v, s, k, s.lyrics.kept[i], l) } }
+        }
+        scroll_bar(mut v, s, k, .Lyrics)
+        if s.lyrics_timed() && !s.lyrics.follow { follow_button(mut v, k, s.page_room(v.width())) }
+    }
+    area_hears(mut v, s, .Lyrics)
+}
+
+/// The colour of line `l`: brightest while it is sung, and dimmer once it was than before. `fresh` runs from 0 to 1 while
+/// the line being sung takes over.
+fn App.line_ink(s: App, k: Look, timed: bool, l: u64, fresh: f32) -> ui.Color {
+    if !timed { return k.c.foreground }
+    let now = line_after(s.lyrics.line)
+    if l + 1 == now { return sanguine.theme.tint(k.c.muted_foreground, k.c.foreground, fresh) }
+    if l + 2 == now { return sanguine.theme.tint(k.c.sung, k.c.foreground, 1.0 - fresh) }
+    if l + 1 < now { k.c.sung } else { k.c.muted_foreground }
+}
+
+fn lyrics_line(mut v: ui.View<Msg>, s: App, k: Look, w: Words, l: u64, look: LineLook, fresh: f32, turn: u64) {
+    let spot = s.lyrics.laid.spots[l]
+    let text = w.lines[l].words
+    let ink = v.style(ui.Style { color: .Some(s.line_ink(k, w.timed, l, fresh)), font: s.lyrics_font(), text_align: .Some(if w.rtl { .Right } else { .Left }), opacity: s.comes(mut v, .Words, l, turn) })
+    let pad = ui.Insets.xy(LINE_PAD, look.over)
+    let box = v.style(if w.timed { ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.c.hover), pressed_bg: .Some(k.c.pressed), radius: 9.0, pad } } else { ui.Style { pad } })
+    v.col_ix(l, ui.Box { h: .Fixed { pt: spot.tall }, style: box }) { mut v =>
+        if spot.ends.len() == 0 { v.text_box("t", text, .Fill, .Fixed { pt: look.row }, ink); return }
+        let from: u64 = 0
+        for r in 0..spot.ends.len() {
+            v.text_box("t$r", text[from..spot.ends[r]].trim(), .Fill, .Fixed { pt: look.row }, ink)
+            from = spot.ends[r]
+        }
+    }
+    if w.timed { v.on_click(.SingFrom(l)) }
+}
+
+/// Who has them.
+fn lyrics_by(mut v: ui.View<Msg>, s: App, k: Look, w: Words, l: u64) {
+    if w.by == "" { return }
+    let quiet = v.style(ui.Style { text_align: .Some(if w.rtl { .Right } else { .Left }), ..v.lookup_style(k.quiet) })
+    v.col_ix(l, ui.Box { h: .Fixed { pt: LYRICS_BY_GAP + ONE_LINE }, pad: ui.Insets { left: LINE_PAD, top: LYRICS_BY_GAP, right: LINE_PAD, bottom: 0.0 } }) { mut v => v.text_box("by", "Lyrics from ${w.by}", .Fill, .Fixed { pt: ONE_LINE }, quiet) }
+}
+
+/// Over the foot of the lines, once they were scrolled, in the middle of a page `wide` across.
+fn follow_button(mut v: ui.View<Msg>, k: Look, wide: f32) {
+    let raised = v.lookup_style(k.menu)
+    let look = v.style(ui.Style { corners: .Capsule, pad: ui.Insets.xy(LYRICS_BUTTON_PAD, 4.0), shadow_blur: raised.shadow_blur, shadow_dy: raised.shadow_dy, shadow_alpha: raised.shadow_alpha, ..v.lookup_style(k.outline) })
+    let left = std.f32.floor((wide - snug(mut v, "Follow song", look)) / 2.0 - LYRICS_BUTTON_PAD)
+    v.col("follow", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 15.0 }, style: k.arrive }) { mut v => word_button(mut v, "go", "Follow song", LYRICS_BUTTON, look, .FollowSong) }
+}
+
+/// A page of lines, as far as it shows, while the lyrics are on their way.
+fn lyrics_bones(mut v: ui.View<Msg>, s: App, k: Look, look: LineLook, due: bool) {
+    let (sides, tall) = (s.page_sides(v.width()), look.row + 2.0 * look.over)
+    let wide = s.page_width(v.width()) - 2.0 * look.beside
+    let some: [f32; 6] = [0.46, 0.62, 0.38, 0.55, 0.7, 0.33]
+    v.col("bones", ui.Box { h: .Fill, pad: ui.Insets { left: sides.left + look.beside, top: LYRICS_TOP, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        for i in 0..((lyrics_high(v.height()) - LYRICS_TOP) / tall).to_u64() + 1 {
+            v.row_ix(i, ui.Box { h: .Fixed { pt: tall }, align: .Center, style: still(mut v, s.left(mut v, .Words, i, i, due)) }) { mut v =>
+                // As tall as the larger letters are.
+                let high = std.f32.floor(look.size * 0.6)
+                bone(mut v, k, "bar", std.f32.round(std.f32.min(wide, 620.0) * some[i % some.len()]), high, 6.0)
+            }
+        }
+    }
+}
+
+/// Where the lyrics would be: the shapes of some, that there are none, or that they couldn't be had.
+fn no_lyrics(mut v: ui.View<Msg>, s: App, k: Look) {
+    if s.lyrics_wait() { lyrics_bones(mut v, s, k, line_look(s.page_width(v.width())), true); return }
+    let failed = s.words_at() is .Some(i) && s.lyrics.kept[i].state == .Failed
+    let words = if s.player.track.uri == "" { "Lyrics appear here when a song plays." } else if failed { "Couldn’t get the lyrics." } else { "No lyrics for this song." }
+    v.col("empty", ui.Box { h: .Fill, align: .Center, gap: 15.0, pad: ui.Insets.all(53.0) }) { mut v =>
+        v.text("t", words, k.quiet)
+        if failed { word_button(mut v, "again", "Try again", LYRICS_BUTTON, k.outline, .RetryLyrics) }
+    }
+}

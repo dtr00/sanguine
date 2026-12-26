@@ -1,0 +1,126 @@
+/// Crossfade and gapless: when they are offered, what is sent, and the slider.
+namespace sanguine
+
+/// With everything Spotify keeps about the sound known, and both switches on.
+priv fn tuned() -> App {
+    let s = full()
+    for t in [sanguine.player.Tune.Gapless(true), .Crossfade(true), .CrossfadeFor(5)] { s.hear_tuned(t, false) }
+    s
+}
+
+/// The playback page of the settings, open in a window of the usual size.
+priv fn at_playback(mut s: App) -> ui.Scene<Msg> {
+    on(mut s, .OpenSettings)
+    on(mut s, .ShowSettings(.Playback))
+    s.asks = []
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    settle(mut s, mut w, mut sh)
+    w
+}
+
+priv fn length_id() -> ui.Id { settings_all_id().child("Between songs").child("card").child("Crossfade length").child("length").child("slide") }
+
+test "what Spotify hasn't said isn't offered, and the length comes with its switch" {
+    let s = full()
+    assert names(s, .Playback) == ["Autoplay", "Allow explicit content"]
+    s.hear_tuned(.Gapless(false), false)
+    assert names(s, .Playback)[2..] == ["Gapless playback"]
+    let s = tuned()
+    assert names(s, .Playback)[2..] == ["Crossfade songs", "Crossfade length", "Gapless playback"]
+    on(mut s, .Tune(.Crossfade(false)))
+    assert names(s, .Playback)[2..] == ["Crossfade songs", "Gapless playback"]
+    assert s.asks == [sanguine.player.Ask.Tune(.Crossfade(false))]
+    // The next account has its own.
+    let s = tuned()
+    s.set_account("out", "", "")
+    assert s.tuned == Tuned {}
+}
+
+test "crossfade and gapless are found by a search, and say that every device has them" {
+    let s = tuned()
+    for (words, want) in [("crossfade", 2u64), ("gapless", 1), ("all your devices", 3)] {
+        on(mut s, .FindSetting(words.clone()))
+        assert s.found_settings().len() == want
+    }
+}
+
+priv fn gap_kept(s: App) -> bool { s.settings_on(.Playback)[4].does.starts_with("Spotify kept") }
+
+test "a change Spotify doesn't take goes back and says so, until the next one" {
+    let s = tuned()
+    on(mut s, .Tune(.Gapless(false)))
+    assert s.tuned.gapless == .Some(false) && !gap_kept(s)
+    s.hear_tuned(.Gapless(true), true)
+    assert s.tuned.gapless == .Some(true) && gap_kept(s) && s.settings_on(.Playback)[2].does.starts_with("Fade")
+    on(mut s, .Tune(.Gapless(false)))
+    s.hear_tuned(.Gapless(false), false)
+    assert s.tuned.gapless == .Some(false) && !gap_kept(s)
+}
+
+test "the slider follows the hand, and its whole second is sent once it is let go" {
+    let s = tuned()
+    let w = at_playback(mut s)
+    let .Some(r) = w.rect_of(length_id()) else { assert false; return }
+    let (left, second) = (r.x + SLIDE_PAST, SLIDE_LONG / LONGEST)
+    let y = r.y + r.h / 2.0
+    w.input_with(mut s, .Down { x: left + 5.0 * second, y }, show, update_into)
+    // Above and below it, too.
+    for x in [left + 6.0 * second, left + 11.0 * second, left + 8.3 * second] { w.input_with(mut s, .Move { x, y: y + 90.0 }, show, update_into) }
+    assert std.f32.abs(s.slid() - 8.3) < 0.01 && s.asks.len() == 0 && s.tuned.crossfade_for == .Some(5)
+    // What comes meanwhile doesn't take it out of the hand.
+    s.hear_tuned(.CrossfadeFor(2), false)
+    assert s.tuned.crossfade_for == .Some(5)
+    w.input_with(mut s, .Up { x: left + 8.3 * second, y: y + 90.0 }, show, update_into)
+    assert s.asks == [sanguine.player.Ask.Tune(.CrossfadeFor(8))] && s.slide is .None && s.slid() == 8.0
+    // Past its end it stops there, and a press where it is already sends nothing.
+    s.asks = []
+    click(mut s, mut w, r.x + r.w - 1.0, y)
+    assert s.asks == [sanguine.player.Ask.Tune(.CrossfadeFor(12))]
+    s.asks = []
+    click(mut s, mut w, r.x + r.w - 1.0, y)
+    on(mut s, .SlideTo(1.0))
+    on(mut s, .SlideCancel)
+    assert s.asks.len() == 0 && s.slid() == 12.0
+}
+
+test "the keys move the slider a second at a time, and only where they rest is sent" {
+    let s = tuned()
+    let w = at_playback(mut s)
+    w.input_with(mut s, .Focus { id: length_id() }, show, update_into)
+    assert w.focused() == length_id()
+    for _ in 0..3 { w.input_with(mut s, .Key { key: .Up }, show, update_into) }
+    w.input_with(mut s, .Key { key: .Down }, show, update_into)
+    assert s.slid() == 7.0 && s.asks.len() == 0
+    // An answer to something older doesn't move it back.
+    s.hear_tuned(.CrossfadeFor(5), false)
+    on(mut s, .SlideRest(1))
+    assert s.slid() == 7.0 && s.asks.len() == 0
+    on(mut s, .SlideRest(s.slide_steps))
+    assert s.asks == [sanguine.player.Ask.Tune(.CrossfadeFor(7))]
+    // Once it is sent, the answer is heard again.
+    s.hear_tuned(.CrossfadeFor(5), true)
+    assert s.slid() == 5.0 && s.settings_on(.Playback)[3].does.starts_with("Spotify kept")
+    // They stop at both ends.
+    for (up, end) in [(true, 12u64), (false, 0)] {
+        for _ in 0..20 { on(mut s, .SlideStep(up)) }
+        assert s.tuned.crossfade_for == .Some(end)
+    }
+    // What the hand sets after them is sent once.
+    s.asks = []
+    on(mut s, .SlideTo(4.0))
+    on(mut s, .SlideEnd)
+    on(mut s, .SlideRest(s.slide_steps))
+    assert s.asks == [sanguine.player.Ask.Tune(.CrossfadeFor(4))]
+}
+
+test "the knob is where the length is, in the middle of the slider" {
+    let s = tuned()
+    let w = at_playback(mut s)
+    let .Some(r) = w.rect_of(length_id()) else { assert false; return }
+    let .Some(knob) = w.rect_of(length_id().child("at_knob").child("knob")) else { assert false; return }
+    let .Some(track) = w.rect_of(length_id().child("at_track").child("track")) else { assert false; return }
+    // It is odd and the slider even, so it is half a point off for both to be on whole points.
+    assert knob.x == std.f32.round(knob.x) && std.f32.abs(knob.x + KNOB / 2.0 - r.x - SLIDE_PAST - 5.0 * SLIDE_LONG / LONGEST) <= 0.5
+    assert knob.y + knob.h / 2.0 == r.y + r.h / 2.0 && track.y + track.h / 2.0 == r.y + r.h / 2.0
+}

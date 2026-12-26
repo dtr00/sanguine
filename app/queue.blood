@@ -1,0 +1,170 @@
+/// The songs coming up, as the engine last told them, with what was changed in them since.
+namespace sanguine
+
+/// A song coming up, why it is there (`queue`, `context` or `autoplay`), and the player's name for its place, as the same song may be there twice.
+@derive(Eq, Show)
+pub struct Coming { pub song: sanguine.library.Song, pub from: str = "", pub uid: str = "" }
+
+/// Something done to the song at `n` that the engine may not know of yet, and the number it was given for that.
+@derive(Eq, Show)
+pub struct QueueEdit { pub n: u64, pub uri: str, pub uid: str, pub asked: u64, pub what: QueueChange }
+
+/// It was taken out, put just before another, or came back after it was taken out. `before` is "" for the last place.
+@derive(Eq, Show)
+pub enum QueueChange {
+    Removed
+    Moved { before: (str, str) }
+    Returned { song: Coming, before: (str, str) }
+}
+
+/// The song that removal `removed` took out of the queue, from place `n` before the song `before`.
+@derive(Eq, Show)
+pub struct Unqueued { removed: u64, n: u64, song: Coming, before: (str, str) }
+
+/// Takes in the songs coming up. `removed` is the number of the last change the engine knew of when it told them. Later
+/// ones are made to them again.
+pub fn App.set_queue(mut s: App, move songs: Vec<Coming>, removed: u64 = 0) {
+    let marked = s.menu_song()
+    let (were, sight) = (s.up_next.clone(), s.sight(.Queue, QUEUE_ROW))
+    s.up_next = move songs
+    s.queue_edits = [e.clone() for e in s.queue_edits if e.asked > removed]
+    // A window opened anew while the engine ran on counts from there.
+    s.last_edit = std.num.max(s.last_edit, removed)
+    for e in s.queue_edits.clone() {
+        match e.what {
+            .Removed => { if s.queue_place(e.n, e.uri, e.uid) is .Some(i) { s.drop_coming(i) } }
+            .Moved(before) => { if s.queue_place(e.n, e.uri, e.uid) is .Some(i) { s.put_before(i, before) } }
+            .Returned { song, before } => s.come_again(e.n, song, before)
+        }
+    }
+    for _ in 0..s.outrun(were) { s.drop_coming(0) }
+    let gone = if s.passed.len() > 0 { 0 } else { s.left_first(were) }
+    if gone > 0 {
+        let told = std.mem.replace(mut s.up_next, were.clone())
+        s.set_off(gone - 1, CONFIRMS_IN, .None)
+        were = s.up_next.clone()
+        sight = s.sight(.Queue, QUEUE_ROW)
+        s.up_next = move told
+        s.passed = []
+    }
+    s.follow_queue(were, sight, NO_ROW)
+    s.mark_menu(marked)
+    if s.menu.open && s.menu.about == .Some(.PickedComing) {
+        s.menu.songs = s.coming_spots(s.picked_coming())
+        if s.menu.songs.len() == 0 { s.menu.open = false } else { s.renew_menu() }
+    }
+}
+
+/// Where the library keeps the songs `rows` coming up.
+fn App.coming_spots(mut s: App, rows: Vec<u64>) -> Vec<u64> { [s.library.place(s.up_next[i].song.clone()) for i in rows] }
+
+/// Takes the songs `rows` out of the queue in one change. The last goes first, so that each is named by its place now.
+fn App.unqueue_many(mut s: App, rows: Vec<u64>, mut cmds: ui.Cmds<Msg>) {
+    if rows.len() == 0 { return }
+    let (were, sight) = (s.up_next.clone(), s.sight(.Queue, QUEUE_ROW))
+    let had = false
+    for i in rows { if s.focus == s.queue_row_id(i) { had = true } }
+    let (named, back): (Vec<(u64, str, str)>, Vec<Unqueued>) = ([], [])
+    let first = s.last_edit + 1
+    for n in 0..rows.len() {
+        let i = rows[rows.len() - 1 - n]
+        let (uri, uid) = s.coming_name(i)
+        let before = s.coming_name(i + 1)
+        s.drop_coming(i)
+        let removed = s.note_edit(i, uri, uid, .Removed)
+        named.push((i, uri, uid))
+        back.push(Unqueued { removed, n: i, song: were[i].clone(), before })
+    }
+    s.follow_queue(were, sight, NO_ROW)
+    let ask = sanguine.player.Ask.RemoveAllFromQueue { songs: named, asked: first }
+    let songs = rows.len()
+    s.toast(Toast { id: 0, words: "Song removed from queue", many: "songs removed from queue", button: "Undo", deeds: [Deed { of: .Some(ask.clone()), does: .Some(.Undo(.UnqueuedMany(back))), songs }] })
+    s.ask(move ask)
+    if (s.typed || had) && s.coming() > 0 { cmds.focus(s.queue_row_id(std.num.min(rows[0], s.coming() - 1))) }
+}
+
+/// Puts songs back that were taken out together, the last of them first in `back`.
+fn App.requeue_many(mut s: App, back: Vec<Unqueued>) {
+    let (were, sight, first) = (s.up_next.clone(), s.sight(.Queue, QUEUE_ROW), s.last_edit + 1)
+    let removed: Vec<u64> = []
+    for n in 0..back.len() {
+        let b = back[back.len() - 1 - n]
+        // It may have come back by itself.
+        if s.queue_place(b.n, b.song.song.uri, b.song.uid) is .Some(_) { continue }
+        s.come_again(b.n, b.song, b.before)
+        let _ = s.note_edit(b.n, b.song.song.uri, b.song.uid, .Returned { song: b.song.clone(), before: b.before.clone() })
+        removed.push(b.removed)
+    }
+    if removed.len() == 0 { return }
+    s.follow_queue(were, sight, NO_ROW)
+    s.ask(.PutAllBack { removed, asked: first })
+}
+
+/// Keeps the open menu with its song, which was `marked` before the queue changed.
+fn App.mark_menu(mut s: App, marked: Option<(u64, str, str)>) {
+    if marked is .Some((n, uri, uid)) { s.menu.about = match s.queue_place(n, uri, uid) { .Some(i) => .Some(.Coming(i)), .None => .None } }
+}
+
+/// The song coming up that the open menu is for.
+fn App.menu_song(s: App) -> Option<(u64, str, str)> {
+    if s.menu.open && s.menu.about is .Some(.Coming(n)) && n < s.coming() { .Some((n, s.up_next[n].song.uri.clone(), s.up_next[n].uid.clone())) } else { .None }
+}
+
+/// Where the song that was at `n` is now: the nearest that is the same one.
+fn App.queue_place(s: App, n: u64, uri: str, uid: str) -> Option<u64> {
+    let best = Option<u64>.None
+    for i in 0..s.coming() {
+        if s.up_next[i].song.uri == uri && s.up_next[i].uid == uid && (best is .None || best is .Some(b) && std.num.max(i, n) - std.num.min(i, n) < std.num.max(b, n) - std.num.min(b, n)) { best = .Some(i) }
+    }
+    best
+}
+
+fn App.drop_coming(mut s: App, i: u64) {
+    let _ = try s.up_next.remove(i)
+}
+
+/// Puts song `i` coming up just before the song `next`, or last where that is "".
+fn App.put_before(mut s: App, i: u64, next: (str, str)) {
+    let to = if next.0 == "" { s.coming() } else { s.queue_place(i, next.0, next.1) ?? i }
+    s.put_at(i, if to > i { to - 1 } else { to })
+}
+
+/// Puts song `i` coming up at place `to`.
+fn App.put_at(mut s: App, i: u64, to: u64) {
+    let Ok(song) = try s.up_next.remove(i) else { return }
+    s.up_next.insert(to, move song) ?? ()
+}
+
+/// Notes what was done to song `n`, for lists the engine made before it knew. Answers the number of that.
+fn App.note_edit(mut s: App, n: u64, uri: str, uid: str, what: QueueChange) -> u64 {
+    s.last_edit += 1
+    s.queue_edits.push(QueueEdit { n, uri: uri.clone(), uid: uid.clone(), asked: s.last_edit, what: what.clone() })
+    s.last_edit
+}
+
+/// The same for song `n` that goes to place `to`.
+fn App.note_move(mut s: App, n: u64, to: u64) -> u64 {
+    let before = s.coming_name(if to < n { to } else { to + 1 })
+    let (uri, uid) = s.coming_name(n)
+    s.note_edit(n, uri, uid, .Moved(before))
+}
+
+/// The address and the uid of song `i` coming up, or "" where there is none.
+fn App.coming_name(s: App, i: u64) -> (str, str) { if i < s.coming() { (s.up_next[i].song.uri.clone(), s.up_next[i].uid.clone()) } else { ("", "") } }
+
+/// Has a song that was removed from place `n` come up again, where it isn't there yet.
+fn App.come_again(mut s: App, n: u64, song: Coming, before: (str, str)) {
+    if s.queue_place(n, song.song.uri, song.uid) is .Some(_) { return }
+    let at = (if before.0 == "" { Option<u64>.None } else { s.queue_place(n, before.0, before.1) }) ?? std.num.min(n, s.coming())
+    s.up_next.insert(at, song.clone()) ?? ()
+}
+
+/// How many songs are lined up after this one.
+fn App.coming(s: App) -> u64 {
+    s.up_next.len()
+}
+
+fn by_line(song: sanguine.library.Song, from: str) -> str {
+    let why = if from == "queue" { "  ·  Queued" } else if from == "autoplay" { "  ·  Suggested" } else { "" }
+    "${song.artist}$why"
+}

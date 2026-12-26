@@ -1,0 +1,607 @@
+/// Runs the engine (`engine/`, which signs in to Spotify and plays the sound) as a hidden child process, and
+/// carries messages both ways as lines of JSON. Everything here runs on background tasks.
+///
+/// The window and the engine's task each sleep on an end of one socket, and wake the other with a byte when
+/// there is something. Where there is no socket, or the engine can't be slept on, they look on a timer.
+namespace sanguine.bridge
+
+/// News for the window.
+pub enum Event {
+    Account { state: str, why: str, link: str }
+    Playlists { list: Vec<sanguine.library.Playlist> }
+    /// `soon` when it is a part of a saved list and the rest follows at once.
+    Songs { id: str, name: str, songs: Vec<sanguine.library.Song>, first: bool, done: bool, soon: bool }
+    SongsFailed { id: str, why: str }
+    /// What a search for `words` found beside the songs under the id `search`, and songs of its own.
+    Found { words: str, hits: sanguine.Hits, songs: Vec<sanguine.library.Song> }
+    /// More of each kind, `whole` unless they couldn't be had.
+    FoundMore { words: str, hits: sanguine.Hits, whole: bool }
+    /// One part of a search couldn't be had.
+    SearchFailed { words: str, part: sanguine.Half, why: str }
+    /// The playlist that is the radio of `of`. Its name and cover are empty when they couldn't be had.
+    Radio { of: str, list: sanguine.library.Playlist }
+    /// There is no radio of `of`: what happened, and what to do about it.
+    NoRadio { of: str, why: str, fix: str }
+    /// A guess is over, and whether what came is all of the page as Spotify has it.
+    Guessed { id: str, done: bool }
+    Player { player: sanguine.player.Player }
+    Liked { uri: str, on: bool }
+    /// A playlist was just made.
+    Created { id: str }
+    /// Spotify didn't make the playlist called `name`.
+    NotCreated { name: str, why: str }
+    /// How some playlists stand to the song `uri`.
+    Holders { uri: str, list: Vec<(str, sanguine.Holding)> }
+    /// The same for the songs of question `asked`: `has` is how many of them are in each.
+    Among { asked: u64, list: Vec<(str, sanguine.Holding)> }
+    /// Change `asked` of several songs is over: `made` of them were changed, and the last `left` couldn't be.
+    ManyOver { asked: u64, made: u64, left: u64, offline: bool }
+    /// A song was put in a playlist or taken out, or couldn't be.
+    PutOver { id: str, uri: str }
+    /// A playlist was moved in the library, or couldn't be.
+    Moved { id: str }
+    /// A playlist was renamed or taken out of the library, or couldn't be.
+    Settled { id: str, renamed: bool }
+    /// The song to be played from the queue doesn't play.
+    NotPlayed
+    /// The songs coming up. `removed` is the number of the last change to the queue that this knows of.
+    Queue { songs: Vec<sanguine.Coming>, removed: u64 }
+    Albums { id: str, photo: str, albums: Vec<sanguine.library.Album> }
+    /// An artist's photo and albums couldn't be had.
+    AlbumsFailed { id: str }
+    /// What someone shows on their profile.
+    Person { id: str, name: str, cover: str, lists: Vec<sanguine.Thing>, total: u64 }
+    /// The lyrics of a song, or that they couldn't be had.
+    Lyrics { words: sanguine.Words }
+    /// The picture of a person or an artist, or "" for one who has none.
+    Face { id: str, photo: str }
+    /// How many people listened to an artist in the last month.
+    Listeners { id: str, count: u64 }
+    /// Whether the sound is waiting for the person's Soloist key, and what was wrong with the last one.
+    Sound { needs_key: bool, why: str }
+    /// Something went wrong. `fix` is what to do about it, or "", and `of` the request it went wrong with.
+    Notice { why: str, fix: str, of: Option<sanguine.player.Ask> }
+    /// Whose account it is, the address of their picture, and whether Spotify said it has Premium. The first two may be empty.
+    Me { name: str, cover: str, premium: bool }
+    /// The photos known of artists: the address of each artist, and of their photo.
+    Photos { of: Map<str, str> }
+    /// Who made page `id`. All of it is empty when that can't be had.
+    Maker { id: str, by: str, by_uri: str, year: u64, kind: str, public: Option<bool> }
+    /// What is set. `waiting` while the running player has yet to start again for it, `applying` while it does,
+    /// and `volume_fixed` while it takes no volume from here.
+    Settings { kept: sanguine.player.Kept, waiting: bool, applying: bool, volume_fixed: bool }
+    /// `look` is `dark`, `light` or empty when the desktop doesn't say.
+    Computer { computer: sanguine.player.Computer, look: str }
+    Devices { list: Vec<sanguine.player.Device> }
+    /// The account's other devices.
+    Others { others: sanguine.Others }
+    Quality { value: u64 }
+    /// What one of these is now, `refused` when Spotify kept it so.
+    Tuned { tune: sanguine.player.Tune, refused: bool }
+    /// How much room saved songs and pictures take, in bytes.
+    Storage { songs: u64, pictures: u64 }
+    /// What was played here, as far back as the engine remembers.
+    Plays { list: Vec<sanguine.Play> }
+    /// The shelves of Spotify's own home.
+    Theirs { shelves: Vec<sanguine.Shelf> }
+    /// The engine stopped and is being started again.
+    Down { why: str }
+    /// The engine has the picture asked for as `key` in the file at `path`.
+    CoverAt { key: str, path: str }
+    /// It isn't on this computer.
+    CoverAway { key: str }
+    /// The picture asked for as `key` couldn't be had. It is asked for again when next wanted.
+    CoverLost { key: str }
+    /// A picture, read and shrunk, ready to show, with what the light on its page is made from.
+    Cover { url: str, path: str, w: u64, h: u64, rgba: Vec<u8>, tones: Vec<u8> }
+}
+
+/// Reads one line from the engine. Lines of an unknown kind give nothing, so new ones do no harm.
+pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
+    let c = std.json.Cursor.new(line)
+    let kind = c.str_or("t", "")?
+    if kind == "account" {
+        .Some(.Account { state: c.str_or("state", "")?, why: c.str_or("why", "")?, link: c.str_or("link", "")? })
+    } else if kind == "playlists" {
+        let out: Vec<sanguine.library.Playlist> = []
+        let list = c.field("list")?
+        while list.next_elem()? is .Some(p) { out.push(read_list(p)?) }
+        .Some(.Playlists(move out))
+    } else if kind == "songs" {
+        let out: Vec<sanguine.library.Song> = []
+        let list = c.field("songs")?
+        while list.next_elem()? is .Some(s) { out.push(read_song(s)?) }
+        .Some(.Songs { id: c.str_or("id", "")?, name: c.str_or("name", "")?, songs: move out, first: c.bool_or("first", true)?, done: c.bool_or("done", true)?, soon: c.bool_or("soon", false)? })
+    } else if kind == "songs_failed" {
+        .Some(.SongsFailed { id: c.str_or("id", "")?, why: c.str_or("why", "")? })
+    } else if kind == "found" {
+        let top = c.field("top")?
+        let (best, year) = (read_thing(top)?, top.i64_or("year", 0)?)
+        let songs: Vec<sanguine.library.Song> = []
+        let list = c.field("songs")?
+        while list.next_elem()? is .Some(s) { songs.push(read_song(s)?) }
+        let hits = read_hits(c)?
+        if best.id != "" { hits.top = .Some(sanguine.Top { thing: best, year: if year > 0 { year.to_u64() } else { 0 }, kind: top.str_or("kind", "")? }) }
+        .Some(.Found { words: c.str_or("q", "")?, hits: move hits, songs: move songs })
+    } else if kind == "search_failed" {
+        .Some(.SearchFailed { words: c.str_or("q", "")?, part: if c.str_or("part", "")? == "songs" { .Songs } else { .Rest }, why: c.str_or("why", "")? })
+    } else if kind == "found_more" {
+        .Some(.FoundMore { words: c.str_or("q", "")?, hits: read_hits(c)?, whole: c.bool_or("done", false)? })
+    } else if kind == "radio" {
+        .Some(.Radio { of: c.str_or("of", "")?, list: read_list(c.field("list")?)? })
+    } else if kind == "no_radio" {
+        .Some(.NoRadio { of: c.str_or("of", "")?, why: c.str_or("why", "")?, fix: c.str_or("fix", "")? })
+    } else if kind == "guessed" {
+        .Some(.Guessed { id: c.str_or("id", "")?, done: c.bool_or("done", false)? })
+    } else if kind == "player" {
+        .Some(.Player(read_player(c.field("player")?)?))
+    } else if kind == "not_played" {
+        .Some(.NotPlayed)
+    } else if kind == "liked" {
+        .Some(.Liked { uri: c.str_or("uri", "")?, on: c.bool_or("on", false)? })
+    } else if kind == "created" {
+        .Some(.Created(c.str_or("id", "")?))
+    } else if kind == "not_created" {
+        .Some(.NotCreated { name: c.str_or("name", "")?, why: c.str_or("why", "")? })
+    } else if kind == "holders" {
+        .Some(.Holders { uri: c.str_or("uri", "")?, list: read_holdings(c.field("lists")?)? })
+    } else if kind == "among" {
+        .Some(.Among { asked: c.u64_or("asked", 0)?, list: read_holdings(c.field("lists")?)? })
+    } else if kind == "many" {
+        .Some(.ManyOver { asked: c.u64_or("asked", 0)?, made: c.u64_or("made", 0)?, left: c.u64_or("left", 0)?, offline: c.bool_or("offline", false)? })
+    } else if kind == "put" {
+        .Some(.PutOver { id: c.str_or("id", "")?, uri: c.str_or("uri", "")? })
+    } else if kind == "moved" {
+        .Some(.Moved(c.str_or("id", "")?))
+    } else if kind == "settled" {
+        .Some(.Settled { id: c.str_or("id", "")?, renamed: c.bool_or("renamed", false)? })
+    } else if kind == "queue" {
+        let songs: Vec<sanguine.Coming> = []
+        let list = c.field("songs")?
+        while list.next_elem()? is .Some(q) { songs.push(sanguine.Coming { song: read_song(q)?, from: q.str_or("from", "")?, uid: q.str_or("uid", "")? }) }
+        .Some(.Queue { songs: move songs, removed: c.u64_or("removed", 0)? })
+    } else if kind == "person" {
+        .Some(.Person { id: c.str_or("id", "")?, name: c.str_or("name", "")?, cover: c.str_or("cover", "")?, lists: read_things(c.field("lists")?)?, total: c.u64_or("total", 0)? })
+    } else if kind == "lyrics" {
+        let lines: Vec<sanguine.Line> = []
+        let list = c.field("lines")?
+        while list.next_elem()? is .Some(each) {
+            let pair = each
+            let at = if pair.next_elem()? is .Some(e) { e.as_u64()? } else { 0 }
+            lines.push(sanguine.Line { at, words: if pair.next_elem()? is .Some(e) { e.as_str()? } else { "" } })
+        }
+        .Some(.Lyrics(sanguine.Words { uri: c.str_or("uri", "")?, state: .Here, timed: c.bool_or("timed", false)?, rtl: c.bool_or("rtl", false)?, by: c.str_or("by", "")?, lines: move lines }))
+    } else if kind == "lyrics_failed" {
+        .Some(.Lyrics(sanguine.Words { uri: c.str_or("uri", "")?, state: .Failed }))
+    } else if kind == "listeners" {
+        .Some(.Listeners { id: c.str_or("id", "")?, count: c.u64_or("count", 0)? })
+    } else if kind == "albums_failed" {
+        .Some(.AlbumsFailed(c.str_or("id", "")?))
+    } else if kind == "albums" {
+        let out: Vec<sanguine.library.Album> = []
+        let list = c.field("albums")?
+        while list.next_elem()? is .Some(a) {
+            let year = a.i64_or("year", 0)?
+            out.push(sanguine.library.Album {
+                id: a.str_or("id", "")?, name: a.str_or("name", "")?, cover: a.str_or("cover", "")?,
+                year: if year > 0 { year.to_u64() } else { 0 }, kind: a.str_or("kind", "album")?, songs: a.u64_or("songs", 0)?,
+            })
+        }
+        .Some(.Albums { id: c.str_or("id", "")?, photo: c.str_or("photo", "")?, albums: move out })
+    } else if kind == "cover" {
+        .Some(.CoverAt { key: c.str_or("key", "")?, path: c.str_or("path", "")? })
+    } else if kind == "cover_away" {
+        .Some(.CoverAway(c.str_or("key", "")?))
+    } else if kind == "cover_lost" {
+        .Some(.CoverLost(c.str_or("key", "")?))
+    } else if kind == "sound" {
+        .Some(.Sound { needs_key: c.bool_or("needs_key", false)?, why: c.str_or("why", "")? })
+    } else if kind == "notice" {
+        .Some(.Notice { why: c.str_or("why", "")?, fix: c.str_or("fix", "")?, of: match c.opt_field("of")? { .Some(ask) => read_ask(ask)?, .None => .None } })
+    } else if kind == "me" {
+        .Some(.Me { name: c.str_or("name", "")?, cover: c.str_or("cover", "")?, premium: c.bool_or("premium", false)? })
+    } else if kind == "face" {
+        .Some(.Face { id: c.str_or("id", "")?, photo: c.str_or("photo", "")? })
+    } else if kind == "photos" {
+        let of: Map<str, str> = Map.new()
+        let list = c.field("list")?
+        while list.next_elem()? is .Some(each) {
+            let pair = each
+            let id = if pair.next_elem()? is .Some(e) { e.as_str()? } else { "" }
+            let photo = if pair.next_elem()? is .Some(e) { e.as_str()? } else { "" }
+            of.insert(id, photo)
+        }
+        .Some(.Photos(move of))
+    } else if kind == "maker" {
+        let year = c.i64_or("year", 0)?
+        .Some(.Maker { id: c.str_or("id", "")?, by: c.str_or("by", "")?, by_uri: c.str_or("by_uri", "")?, year: if year > 0 { year.to_u64() } else { 0 }, kind: c.str_or("kind", "")?, public: read_public(c)? })
+    } else if kind == "settings" {
+        let k = c.field("settings")?
+        let level = k.str_or("level", "")?
+        .Some(.Settings {
+            kept: sanguine.player.Kept {
+                normalize: k.bool_or("normalize", true)?, level: if level == "quiet" { .Quiet } else if level == "loud" { .Loud } else { .Normal },
+                device: k.str_or("device", "")?, device_name: k.str_or("device_name", "")?, exclusive: k.bool_or("exclusive", false)?, full_volume: k.bool_or("full_volume", false)?, room: k.u64_or("cache_mb", 1024)?, notify: k.bool_or("notify", false)?, autoplay: k.bool_or("autoplay", true)?, explicit: k.bool_or("explicit", true)?, publish: k.bool_or("publish", false)?,
+            }
+            waiting: c.bool_or("waiting", false)?, applying: c.bool_or("applying", false)?, volume_fixed: c.bool_or("volume_fixed", false)?,
+        })
+    } else if kind == "computer" {
+        let how = c.str_or("at_login", "")?
+        let at_login: Option<sanguine.player.AtLogin> = if how == "no" { .Some(.No) } else if how == "minimized" { .Some(.Minimized) } else if how == "yes" { .Some(.Yes) } else { .None }
+        .Some(.Computer { computer: sanguine.player.Computer { version: c.str_or("version", "")?, offset: c.i64_or("offset", 0)?, at_login, notifies: c.bool_or("notifies", false)? }, look: c.str_or("look", "")? })
+    } else if kind == "plays" {
+        let out: Vec<sanguine.Play> = []
+        let list = c.field("list")?
+        while list.next_elem()? is .Some(p) { out.push(sanguine.Play { thing: read_thing(p)?, at: p.u64_or("at", 0)?, times: p.u64_or("times", 0)?, started: p.bool_or("started", false)? }) }
+        .Some(.Plays(move out))
+    } else if kind == "home" {
+        let out: Vec<sanguine.Shelf> = []
+        let list = c.field("shelves")?
+        while list.next_elem()? is .Some(s) {
+            out.push(sanguine.Shelf { key: s.str_or("key", "")?, title: s.str_or("title", "")?, things: read_things(s.field("things")?)? })
+        }
+        .Some(.Theirs(move out))
+    } else if kind == "devices" {
+        let out: Vec<sanguine.player.Device> = []
+        let list = c.field("list")?
+        while list.next_elem()? is .Some(d) { out.push(sanguine.player.Device { id: d.str_or("id", "")?, name: d.str_or("name", "")? }) }
+        .Some(.Devices(move out))
+    } else if kind == "others" {
+        let out: Vec<sanguine.Other> = []
+        let list = c.field("list")?
+        while list.next_elem()? is .Some(d) { out.push(sanguine.Other { id: d.str_or("id", "")?, name: d.str_or("name", "")?, glyph: sanguine.device_glyph(d.str_or("kind", "")?), why: d.str_or("why", "")? }) }
+        let cannot: Vec<str> = []
+        let limits = c.field("cannot")?
+        while limits.next_elem()? is .Some(what) { cannot.push(what.as_str()?) }
+        let moving = match c.opt_field("moving")? { .Some(id) => Option<str>.Some(id.as_str()?), .None => Option<str>.None }
+        let near: Vec<sanguine.NearOne> = []
+        let around = c.field("near")?
+        let there = around.field("list")?
+        while there.next_elem()? is .Some(d) { near.push(sanguine.NearOne { id: d.str_or("id", "")?, name: d.str_or("name", "")?, glyph: sanguine.device_glyph(d.str_or("kind", "")?), cast: d.str_or("via", "")? == "cast", dead: d.str_or("why", "")? != "" }) }
+        .Some(.Others(sanguine.Others { looking: read_looking(c.str_or("looking", "")?), near_looking: if around.str_or("looking", "")? == "" { .None } else { .Some(read_looking(around.str_or("looking", "")?)) }, near: move near, list: move out, on: c.str_or("on", "")?, moving: move moving, cannot: move cannot }))
+    } else if kind == "quality" {
+        .Some(.Quality(c.u64_or("value", 0)?))
+    } else if kind == "tuned" {
+        let .Some(tune) = read_tune(c.str_or("what", "")?, c.field("to")?)? else { return .None }
+        .Some(.Tuned { tune, refused: c.bool_or("refused", false)? })
+    } else if kind == "storage" {
+        .Some(.Storage { songs: c.u64_or("songs", 0)?, pictures: c.u64_or("pictures", 0)? })
+    } else {
+        .None
+    }
+}
+
+priv fn read_looking(word: str) -> sanguine.Looking { if word == "done" { .Done } else if word == "failed" { .Failed } else { .Now } }
+
+priv fn read_tune(what: str, move to: std.json.Cursor) -> Option<sanguine.player.Tune> fails { std.json.Bad } {
+    if what == "gapless" { return .Some(.Gapless(to.as_bool()?)) }
+    if what == "crossfade" { return .Some(.Crossfade(to.as_bool()?)) }
+    if what == "crossfade_for" { return .Some(.CrossfadeFor(to.as_u64()?)) }
+    .None
+}
+
+priv fn read_holdings(move list: std.json.Cursor) -> Vec<(str, sanguine.Holding)> fails { std.json.Bad } {
+    let out: Vec<(str, sanguine.Holding)> = []
+    while list.next_elem()? is .Some(h) {
+        let has = h.i64_or("has", -1)?
+        out.push((h.str_or("id", "")?, sanguine.Holding { songs: h.u64_or("songs", 0)?, has: if has < 0 { .None } else { .Some(has.to_u64()) } }))
+    }
+    out
+}
+
+priv fn read_thing(t: std.json.Cursor) -> sanguine.Thing fails { std.json.Bad } {
+    sanguine.Thing { id: t.str_or("id", "")?, name: t.str_or("name", "")?, by: t.str_or("by", "")?, cover: t.str_or("cover", "")?, by_uri: t.str_or("by_uri", "")? }
+}
+
+priv fn read_hits(c: std.json.Cursor) -> sanguine.Hits fails { std.json.Bad } {
+    sanguine.Hits { artists: read_things(c.field("artists")?)?, albums: read_things(c.field("albums")?)?, playlists: read_things(c.field("playlists")?)? }
+}
+
+priv fn read_things(move list: std.json.Cursor) -> Vec<sanguine.Thing> fails { std.json.Bad } {
+    let out: Vec<sanguine.Thing> = []
+    while list.next_elem()? is .Some(t) { out.push(read_thing(t)?) }
+    out
+}
+
+priv fn read_list(p: std.json.Cursor) -> sanguine.library.Playlist fails { std.json.Bad } {
+    sanguine.library.Playlist { id: p.str_or("id", "")?, name: p.str_or("name", "")?, cover: p.str_or("cover", "")?, state: .Waiting, mine: p.bool_or("mine", false)?, for_you: p.bool_or("for_you", false)?, public: read_public(p)?, shown: p.bool_or("shown", false)? }
+}
+
+/// Whether a playlist is public, where the engine knows.
+priv fn read_public(c: std.json.Cursor) -> Option<bool> fails { std.json.Bad } { match c.opt_field("public")? { .Some(said) => .Some(said.as_bool()?), .None => .None } }
+
+priv fn read_song(s: std.json.Cursor) -> sanguine.library.Song fails { std.json.Bad } {
+    let song = sanguine.library.Song.new(s.str_or("uri", "")?, s.str_or("title", "")?, s.str_or("artist", "")?, s.str_or("album", "")?, s.u64_or("ms", 0)?)
+    song.cover = s.str_or("cover", "")?
+    song.artist_uri = s.str_or("artist_uri", "")?
+    song.album_uri = s.str_or("album_uri", "")?
+    song.explicit = s.bool_or("explicit", false)?
+    song
+}
+
+priv fn read_player(p: std.json.Cursor) -> sanguine.player.Player fails { std.json.Bad } {
+    let status = p.str_or("status", "idle")?
+    let repeat = p.str_or("repeat", "off")?
+    sanguine.player.Player {
+        status: if status == "playing" { .Playing } else if status == "paused" { .Paused } else if status == "loading" { .Loading } else { .Idle }
+        track: read_song(p.field("track")?)?
+        position_ms: p.u64_or("position_ms", 0)?
+        at_ms: p.u64_or("at_ms", 0)?
+        volume: p.u64_or("volume", 0)?
+        shuffle: p.bool_or("shuffle", false)?
+        repeat: if repeat == "track" { .Track } else if repeat == "context" { .Context } else { .Off }
+        error: p.str_or("error", "")?
+        context: p.str_or("context", "")?
+    }
+}
+
+/// Queues `event` and rings the window's socket if it has one.
+pub fn post(out: std.sync.Channel<Event>, wake: Option<std.os.Fd>, move event: Event) needs { std.sys.Net } {
+    match out.try_send(move event) { .Ok(_) => (), .Err(_) => return }
+    if wake is .Some(bell) { ring(bell) }
+}
+
+priv const MS: u64 = 1_000_000
+/// How long the engine is watched closely after anything happens.
+priv const LIVELY: u64 = 2_000 * MS
+
+/// Keeps the engine running until `asks` closes, waiting longer after each quick failure.
+pub fn supervise(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>, out: std.sync.Channel<Event>, wake: Option<std.os.Fd>)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Poll, std.tasks.Tasks } {
+    let failures: u64 = 0
+    while !asks.is_closed() {
+        let began = std.sys.Clock.now()
+        let why = run_once(bin, log, asks, out, wake)
+        if asks.is_closed() { return }
+        post(out, wake, .Down(why))
+        failures = if std.sys.Clock.now() - began > 30_000 * MS { 1 } else { failures + 1 }
+        // Sleeps in short steps so closing the window never waits for a retry.
+        let retry_at = std.sys.Clock.now() + (if failures > 5 { 30_000 } else { failures * 1_000 }) * MS
+        while std.sys.Clock.now() < retry_at && !asks.is_closed() { let _ = try std.tasks.sleep(std.time.millis(50)) }
+    }
+}
+
+/// One engine process, from start to exit. Answers why it ended.
+priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>, out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) -> str
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
+    let cmd = std.sys.command(bin)
+    cmd.stdout = .Capture
+    cmd.stderr = .File { path: log.clone() }
+    let child = try { std.sys.spawn_stdin(cmd)? } catch { std.sys.IoError { .. } => return "Part of Sanguine is missing. Install it again." }
+    // What the engine writes, to wait on. The reading itself stays with `child`.
+    let said: Option<std.os.Fd> = if sanguine.platform.output_of(child.pid()) is .Some(file) {
+        try { .Some(std.sys.Fs.open(file, .ReadNonBlock)?) } catch { std.sys.IoError { .. } => .None }
+    } else {
+        .None
+    }
+    let both: Option<std.sys.Poller> = if said is .Some(engine) && wake is .Some(window) { either(engine, window) } else { .None }
+    let events: Vec<std.sys.PollEvent> = []
+    let held = std.bytes.Bytes.new()
+    let why = ""
+    let busy_until = std.sys.Clock.now() + LIVELY
+    while why == "" {
+        // What the window asked for goes out first, so a click is never kept waiting.
+        let lively = false
+        let closed = false
+        loop {
+            match asks.try_recv() {
+                .Ok(ask) => { lively = true; if !say(mut child, ask) { why = STOPPED } }
+                .Err(.Empty) => break
+                .Err(.Closed) => { closed = true; break }
+            }
+        }
+        if closed { break }
+        let buf = std.bytes.Bytes.new()
+        let ended = try { child.read_within(mut buf, 0)? == 0 } catch {
+            std.sys.IoError { kind, .. } => !((kind is .TimedOut) || (kind is .WouldBlock))
+        }
+        if ended { why = STOPPED }
+        if buf.len() > 0 {
+            lively = true
+            take_lines(mut held, buf.view_of(), out, wake)
+        }
+        if why != "" { break }
+        // One read takes only part of what waits. A long list is many of them: on the timer, a nap between each
+        // would hold it back, and every answer queued behind it.
+        if buf.len() > 0 && both is .None {
+            busy_until = std.sys.Clock.now() + LIVELY
+            continue
+        }
+        // Sleeps until the engine says something or the window rings.
+        if wake is .Some(window) && std.mem.take(mut both) is .Some(found) {
+            let p = move found
+            events.clear()
+            let woke = try { std.sys.Poll.wait(mut p, mut events, .None)?; true } catch { std.sys.IoError { .. } => false }
+            hush(window)
+            if woke { both = .Some(move p); continue }
+            let _ = try std.sys.Poll.close(mut p)
+        }
+        // Where it can't, it sleeps on what the window asks for and looks for news in between: often
+        // just after anything happened, seldom when all is quiet.
+        if lively { busy_until = std.sys.Clock.now() + LIVELY }
+        let nap = if std.sys.Clock.now() < busy_until { 25 * MS } else { 250 * MS }
+        match asks.recv_timeout(nap) {
+            .Ok(ask) => {
+                busy_until = std.sys.Clock.now() + LIVELY
+                if !say(mut child, ask) { why = STOPPED }
+            }
+            .Err(.Timeout) => ()
+            .Err(.Closed) => break
+        }
+    }
+    if move both is .Some(found) {
+        let p = move found
+        let _ = try std.sys.Poll.close(mut p)
+    }
+    if move said is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+    // Closing its input asks the engine to finish up.
+    child.close_stdin()
+    let rest = std.bytes.Bytes.new()
+    let _ = try child.read_within(mut rest, 800 * MS)
+    std.sys.PipeChild.abort(move child)
+    why
+}
+
+priv const STOPPED: str = "The player stopped. It’s starting again."
+
+/// Writes the engine one line. Answers whether it took it.
+priv fn say(mut child: std.sys.PipeChild, ask: sanguine.player.Ask) -> bool needs { std.sys.Process } {
+    let line = ask.encode()
+    line.push("\n")
+    try { child.write_all(line)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Something to sleep on until `engine` or `window` has something to read, if the system has it.
+priv fn either(engine: std.os.Fd, window: std.os.Fd) -> Option<std.sys.Poller> needs { std.sys.Poll } {
+    let p = try { std.sys.Poll.open()? } catch { std.sys.IoError { .. } => return .None }
+    try {
+        std.sys.Poll.register_fd(mut p, engine.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        std.sys.Poll.register_fd(mut p, window.borrow(), std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable))?
+        .Some(p)
+    } catch {
+        std.sys.IoError { .. } => {
+            let _ = try std.sys.Poll.close(mut p)
+            .None
+        }
+    }
+}
+
+/// Rings the socket's other end. A full buffer already means a ring is waiting.
+pub fn ring(bell: std.os.Fd) needs { std.sys.Net } {
+    try { std.sys.Net.send(bell, "!")? } catch { std.sys.IoError { .. } => () }
+}
+
+/// Empties the socket of rings. Its bytes carry no meaning beyond "look at the queue".
+pub fn hush(ear: std.os.Fd) needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        buf.clear()
+        let n = std.sys.Net.recv_upto(ear, mut buf, 4096) ?? 0
+        if n < 4096 { return }
+    }
+}
+
+/// Adds `fresh` to what is held and sends off every complete line.
+priv fn take_lines(mut held: std.bytes.Bytes, fresh: [u8], out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) needs { std.sys.Net } {
+    let start: u64 = 0
+    for i in 0..fresh.len() {
+        if fresh[i] != '\n' { continue }
+        held.push_bytes(fresh[start..i])
+        start = i + 1
+        // Anything that isn't one of our objects is chatter from a library.
+        if held.len() > 0 && held.view_of()[0] == '{' {
+            let event = try { read(held.view_of())? } catch { std.json.Bad { .. } => Option<Event>.None }
+            if move event is .Some(e) { post(out, wake, move e) }
+        }
+        // A page of songs is a line of 60 KB and more. What held it is let go rather than kept for the next one.
+        if held.len() > LONG_LINE { held = std.bytes.Bytes.new() } else { held.clear() }
+    }
+    held.push_bytes(fresh[start..fresh.len()])
+}
+
+const LONG_LINE: u64 = 4_096
+
+/// A request the engine gives back, of those the window can do something about.
+priv fn read_ask(c: std.json.Cursor) -> Option<sanguine.player.Ask> fails { std.json.Bad } {
+    let what = c.str_or("do", "")?
+    let (id, uri) = (c.str_or("id", "")?, c.str_or("uri", "")?)
+    let page = c.str_or("page", "")?
+    for p in [sanguine.player.AccountPage.Overview, .LoginMethods, .Apps, .Privacy] { if what == "open_account_page" && p.word() == page { return .Some(.OpenAccountPage(p)) } }
+    if what == "add_to" {
+        let uris: Vec<str> = []
+        let list = c.field("uris")?
+        while list.next_elem()? is .Some(each) { uris.push(each.as_str()?) }
+        return .Some(.AddTo { id, uris })
+    }
+    if what == "remove_all_from_queue" {
+        let songs: Vec<(u64, str, str)> = []
+        let list = c.field("songs")?
+        while list.next_elem()? is .Some(each) {
+            let part = each
+            let n = if part.next_elem()? is .Some(e) { e.as_u64()? } else { 0 }
+            let uri = if part.next_elem()? is .Some(e) { e.as_str()? } else { "" }
+            songs.push((n, uri, if part.next_elem()? is .Some(e) { e.as_str()? } else { "" }))
+        }
+        return .Some(.RemoveAllFromQueue { songs, asked: c.u64_or("asked", 0)? })
+    }
+    if what == "tune" { return if read_tune(c.str_or("what", "")?, c.field("to")?)? is .Some(tune) { .Some(.Tune(tune)) } else { .None } }
+    if what == "quality" { .Some(.Quality(c.u64_or("value", 0)?)) }
+    else if what == "like" { .Some(.Like { uri, on: c.bool_or("on", false)? }) }
+    else if what == "queue" { .Some(.Queue(uri)) }
+    else if what == "move_to" { .Some(.MoveTo(id)) }
+    else if what == "person" { .Some(.Person(id)) }
+    else if what == "put" { .Some(.Put { id, uri, on: c.bool_or("on", false)? }) }
+    else if what == "remove_from" { .Some(.RemoveFrom { id, uri, copy: c.u64_or("copy", 0)?, asked: c.u64_or("asked", 0)? }) }
+    else if what == "insert_in" { .Some(.InsertIn { id, uri, before: c.str_or("before", "")?, before_copy: c.u64_or("before_copy", 0)?, removed: c.u64_or("removed", 0)? }) }
+    else if what == "rename" { .Some(.Rename { id, name: c.str_or("name", "")? }) }
+    else if what == "keep" { .Some(.Keep { id, on: c.bool_or("on", false)? }) }
+    else if what == "delete_playlist" { .Some(.DeletePlaylist(id)) }
+    else if what == "bring_back" { .Some(.BringBack { id, before: c.str_or("before", "")? }) }
+    else if what == "remove_from_queue" { .Some(.RemoveFromQueue { n: c.u64_or("n", 0)?, uri, uid: c.str_or("uid", "")?, asked: c.u64_or("asked", 0)? }) }
+    else { .None }
+}
+
+/// A picture the engine has put on disk, and the window's name for it.
+pub struct CoverJob {
+    pub key: str
+    pub path: str
+}
+
+/// Reads each picture the engine fetched and shrinks it to `ART` pixels, or `THUMB` for a small
+/// one, so a big library stays light. The engine does the downloading and keeps the files.
+pub fn load_covers(jobs: std.sync.Channel<CoverJob>, out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) needs { std.sys.Fs, std.sys.Net, ui.MemoryHost } {
+    loop {
+        let next = jobs.try_recv()
+        let job = match move next {
+            .Ok(j) => j
+            .Err(.Closed) => return
+            .Err(.Empty) => {
+                // Decoding a JPEG wrote 182 KB of this thread's stack, which it would keep while it waits.
+                ui.rest_thread_stack()
+                try { jobs.recv()? } catch { std.sync.ChannelClosed {} => return }
+            }
+        }
+        if jobs.is_closed() { return }
+        try {
+            let small = job.key.starts_with(sanguine.SMALL)
+            let side = if small { THUMB } else { ART }
+            let fit = shrunk(job.path, side)?
+            let tones = sanguine.tones_of(fit.pixels, side.to_u64())
+            post(out, wake, .Cover { url: job.key.clone(), path: job.path.clone(), w: side.to_u64(), h: side.to_u64(), rgba: fit.pixels, tones })
+        } catch { _ => post(out, wake, .CoverLost(job.key.clone())) }
+    }
+}
+
+/// The picture in the file at `path`, cut square and `side` pixels each way. Read here, so that the whole picture is let go
+/// before the next one is waited for: it is 0.4 MB for a cover and 1.6 MB for a photo.
+fn shrunk(path: str, side: u32) -> image.Image needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let img = squared(picture(std.sys.Fs.read(path)?)?)
+    image.resample(img, side, side, .Bilinear)?
+}
+
+/// The pixels of a picture from Spotify, which sends JPEG. Naming the decoder, where `image.decode` would pick
+/// one, keeps those for WebP, PNG, GIF, BMP, QOI and PPM out of the program: a seventh of its size.
+fn picture(bytes: [u8]) -> image.Image fails { image.Error } {
+    image.jpeg_decode_with(bytes, image.Caps.default(), image.JpegOptions {})?
+}
+
+/// The middle of a picture that isn't square, as some photos of artists aren't.
+fn squared(move img: image.Image) -> image.Image {
+    let (w, h) = (img.w.to_u64(), img.h.to_u64())
+    if w == h { return img }
+    let side = std.num.min(w, h)
+    let (left, top) = ((w - side) / 2, (h - side) / 2)
+    let pixels: Vec<u8> = []
+    for y in top..top + side { for i in (y * w + left) * 4..(y * w + left + side) * 4 { pixels.push(img.pixels[i]) } }
+    image.Image { w: side.to_u32(), h: side.to_u32(), pixels }
+}
+
+test "a picture that isn't square is cut to its middle" {
+    let pixels: Vec<u8> = []
+    for y in 0..2u8 { for x in 0..4u8 { for _ in 0..4u64 { pixels.push(y * 10 + x) } } }
+    let cut = squared(image.Image { w: 4, h: 2, pixels })
+    assert cut.w == 2 && cut.h == 2 && [cut.pixels[i * 4] for i in 0..4u64] == [1, 2, 11, 12]
+}
+
+const ART: u32 = 212
+const THUMB: u32 = 70

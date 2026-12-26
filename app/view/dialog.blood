@@ -1,0 +1,113 @@
+/// What opens in the middle of the window, over everything else: small questions, and the settings. While one is open, the
+/// window behind it is dimmed and takes no clicks and no keys, and Tab stays inside. Only the window itself
+/// can still be moved, resized, minimized, maximized and closed.
+namespace sanguine
+
+const DIALOG_W: f32 = 396.0
+const DIALOG_PAD: f32 = 22.0
+
+/// How far under its place a dialog starts, and where it goes when it shuts.
+const DIALOG_RISE: f32 = 7.0
+
+/// Faster out than in: by then it is done with.
+const DIALOG_PACE: ui.motion.Token = ui.motion.Token { enter: ui.motion.LEAD.enter, exit: ui.motion.INSTANT.exit }
+
+/// The dimmed window with a panel of `w` by `h`, styled `look`, in the middle of it. `leave` is what a press beside it does.
+/// Call it every time the window is drawn, or it can't be seen leaving. Answers whether it is on screen,
+/// with the window's own controls drawn over the title bar's.
+@inline
+fn over_window(mut v: ui.View<Msg>, s: App, k: Look, key: str, open: bool, w: ui.Sizing, h: ui.Sizing, gap: f32, look: ui.StyleId, leave: Shortcut, body: |mut ui.View<Msg>| -> ()) -> bool {
+    let there: f32 = if open { 1.0 } else { 0.0 }
+    let slide = v.spring(key, there, s.pace(DIALOG_PACE))
+    // For a key, not even one frame is on the way.
+    let shown = if s.by_key { there } else { landed(slide) }
+    if !open && shown <= 0.0 { return false }
+    // On its way out it can only be looked at, and the window behind is free again.
+    // The window dims and clears in one step. Fading it would draw the whole window again each frame, too slow to look smooth.
+    let dim = v.style(ui.Style { bg: if open { .Some(k.c.scrim) } else { .None }, overlay: true, blocks_input: open })
+    let low = std.f32.round(DIALOG_RISE * (1.0 - shown))
+    // What can't be seen at all can't be typed in either.
+    let panel = v.style(ui.Style { opacity: std.f32.max(shown, 0.01), whole: true, overlay: true, blocks_input: open, ..v.lookup_style(look) })
+    // What holds it takes no room, so nothing in the window moves for it.
+    let (wide, high) = (v.width(), v.height())
+    v.stack(key, ui.Box { h: .Fixed { pt: 0.0 } }) { mut v =>
+        v.stack("dim", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: dim }) { mut v =>
+            v.rect("around", ui.Box { h: .Fill })
+            if open {
+                v.on_click(leave.msg())
+                v.decorative()
+            }
+            v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: 2.0 * low, right: 0.0, bottom: 0.0 } }) { mut v =>
+                if !open { v.describe(ui.DISABLED, "") }
+                v.col("panel", ui.Box { w, h, gap, style: panel }) { mut v =>
+                    v.key(.Escape, ui.Mods {}, .ByKey(.ClearSearch))
+                    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+                    zoom_keys(mut v)
+                    body(mut v)
+                }
+            }
+            title_bar(mut v, s, k, .Controls)
+        }
+    }
+    true
+}
+
+/// A dialog with Cancel and one main button, named `go`, which `does` what it says once it is `ready`.
+/// Under the title are its `words`, or the field for a name. With words, Enter only presses the button it is on. One that is `grave` has a red main button.
+fn dialog(mut v: ui.View<Msg>, s: App, k: Look, key: str, open: bool, title: str, go: str, ready: bool, grave: bool, does: Shortcut, words: str) -> bool {
+    // A question's explanation belongs to its title, so it is close under it.
+    let (gap, above): (f32, f32) = if words != "" { (4.0, 13.0) } else { (15.0, 0.0) }
+    over_window(mut v, s, k, key, open, .Fixed { pt: DIALOG_W }, .Hug, gap, k.dialog, .ClearSearch) { mut v =>
+        if ready && words == "" { v.key(.Enter, ui.Mods {}, .ByKey(does)) }
+        v.text_box("title", title, .Fill, .Hug, k.heading)
+        if words == "" { ask_name(mut v, s, k, does == .SaveName) } else { v.text_box("what", words, .Fill, .Hug, k.quiet) }
+        v.row("buttons", ui.Box { gap: 9.0, justify: .End, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: 0.0 } }) { mut v =>
+            word_button(mut v, "cancel", "Cancel", BUTTON_TALL, k.outline, .ClearSearch)
+            pressed_by_key(mut v, .ClearSearch)
+            word_button(mut v, "go", go, BUTTON_TALL, if !ready { k.waiting } else if grave { k.destructive } else { k.primary }, does.msg())
+            if ready { pressed_by_key(mut v, does) } else { v.describe(ui.DISABLED, "") }
+        }
+    }
+}
+
+/// Lets Enter and Space press the button just drawn without any motion.
+fn pressed_by_key(mut v: ui.View<Msg>, what: Shortcut) {
+    v.on_key(.Enter, ui.Mods {}, .ByKey(what))
+    v.on_key(.Space, ui.Mods {}, .ByKey(what))
+}
+
+/// Asks what a new playlist is to be called.
+fn new_playlist(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
+    let typed = s.naming ?? s.name_left
+    dialog(mut v, s, k, "new_playlist", s.naming is .Some(_), "New playlist", "Create playlist", typed.trim() != "", false, .CreatePlaylist, "")
+}
+
+/// Asks what a playlist is to be called from now on.
+fn rename_playlist(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
+    let typed = s.renaming ?? s.rename_left
+    dialog(mut v, s, k, "rename", s.renaming is .Some(_), "Rename playlist", "Rename playlist", typed.trim() != "", false, .SaveName, "")
+}
+
+/// Asks before a playlist is deleted. The keyboard starts on Cancel.
+fn delete_playlist(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
+    dialog(mut v, s, k, "delete_playlist", s.deleting is .Some(_), "Delete “${s.delete_name}”?", "Delete playlist", true, true, .DeletePlaylist, "Removes it from your library on every device.")
+}
+
+/// Asks before the account is let go of. The keyboard starts on Cancel. What is said here is what the engine's
+/// `forget_account` does.
+fn sign_out(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
+    dialog(mut v, s, k, "sign_out", s.leaving_account, "Log out of Spotify?", "Log out", true, true, .SignOut, "Stops the music and keeps your settings.")
+}
+
+fn clear_cache(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
+    dialog(mut v, s, k, "clear_cache", s.clearing, "Clear cache?", "Clear cache", true, true, .ClearCache, "Deletes saved songs, pictures and your play history from this computer. You can’t undo this.")
+}
+
+/// The field for a name: a new playlist's, or with `again` the one that is renamed.
+fn ask_name(mut v: ui.View<Msg>, s: App, k: Look, again: bool) {
+    let typed = if again { s.renaming ?? s.rename_left } else { s.naming ?? s.name_left }
+    v.col("ask", ui.Box { gap: 10.0 }) { mut v =>
+        v.field("name", "Playlist name", typed, ui.FieldSpec { h: .Fixed { pt: 37.0 }, style: if typed == "" { k.field_empty } else { k.field } }) { move text => if again { .Renaming(text) } else { .Naming(text) } }
+        if !again && s.unmade_why != "" { v.text_box("why", s.unmade_why, .Fill, .Hug, k.wrong) }
+    }
+}

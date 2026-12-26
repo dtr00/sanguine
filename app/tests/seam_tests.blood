@@ -1,0 +1,196 @@
+namespace sanguine
+
+/// Draws the window at rest. Answers the middle of the part of the library's edge that can be grabbed.
+priv fn edge_of(mut s: App, mut w: ui.Scene<Msg>) -> (f32, f32) {
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    for _ in 0..2 {
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        w.input_with(mut s, .Tick { now_ns: w.now_ns + 400_000_000 }, show, update_into)
+        w.invalidate()
+    }
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let r = w.rect_of(seam_id()) ?? ui.Rect.zero()
+    (r.x + r.w / 2.0, r.y + 200.0)
+}
+
+priv fn window_of(mut s: App, width: f32, height: f32) -> ui.Scene<Msg> {
+    s.view_w = width
+    s.view_h = height
+    ui.Scene.open<Msg>(512, width, height)
+}
+
+test "the library's edge follows the pointer, stops, and snaps to the icons and back" {
+    let s = real()
+    let w = window_of(mut s, OPEN_W, OPEN_H)
+    let (x, y) = edge_of(mut s, mut w)
+    assert w.rect_of(ui.key("root").child("body").child("page")) is .Some(p) && p.x == SIDE && x == SIDE + 0.5
+    w.input_with(mut s, .Move { x, y }, show, update_into)
+    w.input_with(mut s, .Down { x, y }, show, update_into)
+    for (dx, shut, wide) in [(30.0f32, false, SIDE + 30.0), (-20.0, false, SIDE - 20.0), (900.0, false, SIDE_MOST), (-100.0, false, SIDE_LEAST),
+        (SIDE_LEAST / 2.0 + 0.5 - SIDE, false, SIDE_LEAST), (SIDE_LEAST / 2.0 - 0.5 - SIDE, true, RAIL), (-500.0, true, RAIL), (SIDE_LEAST / 2.0 + 1.5 - SIDE, false, SIDE_LEAST), (48.0, false, SIDE + 48.0)] {
+        w.input_with(mut s, .Move { x: x + dx, y: y + 400.0 }, show, update_into)
+        assert s.side_width(OPEN_W) == wide
+        assert s.side_shut == shut
+    }
+    let _ = edge_of(mut s, mut w)
+    w.input_with(mut s, .Up { x: x + 48.0, y }, show, update_into)
+    assert (s.side_drag is .None) && (s.seam_at is .Some(_)) && s.side_wide == SIDE + 48.0
+    let _ = edge_of(mut s, mut w)
+    // Past its end the pointer is over the songs, which don't answer it.
+    w.input_with(mut s, .Down { x: x + 48.0, y }, show, update_into)
+    let _ = edge_of(mut s, mut w)
+    w.input_with(mut s, .Move { x: 700.0, y }, show, update_into)
+    assert w.hovered().is_none() || w.hovered() == seam_id()
+    w.input_with(mut s, .Move { x: x + 48.0, y }, show, update_into)
+    w.input_with(mut s, .Up { x: x + 48.0, y }, show, update_into)
+    let (x, _) = edge_of(mut s, mut w)
+    assert x == SIDE + 48.5
+}
+
+test "the library comes back as wide as it was chosen, whichever way it was shut" {
+    let s = real()
+    let w = window_of(mut s, OPEN_W, OPEN_H)
+    s.side_wide = 320.0
+    let (x, y) = edge_of(mut s, mut w)
+    w.input_with(mut s, .Down { x, y }, show, update_into)
+    w.input_with(mut s, .Move { x: x - 60.0, y }, show, update_into)
+    w.input_with(mut s, .Move { x: 20.0, y }, show, update_into)
+    w.input_with(mut s, .Up { x: 20.0, y }, show, update_into)
+    assert s.side_shut && (s.seam_at is .None)
+    on(mut s, .ByKey(.ToggleSide))
+    assert s.side_width(OPEN_W) == 320.0
+    // A double click shuts and opens it, and a single one does nothing.
+    for shut in [true, false] {
+        let (x, y) = edge_of(mut s, mut w)
+        for n in 0..2 {
+            s.now_ms += 100
+            w.input_with(mut s, .Down { x, y }, show, update_into)
+            w.input_with(mut s, .Up { x, y }, show, update_into)
+            assert s.side_shut == (if n == 0 { !shut } else { shut })
+        }
+        s.now_ms += 1_000
+    }
+    // Out from the icons.
+    s.side_shut = true
+    let (x, y) = edge_of(mut s, mut w)
+    assert x == RAIL + 0.5
+    w.input_with(mut s, .Down { x, y }, show, update_into)
+    w.input_with(mut s, .Move { x: x + SIDE_LEAST / 2.0 - RAIL - 1.0, y }, show, update_into)
+    assert s.side_shut
+    w.input_with(mut s, .Move { x: x + SIDE_LEAST / 2.0 - RAIL + 1.0, y }, show, update_into)
+    assert !s.side_shut && s.side_width(OPEN_W) == SIDE_LEAST
+}
+
+test "Escape puts the library's edge back, and leaving the window lets go of it" {
+    for shut in [false, true] {
+        let s = real()
+        let w = window_of(mut s, OPEN_W, OPEN_H)
+        s.side_wide = 280.0
+        s.side_shut = shut
+        let (x, y) = edge_of(mut s, mut w)
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        w.input_with(mut s, .Move { x: 350.0, y }, show, update_into)
+        assert !s.side_shut && s.side_wide == 350.0 - x + (if shut { RAIL } else { 280.0 })
+        w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+        assert s.side_wide == 280.0 && s.side_shut == shut && s.by_key
+        // Still held, it is no longer in hand.
+        w.input_with(mut s, .Move { x: 320.0, y }, show, update_into)
+        w.input_with(mut s, .Up { x: 320.0, y }, show, update_into)
+        assert s.side_wide == 280.0 && s.side_shut == shut
+        let (x, y) = edge_of(mut s, mut w)
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        w.input_with(mut s, .Move { x: 300.0, y }, show, update_into)
+        let wide = s.side_wide
+        w.input_with(mut s, .Cancel, show, update_into)
+        assert (s.side_drag is .None) && s.side_wide == wide
+    }
+}
+
+test "a small window narrows the library and shuts it for the queue without forgetting" {
+    let s = real()
+    s.side_wide = SIDE_MOST
+    for (width, beside, room) in [(OPEN_W, false, SIDE_MOST), (OPEN_W, true, SIDE_MOST), (990.0, false, 990.0 - EDGE - 2.0 - PAGE_LEAST), (990.0, true, 990.0 - 2.0 * EDGE - 2.0 - PANEL - PAGE_LEAST_BESIDE), (LEAST_W, false, SIDE_LEAST), (LEAST_W, true, RAIL)] {
+        s.view_w = width
+        s.panel = if beside { .Queue } else { .None }
+        assert s.side_width(width) == room && s.page_width(width) >= PAGE_LEAST_BESIDE
+        assert s.side_wide == SIDE_MOST && !s.side_shut
+    }
+    // A nudge at the icons doesn't shut it for good, and pulling them out puts the queue away. Escape brings it back.
+    s.side_wide = 260.0
+    s.view_h = LEAST_H
+    let w = window_of(mut s, LEAST_W, LEAST_H)
+    let (x, y) = edge_of(mut s, mut w)
+    w.input_with(mut s, .Down { x, y }, show, update_into)
+    w.input_with(mut s, .Move { x: x + 5.0, y }, show, update_into)
+    assert !s.side_shut && (s.panel is .Queue) && s.side_wide == 260.0
+    w.input_with(mut s, .Move { x: x + 60.0, y }, show, update_into)
+    assert (s.panel is .None) && s.side_width(LEAST_W) == SIDE_LEAST
+    w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+    assert (s.panel is .Queue) && s.side_width(LEAST_W) == RAIL && s.side_wide == 260.0
+}
+
+test "the edge says what it is for after a while, and leaves the scroll bar whole" {
+    let s = real()
+    let w = window_of(mut s, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let (x, y) = edge_of(mut s, mut w)
+    let hint = seam_id().child("hint")
+    w.input_with(mut s, .Move { x, y }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert (s.seam_at is .Some(_)) && (w.rect_of(hint) is .None)
+    // It was left and come back to, so the first wait is off.
+    let first = s.seam_waits
+    w.input_with(mut s, .Move { x: 600.0, y }, show, update_into)
+    assert s.seam_at is .None
+    w.input_with(mut s, .Move { x, y }, show, update_into)
+    on(mut s, .SeamDue(first))
+    assert !s.seam_hint
+    on(mut s, .SeamDue(s.seam_waits))
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(hint) is .Some(_)
+    w.input_with(mut s, .Move { x: 600.0, y }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.rect_of(hint) is .None
+    // More playlists than fit.
+    let s = full_of(.Lists)
+    let w = window_of(mut s, OPEN_W, OPEN_H)
+    let _ = edge_of(mut s, mut w)
+    let r = w.rect_of(seam_id()) ?? ui.Rect.zero()
+    assert r.w == SEAM && r.x == SIDE - (SIDE_EDGE - BAR_W) / 2.0
+    w.input_with(mut s, .Wheel { x: r.x + 5.0, y: 300.0, dy: 40.0 }, show, update_into)
+    assert s.side_scroll == 40.0
+    w.input_with(mut s, .Move { x: r.x - 1.0, y: 300.0 }, show, update_into)
+    let _ = edge_of(mut s, mut w)
+    w.input_with(mut s, .Down { x: r.x - 1.0, y: 300.0 }, show, update_into)
+    assert (s.pull is .Some(_)) && (s.side_drag is .None)
+}
+
+test "the library's edge is gone while a menu is open, which lies over it" {
+    let s = real()
+    s.seam_at = .Some(200.0)
+    s.open_menu(.List("m"), 200.0, 300.0, 280.0)
+    assert s.menu.open && s.seam_at is .None && opened(s, OPEN_W, OPEN_H).rect_of(seam_id()) is .None
+    on(mut s, .CloseMenu)
+    assert opened(s, OPEN_W, OPEN_H).rect_of(seam_id()) is .Some(_)
+}
+
+test "Tab goes from part to part, not to the areas they are in" {
+    let s = real()
+    let w = opened(s, OPEN_W, OPEN_H)
+    let page = ui.key("root").child("body").child("page")
+    for _ in 0..60 {
+        w.input_with(mut s, .Key { key: .Tab }, show, update_into)
+        for area in [page.child("header"), page.child("songs_area"), ui.key("root").child("body").child("side").child("lists")] { assert w.focused() != area }
+    }
+}
+
+test "the library's edge can't be taken hold of through a dialog" {
+    for m in [Msg.OpenSettings, .StartNaming, .AskDelete("m"), .AskSignOut] {
+        let s = real()
+        assert opened(s, LEAST_W, LEAST_H).rect_of(seam_id()) is .Some(_)
+        on(mut s, m.clone())
+        assert s.has_dialog() && opened(s, LEAST_W, LEAST_H).rect_of(seam_id()) is .None
+    }
+}

@@ -1,0 +1,216 @@
+/// The bar along the bottom: the song playing, the controls, the progress bar and the volume.
+namespace sanguine
+
+/// The two lines beside the cover: the song, or what is going on when there isn't one.
+pub fn headline(s: App) -> (str, str) {
+    if s.player.track.title == "" {
+        return if s.account is .Failed(why) { ("Not connected", (two_sentences(why) ?? (why.clone(), "")).0) } else if s.offline { (UNREACHED, "Check your internet") } else { ("Nothing playing", "Pick a song to play") }
+    }
+    (s.player.track.title.clone(), if s.offline { UNREACHED } else { s.player.track.artist.clone() })
+}
+
+/// What happened and what to do about it, when `words` say both. Neither has its full stop.
+fn two_sentences(words: str) -> Option<(str, str)> {
+    let at = words.find(". ") ?? words.len()
+    if at == words.len() { return .None }
+    let end = if words.ends_with(".") { words.len() - 1 } else { words.len() }
+    .Some((words[0..at].clone(), words[at + 2..end].clone()))
+}
+
+/// The cover of the song playing.
+const PLAYER_ART: f32 = 53.0
+
+/// The room at both ends of the bar, as much as over the cover.
+const PLAYER_PAD: f32 = (PLAYER_H - PLAYER_ART) / 2.0;
+
+/// The room for the time on either side of the progress bar, and between the two.
+const CLOCK_W: f32 = 51.0
+const CLOCK_GAP: f32 = 11.0
+
+/// Between the buttons on the right.
+const MEDIA_GAP: f32 = 4.0
+
+/// `w`, or a point less for it to be odd or even as what it is centred in.
+fn whole_in(odd: f32, w: f32) -> f32 { let whole = std.f32.floor(w); if whole % 2.0 == odd { whole } else { whole - 1.0 } }
+
+fn player_bar(mut v: ui.View<Msg>, s: App, k: Look) {
+    let (top, under) = headline(s)
+    // The middle takes what the two fixed sides leave, so it stays centred at any width.
+    let side = std.f32.clamp(std.f32.floor((v.width() - 382.0) / 2.0), 165.0, 275.0)
+    // Whether the middle is an odd number of points wide. What is centred in it has to be as well, or it lies on half ones.
+    let odd = std.f32.round(v.width() - 2.0 * (side + PLAYER_PAD)) % 2.0
+    let seek_w = whole_in(odd, std.f32.clamp(v.width() - 2.0 * (side + PLAYER_PAD + CLOCK_W + CLOCK_GAP) - 32.0, 176.0, 616.0))
+    v.row("player", ui.Box { h: .Fixed { pt: PLAYER_H }, align: .Center, pad: ui.Insets.xy(PLAYER_PAD, 0.0) }) { mut v =>
+        let heart = s.player.track.uri != ""
+        let room = side - PLAYER_ART - CELL_GAP - (if heart { BUTTON } else { 0.0 })
+        v.stack("now", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: PLAYER_ART } }) { mut v =>
+            v.row("song", ui.Box { h: .Fill, gap: CELL_GAP, align: .Center }) { mut v =>
+                let track = s.player.track
+                let link = v.style(ui.Style { hover_opacity: .Some(0.8), pressed_opacity: .Some(0.7), radius: 9.0 })
+                let album = track.album_uri != ""
+                let source = s.source()
+                v.row("cover", ui.Box { w: .Fixed { pt: PLAYER_ART }, h: .Fixed { pt: PLAYER_ART }, style: if source is .Some(_) { link } else { ui.StyleId.none() } }) { mut v => picture(mut v, "art", s, s.player_cover(), seed_of(track.uri), PLAYER_ART, 9.0, true) }
+                if source is .Some(to) {
+                    v.on_click(.VisitSong { id: to.id.clone(), name: s.source_name(to.id), cover: to.cover.clone(), song: track.uri.clone() })
+                    v.describe(0, to.words)
+                }
+                // Named after the song, so a new one's words fade in. The cover stays out of it, or it would
+                // blink between two songs of one album.
+                v.col("words ${track.uri}", ui.Box { pad: PAIR_PAD, style: if s.by_key { ui.StyleId.none() } else { k.arrive } }) { mut v =>
+                    // Only as wide as its letters, so that a click beside them opens nothing.
+                    if album && top == track.title {
+                        v.button_box("title", top, .Fixed { pt: std.f32.min(snug(mut v, top, k.link_name), room) }, .Fixed { pt: PAIR_H }, k.link_name, .VisitSong { id: track.album_uri.clone(), name: track.album.clone(), cover: track.cover.clone(), song: track.uri.clone() })
+                    } else { v.text_box("title", top, .Fixed { pt: room }, .Fixed { pt: PAIR_H }, k.strong) }
+                    if track.artist_uri != "" && under == track.artist {
+                        v.button_box("artist", under, .Fixed { pt: std.f32.min(snug(mut v, under, k.link), side - PLAYER_ART - CELL_GAP) }, .Fixed { pt: PAIR_H }, k.link, .Visit { id: track.artist_uri.clone(), name: first_name(track.artist), cover: track.cover.clone() })
+                    } else { v.text_box("artist", under, .Fill, .Fixed { pt: PAIR_H }, k.hint) }
+                }
+            }
+            if heart {
+                // Right after the title, level with it: that is the upper of two lines in the middle.
+                let end = std.f32.min(std.f32.ceil(v.measure_text(top, v.lookup_style(k.strong).font)), room)
+                v.col("heart", ui.Box { pad: ui.Insets { left: PLAYER_ART + CELL_GAP + end, top: (PLAYER_ART - PAIR_H - BUTTON) / 2.0, right: 0.0, bottom: 0.0 } }) { mut v => heart_button(mut v, k, s, "like", s.player.track.uri, BUTTON) }
+            }
+        }
+        offers(mut v, s, v.scope_id().child("now"), .Playing, nothing_else)
+        v.col("middle", ui.Box { align: .Center, gap: 3.0 }) { mut v =>
+            controls(mut v, s, k, odd)
+            progress(mut v, s, k, seek_w)
+        }
+        // In a small window the buttons move together, so that the volume keeps enough room to take hold of.
+        let gap = if side < 4.0 * (BUTTON + MEDIA_GAP) + 70.0 { 0.0 } else { MEDIA_GAP }
+        v.row("right", ui.Box { w: .Fixed { pt: side }, gap, justify: .End, align: .Center }) { mut v =>
+            lyrics_button(mut v, s, k)
+            media_button(mut v, k, "queue", .Queue, BUTTON, s.panel is .Queue, .ToggleQueue)
+            v.describe(0, if s.panel is .Queue { "Hide queue" } else { "Show queue" })
+            devices_button(mut v, s, k)
+            volume(mut v, s, k, std.f32.min(side - 4.0 * (BUTTON + gap), 121.0), gap)
+        }
+        listening_line(mut v, s, k, side)
+    }
+}
+
+/// Opens the lyrics and shuts them. With no song there is nothing to open.
+fn lyrics_button(mut v: ui.View<Msg>, s: App, k: Look) {
+    let open = s.lyrics.open
+    let dead = s.player.track.uri == "" && !open
+    if dead { icon(mut v, "lyrics", .Mic, BUTTON, k.c.disabled) } else { media_button(mut v, k, "lyrics", .Mic, BUTTON, open, .ToggleLyrics) }
+    v.describe(if dead { ui.DISABLED } else { 0 }, if open { "Hide lyrics" } else { "Show lyrics" })
+}
+
+fn seed_of(uri: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..uri.len() { n = (n * 31 + uri.byte(i).to_u64()) % 1_000_003 }
+    n
+}
+
+fn progress(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
+    let total = s.player.track.duration_ms
+    let at = s.scrub ?? s.player.position_at(s.now_ms)
+    let ratio: f32 = if total > 0 { at.to_f32() / total.to_f32() } else { 0.0 }
+    v.row("progress", ui.Box { w: .Hug, gap: CLOCK_GAP, align: .Center }) { mut v =>
+        v.text_box("at", sanguine.player.clock_text(at), .Fixed { pt: CLOCK_W }, .Hug, k.hint_right)
+        song_bar(mut v, s, k, ratio, width)
+        v.on_drag { ev =>
+            if ev.kind is .Cancel { return .Some(.ScrubCancel) }
+            if total == 0 { return .None }
+            match ev.kind {
+                .End => .Some(.ScrubEnd)
+                _ => .Some(.Scrub((ev.ratio_x() * total.to_f32()).to_u64()))
+            }
+        }
+        // One already in hand has to hear that it is let go.
+        if s.barred_there("seek") { v.describe(ui.DISABLED, there_words("Seeking")) } else if total == 0 && s.scrub is .None { v.describe(ui.DISABLED, "") }
+        v.text_box("total", sanguine.player.clock_text(total), .Fixed { pt: CLOCK_W }, .Hug, k.hint)
+    }
+}
+
+/// How far the song is, moving evenly with it: the clock beside it is drawn once a second, and the line in between too.
+fn song_bar(mut v: ui.View<Msg>, s: App, k: Look, ratio: f32, width: f32) {
+    let (ink, end) = (k.c.primary, TRACK / 2.0)
+    let long = s.player.track.duration_ms * 1_000_000
+    let runs = s.scrub is .None && (s.player.status is .Playing) && long > 0 && s.clock_ahead != 0 && !s.frame.unseen
+    let drift = if runs {
+        ui.canvas.Drift.Run { from_ns: (s.player.at_ms * 1_000_000).saturating_sub(s.clock_ahead), span_ns: long, start: s.player.position_ms.to_f32() / s.player.track.duration_ms.to_f32() }
+    } else { ui.canvas.Drift.Still }
+    v.row("seek", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: BAR_HIGH }, align: .Center }) { mut v =>
+        v.stack("track", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: TRACK } }) { mut v =>
+            v.rect("all", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.c.muted), corners: .Capsule }) })
+            v.canvas("done", ui.Size { w: width, h: TRACK }) { mut c, _ =>
+                if ratio <= 0.0 { return }
+                c.line(ui.canvas.Pt.new(end, end), ui.canvas.Pt.new(width - end, end), ui.canvas.StrokeStyle { width: TRACK, ink, caps: ui.CAP_ROUND, s1: ui.clamp01(ratio), drift })
+            }
+        }
+    }
+    v.describe_u64(0, (ui.clamp01(ratio) * 100.0).to_u64())
+}
+
+/// The height in which a bar can be taken hold of.
+const BAR_HIGH: f32 = 21.0
+
+/// A slim track inside a tall, easy-to-hit row, filled with `ink` as far as `ratio`. The caller attaches the drag handler.
+fn bar(mut v: ui.View<Msg>, k: Look, key: str, ratio: f32, width: f32, ink: ui.Color) {
+    let track = v.style(ui.Style { bg: .Some(k.c.muted), corners: .Capsule, clip_children: true })
+    let fill = v.style(ui.Style { bg: .Some(ink), corners: .Capsule })
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: BAR_HIGH }, align: .Center }) { mut v =>
+        v.row("track", ui.Box { h: .Fixed { pt: TRACK }, style: track }) { mut v =>
+            v.rect("fill", ui.Box { w: .Fixed { pt: width * ui.clamp01(ratio) }, h: .Fill, style: fill })
+        }
+    }
+    v.describe_u64(0, (ui.clamp01(ratio) * 100.0).to_u64())
+}
+
+fn controls(mut v: ui.View<Msg>, s: App, k: Look, odd: f32) {
+    let (going, one) = (turned(mut v, s, "going", s.player.busy()), turned(mut v, s, "one", s.player.repeat is .Track))
+    let (mixed, again) = (lit(mut v, s, k, "mixed", s.player.shuffle), lit(mut v, s, k, "again", !(s.player.repeat is .Off)))
+    // All of them together are odd, so a point more where the room for them is even has the buttons land on whole points.
+    v.row("controls", ui.Box { w: .Hug, gap: 9.0, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 1.0 - odd, bottom: 0.0 } }) { mut v =>
+        if s.barred_there("shuffle") { dead_button(mut v, k, "shuffle", .Shuffle, BUTTON, "Shuffle") } else {
+            inked_button(mut v, k, "shuffle", .Shuffle, BUTTON, mixed, .Shuffle)
+            v.describe(0, if s.player.shuffle { "Turn off shuffle" } else { "Turn on shuffle" })
+        }
+        if s.barred_there("previous") { dead_button(mut v, k, "previous", .Previous, BUTTON_TALL, "Previous") } else {
+            media_button(mut v, k, "previous", .Previous, BUTTON_TALL, false, .Previous)
+            v.describe(0, "Previous")
+        }
+        if s.barred_there("play") { dead_button(mut v, k, "toggle", if s.player.busy() { .Pause } else { .Play }, 37.0, if s.player.busy() { "Pause" } else { "Play" }) } else {
+            turning_button(mut v, "toggle", k.icon_primary, .Pause, going, 37.0, k.c.primary_foreground, .Toggle)
+            v.describe(0, if s.player.busy() { "Pause" } else { "Play" })
+        }
+        if s.barred_there("next") { dead_button(mut v, k, "next", .Next, BUTTON_TALL, "Next") } else {
+            media_button(mut v, k, "next", .Next, BUTTON_TALL, false, .Next)
+            v.describe(0, "Next")
+        }
+        if s.barred_there("repeat") { dead_button(mut v, k, "repeat", .Repeat, BUTTON, "Repeat"); return }
+        turning_button(mut v, "repeat", k.icon, .RepeatOne, one, BUTTON, again, .NextRepeat)
+        v.describe(0, match s.player.repeat { .Off => "Repeat all", .Track => "Turn off repeat", _ => "Repeat this song" })
+    }
+}
+
+fn volume(mut v: ui.View<Msg>, s: App, k: Look, width: f32, gap: f32) {
+    v.row("volume", ui.Box { w: .Hug, gap, align: .Center }) { mut v =>
+        if s.volume_fixed && !s.away() {
+            // As loud as it can be, and nothing to take hold of.
+            icon(mut v, "mute", .Speaker, BUTTON, k.c.disabled)
+            v.describe(ui.DISABLED, "Volume is set on your device")
+            bar(mut v, k, "level", 1.0, width, k.c.disabled)
+            v.describe(ui.DISABLED, "")
+            return
+        }
+        if s.volume_dead() {
+            dead_button(mut v, k, "mute", .Speaker, BUTTON, "Volume")
+            bar(mut v, k, "level", s.player.volume.to_f32() / 100.0, width, k.c.disabled)
+            v.describe(ui.DISABLED, "")
+            return
+        }
+        let quiet = s.player.volume == 0
+        let hushed = turned(mut v, s, "hushed", quiet)
+        turning_button(mut v, "mute", k.icon, .Muted, hushed, BUTTON, k.c.foreground, .Mute)
+        v.describe(0, if quiet { "Unmute" } else { "Mute" })
+        bar(mut v, k, "level", s.player.volume.to_f32() / 100.0, width, k.c.primary)
+        v.on_drag { ev =>
+            let next = (ev.ratio_x() * 100.0).to_u64()
+            if (ev.kind is .Cancel) || next == s.player.volume { .None } else { .Some(.Volume(next)) }
+        }
+    }
+}

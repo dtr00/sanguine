@@ -1,0 +1,249 @@
+/// Logging in and out: which step is on screen, when the library may show, and what is kept for someone
+/// whose login ran out. `view/login.blood` draws it.
+namespace sanguine
+
+/// What the login screen shows.
+@derive(Copy, Eq, Show)
+pub enum Step {
+    Welcome
+    /// The browser has Spotify's page.
+    Browser
+    /// This computer has no key for the sound.
+    Key
+    /// The library is on its way.
+    Library
+    /// Something went wrong, and the account says what.
+    Wrong
+}
+
+/// Whose login ran out, and the page they were on.
+pub struct Left {
+    pub name: str
+    pub place: Place
+    /// What the page is called and its picture, for an album or artist that isn't in the library.
+    pub page: str
+    pub cover: str
+    pub visiting: bool
+    pub settings: bool
+}
+
+/// The app for someone who logged in before: empty for the instant it takes the saved library to come.
+pub fn App.signed_in() -> App {
+    let s = App.signed_out()
+    s.account = .Connecting
+    s.inside = true
+    s
+}
+
+pub fn App.signed_out() -> App {
+    let s = App {}
+    s.library.set_playlists([])
+    s.begin_at_home()
+    s
+}
+
+/// Whether the login screen is up, in place of the app.
+pub fn App.at_login(s: App) -> bool { !s.inside || s.key_open }
+
+pub fn App.step(s: App) -> Step {
+    if s.key_open { return .Key }
+    match s.account {
+        .Out => .Welcome
+        .Asking => .Browser
+        .Failed(_) => .Wrong
+        .Connecting | .In => if s.wants_key() { .Key } else { .Library }
+    }
+}
+
+fn App.wants_key(s: App) -> bool { s.needs_key && !s.key_later }
+
+/// Forgets the account and all that came from it, and goes to the login screen.
+fn App.forget(mut s: App) {
+    let fresh = App.signed_out()
+    // What the person chose for this computer stays.
+    fresh.dark = s.dark
+    fresh.theme = s.theme
+    fresh.desktop_dark = s.desktop_dark
+    fresh.close_hides = s.close_hides
+    fresh.side_shut = s.side_shut
+    fresh.side_wide = s.side_wide
+    fresh.compact = s.compact
+    fresh.width = s.width
+    fresh.zoom = s.zoom
+    fresh.zoomed = s.zoomed
+    fresh.settings_page = s.settings_page
+    fresh.kept = s.kept.clone()
+    fresh.waiting = s.waiting
+    fresh.applying = s.applying
+    fresh.volume_fixed = s.volume_fixed
+    fresh.computer = s.computer.clone()
+    fresh.devices = s.devices.clone()
+    fresh.stored = s.stored
+    fresh.licenses = s.licenses.clone()
+    fresh.player.volume = s.player.volume
+    fresh.loud = s.loud
+    fresh.view_w = s.view_w
+    fresh.view_h = s.view_h
+    fresh.inter = s.inter
+    fresh.frame = s.frame
+    fresh.art = s.art.clone()
+    fresh.now_ms = s.now_ms
+    fresh.by_key = s.by_key
+    fresh.outs_due = s.outs_due
+    // What was asked for just before still goes out.
+    fresh.asks = std.mem.take(mut s.asks)
+    // The key belongs to the computer.
+    fresh.needs_key = s.needs_key
+    fresh.key_why = s.key_why.clone()
+    fresh.left = std.mem.replace(mut s.left, .None)
+    s = move fresh
+}
+
+/// Asks the engine to forget the login, and shows that at once.
+fn App.log_out(mut s: App) {
+    s.forget()
+    s.outs_due += 1
+    s.ask(.SignOut)
+}
+
+/// Takes in how the login stands. `why` says what went wrong, and `link` is Spotify's page to log in on.
+pub fn App.set_account(mut s: App, state: str, why: str, link: str) {
+    if s.outs_due > 0 {
+        // Said before the engine had heard of the last log out.
+        if state != "out" { return }
+        s.outs_due -= 1
+        let account = s.account.clone()
+        s.forget()
+        s.account = move account
+        return
+    }
+    if state == "ended" {
+        if s.inside { s.left = .Some(s.leaving_place()) }
+        s.forget()
+        if why != "" { s.account = .Failed(why.clone()) }
+    } else if state == "out" {
+        // An engine that starts again says so too, which is no reason to stop what is being done.
+        if s.inside || (s.account is .Connecting | .In) { s.forget() }
+    } else {
+        s.account = if state == "in" { .In } else if state == "asking" { .Asking } else if state == "connecting" { .Connecting } else { .Failed(why.clone()) }
+        if state == "in" { s.offline = false }
+        s.no_browser = state == "asking" && why != ""
+        s.login_link = link.clone()
+        // The connection is there, so a new try would use the same account.
+        if state == "in" { s.connected = true; s.search_again() }
+        // What to do about it is in the library.
+        if state == "failed" { s.show_side() }
+    }
+}
+
+fn App.leaving_place(s: App) -> Left {
+    let p = s.library.playlists[s.open]
+    let place = s.here()
+    // What it found goes with the library.
+    place.rows = []
+    place.hits = Hits { chip: place.hits.chip }
+    place.answered = false
+    place.lyrics = false
+    Left { name: s.me_name.clone(), place: move place, page: p.name.clone(), cover: p.cover.clone(), visiting: p.visiting, settings: s.settings }
+}
+
+/// How long someone who just logged in waits for Spotify's own home once the rest is here, in ms. Without it Home would be
+/// made up of their liked songs, and made again under their eyes a moment later.
+pub const HOME_WAIT_MS: i64 = 1_500
+
+/// Whether there is something to show: the playlists, and the first of the liked songs.
+fn App.filled(s: App) -> bool {
+    if !(s.account is .In) || s.wants_key() || !s.lists_here { return false }
+    let liked = s.library.playlists[0]
+    liked.songs.len() > 0 || !(liked.state is .Loading | .Waiting)
+}
+
+/// Whether only Spotify's own home is still waited for.
+pub fn App.waits_for_home(s: App) -> bool { !s.inside && !s.home_late && s.theirs.len() == 0 && s.filled() }
+
+/// Shows the app once there is something in it.
+pub fn App.come_in(mut s: App) {
+    if s.inside || !s.filled() || s.waits_for_home() { return }
+    s.inside = true
+    s.clear_toasts()
+    let .Some(left) = std.mem.replace(mut s.left, .None) else { return }
+    // Another account has no business there.
+    if s.me_name != "" && s.me_name != left.name { return }
+    if left.visiting { let _ = s.reach(left.place.id, left.page, left.cover) }
+    s.return_to(left.place)
+    s.settings = left.settings
+}
+
+/// Takes in whether the sound waits for a key, and what was wrong with the last one.
+pub fn App.hear_sound(mut s: App, needs_key: bool, why: str) {
+    // Said before the key just given was tried.
+    if needs_key && why == "" && s.key_sent { return }
+    if !needs_key && s.key_open { s.say("Sound is on", ""); s.key_open = false }
+    if !needs_key { s.key_text = ""; s.stop_seeking() }
+    s.key_by_itself = false
+    s.needs_key = needs_key
+    s.key_sent = false
+    s.key_why = why.clone()
+    // The way to give one is in the library.
+    if needs_key && s.inside { s.show_side() }
+}
+
+/// How often the clipboard is looked at once the window is back in front, in ms, and how many times. A desktop may
+/// take a moment to hand over what was copied.
+pub const KEY_LOOK_MS: i64 = 400
+const KEY_LOOKS: u64 = 5
+
+/// Whether a key on the clipboard would be taken: only on the step that asks for one, after its page was opened, and
+/// while none is typed or tried.
+pub fn App.seeks_key(s: App) -> bool { s.key_sought && s.at_login() && s.step() == .Key && !s.key_sent && s.key_text == "" }
+
+/// The window came to the front, where the clipboard may be read.
+pub fn App.look_for_key(mut s: App) { if s.seeks_key() { s.key_looks = KEY_LOOKS } }
+
+/// Tries what is on the clipboard when it looks like a key. Anything else is let go of at once.
+pub fn App.found_copied(mut s: App, text: str) {
+    let key = text.trim()
+    if !s.seeks_key() || key == s.key_taken || !looks_like_key(key) { return }
+    s.key_taken = key.clone()
+    s.key_by_itself = true
+    s.key_looks = 0
+    s.try_key(key)
+}
+
+fn App.try_key(mut s: App, key: str) {
+    s.key_sent = true
+    s.key_why = ""
+    s.ask(.SoloistKey(key.clone()))
+}
+
+fn App.stop_seeking(mut s: App) {
+    s.key_sought = false
+    s.key_looks = 0
+    s.key_look_due = false
+    s.key_taken = ""
+}
+
+/// A key of Spotify's says so at its start, which a copied password or link doesn't. It is one piece of plain
+/// letters and signs, as the engine asks for.
+pub fn looks_like_key(text: str) -> bool {
+    if !text.starts_with(KEY_START) || text.len() == KEY_START.len() || text.len() > KEY_MOST { return false }
+    for i in 0..text.len() { if text.byte(i) <= ' ' || text.byte(i) > '~' { return false } }
+    true
+}
+
+const KEY_START: str = "spak_"
+const KEY_MOST: u64 = 4096
+
+/// The engine stopped while the login screen was up, and is being started again.
+fn App.login_cut_short(mut s: App, why: str) {
+    s.key_sent = false
+    if s.outs_due > 0 {
+        // It may not have heard, and would take the old login up again.
+        s.outs_due = 1
+        s.ask(.SignOut)
+        if s.account is .Asking { s.ask(.Connect) }
+    } else if s.account is .Asking | .Connecting | .In {
+        s.forget()
+        s.account = .Failed(if why.contains(". ") { why.clone() } else { "$why. Try again." })
+    }
+}

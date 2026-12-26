@@ -1,0 +1,253 @@
+/// Songs that are selected in the list on screen or in the queue, for a menu that is about all of them. They are rows, as a song
+/// can be in a list twice, and they follow their songs when the list changes. There is one selection: one in the queue takes the
+/// place of one on the page. Nothing is kept while none is selected.
+namespace sanguine
+
+/// What a press on a row does to what is selected: only this one, this one too or no more, all from the last one to here,
+/// or those as well.
+@derive(Copy, Eq, Show)
+pub enum Pick { Alone, Flip, To, More }
+
+pub struct Picks {
+    /// Whether they are songs coming up, and not rows of the page.
+    pub queue: bool = false
+    /// Goes up with everything that is selected by hand.
+    pub serial: u64 = 0
+    /// Whether each row is, and the songs of the page's rows.
+    on: Vec<bool> = []
+    of: Vec<u64> = []
+    pub count: u64 = 0
+    /// The row selected last, which has the three dots, and the one that a reach starts from.
+    pub last: u64 = NO_ROW
+    pub from: u64 = NO_ROW
+}
+
+fn Picks.has(p: Picks, row: u64) -> bool { p.count > 0 && row < p.on.len() && p.on[row] }
+
+/// Whether row `row` of the page is selected, and song `i` coming up.
+fn App.is_picked(s: App, row: u64) -> bool { !s.picks.queue && s.picks.has(row) }
+fn App.is_picked_coming(s: App, i: u64) -> bool { s.picks.queue && s.picks.has(i) }
+
+/// Whether a row whose menu is open looks selected. Beside others that are it doesn't, or the menu would seem to be for all.
+fn App.marks_open(s: App) -> bool { s.picks.count == 0 }
+
+/// The same as the next three for the `queue` or the page.
+fn App.lines_in(s: App, queue: bool) -> u64 { if !queue { s.lines() } else if s.panel is .Queue { s.coming() } else { 0 } }
+fn App.row_in(s: App, queue: bool, n: u64) -> u64 { if queue { n } else { s.row_at(n) } }
+fn App.line_in(s: App, queue: bool, row: u64) -> Option<u64> { if !queue { s.line_of(row) } else if row < s.lines_in(true) { .Some(row) } else { .None } }
+
+/// How many songs the page shows in rows. An artist's page and a search's have only some of `rows`.
+fn App.lines(s: App) -> u64 {
+    if s.lyrics.open { return 0 }
+    match s.showing() {
+        .Home => 0
+        .Artist => if s.songs_part() == .Here { s.popular_shown() } else { 0 }
+        .Found => if s.hits.chip == .All { s.hits.songs.len() } else { 0 }
+        .Songs => s.rows.len()
+    }
+}
+
+/// The row in line `n` of the page, and the line that row `row` is in.
+fn App.row_at(s: App, n: u64) -> u64 { if s.showing() == .Found { s.row_of(s.hits.songs[n]) } else { n } }
+
+fn App.line_of(s: App, row: u64) -> Option<u64> {
+    let count = s.lines()
+    if s.showing() != .Found { return if row < count { .Some(row) } else { .None } }
+    for n in 0..count { if s.row_at(n) == row { return .Some(n) } }
+    .None
+}
+
+/// The rows that are selected, in the order they are on the page.
+fn App.picked_rows(s: App) -> Vec<u64> {
+    if s.picks.count == 0 || s.picks.queue { return [] }
+    let out: Vec<u64> = []
+    for n in 0..s.lines() { let row = s.row_at(n); if s.is_picked(row) { out.push(row) } }
+    out
+}
+
+/// The songs coming up that are.
+fn App.picked_coming(s: App) -> Vec<u64> { if s.picks.queue { [i for i in 0..s.coming() if s.picks.has(i)] } else { [] } }
+
+fn App.clear_picks(mut s: App) { if s.picks.count > 0 { s.picks = Picks {} } }
+
+/// The page is left. What is selected in the queue stays.
+fn App.leave_picks(mut s: App) { if !s.picks.queue { s.clear_picks() } }
+
+/// None are selected, in what is the `queue` or the page.
+fn App.no_picks(s: App, queue: bool) -> Picks { Picks { queue, on: Vec.filled(if queue { s.coming() } else { s.rows.len() }, false), of: if queue { [] } else { s.rows.clone() }, serial: s.pick_serial } }
+
+fn App.pick_alone(mut s: App, row: u64, queue: bool = false) {
+    s.pick_serial += 1
+    s.picks = s.no_picks(queue)
+    s.picks.set(row, true)
+    s.picks.last = row
+    s.picks.from = row
+}
+
+fn Picks.set(mut p: Picks, row: u64, on: bool) {
+    if row >= p.on.len() || p.on[row] == on { return }
+    p.on[row] = on
+    if on { p.count += 1 } else { p.count -= 1 }
+}
+
+/// Row `row` was pressed, of the `queue` or the page.
+fn App.pick(mut s: App, row: u64, how: Pick, queue: bool = false) {
+    let .Some(n) = s.line_in(queue, row) else { return }
+    if s.picks.queue != queue { s.clear_picks() }
+    if how == .Alone || s.picks.count == 0 && how == .Flip { s.pick_alone(row, queue); return }
+    s.pick_serial += 1
+    s.picks.serial = s.pick_serial
+    if how == .Flip {
+        s.picks.set(row, !s.picks.has(row))
+        s.picks.from = row
+        if s.picks.has(row) { s.picks.last = row } else { s.mend_last(n) }
+        return
+    }
+    let from = s.picks.from
+    let start = if s.picks.count == 0 { n } else { s.line_in(queue, from) ?? n }
+    if how == .To || s.picks.count == 0 { s.pick_alone(row, queue) }
+    for i in std.num.min(start, n)..std.num.max(start, n) + 1 { s.picks.set(s.row_in(queue, i), true) }
+    s.picks.last = row
+    s.picks.from = s.row_in(queue, start)
+}
+
+/// Selects every song on the page or in the `queue`. The dots stay where they are, or come on the last one in sight.
+fn App.pick_all(mut s: App, queue: bool) {
+    let count = s.lines_in(queue)
+    if count == 0 { return }
+    if s.picks.queue != queue { s.clear_picks() }
+    let (last, from) = (s.picks.last, s.picks.from)
+    let had = s.picks.count > 0
+    let seen = if queue { let r = s.room(.Queue, s.view_w, s.view_h); std.num.min(((r.at + r.high) / QUEUE_ROW).to_u64(), count).saturating_sub(1) } else if s.showing() == .Songs { std.num.min(((s.scroll + s.list_height(s.view_w, s.view_h)) / ROW_H).to_u64(), count).saturating_sub(1) } else { count - 1 }
+    s.pick_alone(s.row_in(queue, seen), queue)
+    for n in 0..count { s.picks.set(s.row_in(queue, n), true) }
+    if had { s.picks.last = last; s.picks.from = from }
+}
+
+/// Has the dots on a row that is selected, the nearest to line `n`.
+fn App.mend_last(mut s: App, n: u64) {
+    if s.picks.count == 0 { s.picks = Picks {}; return }
+    let queue = s.picks.queue
+    if s.picks.has(s.picks.last) { return }
+    let count = s.lines_in(queue)
+    for far in 0..count {
+        for at in [n + far, if n >= far { n - far } else { count }] { if at < count && s.picks.has(s.row_in(queue, at)) { s.picks.last = s.row_in(queue, at); return } }
+    }
+    // What is left can't be seen.
+    s.picks = Picks {}
+}
+
+/// Keeps what is selected with its songs after `rows` changed. Those that went are no longer.
+fn App.follow_picks(mut s: App) {
+    if s.picks.count == 0 || s.picks.queue { return }
+    let old = std.mem.replace(mut s.picks, Picks {})
+    let m = matched(old.of.len(), s.rows.len(), { i, j => old.of[i] == s.rows[j] }, { _, _ => false })
+    let .Some(c) = m else { s.picks = move old; return }
+    let now = if c.kept { c.now.clone() } else { same_copies(old.of, s.rows) }
+    s.carry_picks(old, now)
+}
+
+/// The same after the queue changed as `m` says. Quite another queue has none of them.
+fn App.follow_picked_coming(mut s: App, m: Match) {
+    if s.picks.count == 0 || !s.picks.queue { return }
+    let old = std.mem.replace(mut s.picks, Picks {})
+    if m.kept { s.carry_picks(old, m.now) }
+}
+
+/// Selects the rows that the selected ones of `old` are `now`.
+fn App.carry_picks(mut s: App, old: Picks, now: Vec<u64>) {
+    s.picks = s.no_picks(old.queue)
+    s.picks.serial = old.serial
+    for i in 0..old.on.len() { if old.on[i] && now[i] != NO_ROW { s.picks.set(now[i], true) } }
+    s.picks.last = if old.last < now.len() { now[old.last] } else { NO_ROW }
+    s.picks.from = if old.from < now.len() { now[old.from] } else { NO_ROW }
+    s.mend_last(std.num.min(old.last, s.lines_in(old.queue).saturating_sub(1)))
+    if s.picks.from == NO_ROW { s.picks.from = s.picks.last }
+}
+
+/// Where each of `olds` is in `news`, by which copy of its song it is. For lists in quite another order.
+fn same_copies(olds: Vec<u64>, news: Vec<u64>) -> Vec<u64> {
+    let at: Map<u64, Vec<u64>> = Map.new()
+    for j in 0..news.len() { let all = at.remove(news[j]) ?? []; all.push(j); at.insert(news[j], move all) }
+    let seen: Map<u64, u64> = Map.new()
+    let out: Vec<u64> = []
+    for spot in olds {
+        let n = seen.lookup(spot) ?? 0
+        seen.insert(spot, n + 1)
+        let all = at.lookup(spot) ?? []
+        out.push(if n < all.len() { all[n] } else { NO_ROW })
+    }
+    out
+}
+
+/// The part of the window that is row `row`.
+fn App.line_id(s: App, row: u64, queue: bool = false) -> ui.Id {
+    if queue { return s.queue_row_id(row) }
+    match s.showing() {
+        .Artist => artist_id().child("middle").child("popular").child("songs").index(row)
+        .Found => found_id().child("middle").child("songs").child("rows").index(s.line_of(row) ?? 0)
+        _ => row_id(row)
+    }
+}
+
+/// How far down what scrolls line `n` starts, and how tall it is.
+fn App.line_place(s: App, n: u64, queue: bool = false) -> (f32, f32) {
+    if queue { return (n.to_f32() * QUEUE_ROW, QUEUE_ROW) }
+    match s.showing() {
+        .Artist => (s.artist_page(s.view_w, s.view_h).top + PART_H + n.to_f32() * POPULAR_ROW, POPULAR_ROW)
+        .Found => { let d = s.found_page(s.view_w); ((if d.beside || !d.card { 0.0 } else { FOUND_HEAD + TOP_H + FOUND_OVER }) + FOUND_HEAD + n.to_f32() * TOP_ROW, TOP_ROW) }
+        _ => (n.to_f32() * ROW_H, ROW_H)
+    }
+}
+
+/// The arrow keys on row `row`: to the next one or the one before, and with `reach` selecting all on the way.
+fn App.step_row(mut s: App, row: u64, down: bool, reach: bool, queue: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(n) = s.line_in(queue, row) else { return }
+    if if down { n + 1 >= s.lines_in(queue) } else { n == 0 } { return }
+    let to = if down { n + 1 } else { n - 1 }
+    if reach {
+        if s.picks.count == 0 || s.picks.queue != queue { s.pick_alone(row, queue) }
+        s.pick(s.row_in(queue, to), .To, queue)
+    }
+    let ((top, tall), r) = (s.line_place(to, queue), s.room(if queue { .Queue } else { .Songs }, s.view_w, s.view_h))
+    if top < r.at || top + tall > r.at + r.high {
+        let at = if top < r.at { top } else { top + tall - r.high }
+        if queue { s.roll_to(.Queue, at) } else { s.scroll_to(at) }
+    }
+    cmds.focus(s.line_id(s.row_in(queue, to), queue))
+}
+
+/// Whether the rows hear the keys: not while something lies over them.
+fn App.rows_hear(s: App) -> bool { !s.menu.open && !s.has_dialog() }
+
+/// How long after a press on a row's play mark another one is the rest of a double click, in ms.
+const TWICE_MS: u64 = 400
+
+/// The mark in the place of row `row`'s number was pressed: it plays the song, or stops the one that plays.
+fn App.press_mark(mut s: App, row: u64, mut cmds: ui.Cmds<Msg>) {
+    if row >= s.rows.len() || s.now_ms < s.marked_ms + TWICE_MS && s.now_ms >= s.marked_ms && s.marked_ms > 0 { return }
+    let on = s.is_playing_row(row)
+    s.marked_ms = if on { 0 } else { s.now_ms }
+    act(mut s, if on { .Toggle } else { .PlayRow(row) }, mut cmds)
+}
+
+/// The mark on the cover of song `i` coming up was pressed. Another song is there right after, which a double click doesn't mean.
+fn App.press_coming(mut s: App, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if s.now_ms < s.marked_ms + TWICE_MS && s.now_ms >= s.marked_ms && s.marked_ms > 0 { return }
+    s.marked_ms = s.now_ms
+    act(mut s, .SkipTo(i + 1), mut cmds)
+}
+
+/// What was chosen from the menu of what is selected is done, so nothing is selected any more. With a menu that stays open for
+/// several playlists that is once it shuts.
+pub fn App.end_picks(mut s: App) {
+    if s.menu.open || !s.menu.used { return }
+    s.menu.used = false
+    s.clear_picks()
+}
+
+/// Whether row `row` is what plays. What a search found is the song itself, wherever it plays from.
+fn App.is_playing_row(s: App, row: u64) -> bool {
+    let uri = s.library.uri(s.rows[row])
+    if s.query != "" { uri == s.player.track.uri } else { s.plays_here(uri, s.open_id()) }
+}

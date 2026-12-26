@@ -1,0 +1,102 @@
+/// What the player says is playing, and what was just pressed, which it may not know of yet.
+namespace sanguine
+
+/// How long a press on play, shuffle or repeat is believed over the player, in ms. On its way to what was asked for it
+/// still tells of how it was, and between two ways of repeating even that it doesn't repeat, which would blink.
+const BELIEVED_MS: u64 = 1_000
+
+/// The same for where the song is, here and on another device, and how far off the player may be to have done it.
+const PLACED_MS: u64 = 1_500
+const PLACED_AWAY_MS: u64 = 4_000
+const PLACED_NEAR: u64 = 1_500
+
+/// Until when each of them is, and what the player said last if that was something else.
+pub struct Presses { play: u64 = 0, place: u64 = 0, shuffle: u64 = 0, repeat: u64 = 0, said: Option<sanguine.player.Player> = .None }
+
+/// Puts what was pressed in place of what the player says of it, while it is believed.
+fn App.believe_presses(mut s: App, mut p: sanguine.player.Player) {
+    let said = p.clone()
+    let other = false
+    if s.now_ms < s.presses.repeat && p.repeat != s.player.repeat { p.repeat = s.player.repeat; other = true }
+    if s.now_ms < s.presses.shuffle && p.shuffle != s.player.shuffle { p.shuffle = s.player.shuffle; other = true }
+    if s.now_ms < s.presses.play && p.busy() != s.player.busy() && p.track.uri == s.player.track.uri && p.error == "" {
+        p.status = s.player.status
+        p.position_ms = s.player.position_ms
+        p.at_ms = s.player.at_ms
+        other = true
+    }
+    if s.now_ms < s.presses.place {
+        let (theirs, ours) = (p.position_at(s.now_ms), s.player.position_at(s.now_ms))
+        if p.track.uri != s.player.track.uri || p.error != "" || std.num.max(theirs, ours) - std.num.min(theirs, ours) <= PLACED_NEAR { s.presses.place = 0 } else {
+            p.position_ms = ours
+            p.at_ms = s.now_ms
+            other = true
+        }
+    }
+    s.presses.said = if other { .Some(said) } else { .None }
+}
+
+/// Shows the song at `ms` from now on, as it was just asked to go there.
+fn App.place(mut s: App, ms: u64) {
+    s.player.pin(ms, s.now_ms)
+    s.presses.place = s.now_ms + (if s.away() { PLACED_AWAY_MS } else { PLACED_MS })
+}
+
+/// The next song is asked for. The first one coming up shows at once, where that is known and may play.
+fn App.next_song(mut s: App) {
+    s.back_until = 0
+    s.presses.place = 0
+    if s.coming() > 0 && s.player.track.uri != "" && !s.barred(s.up_next[0].song) {
+        // Pressed again before the last one started, those passed by are told of on the way.
+        let were: Vec<(str, str)> = []
+        if s.lands is .Some(l) { were = s.passed.clone(); were.insert(0, (l.before.clone(), "")) ?? () }
+        s.set_off(0, PLAYS_IN, .None)
+        for one in s.passed { were.push(one.clone()) }
+        s.passed = move were
+    }
+    s.ask(.Next)
+}
+
+/// In how many ms the player is believed again, when it said something else than what was pressed.
+pub fn App.presses_left(s: App) -> Option<u64> {
+    if s.presses.said is .None { return .None }
+    let until = std.num.max(std.num.max(s.presses.play, s.presses.place), std.num.max(s.presses.shuffle, s.presses.repeat))
+    .Some(until.saturating_sub(s.now_ms))
+}
+
+/// The player had its time, and still says something else: then that is how it is.
+pub fn App.end_presses(mut s: App) {
+    if s.presses_left() != .Some(0) { return }
+    let .Some(p) = std.mem.replace(mut s.presses.said, .None) else { return }
+    s.heard(move p)
+}
+
+/// Takes in what the engine says is playing, without undoing what was just clicked.
+pub fn App.heard(mut s: App, move p: sanguine.player.Player) {
+    s.song_told(p.track.uri, p.error != "")
+    if s.pending != "" {
+        if p.track.uri == s.pending || (p.status is .Playing) && !(s.lands is .Some(l) && s.now_ms < l.until && (p.track.uri == l.before || has_song(s.passed, p.track.uri))) || p.error != "" {
+            s.pending = ""
+        } else {
+            p.track = s.player.track.clone()
+            p.status = .Loading
+            p.position_ms = 0
+        }
+    }
+    if s.now_ms < s.volume_until { p.volume = s.player.volume }
+    s.believe_presses(mut p)
+    // The artist who plays is the one most likely to be opened.
+    if s.can_play() && p.track.artist_uri != s.player.track.artist_uri && is_artist(p.track.artist_uri) && !s.library.listeners.contains(p.track.artist_uri) { s.ask(.Listeners(p.track.artist_uri.clone())) }
+    if p.status is .Playing && !(s.player.status is .Playing) { s.offline = false }
+    s.heard_from(p.context.clone())
+    s.player = move p
+    s.hear_error()
+}
+
+/// Says why a song didn't play, once.
+fn App.hear_error(mut s: App) {
+    let why = s.player.error.clone()
+    if why == s.play_error { return }
+    s.play_error = why.clone()
+    if why.starts_with(UNREACHED) { s.offline = true } else if why != "" { s.say_words(why, if s.last_play is .Some(_) { .Some(.PlayAgain) } else { .None }) }
+}

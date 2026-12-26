@@ -1,0 +1,371 @@
+/// What is done with several songs at once. All of it shows at once, goes to the engine as one request with a number, and is
+/// taken back as one: by Undo, or when the engine says that it couldn't be done.
+namespace sanguine
+
+/// A change of several songs that the engine has yet to answer.
+struct Many { asked: u64, what: ManyWhat, spots: Vec<u64>, out: Vec<(u64, u64)> = [] }
+
+@derive(Eq, Show)
+enum ManyWhat {
+    Put { id: str, on: bool }
+    Remove { id: str }
+    Like { on: bool }
+    Queue
+}
+
+/// What the playlists of the submenu hold of the songs the menu is for, each song counted once.
+struct Among {
+    asked: u64 = 0
+    spots: Vec<u64> = []
+    has: Map<str, u64> = Map.new()
+}
+
+/// How a playlist stands to several songs.
+@derive(Copy, Eq, Show)
+enum Share { None, Some, All }
+
+fn each_once(spots: Vec<u64>) -> Vec<u64> {
+    let seen: Set<u64> = Set.new()
+    [spot for spot in spots if seen.insert(spot)]
+}
+
+fn set_of(spots: Vec<u64>) -> Set<u64> {
+    let all: Set<u64> = Set.new()
+    for spot in spots { let _ = all.insert(spot) }
+    all
+}
+
+/// What can be done with all of the songs `spots`, which are the rows selected, or in the `queue` those. Only what makes sense for each of them.
+fn App.many_choices(s: App, spots: Vec<u64>, queue: bool) -> Vec<Choice> {
+    let songs = each_once(spots)
+    let does: Vec<Choice> = []
+    if s.can_play() {
+        let lacking = [spot for spot in songs if !s.library.is_liked(s.library.uri(spot))].len()
+        does.push(if lacking > 0 { choice(.HeartOutline, "Add $lacking to Liked Songs", .LikeMany(true)) } else { choice(.Heart, "Remove ${songs.len()} from Liked Songs", .LikeMany(false)) })
+    }
+    does.push(choice(.ListPlus, "Add to playlist", .OpenMore))
+    if queue && s.can_play() { does.push(Choice { dead: s.barred_there("unqueue"), hint: if s.barred_there("unqueue") { NOT_THERE } else { "" }, ..choice(.QueueLess, "Remove ${spots.len()} from queue", .UnqueueMany) }) }
+    if !queue && s.query == "" && s.editable(s.open) { does.push(choice(.ListMinus, "Remove ${spots.len()} from playlist", .RemoveMany)) }
+    let plays = [spot for spot in spots if !s.barred(s.library.song(spot))].len()
+    if s.can_play() && plays > 0 { does.push(Choice { dead: s.barred_there("queue"), hint: if s.barred_there("queue") { NOT_THERE } else { "" }, ..choice(.ListEnd, "Add $plays to queue", .QueueMany) }) }
+    let goes: Vec<Choice> = []
+    let first = s.library.song(spots[0])
+    let kept = s.library.songs.values_view()
+    let (one, artist, album) = (songs.len() == 1, true, true)
+    for spot in songs {
+        if kept[spot].artist_uri != kept[spots[0]].artist_uri { artist = false }
+        if kept[spot].album_uri != kept[spots[0]].album_uri { album = false }
+    }
+    if one { goes = radio_choice(first.uri, first.title) } else if artist { goes = radio_choice(first.artist_uri, first_name(first.artist)) }
+    if artist && s.elsewhere(first.artist_uri) { goes.push(choice(.Person, "Go to artist", .Visit { id: first.artist_uri.clone(), name: first_name(first.artist), cover: first.cover.clone() })) }
+    if album && s.elsewhere(first.album_uri) { goes.push(choice(.Disc, "Go to album", .Visit { id: first.album_uri.clone(), name: first.album.clone(), cover: first.cover.clone() })) }
+    let links: Vec<str> = []
+    for spot in songs { if link_of(s.library.uri(spot)) is .Some(link) { links.push(link) } }
+    let copies: Vec<Choice> = []
+    if links.len() > 0 { copies.push(choice(.Link, if links.len() == 1 { "Copy link" } else { "Copy ${links.len()} links" }, .CopyLink(std.text.join(links, "\n")))) }
+    grouped([does, goes, copies])
+}
+
+/// A new playlist for the songs of the menu, and those they can go into: all but the list `source` they are from.
+fn App.many_lists(s: App, source: str) -> Vec<Choice> {
+    let own: Vec<Choice> = []
+    for i in 0..s.library.playlists.len() { if s.editable(i) && s.library.playlists[i].id != source { own.push(choice(.List, s.library.playlists[i].name, .PutMany { id: s.library.playlists[i].id.clone() })) } }
+    grouped([[choice(.Plus, "New playlist", .NewPlaylistWithMany)], own])
+}
+
+/// Asks which playlists hold the songs of the menu. Of those whose songs are here it is known.
+fn App.ask_among(mut s: App) {
+    s.last_many += 1
+    s.among = Among { asked: s.last_many, spots: each_once(s.menu.songs) }
+    s.count_among()
+    s.ask(.HoldersOf { uris: [s.library.uri(spot) for spot in s.among.spots], asked: s.last_many })
+}
+
+/// Counts them in the playlists whose songs are here.
+fn App.count_among(mut s: App) {
+    if s.among.spots.len() == 0 { return }
+    let wanted = set_of(s.among.spots)
+    for i in 0..s.library.playlists.len() {
+        if !s.editable(i) || !s.has_songs_of(i) { continue }
+        let there: Set<u64> = Set.new()
+        for spot in s.library.playlists[i].songs { if wanted.contains(spot) { let _ = there.insert(spot) } }
+        s.among.has.insert(s.library.playlists[i].id.clone(), there.len())
+    }
+}
+
+/// What the engine knows of some playlists and the songs of question `asked`.
+pub fn App.take_among(mut s: App, asked: u64, list: Vec<(str, Holding)>) {
+    if asked != s.among.asked { return }
+    for (id, now) in list {
+        let waits = false
+        for m in s.many { if m.what is .Put { id: other, .. } && other == id { waits = true } }
+        if !waits && now.has is .Some(n) && s.library.find(id) is .Some(i) && !s.has_songs_of(i) { s.among.has.insert(id.clone(), n) }
+    }
+}
+
+/// Nothing where that isn't known.
+fn App.share(s: App, id: str) -> Option<Share> {
+    let n = s.among.has.lookup(id)?
+    .Some(if n == 0 { .None } else if n >= s.among.spots.len() { .All } else { .Some })
+}
+
+/// Notes a change for the engine to answer, and gives it a number.
+fn App.begin_many(mut s: App, move what: ManyWhat, spots: Vec<u64>, out: Vec<(u64, u64)>) -> u64 {
+    s.last_many += 1
+    s.many.push(Many { asked: s.last_many, what, spots: spots.clone(), out: out.clone() })
+    s.last_many
+}
+
+/// Says that `n` songs were changed, with Undo when there is a way back.
+fn App.say_many(mut s: App, n: u64, one: str, many: str, asked: u64, undo: Option<Undo>) {
+    let does: Option<Msg> = if undo is .Some(what) { .Some(.Undo(what.clone())) } else { .None }
+    s.toast(Toast { id: 0, words: one.clone(), many: many.clone(), button: if does is .Some(_) { "Undo" } else { "" }, deeds: [Deed { does, songs: n, many: asked }] })
+}
+
+fn App.queue_many(mut s: App, spots: Vec<u64>) {
+    let plays = [spot for spot in spots if !s.barred(s.library.song(spot))]
+    if plays.len() == 0 { return }
+    let asked = s.begin_many(.Queue, plays, [])
+    s.say_many(plays.len(), "Song added to queue", "songs added to queue", asked, .None)
+    s.ask(.QueueAll { uris: [s.library.uri(spot) for spot in plays], asked })
+}
+
+/// Likes those of `spots` that aren't, or none of them any more.
+fn App.like_many(mut s: App, spots: Vec<u64>, on: bool) {
+    let songs = [spot for spot in each_once(spots) if s.library.is_liked(s.library.uri(spot)) != on]
+    if songs.len() == 0 { return }
+    let out = s.library.like_all(songs, on)
+    let asked = s.begin_many(.Like(on), songs, out)
+    s.hearts_changed()
+    s.say_many(songs.len(), if on { "Song added to Liked Songs" } else { "Song removed from Liked Songs" }, if on { "songs added to Liked Songs" } else { "songs removed from Liked Songs" }, asked,
+        .Some(.Many { asked, id: sanguine.library.LIKED, out, added: if on { songs.clone() } else { [] } }))
+    s.ask(.LikeAll { uris: [s.library.uri(spot) for spot in songs], on, asked })
+}
+
+fn App.hearts_changed(mut s: App) {
+    s.card_changed()
+    s.refresh_rows()
+    s.renew_menu()
+}
+
+/// Takes `rows` out of the open playlist.
+fn App.remove_many(mut s: App, rows: Vec<u64>, mut cmds: ui.Cmds<Msg>) {
+    if s.query != "" || !s.editable(s.open) || rows.len() == 0 { return }
+    let (id, name, songs) = (s.open_id(), s.library.playlists[s.open].name.clone(), s.rows.clone())
+    let gone = Vec.filled(songs.len(), false)
+    for row in rows { gone[row] = true }
+    // A song can be in there twice, so the engine is told which copies.
+    let seen: Map<u64, u64> = Map.new()
+    let named: Vec<(str, u64)> = []
+    let out: Vec<(u64, u64)> = []
+    for i in 0..songs.len() {
+        let copy = seen.lookup(songs[i]) ?? 0
+        seen.insert(songs[i], copy + 1)
+        if gone[i] { named.push((s.library.uri(songs[i]), copy)); out.push((i, songs[i])) }
+    }
+    s.library.playlists[s.open].songs = [songs[i] for i in 0..songs.len() if !gone[i]]
+    let asked = s.begin_many(.Remove(id.clone()), [o.1 for o in out], out)
+    s.refresh_rows()
+    // The keys stay in the list, on what came up.
+    for row in out { if s.focus == row_id(row.0) && s.rows.len() > 0 { cmds.focus(row_id(std.num.min(row.0, s.rows.len() - 1))) } }
+    s.say_many(out.len(), "Song removed from $name", "songs removed from $name", asked, .Some(.Many { asked, id: id.clone(), out, added: [] }))
+    s.ask(.RemoveRows { id, rows: named, asked })
+}
+
+/// Puts those of `spots` in playlist `id` that aren't in it, or takes them out when all are. Where that isn't known they are
+/// put in, which the engine does only for those that aren't.
+fn App.put_many(mut s: App, id: str, spots: Vec<u64>, on: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.library.find(id) else { return }
+    if !s.editable(i) { return }
+    let songs = each_once(spots)
+    let (here, name) = (s.has_songs_of(i), s.library.playlists[i].name.clone())
+    let there: Set<u64> = if here { set_of(s.library.playlists[i].songs) } else { Set.new() }
+    let known = s.among.has.lookup(id)
+    let changed = if here { [spot for spot in songs if there.contains(spot) != on] } else { songs.clone() }
+    let n = if here { changed.len() } else if on && known is .Some(has) { songs.len().saturating_sub(has) } else { songs.len() }
+    let out: Vec<(u64, u64)> = []
+    if here && on { for spot in changed { s.library.playlists[i].songs.push(spot) } }
+    if here && !on {
+        let gone = set_of(changed)
+        let all = s.library.playlists[i].songs.clone()
+        for at in 0..all.len() { if gone.contains(all[at]) { out.push((at, all[at])) } }
+        s.library.playlists[i].songs = [spot for spot in all if !gone.contains(spot)]
+    }
+    s.among.has.insert(id.clone(), if on { s.among.spots.len() } else { 0 })
+    let asked = s.begin_many(.Put { id: id.clone(), on }, songs, out)
+    let words = if on { "added to" } else { "removed from" }
+    if n > 0 { s.say_many(n, "Song $words $name", "songs $words $name", asked, .Some(.Many { asked, id: id.clone(), out, added: if on { changed.clone() } else { [] } })) }
+    s.ask(.PutAll { id: id.clone(), uris: [s.library.uri(spot) for spot in songs], on, asked })
+    if !here || i != s.open || s.query != "" { return }
+    let had = s.focus
+    let rows = s.rows.len()
+    s.refresh_rows()
+    // The dots the menu came from may be gone, or on another row.
+    if s.picks.count == 0 { s.menu.about = .None }
+    for row in s.rows.len()..rows { if had == row_id(row) && s.rows.len() > 0 { cmds.focus(row_id(s.rows.len() - 1)) } }
+}
+
+/// Whether page `id` holds songs that can go into a playlist. A radio that is still looked for has none to give, nor has a list
+/// known to be empty.
+fn App.gives_songs(s: App, id: str) -> bool {
+    if !(page_kind(id) is .Album | .Likes | .Playlist) || id.starts_with(RADIO) { return false }
+    !(s.library.find(id) is .Some(i) && (s.library.playlists[i].state is .Done) && s.library.playlists[i].songs.len() == 0 && page_kind(id) != .Likes)
+}
+
+/// The songs of list `id` once all of them are here, or none.
+fn App.whole_list(mut s: App, id: str) -> Vec<u64> {
+    let .Some(i) = s.library.find(id) else { return [] }
+    s.fill_likes(i)
+    if s.library.playlists[i].state is .Done { s.library.playlists[i].songs.clone() } else { [] }
+}
+
+/// Puts all songs of list `from` that aren't there yet in playlist `to`, as soon as they are here. It takes none out.
+fn App.put_list(mut s: App, from: str, to: str) {
+    let .Some(i) = s.library.find(to) else { return }
+    if from == to || !s.editable(i) { return }
+    let songs = s.whole_list(from)
+    if songs.len() == 0 {
+        let (name, cover) = if s.menu.about is .Some(.Page { id, name, cover }) && id == from { (name.clone(), cover.clone()) } else { ("", "") }
+        let at = s.reach(from, name, cover)
+        s.use_guessed(from)
+        songs = s.whole_list(from)
+        if songs.len() == 0 {
+            if s.library.playlists[at].state is .Done { return }
+            for (a, b) in s.list_puts { if a == from && b == to { return } }
+            s.list_puts.push((from.clone(), to.clone()))
+            s.load_list(at)
+            return
+        }
+    }
+    let there: Set<u64> = if s.has_songs_of(i) { set_of(s.library.playlists[i].songs) } else { Set.new() }
+    let lacks = false
+    for spot in songs { if !there.contains(spot) { lacks = true } }
+    if !lacks || s.menu.source == from && s.share(to) == .Some(.All) {
+        s.toast(Toast { id: 0, tone: .Told, words: "Already in ${s.library.playlists[i].name}" })
+        return
+    }
+    let cmds = ui.Cmds.new<Msg>()
+    s.put_many(to, songs, true, mut cmds)
+}
+
+/// The songs of list `id` came, or they couldn't be had: what was to be done with them is.
+fn App.put_waiting(mut s: App, id: str, here: bool) {
+    let due = [p.1.clone() for p in s.list_puts if p.0 == id]
+    if due.len() == 0 { return }
+    s.list_puts = [(p.0.clone(), p.1.clone()) for p in s.list_puts if p.0 != id]
+    for to in due { if here { s.put_list(id, to) } else { s.say_failed("Couldn’t add the songs", "", .Some(.PutList { from: id.clone(), to: to.clone() })) } }
+}
+
+/// Takes the last copy of each of `spots` out of playlist `i`.
+fn App.take_last(mut s: App, i: u64, spots: Vec<u64>) {
+    let gone = set_of(spots)
+    let kept: Vec<u64> = []
+    let songs = s.library.playlists[i].songs
+    for n in 0..songs.len() { let spot = songs[songs.len() - 1 - n]; if !gone.remove(spot) { kept.push(spot) } }
+    s.library.playlists[i].songs = [kept[kept.len() - 1 - n] for n in 0..kept.len()]
+}
+
+/// Takes back change `asked`, as far as it shows.
+fn App.unmake(mut s: App, id: str, out: Vec<(u64, u64)>, added: Vec<u64>) {
+    if id == sanguine.library.LIKED {
+        if added.len() > 0 { let _ = s.library.like_all(added, false) }
+        s.library.like_again(out)
+        s.hearts_changed()
+        return
+    }
+    let .Some(i) = s.library.find(id) else { return }
+    if s.has_songs_of(i) {
+        if added.len() > 0 { s.take_last(i, added) }
+        if out.len() > 0 { s.library.playlists[i].songs = sanguine.library.with_back(s.library.playlists[i].songs, out) }
+        if i == s.open && s.query == "" { s.refresh_rows() }
+    }
+    s.count_among()
+}
+
+fn App.undo_many(mut s: App, asked: u64, id: str, out: Vec<(u64, u64)>, added: Vec<u64>) {
+    s.unmake(id, out, added)
+    s.many.retain { m => m.asked != asked }
+    s.ask(.Restore { id: id.clone(), asked })
+}
+
+/// The engine is through with change `asked`: it made `made` of it, and the last `left` couldn't be.
+pub fn App.many_over(mut s: App, asked: u64, made: u64, left: u64, offline: bool) {
+    let found = Option<u64>.None
+    for i in 0..s.many.len() { if s.many[i].asked == asked { found = .Some(i) } }
+    // Taken back meanwhile, which the engine then does too.
+    let .Some(at) = found else { return }
+    let Ok(m) = try s.many.remove(at) else { return }
+    if left == 0 {
+        // Of a playlist that wasn't here it was a guess how many there would be.
+        if m.what is .Put { .. } { s.count_deed(asked, made) }
+        return
+    }
+    s.count_deed(asked, 0)
+    if m.what is .Like(on) {
+        let back = [m.spots[i] for i in m.spots.len() - std.num.min(left, m.spots.len())..m.spots.len()]
+        if on { let _ = s.library.like_all(back, false) } else { s.library.like_again(only_of(m.out, back)) }
+        s.hearts_changed()
+    }
+    if m.what is .Put { id, .. } {
+        let _ = s.among.has.remove(id)
+        if s.menu.open && s.among.spots.len() > 0 { s.ask(.HoldersOf { uris: [s.library.uri(spot) for spot in s.among.spots], asked: s.among.asked }) }
+    }
+    s.count_among()
+    if offline { s.offline = true; return }
+    let (did, sorry): (str, str) = match m.what {
+        .Put { on, .. } => if on { ("added", "Couldn’t add the songs") } else { ("removed", "Couldn’t remove the songs") }
+        .Remove(_) => ("removed", "Couldn’t remove the songs")
+        .Like(on) => if on { ("added", "Couldn’t add to Liked Songs") } else { ("removed", "Couldn’t remove from Liked Songs") }
+        .Queue => ("added", "Couldn’t add the songs")
+    }
+    let rest = [m.spots[i] for i in std.num.min(made, m.spots.len())..m.spots.len()]
+    let again: Option<Msg> = match m.what {
+        .Put { id, on } => .Some(.PutAgain { id: id.clone(), spots: m.spots.clone(), on })
+        // Which copies are left isn't known here.
+        .Remove(_) => .None
+        .Like(on) => .Some(.LikeAgain { spots: move rest, on })
+        .Queue => .Some(.QueueAgain(move rest))
+    }
+    let fix = if again is .None { "Try again" } else { "" }
+    s.say_failed(if made == 0 { sorry } else { "Only $made of ${made + left} $did" }, fix, again)
+}
+
+/// Those of `out` that are among `spots`, each where it would be without the others.
+fn only_of(out: Vec<(u64, u64)>, spots: Vec<u64>) -> Vec<(u64, u64)> {
+    let wanted = set_of(spots)
+    let kept: Vec<(u64, u64)> = []
+    let without: u64 = 0
+    for (at, spot) in out { if wanted.contains(spot) { kept.push((at - without, spot)) } else { without += 1 } }
+    kept
+}
+
+/// Has the toast about change `asked` say `songs` of them, or go when there are none.
+fn App.count_deed(mut s: App, asked: u64, songs: u64) {
+    for t in mut s.toasts.list { for d in mut t.deeds { if d.many == asked { d.songs = songs } } }
+    s.keep_deeds([[!(d.many == asked && songs == 0) for d in t.deeds] for t in s.toasts.list])
+}
+
+/// What was changed in Liked Songs and playlists counts again in a list the engine sent, which may be from before.
+fn App.many_again(mut s: App, id: str) {
+    for m in s.many {
+        if m.what is .Like(on) && id == sanguine.library.LIKED { let _ = s.library.like_all(m.spots, on) }
+        if m.what is .Put { id: other, on } && other == id && s.library.find(id) is .Some(i) {
+            if on {
+                let there = set_of(s.library.playlists[i].songs)
+                for spot in m.spots { if there.insert(spot) { s.library.playlists[i].songs.push(spot) } }
+            } else {
+                let gone = set_of(m.spots)
+                s.library.playlists[i].songs = [spot for spot in s.library.playlists[i].songs if !gone.contains(spot)]
+            }
+        }
+    }
+    s.count_among()
+}
+
+/// The engine stopped. What it was to do is lost, and so is what it knew for taking things back.
+fn App.drop_many(mut s: App) {
+    for m in std.mem.take(mut s.many) {
+        match m.what { .Put { id, .. } | .Remove(id) => s.library.set_state(id, .Waiting), .Like(_) => s.library.set_state(sanguine.library.LIKED, .Waiting), .Queue => () }
+    }
+    s.keep_deeds([[d.many == 0 for d in t.deeds] for t in s.toasts.list])
+}

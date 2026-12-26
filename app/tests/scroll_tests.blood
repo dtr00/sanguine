@@ -1,0 +1,311 @@
+namespace sanguine
+
+/// Long enough to scroll everywhere, with the part `area` on screen.
+priv fn full_of(area: Area) -> App {
+    let s = App.signed_in()
+    let lists: Vec<sanguine.library.Playlist> = []
+    for i in 0..40u64 { lists.push(sanguine.library.Playlist { name: "List $i", id: "p$i", state: .Waiting, mine: true }) }
+    s.set_account("in", "", "")
+    s.set_playlists(lists)
+    let songs: Vec<sanguine.library.Song> = []
+    for i in 0..5000u64 { songs.push(sanguine.library.Song.new("u$i", "Song $i", "Ann", "Album", 200_000)) }
+    let next: Vec<sanguine.library.Song> = []
+    let from: Vec<str> = []
+    for i in 0..50u64 { next.push(songs[i].clone()); from.push("context") }
+    s.add_songs("liked", "", songs, true, true)
+    at_liked(mut s)
+    let cmds = ui.Cmds.new<Msg>()
+    match area {
+        .Songs | .Lists => ()
+        .Queue => { s.set_queue(lined_up(next, from)); update(mut s, .ToggleQueue, mut cmds) }
+        .Settings => {
+            s.kept = .Some(sanguine.player.Kept {})
+            s.waiting = true
+            s.devices = [sanguine.player.Device { id: "a", name: "Desk" }]
+            update(mut s, .OpenSettings, mut cmds)
+            update(mut s, .ShowSettings(.Sound), mut cmds)
+        }
+        .Found => {
+            s = full()
+            update(mut s, .OpenSettings, mut cmds)
+            update(mut s, .FindSetting("e"), mut cmds)
+        }
+        .Menu | .More => {
+            update(mut s, .OpenMenu { about: .Row(0), x: 500.0, y: 300.0, above: 300.0, by_key: false, from: ui.Id.none() }, mut cmds)
+            s.menu.at = .Some(0)
+            s.menu.more_open = true
+        }
+        .Lyrics => { s = singing(true); sung_at(mut s, 0) }
+    }
+    s
+}
+
+priv fn area_id(area: Area) -> ui.Id {
+    let body = ui.key("root").child("body")
+    match area {
+        .Songs => body.child("page").child("songs_area")
+        .Lists => body.child("side").child("covers")
+        .Queue => body.child("panel").child("inside").child("body").child("next_area")
+        .Settings => settings_id().child("sides").child("page").child("area")
+        .Found => settings_id().child("sides").child("side").child("found")
+        .Menu => ui.key("root").child("menu").child("window").child("sheet_place").child("sheet").child("choices")
+        .More => ui.key("root").child("menu").child("window").child("more_place").child("more").child("choices")
+        .Lyrics => body.child("page").child("lyrics_area")
+    }
+}
+
+priv fn thumb_id(area: Area) -> ui.Id { area_id(area).child("bar").child("strip").child("place").child("grip").child("thumb") }
+
+/// What can be too tall for its room. The first menu never is.
+const AREAS: [Area; 7] = [Area.Songs, .Lists, .Queue, .Settings, .Found, .More, .Lyrics];
+
+/// A window that scrolls everywhere. The settings only do in one smaller than it can be made.
+priv fn sized(mut s: App, area: Area) -> (f32, f32) {
+    let (w, h) = if area is .Settings | .Found { (700.0f32, 380.0f32) } else { (OPEN_W, OPEN_H) }
+    s.view_w = w
+    s.view_h = h
+    drawn_soon(mut s)
+    (w, h)
+}
+
+test "each part is as tall as its scroll bar takes it to be" {
+    let search = answered("song")
+    for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H), (2560.0, 1440.0)] {
+        for chip in search.chips() {
+            on(mut search, .ShowChip(chip))
+            let w = found_scene(mut search, width, height)
+            let page = ui.key("root").child("body").child("page")
+            let .Some(r) = w.rect_of(page.child(if chip == .Songs { "songs_area" } else { "found_area" })) else { assert false; return }
+            assert std.f32.abs(r.h - search.room(.Songs, width, height).high) <= 0.5
+        }
+    }
+    for area in AREAS {
+        for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+            let s = full_of(area)
+            s.view_w = width
+            s.view_h = height
+            drawn_soon(mut s)
+            let sh = ui.Window.headless(.Dark)
+            let w = ui.Scene.open<Msg>(256, width, height)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+            let .Some(r) = w.rect_of(area_id(area)) else { assert false; return }
+            assert std.f32.abs(r.h - s.room(area, width, height).high) <= 0.5
+        }
+    }
+}
+
+test "the bar is there only under the pointer, moves nothing, and stays in hand outside" {
+    for area in AREAS {
+        let s = full_of(area)
+        let (width, height) = sized(mut s, area)
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, width, height)
+        settle(mut s, mut w, mut sh)
+        let .Some(r) = w.rect_of(area_id(area)) else { assert false; return }
+        assert w.rect_of(thumb_id(area)) is .None
+        w.input_with(mut s, .Move { x: r.x + 20.0, y: r.y + 30.0 }, show, update_into)
+        settle(mut s, mut w, mut sh)
+        assert w.rect_of(area_id(area)) == .Some(r)
+        let .Some(t) = w.rect_of(thumb_id(area)) else { assert false; return }
+        assert t.x + t.w < r.x + r.w && t.h >= BAR_LEAST && t.y == r.y + BAR_END
+        // Held a little down, then dragged out of the window's side to the very end and back.
+        let (x, y) = (t.x + 2.0, t.y + 9.0)
+        w.input_with(mut s, .Move { x, y }, show, update_into)
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        settle(mut s, mut w, mut sh)
+        assert s.room(area, width, height).at == 0.0
+        w.input_with(mut s, .Move { x: 400.0, y: y + 10.0 }, show, update_into)
+        settle(mut s, mut w, mut sh)
+        let .Some(moved) = w.rect_of(thumb_id(area)) else { assert false; return }
+        // The settings are only a little taller than their room.
+        assert moved.y == t.y + std.f32.min(10.0, s.room(area, width, height).bar().free) && s.room(area, width, height).at > 0.0
+        // The wheel can't pull it out of the hand.
+        let at = s.room(area, width, height).at
+        w.input_with(mut s, .Wheel { x: r.x + 20.0, y: r.y + 30.0, dy: 50.0 }, show, update_into)
+        assert s.room(area, width, height).at == at
+        w.input_with(mut s, .Move { x: 400.0, y: height + 900.0 }, show, update_into)
+        let room = s.room(area, width, height)
+        assert room.at == room.most() && room.most() > 0.0
+        w.input_with(mut s, .Move { x: 400.0, y: y - 300.0 }, show, update_into)
+        assert s.room(area, width, height).at == 0.0
+        w.input_with(mut s, .Up { x: 3.0, y: 3.0 }, show, update_into)
+        w.input_with(mut s, .Move { x: 4.0, y: 3.0 }, show, update_into)
+        settle(mut s, mut w, mut sh)
+        assert s.pull is .None && s.over is .None && (w.rect_of(thumb_id(area)) is .None) && !w.wants_frame_now()
+    }
+}
+
+test "a press beside the bar brings it there, and presses nothing under it" {
+    for area in AREAS {
+        let s = full_of(area)
+        let (width, height) = sized(mut s, area)
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, width, height)
+        settle(mut s, mut w, mut sh)
+        let .Some(r) = w.rect_of(area_id(area)) else { assert false; return }
+        let (x, y) = (r.x + r.w - 4.0, r.y + r.h - 8.0)
+        w.input_with(mut s, .Move { x: r.x + 20.0, y: r.y + 30.0 }, show, update_into)
+        settle(mut s, mut w, mut sh)
+        w.input_with(mut s, .Move { x, y }, show, update_into)
+        s.asks = []
+        let open = s.open
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        assert s.room(area, width, height).at > 0.0
+        settle(mut s, mut w, mut sh)
+        let .Some(t) = w.rect_of(thumb_id(area)) else { assert false; return }
+        assert t.y <= y && y <= t.y + t.h
+        w.input_with(mut s, .Up { x, y }, show, update_into)
+        assert s.asks.len() == 0 && s.open == open && s.menu.open == (area == .More)
+    }
+}
+
+test "a part with nothing to scroll has no bar" {
+    let s = full_of(.Songs)
+    s.rows = [0, 1, 2]
+    s.over = .Some(.Songs)
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    settle(mut s, mut w, mut sh)
+    assert w.rect_of(thumb_id(.Songs)) is .None
+}
+
+test "a page that went forgets the pointer, and one that is back is where it was left" {
+    let s = far_artist()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .ShowKinds(.Albums), mut cmds)
+    update(mut s, .OverArea(.Songs), mut cmds)
+    update(mut s, .Scroll(300.0), mut cmds)
+    let more = s.more
+    assert s.scroll == 300.0
+    update(mut s, .Open(1), mut cmds)
+    assert s.more == ArtistMore {}
+    update(mut s, .Back, mut cmds)
+    assert s.over is .None && s.more == more && s.scroll == 300.0
+}
+
+test "covers wait while the bar runs through the songs" {
+    let s = full_of(.Songs)
+    let cmds = ui.Cmds.new<Msg>()
+    let before = s.cover_stamp()
+    update(mut s, .PullBar { area: .Songs, from: 0.0, by: 0.0, stage: .Start }, mut cmds)
+    update(mut s, .PullBar { area: .Songs, from: 0.0, by: 200.0, stage: .Move }, mut cmds)
+    assert s.moving && s.scroll > 50_000.0 && s.cover_stamp() == before
+    update(mut s, .Pace, mut cmds)
+    assert s.moving && s.cover_stamp() == before
+    update(mut s, .Pace, mut cmds)
+    assert !s.moving && s.cover_stamp() != before
+}
+
+test "the wheel scrolls wherever the pointer is over a part" {
+    for area in AREAS {
+        let s = full_of(area)
+        let (width, height) = sized(mut s, area)
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, width, height)
+        settle(mut s, mut w, mut sh)
+        let .Some(r) = w.rect_of(area_id(area)) else { assert false; return }
+        // On a row or a tile, between them, and on the bar.
+        for (x, y) in [(20.0f32, 30.0f32), (r.w / 2.0, 95.0f32), (r.w - 4.0, 60.0f32)] {
+            w.input_with(mut s, .Move { x: r.x + x, y: r.y + y }, show, update_into)
+            settle(mut s, mut w, mut sh)
+            for dy in [4.0f32, -4.0] {
+                let before = s.room(area, width, height).at
+                w.input_with(mut s, .Wheel { x: r.x + x, y: r.y + y, dy }, show, update_into)
+                assert s.room(area, width, height).at == before + dy
+                settle(mut s, mut w, mut sh)
+            }
+        }
+    }
+}
+
+test "the wheel scrolls the songs over a row's three dots, and shuts a menu open there" {
+    let s = full_of(.Songs)
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    settle(mut s, mut w, mut sh)
+    let .Some(r) = w.rect_of(row_id(1).child("cells").child("dots").child("more")) else { assert false; return }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    w.input_with(mut s, .Wheel { x, y, dy: 4.0 }, show, update_into)
+    assert s.scroll == 4.0
+    w.input_with(mut s, .Move { x, y }, show, update_into)
+    settle(mut s, mut w, mut sh)
+    press(mut w, mut s, x, y)
+    assert s.menu.open
+    settle(mut s, mut w, mut sh)
+    w.input_with(mut s, .Wheel { x, y, dy: 4.0 }, show, update_into)
+    assert !s.menu.open
+}
+
+test "a menu stays while its own bar is used, and shuts when the list behind it scrolls" {
+    let s = full_of(.More)
+    let (width, height) = sized(mut s, .More)
+    let cmds = ui.Cmds.new<Msg>()
+    for stage in [ui.DragKind.Start, .Move, .End] { update(mut s, .PullBar { area: .More, from: 0.0, by: 90.0, stage }, mut cmds) }
+    assert s.menu.open && s.menu.more_open && s.menu.more_scroll > 0.0
+    // It is still pressed by a click on a choice, and the pointer may pass over the list.
+    update(mut s, .OverArea(.Songs), mut cmds)
+    update(mut s, .LeftArea(.Songs), mut cmds)
+    assert s.menu.open
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, width, height)
+    settle(mut s, mut w, mut sh)
+    w.input_with(mut s, .Wheel { x: 400.0, y: 640.0, dy: 60.0 }, show, update_into)
+    assert !s.menu.open && s.scroll == 60.0
+    // A right-click can't take the hand off a bar.
+    update(mut s, .PullBar { area: .Songs, from: 5.0, by: 0.0, stage: .Start }, mut cmds)
+    assert s.hands_full()
+}
+
+/// Sends `songs` as the engine does after a change: in parts of 200.
+priv fn sent_again(mut s: App, id: str, songs: Vec<sanguine.library.Song>, each: |App, bool| -> ()) {
+    let n: u64 = 0
+    while n < songs.len() {
+        let end = std.num.min(n + 200, songs.len())
+        let _ = s.take_songs(id, "", [songs[i].clone() for i in n..end], n == 0, end == songs.len(), false)
+        each(s, end == songs.len())
+        n = end
+    }
+}
+
+test "a long list that comes again after a change keeps its place and its rows until it is whole" {
+    let s = real()
+    let songs = [song("n$i") for i in 0..1_000u64]
+    // The first time it shows as it comes.
+    let shown: Vec<u64> = []
+    s.open = 1
+    let id = s.library.playlists[1].id.clone()
+    s.library.playlists[1].songs = []
+    sent_again(mut s, id, songs, { s, _ => shown.push(s.rows.len()) })
+    assert shown == [200, 400, 600, 800, 1_000]
+    s.scroll_to(700.0 * ROW_H)
+    let _ = songs.remove(3)?
+    sent_again(mut s, id, songs, { s, whole =>
+        // The song at the top stays there, one place further up the list.
+        assert s.scroll == (if whole { 699.0 } else { 700.0 }) * ROW_H && s.library.uri(s.rows[if whole { 699u64 } else { 700u64 }]) == "n700" && s.rows.len() == (if whole { 999 } else { 1_000 }) && s.waits() == !whole
+    })
+    assert s.library.uri(s.rows[3]) == "n4" && s.library.coming.len() == 0
+    // One that breaks off leaves what was there.
+    let _ = s.take_songs(id, "", [song("x")], true, false, false)
+    s.songs_failed(id, "No")
+    assert s.rows.len() == 999 && s.library.playlists[1].songs.len() == 999 && s.library.coming.len() == 0
+}
+
+test "a song liked or unliked while Liked Songs come again stays so" {
+    let s = real()
+    s.liked("c", true)
+    let _ = s.take_songs("liked", "", [song("a"), song("b")], true, false, false)
+    let _ = s.library.place(song("new"))
+    let _ = s.library.place(song("late"))
+    s.liked("new", true)
+    s.liked("a", false)
+    // These two are in the part that has yet to come.
+    s.liked("c", false)
+    s.liked("late", true)
+    assert s.take_songs("liked", "", [song("c"), song("late")], false, true, false)
+    assert [s.library.uri(i) for i in s.library.playlists[0].songs] == ["new", "b", "late"]
+    assert s.library.is_liked("new") && s.library.is_liked("late") && !s.library.is_liked("a") && !s.library.is_liked("c")
+    // Nothing of that is left for the next time.
+    let _ = s.take_songs("liked", "", [song("a")], true, false, false)
+    let _ = s.take_songs("liked", "", [song("c")], false, true, false)
+    assert s.library.is_liked("a") && s.library.is_liked("c") && !s.library.is_liked("new")
+}

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs every check: the window's types and tests, the engine's tests, the graphics-driver
+# chooser's, the finding of letters in every script, the moving of what scrolls, and the search of a network.
+set -e
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+"$here/scripts/dev" check
+"$here/scripts/dev" test app
+(cd "$here/engine" && cargo test)
+"$here/scripts/tests/gpu-pick"
+"$here/scripts/tests/letters"
+"$here/scripts/tests/scroll"
+"$here/scripts/tests/nearby"

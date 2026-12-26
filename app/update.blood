@@ -1,0 +1,966 @@
+/// What each click, key and tick does to the state. Controls change at once and the engine's
+/// next report confirms them. No I/O happens here: requests for the engine are left in `App.asks`.
+namespace sanguine
+
+/// Moves row `from` of the open playlist so that it ends up at row `to`.
+fn App.move_row(mut s: App, from: u64, to: u64) {
+    if !s.can_reorder() || from >= s.rows.len() || to >= s.rows.len() || from == to { return }
+    let spot = s.rows[from]
+    // The engine is told which row it lands in front of, as the rows stand now.
+    let next = if to < from { to } else { to + 1 }
+    let ask = sanguine.player.Ask.MoveIn {
+        id: s.library.playlists[s.open].id.clone(), uri: s.library.uri(spot), copy: copy_of(s.rows, from),
+        before: if next < s.rows.len() { s.library.uri(s.rows[next]) } else { "" },
+        before_copy: if next < s.rows.len() { copy_of(s.rows, next) } else { 0 },
+    }
+    let _ = s.library.playlists[s.open].songs.remove(from) ?? 0
+    s.library.playlists[s.open].songs.insert(to, spot) ?? ()
+    let picked = std.mem.replace(mut s.picks, Picks {})
+    // The others made room for it already.
+    s.rows = s.library.playlists[s.open].songs.clone()
+    if picked.count > 0 { s.carry_picks(picked, [after_move(i, from, to) for i in 0..s.rows.len()]) }
+    s.refresh_rows()
+    s.ask(move ask)
+}
+
+/// Refills the list on screen and goes back to its top. What a search found stays where it is, and what is new goes
+/// after it.
+fn App.show_rows(mut s: App) {
+    s.read_likes()
+    if s.query != "" { s.own_first() } else {
+        // What the search was made in is 100 bytes a song, and made again in a moment.
+        s.library.hay = []
+        s.library.hay_names = []
+        s.rows = s.library.playlists[s.open].songs.clone()
+    }
+    // A drag counts in the rows it began on.
+    s.drag = .None
+    s.song_glide.stop()
+    // Worked out here, once, rather than for every frame drawn.
+    s.rows_length = s.library.length_text(s.rows)
+    s.rows_rev += 1
+    s.scroll = 0.0
+    s.settle()
+    s.follow_picks()
+}
+
+/// Refills the list on screen, staying where it was scrolled to.
+fn App.refresh_rows(mut s: App) {
+    let sight = s.sight(.Songs, ROW_H)
+    let (at, were, glide) = (s.scroll, std.mem.take(mut s.rows), std.mem.replace(mut s.song_glide, Glide {}))
+    if s.query != "" { s.rows = were.clone() }
+    s.show_rows()
+    let m = matched(were.len(), s.rows.len(), { i, j => were[i] == s.rows[j] }, { _, _ => false })
+    // One that is still loading, or that a search is making, just fills up.
+    let whole = s.query == "" && s.showing() == .Songs && s.library.playlists[s.open].state is .Done
+    s.scroll_to(at + (if whole && m is .Some(c) { c.holds(sight) } else { 0.0 }))
+    if m is .Some(c) {
+        let (is, still, now) = (s.sight(.Songs, ROW_H), !s.glides() || !whole || s.lyrics.open, s.clock)
+        glide.follow(c, sight, is, still, now, NO_ROW) { i => (were[i], i + 1) }
+    }
+    s.song_glide = move glide
+}
+
+/// Puts the list at `at`, as far as it goes, where it stands still.
+fn App.scroll_to(mut s: App, at: f32) {
+    s.scroll = std.f32.clamp(at, 0.0, s.max_scroll())
+    s.settle()
+}
+
+/// Brings the song that is looked for into view, once its page has it. One that shows already stays where it is.
+fn App.bring_song(mut s: App) {
+    if s.sought == "" || s.showing() != .Songs { return }
+    for i in 0..s.rows.len() {
+        if s.library.uri(s.rows[i]) != s.sought { continue }
+        let (at, room) = (i.to_f32() * ROW_H, s.list_height(s.view_w, s.view_h) - ROW_H)
+        s.sought = ""
+        if at < s.scroll || at > s.scroll + room { s.scroll_to(at - room / 2.0) }
+        return
+    }
+    if s.library.playlists[s.open].state is .Done { s.sought = "" }
+}
+
+/// Adds song `spot` of the library to the queue.
+fn App.queue_song(mut s: App, spot: u64) {
+    let ask = sanguine.player.Ask.Queue(s.library.uri(spot))
+    s.say_done("Song added to queue", "songs added to queue", ask, .None)
+    s.ask(move ask)
+}
+
+/// Takes the song that was at `n` of the queue out of it.
+fn App.unqueue(mut s: App, n: u64, uri: str, uid: str, by_key: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.queue_place(n, uri, uid) else { return }
+    let (were, sight, had) = (s.up_next.clone(), s.sight(.Queue, QUEUE_ROW), s.focus == s.queue_row_id(i))
+    s.by_key = by_key
+    let before = s.coming_name(i + 1)
+    s.drop_coming(i)
+    s.follow_queue(were, sight, NO_ROW)
+    let asked = s.note_edit(i, uri, uid, .Removed)
+    let ask = sanguine.player.Ask.RemoveFromQueue { n: i, uri: uri.clone(), uid: uid.clone(), asked }
+    s.say_done("Song removed from queue", "songs removed from queue", ask, .Some(.Unqueued { removed: asked, n: i, song: were[i].clone(), before }))
+    s.ask(move ask)
+    // The keys stay in the list: on the song that came up, or the one before when it was the last.
+    if (by_key || had) && s.coming() > 0 { cmds.focus(s.queue_row_id(std.num.min(i, s.coming() - 1))) }
+}
+
+/// Puts the strip on the right away, and with it what is selected there.
+fn App.shut_panel(mut s: App) {
+    s.panel = .None
+    if s.picks.queue { s.clear_picks() }
+}
+
+/// Says why an explicit song doesn't play, in the engine's words.
+fn App.say_barred(mut s: App) { s.toast(Toast { id: 0, tone: .Told, words: BARRED_WORDS, button: "Open settings", deeds: [Deed { does: .Some(.GoToSettings(.Playback)) }], kind: "barred" }) }
+
+/// Takes row `row` out of playlist `i`.
+fn App.remove_row(mut s: App, i: u64, row: u64, mut cmds: ui.Cmds<Msg>) {
+    let songs = s.library.playlists[i].songs.clone()
+    let (id, uri) = (s.library.playlists[i].id.clone(), s.library.uri(songs[row]))
+    // A song can be in a playlist twice, so the engine is told which copy.
+    s.unlisted += 1
+    let removed = s.unlisted
+    let ask = sanguine.player.Ask.RemoveFrom { id: id.clone(), uri: uri.clone(), copy: copy_of(songs, row), asked: removed }
+    let _ = songs.remove(row) ?? 0
+    let (before, before_copy): (str, u64) = if row < songs.len() { (s.library.uri(songs[row]), copy_of(songs, row)) } else { ("", 0) }
+    s.library.playlists[i].songs = move songs
+    if i == s.open {
+        s.refresh_rows()
+        // The row that came up has the keys already, but for the last one.
+        if s.focus == row_id(s.rows.len()) && s.rows.len() > 0 { cmds.focus(row_id(s.rows.len() - 1)) }
+    }
+    let name = s.library.playlists[i].name.clone()
+    s.say_done("Song removed from $name", "songs removed from $name", ask, .Some(.Unlisted { removed, id, uri, before, before_copy }))
+    s.ask(move ask)
+}
+
+/// Gives playlist `id` another name. It may be gone by now, deleted on another device.
+fn App.rename_list(mut s: App, id: str, name: str) {
+    let .Some(i) = s.library.find(id) else { return }
+    if !s.editable(i) || name == s.library.playlists[i].name { return }
+    s.library.playlists[i].name = name.clone()
+    s.note_change(id, .Named(name.clone()))
+    s.ask(.Rename { id: id.clone(), name: name.clone() })
+}
+
+/// Deletes playlist `id`.
+fn App.delete_list(mut s: App, id: str) {
+    let .Some(i) = s.library.find(id) else { return }
+    if !s.editable(i) { return }
+    let open = s.open_id()
+    let (were, sight) = (s.list_rows(), s.sight(.Lists, s.side_row()))
+    let before = s.own_id((s.own_place(id) ?? 0) + 1)
+    let list = s.library.playlists.remove(i) ?? sanguine.library.Playlist { name: "" }
+    s.library.rev += 1
+    s.bringing.retain { b => b.list.id != id }
+    s.follow_lists(were, sight)
+    if s.library.find(open) is .Some(at) { s.open = at; s.tidy_steps() } else { s.start_over() }
+    s.set_deleted(id, true)
+    s.note_change(id, .Gone)
+    // A page of playlists that just lost one may end above where it was scrolled to.
+    s.scroll_to(s.scroll)
+    s.forget_unlisted()
+    let ask = sanguine.player.Ask.DeletePlaylist(id.clone())
+    s.say_done("Playlist deleted", "playlists deleted", ask, .Some(.Dropped { list, before }))
+    s.ask(move ask)
+}
+
+/// Shows song `spot` of the library in the player at once, before the engine answers.
+fn App.load(mut s: App, spot: u64) {
+    s.player.track = s.library.song(spot)
+    s.player.status = .Playing
+    s.player.error = ""
+    s.player.pin(0, s.now_ms)
+    s.drop_queue_undos()
+}
+
+/// Asks for the song now in the player, and keeps that for when it doesn't start.
+fn App.ask_play(mut s: App, move what: sanguine.player.Ask) {
+    s.player.status = .Loading
+    s.pending = s.player.track.uri.clone()
+    s.last_play = if what is .PlayList { uris, .. } && uris.len() > AGAIN_MOST { .None } else { .Some((s.player.track.clone(), what.clone())) }
+    s.ask(move what)
+}
+
+/// Longer lists of songs aren't worth the memory.
+const AGAIN_MOST: u64 = 200
+
+fn App.ask(mut s: App, move what: sanguine.player.Ask) { s.asks.push(move what) }
+
+/// Shown at once; the engine says whether the running player has to wait for it.
+fn App.set_kept(mut s: App, k: sanguine.player.Kept) {
+    s.kept = .Some(k.clone())
+    s.ask(.Set(k.clone()))
+}
+
+/// Takes the colors of the theme, or the desktop's.
+fn App.take_look(mut s: App) {
+    s.dark = match s.theme { .Light => false, .Dark => true, .System => s.desktop_dark ?? s.dark }
+}
+
+/// What the engine says about the computer.
+pub fn App.on_computer(mut s: App, computer: sanguine.player.Computer, look: str) {
+    s.computer = computer.clone()
+    s.desktop_dark = if look == "dark" { .Some(true) } else if look == "light" { .Some(false) } else { .None }
+    s.take_look()
+}
+
+/// Shows entry `i` of the library, fetching its songs the first time.
+fn App.go(mut s: App, i: u64) {
+    s.sought = ""
+    if i >= s.library.playlists.len() { return }
+    s.hide_lyrics()
+    s.leave_picks()
+    s.open = i
+    s.query = ""
+    s.hits = Hits {}
+    s.looking = false
+    s.more = ArtistMore {}
+    s.late = false
+    s.since = s.asked_since(s.library.playlists[i].id.clone())
+    s.forget_landed()
+    s.lines_late = false
+    s.nobody = ""
+    s.open_guessed()
+    s.show_rows()
+    if s.on_home() { s.fill_home(); s.ask(.Home) }
+    s.ask_maker()
+    let id = s.open_id()
+    if is_artist(id) && !s.library.listeners.contains(id) { s.ask(.Listeners(id.clone())) }
+    // What they show may have changed since.
+    if page_kind(id) == .Person { s.ask(.Person(id)) }
+    // The engine knows of most whether they changed, and asks Spotify about the others.
+    let p = s.library.playlists[s.open]
+    if p.state is .Done && !s.is_radio(s.open) && s.can_play() && p.id.starts_with("spotify:playlist:") { s.ask(.LookAt(p.id.clone())) }
+    s.load_list(s.open)
+}
+
+/// The page on screen, to come back to.
+fn App.here(s: App) -> Place {
+    let searched = s.query != ""
+    Place { id: s.library.playlists[s.open].id.clone(), query: s.query.clone(), rows: if searched { s.rows.clone() } else { [] }, hits: s.hits.clone(), more: s.more, scroll: s.scroll, answered: !s.searching() && s.search_why == "" && !s.hits.lost, lyrics: s.lyrics.open }
+}
+
+/// Makes the page on screen the one to go back to. What was ahead is no longer.
+fn App.leave(mut s: App) {
+    s.trail.push(s.here())
+    s.ahead = []
+}
+
+/// Opens entry `i` of the library as a step that can be taken back.
+fn App.open_new(mut s: App, i: u64) {
+    if i != s.open || s.query != "" || s.lyrics.open { s.leave() }
+    s.go(i)
+}
+
+/// Opens Liked Songs with nothing to go back to, for when the open list is gone. The lyrics stay over it.
+fn App.start_over(mut s: App) {
+    let lyrics = s.lyrics.open
+    s.trail = []
+    s.ahead = []
+    s.go(0)
+    if lyrics { s.toggle_lyrics() }
+}
+
+/// Shows a page again as it was left.
+fn App.return_to(mut s: App, move p: Place) {
+    // The page under the lyrics never left.
+    if p.lyrics != s.lyrics.open && p.id == s.open_id() && p.query == s.query { if p.lyrics { s.show_lyrics() } else { s.hide_lyrics() }; return }
+    let .Some(i) = s.library.find(p.id) else { return }
+    s.go(i)
+    s.more = p.more
+    if p.query != "" {
+        s.query = p.query.clone()
+        s.rows = p.rows.clone()
+        s.hits = Hits { due: !p.answered, lost: false, ..p.hits.clone() }
+        s.looking = !p.answered
+        s.search_why = ""
+        s.asking.ready = false
+        s.show_rows()
+        if s.looking { s.use_answers(); s.refresh_rows(); s.ask_now(true) }
+    }
+    s.scroll_to(p.scroll)
+    if p.lyrics { s.show_lyrics() }
+}
+
+/// The pages whose list is still in the library. Those now next to themselves, or to the page on
+/// screen, are one step and not two.
+fn App.still_there(s: App, move places: Vec<Place>) -> Vec<Place> {
+    let kept: Vec<Place> = []
+    for p in move places {
+        if s.library.find(p.id) is .None { continue }
+        let n = kept.len()
+        if n > 0 && kept[n - 1].same_page(p) { kept.truncate(n - 1) }
+        kept.push(p)
+    }
+    let n = kept.len()
+    if n > 0 && kept[n - 1].same_page(s.here()) { kept.truncate(n - 1) }
+    kept
+}
+
+fn Place.same_page(p: Place, other: Place) -> bool { p.id == other.id && p.query == other.query && p.lyrics == other.lyrics }
+
+/// Drops the steps back and forward that would lead nowhere from the page on screen.
+fn App.tidy_steps(mut s: App) {
+    s.trail = s.still_there(std.mem.take(mut s.trail))
+    s.ahead = s.still_there(std.mem.take(mut s.ahead))
+}
+
+/// Shows the open list again, or the lyrics where the search was made from them. The step the search was is undone with it.
+fn App.end_search(mut s: App) {
+    s.leave_picks()
+    s.query = ""
+    let n = s.trail.len()
+    if n > 0 && s.trail[n - 1].lyrics && s.trail[n - 1].id == s.open_id() && s.trail[n - 1].query == "" { s.show_lyrics() }
+    s.tidy_steps()
+    s.hits = Hits {}
+    s.looking = false
+    s.show_rows()
+    // What came during the search isn't on it yet.
+    if s.on_home() { s.fill_home() }
+}
+
+/// Asks for the songs of entry `i` of the library unless they are here or on their way.
+fn App.load_list(mut s: App, i: u64) {
+    let state = s.library.playlists[i].state.clone()
+    if (state is .Waiting) || (state is .Failed(_)) {
+        s.library.playlists[i].state = .Loading
+        let p = s.library.playlists[i]
+        s.ask(if p.id.starts_with(RADIO) { .Radio(p.radio_of.clone()) } else { .Load(p.id.clone()) })
+    }
+}
+
+/// Asks who made the open page, unless that is known. The engine asks Spotify once for each album and person.
+fn App.ask_maker(mut s: App) {
+    let p = s.library.playlists[s.open]
+    if p.by == "" && !p.mine && (p.id.starts_with("spotify:playlist:") || p.id.starts_with("spotify:album:")) { s.ask(.Maker(p.id.clone())) }
+}
+
+/// Puts a playlist in hand back where it was.
+fn App.drop_carried(mut s: App) {
+    if s.holds_list() {
+        s.put_down()
+        s.carry = .None
+    }
+}
+
+/// Shuts the dialog for a new playlist.
+fn App.shut_naming(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    s.name_left = (s.naming ?? "").clone()
+    s.naming = .None
+    s.unmade = ""
+    // The window behind can only be gone back to once it has been drawn without the dialog over it.
+    cmds.after(std.time.millis(0), .DialogDrawn)
+}
+
+/// Shuts the dialog for a playlist's new name.
+fn App.shut_renaming(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    s.rename_left = (s.renaming ?? "").clone()
+    s.renaming = .None
+    cmds.after(std.time.millis(0), .DialogDrawn)
+}
+
+/// Shuts the question about deleting a playlist.
+fn App.shut_deleting(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    s.deleting = .None
+    cmds.after(std.time.millis(0), .DialogDrawn)
+}
+
+fn App.shut_clearing(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    s.clearing = false
+    cmds.after(std.time.millis(0), .DialogDrawn)
+}
+
+fn App.shut_settings(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    s.settings = false
+    s.slide = .None
+    cmds.after(std.time.millis(0), .DialogDrawn)
+}
+
+/// The entry of the library for page `id`, added if it is new.
+fn App.reach(mut s: App, id: str, name: str, cover: str) -> u64 {
+    if s.library.find(id) is .Some(i) { return i }
+    let radio_of = if id.starts_with(RADIO) { id[RADIO.len()..].clone() } else { "" }
+    if radio_of != "" && s.radio_of(radio_of) is .Some(i) { return i }
+    s.library.playlists.push(sanguine.library.Playlist { name: name.clone(), id: id.clone(), cover: cover.clone(), state: if page_kind(id) is .Home | .Shelf | .Person | .Likes { .Done } else { .Waiting }, visiting: true, radio_of })
+    s.library.playlists.len() - 1
+}
+
+/// Plays list `id` from its first song, or as soon as its songs are here: the player has to be told which song to start with.
+fn App.play_list(mut s: App, id: str) {
+    s.play_next = ""
+    let .Some(i) = s.library.find(id) else { return }
+    s.use_guessed(id)
+    // It may be played without having been opened.
+    s.fill_likes(i)
+    if s.library.playlists[i].songs.len() == 0 {
+        if s.library.playlists[i].state is .Done { return }
+        s.play_next = id.clone()
+        s.load_list(i)
+        return
+    }
+    let songs = s.library.playlists[i].songs.clone()
+    let .Some(first) = s.first_allowed(songs) else { s.say_barred(); return }
+    s.load(songs[first])
+    s.ask_play(s.play_ask(id, songs, first))
+    s.note_started(id)
+}
+
+/// What has the keys in the settings when nothing else does: the page's button, or the search while it shows what it found.
+fn App.settings_focus(s: App) -> ui.Id { if s.settings_query.trim() == "" { settings_nav_id(s.shown_settings()) } else { settings_search_id() } }
+
+/// Where the keys go in the dialog that is open, if one is.
+fn App.dialog_focus(s: App) -> Option<ui.Id> {
+    if s.naming is .Some(_) { return .Some(naming_id()) }
+    if s.renaming is .Some(_) { return .Some(rename_id()) }
+    if s.deleting is .Some(_) { return .Some(keep_id()) }
+    if s.leaving_account { return .Some(stay_id()) }
+    if s.clearing { return .Some(keep_cache_id()) }
+    if s.settings { .Some(s.settings_focus()) } else { .None }
+}
+
+/// Gives the keys back to the dialog after a press on the window's own controls.
+fn App.keep_typing(s: App, mut cmds: ui.Cmds<Msg>) { if s.dialog_focus() is .Some(id) { cmds.focus(id) } }
+
+/// Applies one message.
+pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    // The window may have shut the menu itself.
+    s.end_picks()
+    act(mut s, move msg, mut cmds)
+    s.end_picks()
+    s.keep_place()
+    let _ = s.tend_toasts()
+}
+
+/// Whether what is being done was asked for with the keyboard: a shortcut, or the part that shows it has the keys. That
+/// can be the search all the while the pointer clicks elsewhere.
+fn App.with_keys(s: App) -> bool { s.typed || !s.held && !s.focus.is_none() }
+
+fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let needs_player = match msg {
+        .Toggle | .Next | .Previous | .Scrub(_) | .ScrubEnd | .Shuffle | .NextRepeat | .PlayRow(_) | .Like(_) | .SkipTo(_) | .DragComing { .. } | .Unqueue { .. } | .QueueSong(_) | .PlayList { .. } | .SingFrom(_) | .PressMark(_) | .PressComing(_) | .UnqueueMany | .LikeMany(_) | .QueueMany => true
+        _ => false
+    }
+    // With no player to answer, a press would show a state that isn't true.
+    if needs_player && !s.can_play() { return }
+    if !msg.by_itself() && !(msg is .OverArea(_) | .LeftArea(_)) { s.by_key = false }
+    // Nor on a device that wouldn't do it.
+    if s.away() {
+        let what = match msg { .Toggle | .PlayRow(_) | .PlayList { .. } | .PressMark(_) | .PressComing(_) => "play", .Next | .SkipTo(_) => "next", .Previous => "previous", .Shuffle => "shuffle", .NextRepeat => "repeat", .Scrub(_) | .ScrubEnd | .SingFrom(_) => "seek", .QueueSong(_) | .QueueMany | .QueueAgain(_) => "queue", .Unqueue { .. } | .UnqueueMany => "unqueue", .DragComing { .. } => "reorder", _ => "" }
+        if what != "" && s.barred_there(what) { return }
+    }
+    if msg.turns() { s.turned = if s.with_keys() { 0 } else { s.clock } }
+    // Whatever else is played or stopped, a list still on its way doesn't cut in.
+    if msg is .Toggle | .Next | .Previous | .PlayRow(_) | .SkipTo(_) { s.play_next = "" }
+    // A menu shuts for anything done beside it, such as scrolling the list or a shortcut.
+    if !msg.leaves_menu() { s.menu.open = false; s.hide_tip() }
+    s.leave_gone()
+    // The list stays where the hand has its bar.
+    if s.queue_drag is .Some(_) && (msg is .Roll { area: .Queue, .. }) { return }
+    if s.pull is .Some(_) && (msg is .Scroll(_) | .SideScroll { .. } | .Roll { .. }) { return }
+    match move msg {
+        .Wake => ()
+        .ByKey(what) => {
+            s.typed = true
+            let typing = s.menu.open && s.menu.typed_in
+            let shuts = s.menu.open && !s.menu.keyed && !s.menu.account && (what is .CloseMenu)
+            update(mut s, what.msg(), mut cmds)
+            // The field that had the keys went with the menu.
+            if typing && !s.menu.open { cmds.after(std.time.millis(0), .DialogDrawn) }
+            // What was right-clicked isn't where the keys are, and has no outline for it.
+            if shuts { cmds.focus(ui.Id.none()) }
+            s.typed = false
+            if (what is .ToggleMenu) && s.menu.open { s.menu.at = .Some(0) }
+            s.by_key = true
+            if !s.side_small(s.view_w) { s.leave_side() }
+        }
+        .DragBar { dx, dy, stage } => match stage {
+            .Start => { s.bar_held = true; s.keep_typing(mut cmds) }
+            // The desktop takes it from here, so it is asked once.
+            .Move => { if s.bar_held && std.f32.abs(dx) + std.f32.abs(dy) > 4.0 { s.bar_held = false; s.frame_acts.push(.Move) } }
+            .End => {
+                if !s.bar_held { return }
+                s.bar_held = false
+                let twice = s.now_ms >= s.bar_clicked && s.now_ms - s.bar_clicked < 400
+                s.bar_clicked = if twice { 0 } else { s.now_ms }
+                if twice { s.frame_acts.push(.Maximize) }
+            }
+            .Cancel => s.bar_held = false
+        }
+        .SideScroll { dy, y } => {
+            s.side_scroll = std.f32.clamp(s.side_scroll + dy, 0.0, s.lists_end())
+            s.side_over = .Some(y)
+            if s.names is .First { s.names = .Next }
+        }
+        .SideMoved => s.side_over = .None
+        .CarryList { id, y, grab, flying, stage } => s.carry_list(id, y, grab, flying, stage, mut cmds)
+        .Drift => if s.queue_drag is .Some(d) {
+            s.roll_to(.Queue, s.queue_scroll + s.queue_drift())
+            s.drag_coming(d.from, d.dy, d.y, .Move, mut cmds)
+        } else { s.side_scroll = std.f32.clamp(s.side_scroll + s.drift(), 0.0, s.lists_end()) }
+        .StepList(up) => s.step_list(up, mut cmds)
+        .StepsRest(n) => { if n == s.steps { s.send_moves() } }
+        .SideAt(id) => {
+            if id == s.named || s.holds_list() { return }
+            if s.name_at(id) { cmds.after(std.time.millis(NAME_WAIT_MS), .NameDue(s.name_waits)) }
+        }
+        .SideLeft => s.leave_side()
+        .NameDue(wait) => { if s.names is .Waiting && wait == s.name_waits { s.names = .First } }
+        .ToggleSide => s.toggle_side()
+        .DragSide { dx, x, y, stage } => s.drag_side(dx, x, y, stage)
+        .SeamAt(y) => {
+            if s.side_drag is .Some(_) { return }
+            if s.seam_at is .None { s.seam_waits += 1; cmds.after(std.time.millis(SEAM_WAIT_MS), .SeamDue(s.seam_waits)) }
+            s.seam_at = .Some(y)
+        }
+        .SeamLeft => { if s.side_drag is .None { s.leave_seam() } }
+        .SeamDue(wait) => { if wait == s.seam_waits && !(s.seam_at is .None) { s.seam_hint = true } }
+        .Minimize => { s.frame_acts.push(.Minimize); s.keep_typing(mut cmds) }
+        .Maximize => { s.frame_acts.push(.Maximize); s.keep_typing(mut cmds) }
+        .ToggleMenu => { if s.menu.open { s.menu.open = false } else { s.open_account() } }
+        .OpenMenu { about, x, y, above, by_key, from } => {
+            s.open_menu(about, x, y, above)
+            // The settings remember where they came from themselves.
+            if !s.settings { s.came_from = .Some(from) }
+            s.by_key = by_key
+            s.menu.keyed = by_key
+            if by_key && s.menu.open { s.menu.at = .Some(s.menu.chosen() ?? s.menu.first_alive()) }
+        }
+        .CloseMenu => s.menu.open = false
+        .MenuStep(down) => s.menu_step(down)
+        .MenuSide(into) => s.menu_side(into, mut cmds)
+        .FilterLists(text) => s.menu.filter_lists(text)
+        .MenuOver { at, x, y, towards } => s.menu_over(at, x, y, towards, mut cmds)
+        .MenuLeft => s.let_go_of_devices()
+        .MoreOver(at) => s.more_over(at)
+        .MenuDue(wait) => s.menu_due(wait, mut cmds)
+        .TakeChoice { more, at } => s.take_choice(more, at, false, mut cmds)
+        .CardOver => s.menu.at = .None
+        .MenuPick => s.pick_choice(mut cmds)
+        .OpenMore => ()
+        .OpenSettings => {
+            if s.settings { return }
+            s.leave_side()
+            s.drop_carried()
+            s.settings = true
+            s.sound_late = false
+            s.settings_query = ""
+            s.settings_scroll = 0.0
+            s.ask(.LookAround)
+            s.came_from = .Some(profile_id())
+            // What isn't drawn yet can't be given the keys.
+            cmds.after(std.time.millis(0), .DialogDrawn)
+        }
+        .CloseSettings => s.shut_settings(mut cmds)
+        .ShowSettings(page) => { s.settings_page = page; s.settings_query = ""; s.settings_scroll = 0.0 }
+        .FindSetting(text) => { s.settings_query = text; s.found_scroll = 0.0 }
+        .SetTheme(theme) => { s.theme = theme; s.take_look() }
+        .CloseHides(on) => s.close_hides = on
+        .Compact(on) => s.compact = on
+        .SetWidth(width) => { s.width = width; s.scroll_to(s.scroll); if s.query != "" { s.want_more() } }
+        .SetAtLogin(how) => { s.computer.at_login = .Some(how); s.ask(.OpenAtLogin(how)) }
+        .Notify(on) => { if s.kept.clone() is .Some(k) { k.notify = on; s.set_kept(k) } }
+        .Normalize(on) => { if s.kept.clone() is .Some(k) { k.normalize = on; s.set_kept(k) } }
+        .SetLevel(level) => { if s.kept.clone() is .Some(k) { k.level = level; s.set_kept(k) } }
+        .SetDevice { id, name } => { if s.kept.clone() is .Some(k) { k.device = id; k.device_name = name; s.set_kept(k) } }
+        .Exclusive(on) => { if s.kept.clone() is .Some(k) { k.exclusive = on; s.set_kept(k) } }
+        .FullVolume(on) => { if s.kept.clone() is .Some(k) { k.full_volume = on; s.set_kept(k) } }
+        .FindNearby => s.find_nearby()
+        .Publish(on) => { if s.kept.clone() is .Some(k) { k.publish = on; s.set_kept(k) } }
+        .OpenAccountPage(page) => s.ask(.OpenAccountPage(page))
+        .SetQuality(value) => {
+            s.quality = .Some(value)
+            s.quality_asked = .Some(value)
+            s.quality_refused = false
+            s.ask(.Quality(value))
+        }
+        .Tune(tune) => s.tune(tune)
+        .SlideTo(to) => s.slide = .Some(to)
+        .SlideEnd => s.end_slide()
+        .SlideCancel => s.slide = .None
+        .SlideStep(up) => { s.step_slide(up, mut cmds); s.by_key = true }
+        .SlideRest(n) => s.slide_rest(n)
+        .Autoplay(on) => { if s.kept.clone() is .Some(k) { k.autoplay = on; s.set_kept(k) } }
+        .AllowExplicit(on) => { if s.kept.clone() is .Some(k) { k.explicit = on; s.set_kept(k) } }
+        .SetRoom(mb) => { if s.kept.clone() is .Some(k) { k.room = mb; s.set_kept(k) } }
+        .ApplyNow => {
+            if !s.waiting || s.applying { return }
+            s.applying = true
+            s.ask(.ApplyNow)
+        }
+        .AskClear => {
+            s.clearing = true
+            cmds.focus(keep_cache_id())
+        }
+        .ClearCache => {
+            if !s.clearing { return }
+            s.shut_clearing(mut cmds)
+            s.ask(.ClearCache)
+        }
+        .ShowLicenses => s.ask(.OpenText(s.licenses.clone()))
+        .CloseWindow => { if s.close_hides && s.frame.drawn_by_app { s.frame_acts.push(.Minimize) } else { cmds.quit() } }
+        .StepZoom(larger) => s.step_zoom(larger)
+        .SetZoom(percent) => s.set_zoom(percent)
+        .Tick => ()
+        .Quit => cmds.quit()
+        .Connect => {
+            // Pressed again before Spotify's page is known, there is nothing to open yet.
+            if (s.account is .Connecting | .In) || (s.account is .Asking) && s.login_link == "" { return }
+            if s.account is .Out | .Failed(_) { s.login_link = "" }
+            s.account = .Asking
+            s.no_browser = false
+            s.clear_toasts()
+            s.ask(.Connect)
+        }
+        .CancelLogin => s.log_out()
+        .CopyLogin => s.clip = s.login_link.clone()
+        .AskSignOut => {
+            s.leaving_account = true
+            s.came_from = .Some(profile_id())
+            cmds.focus(stay_id())
+        }
+        .SignOut => {
+            if !s.leaving_account { return }
+            s.left = .None
+            s.log_out()
+        }
+        .Open(i) => { if i < s.library.playlists.len() { s.open_new(i) } }
+        .GoHome => { s.bar_held = false; s.go_home() }
+        .Visit { id, name, cover } => {
+            let i = s.reach(id, name, cover)
+            s.open_new(i)
+        }
+        .VisitSong { id, name, cover, song } => {
+            let i = s.reach(id, name, cover)
+            s.open_new(i)
+            s.sought = song
+            s.bring_song()
+        }
+        .Back => { if (try s.trail.pop()).ok() is .Some(p) { s.ahead.push(s.here()); s.return_to(p) } }
+        .Forward => { if (try s.ahead.pop()).ok() is .Some(p) { s.trail.push(s.here()); s.return_to(p) } }
+        .Search(text) => s.typed(text, mut cmds)
+        .SearchNow(text) => { if text == s.query { s.ask_now(false) } }
+        .SearchRest(text) => { if text == s.query { s.ask_now(true) } }
+        .SongsWaited => { if s.songs_held() { s.take_answers() } }
+        .SearchLate(text) => { if text == s.query { s.give_up_search() } }
+        // Escape backs out of one thing at a time: a carried playlist, a dialog, what is selected, the strip, the lyrics, then the search.
+        .ClearSearch => {
+            if s.undo_side() {
+                return
+            } else if s.toast_in_focus() is .Some(_) {
+                let _ = s.shut_toast()
+            } else if s.queue_drag is .Some(_) {
+                s.queue_drag = .None
+                s.queue_glide.stop()
+            } else if s.holds_list() {
+                s.drop_carried()
+            } else if s.naming is .Some(_) {
+                s.shut_naming(mut cmds)
+            } else if s.renaming is .Some(_) {
+                s.shut_renaming(mut cmds)
+            } else if s.deleting is .Some(_) {
+                s.shut_deleting(mut cmds)
+            } else if s.leaving_account {
+                s.leaving_account = false
+                cmds.after(std.time.millis(0), .DialogDrawn)
+            } else if s.clearing {
+                s.shut_clearing(mut cmds)
+            } else if s.settings {
+                if s.settings_query != "" { s.settings_query = "" } else { s.shut_settings(mut cmds) }
+            } else if s.picks.count > 0 {
+                s.clear_picks()
+            } else if !(s.panel is .None) {
+                s.shut_panel()
+            } else if s.lyrics.open {
+                s.toggle_lyrics()
+            } else if s.query != "" {
+                s.end_search()
+            } else {
+                let _ = s.shut_toast()
+            }
+        }
+        .ToggleLyrics => s.toggle_lyrics()
+        .SingFrom(line) => s.sing_from(line)
+        .FollowSong => s.follow_song()
+        .RetryLyrics => s.retry_lyrics()
+        .ToggleQueue => {
+            if s.panel is .Queue { s.shut_panel(); return }
+            s.panel = .Queue
+            s.ask(.ShowQueue)
+        }
+        .ClosePanel => s.shut_panel()
+        .SkipTo(n) => {
+            if n == 0 || n > s.coming() { return }
+            if s.barred(s.up_next[n - 1].song) { s.say_barred(); return }
+            // With the keys on it, it was the keyboard, and they stay in the list.
+            if s.focus == s.queue_row_id(n - 1) { s.by_key = true }
+            s.set_off(n - 1, PLAYS_IN, .None)
+            if s.by_key && s.coming() > 0 { cmds.focus(s.queue_row_id(0)) }
+            s.ask(.SkipTo(n))
+        }
+        .MoveTo(id) => s.move_music(id)
+        .Unqueue { n, uri, uid, by_key } => s.unqueue(n, uri, uid, by_key, mut cmds)
+        .QueueSong(spot) => s.queue_song(spot)
+        .PutSong { spot, id } => s.put_song(spot, id, mut cmds)
+        .RemoveSong { spot, row } => {
+            if !s.can_remove(spot, row) { return }
+            s.remove_row(s.open, row, mut cmds)
+        }
+        .PlayList { id, name, cover } => {
+            let _ = s.reach(id, name, cover)
+            s.play_list(id)
+        }
+        .CopyLink(link) => s.clip = link
+        .KeepList { id, on } => s.keep_list(id, on)
+        .RenameList(id) => {
+            let .Some(i) = s.library.find(id) else { return }
+            if !s.editable(i) { return }
+            s.leave_side()
+            s.drop_carried()
+            s.naming = .None
+            s.renaming = .Some(s.library.playlists[i].name.clone())
+            s.renames = id
+            cmds.focus(rename_id())
+        }
+        .AskDelete(id) => {
+            let .Some(i) = s.library.find(id) else { return }
+            if !s.editable(i) { return }
+            s.leave_side()
+            s.drop_carried()
+            s.delete_name = s.library.playlists[i].name.clone()
+            s.deleting = .Some(id)
+            cmds.focus(keep_id())
+        }
+        .NewPlaylistWith(spot) => {
+            let from = s.came_from
+            update(mut s, .StartNaming, mut cmds)
+            s.new_songs = [spot]
+            s.came_from = from
+        }
+        .NewPlaylistWithMany => {
+            let from = s.came_from
+            update(mut s, .StartNaming, mut cmds)
+            s.new_songs = each_once(s.menu.songs)
+            if s.new_songs.len() == 0 { s.new_from = s.menu.source.clone() }
+            s.came_from = from
+        }
+        .NameAgain(made) => {
+            act(mut s, .StartNaming, mut cmds)
+            s.naming = .Some(made.name.clone())
+            s.new_songs = made.songs.clone()
+            s.new_picks = made.picks
+            s.new_from = made.from.clone()
+        }
+        .StartNaming => {
+            s.leave_side()
+            s.came_from = .None
+            s.new_songs = []
+            s.new_from = ""
+            s.new_picks = 0
+            s.drop_carried()
+            s.renaming = .None
+            // A name that couldn't be used is still there to try again.
+            s.naming = .Some(s.unmade.clone())
+            if s.unmade == "" { s.unmade_why = "" }
+            cmds.focus(naming_id())
+        }
+        .Naming(text) => s.naming = .Some(text)
+        .CreatePlaylist => {
+            let name = (s.naming ?? "").trim().clone()
+            if name == "" { return }
+            s.shut_naming(mut cmds)
+            s.making.push(Making { name: name.clone(), songs: s.new_songs.clone(), from: s.new_from.clone(), picks: s.new_picks })
+            s.ask(.NewPlaylist(name))
+        }
+        .DialogDrawn => {
+            if s.dialog_focus() is .Some(id) {
+                cmds.focus(id)
+            } else if s.menu.open {
+                if s.menu.more_open && s.menu.typed_in { cmds.focus(filter_id()) }
+            } else if s.by_key {
+                // The mouse needs no place to go on from, and would leave the plus marked.
+                cmds.focus(s.came_from ?? new_id())
+            }
+        }
+        .NotMade { name, why } => {
+            let made = Making { name: name.clone(), songs: [] }
+            for i in 0..s.making.len() {
+                if s.making[i].name != name { continue }
+                made = s.making.remove(i) ?? made
+                break
+            }
+            s.unmade = name
+            s.unmade_why = why.clone()
+            // Asks again at once, unless that would take the keys from something being typed.
+            if !s.has_dialog() && s.query == "" {
+                act(mut s, .NameAgain(made), mut cmds)
+                // This comes from outside the window, which can't give the keys to what isn't drawn yet.
+                cmds.after(std.time.millis(0), .DialogDrawn)
+            } else {
+                let (what, fix) = two_sentences(why) ?? (why.clone(), "")
+                if what == UNREACHED { s.offline = true }
+                // Its name is still there to try again.
+                s.say_failed(if what == UNREACHED { "Couldn’t create the playlist" } else { what }, fix, .Some(.NameAgain(made)))
+            }
+        }
+        .DeletePlaylist => {
+            let .Some(id) = s.deleting.clone() else { return }
+            s.shut_deleting(mut cmds)
+            s.delete_list(id)
+        }
+        .MoreSongs => s.show_more(ArtistMore { songs: !s.more.songs, ..s.more })
+        .ToggleAlbums => s.show_more(ArtistMore { albums: !s.more.albums, ..s.more })
+        .ShowChip(chip) => s.show_chip(chip)
+        .ShowKinds(kinds) => s.show_more(ArtistMore { kinds, ..s.more })
+        .KeyText(text) => { s.key_text = text; s.key_why = "" }
+        .SaveKey => {
+            let key = s.key_text.trim().clone()
+            if key == "" || s.key_sent { return }
+            s.try_key(key)
+        }
+        .OpenKeyPage => {
+            s.ask(.OpenKeyPage)
+            s.key_sought = true
+            // Ready to paste in on the way back.
+            cmds.focus(key_id())
+        }
+        .KeyLook => { if s.key_looks > 0 { s.key_looks -= 1; s.key_look_due = true } }
+        .KeyLater => { s.key_later = true; s.key_open = false; s.stop_seeking() }
+        .OpenKey => { s.key_open = true; s.key_why = "" }
+        .FocusSearch => { cmds.focus(search_id()); s.warm_search() }
+        // A dragged row has to stay on screen, so the list holds still under it.
+        .Scroll(dy) => {
+            if s.drag is .Some(_) { return }
+            s.sought = ""
+            s.scroll = std.f32.clamp(s.scroll + dy, 0.0, s.max_scroll())
+            s.lead_covers(dy)
+        }
+        .Roll { area, by } => { let at = s.room(area, s.view_w, s.view_h).at; s.roll_to(area, at + by) }
+        .OverArea(area) => { s.over = .Some(area); if area == .Lists { s.side_over = .None } }
+        .LeftArea(area) => {
+            // It may already be over another.
+            if s.over == .Some(area) { s.over = .None }
+            if area == .Lists { s.side_over = .None }
+        }
+        .PullBar { area, from, by, stage } => s.pull_bar(area, from, by, stage)
+        .Pace => s.look_at_pace()
+        .DragRow { row, dy, stage } => {
+            if !s.can_reorder() || row >= s.rows.len() { s.drag = .None; return }
+            let (sight, count) = (s.sight(.Songs, ROW_H), s.rows.len())
+            let .Some(d) = s.song_glide.follow_hand(mut s.drag, stage, row, dy, sight, count, 0.0, s.clock) else { return }
+            if !d.moved { cmds.send(.PickRow { row: d.from, how: .Alone }) } else { s.move_row(d.from, d.to) }
+        }
+        .DragComing { row, dy, y, stage } => s.drag_coming(row, dy, y, stage, mut cmds)
+        .Renaming(text) => { if s.renaming is .Some(_) { s.renaming = .Some(text) } }
+        .SaveName => {
+            if !s.name_ready() { return }
+            let name = (s.renaming ?? "").trim().clone()
+            s.shut_renaming(mut cmds)
+            s.rename_list(s.renames.clone(), name)
+        }
+        .PressMark(row) => s.press_mark(row, mut cmds)
+        .PickRow { row, how } => s.pick(row, how)
+        .PickAll => s.pick_all(s.picks.queue && s.picks.count > 0)
+        .PickComing { n, how } => s.pick(n, how, true)
+        .PickQueue => { s.pick_all(true); s.by_key = true }
+        .PressComing(n) => s.press_coming(n, mut cmds)
+        .StepComing { n, down, reach } => { s.step_row(n, down, reach, true, mut cmds); s.by_key = true }
+        .UnqueueMany => s.unqueue_many(s.picked_coming(), mut cmds)
+        .ClearPicks => s.clear_picks()
+        .StepRow { row, down, reach } => { s.step_row(row, down, reach, false, mut cmds); s.by_key = true }
+        .LikeMany(on) => s.like_many(s.menu.songs.clone(), on)
+        .LikeAgain { spots, on } => s.like_many(spots, on)
+        .QueueMany => s.queue_many(s.menu.songs.clone())
+        .QueueAgain(spots) => s.queue_many(spots)
+        .RemoveMany => s.remove_many(s.picked_rows(), mut cmds)
+        .PutList { from, to } => s.put_list(from, to)
+        .PutMany(id) => if s.menu.source != "" { s.put_list(s.menu.source.clone(), id) } else { s.put_many(id, s.menu.songs.clone(), s.share(id) != .Some(.All), mut cmds) }
+        .PutAgain { id, spots, on } => s.put_many(id, spots, on, mut cmds)
+        .PlayRow(row) => {
+            if row >= s.rows.len() { return }
+            let spot = s.rows[row]
+            if s.barred(s.library.song(spot)) { s.say_barred(); return }
+            s.load(spot)
+            s.ask_play(s.play_ask(if s.query == "" { s.open_id() } else { "" }, s.rows, row))
+            if s.query == "" { s.note_started(s.open_id()) } else { s.playing_from = "" }
+        }
+        .Like(uri) => {
+            let on = !s.library.is_liked(uri)
+            if on && uri == s.player.track.uri { let _ = s.library.place(s.player.track.clone()) }
+            s.hearted = Hearted { uri: uri.clone(), at: s.clock, by_key: s.with_keys() }
+            s.hearts_due.push((uri.clone(), on))
+            s.liked(uri, on)
+            s.ask(.Like { uri, on })
+        }
+        .TakeKeys(id) => cmds.focus(id)
+        .ToastsDue => s.end_toasts()
+        .DropToast(id) => s.drop_toast(id)
+        .TakeToast(id) => s.take_toast(id, mut cmds)
+        .Undo(what) => s.undo(what)
+        .Again(ask) => s.do_again(ask, mut cmds)
+        .PlayAgain => {
+            let .Some((song, ask)) = s.last_play.clone() else { return }
+            s.player.track = song
+            s.player.error = ""
+            s.player.pin(0, s.now_ms)
+            s.ask_play(ask)
+        }
+        .GoToSettings(page) => { act(mut s, .OpenSettings, mut cmds); act(mut s, .ShowSettings(page), mut cmds) }
+        .CoverLate => s.cover_late = true
+        .WordsDue => s.late = true
+        .LinesLate => if s.settings { s.sound_late = true } else { s.lines_late = true }
+        .HomeLate => s.home_late = true
+        .PointerRests => s.guess_link()
+        .Toggle => {
+            let playing = s.player.busy()
+            if s.player.track.uri == "" {
+                if s.rows.len() > 0 { cmds.send(.PlayRow(s.first_row())) } else if s.showing() == .Home { s.play_list(sanguine.library.LIKED) }
+                return
+            }
+            let at = s.player.position_at(s.now_ms)
+            s.player.pin(at, s.now_ms)
+            s.pending = ""
+            s.player.status = if playing { .Paused } else { .Playing }
+            s.presses.play = s.now_ms + BELIEVED_MS
+            s.ask(if playing { .Pause } else { .Resume })
+        }
+        .Next => s.next_song()
+        .Previous => {
+            s.back_until = s.now_ms + 2_000
+            // This song or the one before: it begins at the start.
+            if s.player.track.uri != "" { s.place(0) }
+            s.ask(.Previous)
+        }
+        .Shuffle => { s.player.shuffle = !s.player.shuffle; s.presses.shuffle = s.now_ms + BELIEVED_MS; s.ask(.Shuffle(s.player.shuffle)) }
+        .NextRepeat => { s.player.repeat = s.player.repeat.next(); s.presses.repeat = s.now_ms + BELIEVED_MS; s.ask(.Repeat(s.player.repeat)) }
+        .Scrub(ms) => s.scrub = .Some(ms)
+        .ScrubEnd => {
+            if s.scrub is .Some(ms) {
+                s.place(ms)
+                s.lyrics.jumped = true
+                s.ask(.Seek(ms))
+            }
+            s.scrub = .None
+        }
+        .ScrubCancel => s.scrub = .None
+        .Mute => {
+            if s.volume_dead() { return }
+            let (now, before) = (s.player.volume, s.loud)
+            update(mut s, .Volume(if now > 0 { 0 } else if before > 0 { before } else { 50 }), mut cmds)
+            s.loud = now
+        }
+        .Volume(percent) => {
+            if s.volume_dead() { return }
+            s.loud = 0
+            s.player.volume = percent
+            s.volume_until = s.now_ms + 1_000
+            s.ask(.Volume(percent))
+        }
+    }
+}
+
+/// What to ask the engine for: list `id` from row `row` of its `songs` on, so shuffle and autoplay cover all of it.
+/// What a search found, whose `id` is "", and one artist's liked songs have no address on Spotify, so those go as songs.
+fn App.play_ask(s: App, id: str, songs: Vec<u64>, row: u64) -> sanguine.player.Ask {
+    if id == "" || page_kind(id) == .Likes { return .PlayList { uris: [s.library.uri(i) for i in songs], at: row, found_by: if id == "" && s.hits.more_songs != .None { s.words() } else { "" } } }
+    .PlayFrom { context: id.clone(), uri: s.library.uri(songs[row]), copy: copy_of(songs, row) }
+}

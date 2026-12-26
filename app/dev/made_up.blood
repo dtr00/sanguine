@@ -1,0 +1,77 @@
+/// A made-up library, for tests and pictures. The program itself has none of it.
+namespace sanguine.dev.made_up
+
+/// Logged in, with one of the made-up songs loaded and paused.
+pub fn app() -> sanguine.App {
+    let s = sanguine.App.signed_in()
+    s.account = .In
+    s.lists_here = true
+    s.library = library()
+    s.open = 0
+    s.rows = s.library.playlists[0].songs.clone()
+    s.rows_length = s.library.length_text(s.rows)
+    s.player.track = s.library.song(3)
+    s.player.status = .Paused
+    s
+}
+
+/// 2400 liked songs and ten playlists.
+pub fn library() -> sanguine.library.Library {
+    let first: Vec<str> = ["Paper", "Midnight", "Golden", "Quiet", "Electric", "Hollow", "Summer", "Velvet", "Distant", "Broken", "Neon", "Silver", "Slow", "Wild", "Lucky", "Northern"]
+    let second: Vec<str> = ["Lanterns", "Drive", "Harbor", "Static", "Gardens", "Signal", "Rooms", "Weather", "Letters", "Horses", "Avenue", "Tide", "Satellites", "Mornings", "Engine", "Ghosts", "Orchard", "Radio", "Winter"]
+    let artists: Vec<str> = ["Mara Vale", "The Low Tides", "Juno Park", "Cassette Club", "Oren & Finch", "Night Bakery", "Sol Reyes", "Glass Orchard", "Ivy Moreau", "Kite Season", "DJ Pavement"]
+    let albums: Vec<str> = ["Small Hours", "Everything After", "Blue Room", "Postcards", "Low Light", "Field Notes", "Second Summer"]
+    let l = sanguine.library.Library {}
+    let liked: Vec<u64> = []
+    for i in 0..2400u64 {
+        let a = i * 7 % artists.len()
+        let title = "${first[i * 5 % first.len()]} ${second[i * 3 % second.len()]}"
+        liked.push(l.place(sanguine.library.Song.new("made:song:$i", title, artists[a], albums[(i / 11 + a) % albums.len()], 140_000 + i * 7919 % 160_000)))
+        l.like("made:song:$i", true)
+    }
+    l.playlists.push(sanguine.library.Playlist { name: "Liked Songs", id: sanguine.library.LIKED, songs: move liked })
+    let names: Vec<str> = ["Late Night Drive", "Focus", "Gym", "Sunday Morning", "Road Trip", "Rainy Day", "Dinner With Friends", "Throwbacks", "New Finds", "Sleep"]
+    for p in 0..names.len() {
+        let songs: Vec<u64> = []
+        for k in 0..(18 + p * 13 % 40) { songs.push((p * 211 + k * 17) % 2400) }
+        l.playlists.push(sanguine.library.Playlist { name: names[p].clone(), id: "made:list:$p", songs: move songs, mine: true, public: .Some(p % 2 == 1) })
+    }
+    l
+}
+
+/// Lyrics for `uri` as `kind` has them: `japanese`, `rtl`, `long`, `untimed`, or anything else for plain ones with their times.
+/// They are nobody's.
+pub fn lyrics(uri: str, kind: str) -> sanguine.Words {
+    let lines: Vec<str> = if kind == "japanese" { ["紙の舟を窓から流す", "台所の月はまだ眠い", "♪", "きみの傘に魚が三匹", "雨の音を数えて歩く、だれもいない駅の時計は十時のまま、ぼくらは切符をなくして朝まで笑っていた", "青いやかんが歌いだす", "『おかえり』と猫が言う", "明日は北へ、靴下のまま"] }
+        else if kind == "rtl" { ["قارب من ورق في المطبخ", "والقمر ينام على الرف", "♪", "ثلاث سمكات تحت المظلة", "نعدّ قطرات المطر ونمشي في محطة فارغة، والساعة واقفة عند العاشرة، ونضحك حتى الصباح بلا تذاكر", "الإبريق الأزرق يغني (la la)", "قالت القطة أهلا", "غدا إلى الشمال"] }
+        else { ["The teaspoons marched at half past nine", "A herring wore my Sunday hat", "I posted all my socks to you", "♪", "The staircase hums a tune in green", "So row me past the biscuit tin", "And park the moon beside the bins", "We'll toast the fog with lemonade", "The clock forgot its other hand", "And no one told the wallpaper"] }
+    let out: Vec<sanguine.Line> = []
+    for i in 0..36u64 {
+        let words = lines[i % lines.len()].clone()
+        if kind == "long" && i % 3 == 1 { words = "And every kettle in the street began to whistle all at once, so the postman danced with the ironing board from the bakery to the bus stop and back again, and nobody has mentioned it since" }
+        out.push(sanguine.Line { at: 6_000 + i * 4_000, words })
+    }
+    sanguine.Words { uri: uri.clone(), state: .Here, timed: kind != "untimed", rtl: kind == "rtl", by: "Musixmatch", lines: move out }
+}
+
+/// A cover 212 pixels each way, as its name says: hard ones for the light on a page, or soft colours.
+pub fn painted(name: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..212u64 {
+        for x in 0..212u64 {
+            let (dx, dy) = (x.to_f32() - 150.0, y.to_f32() - 90.0)
+            let left = x < 106
+            let c: (u8, u8, u8) = if name.ends_with("white") { (255, 255, 255) }
+                else if name.ends_with("black") { (4, 4, 4) }
+                else if name.ends_with("yellow") { (250, 220, 20) }
+                else if name.ends_with("blue") { (20, 30, 230) }
+                else if name.ends_with("clash") { if left { (225, 30, 30) } else { (20, 210, 220) } }
+                else if name.ends_with("halves") { if left { (0, 0, 0) } else { (255, 255, 255) } }
+                else if name.ends_with("liked") { ((74 + (x + y) / 5).to_u8(), (47 + (x + y) * 2 / 5).to_u8(), 210) }
+                else if dx * dx + dy * dy < 2500.0 { (214, 132, 150) }
+                else { (84, (170 - y / 4).to_u8(), 155) }
+            out.push(c.0); out.push(c.1); out.push(c.2); out.push(255)
+        }
+    }
+    out
+}

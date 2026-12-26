@@ -1,0 +1,6 @@
+namespace sanguine.platform
+
+test "the engine is looked for in the window's own folder on every system" {
+    assert beside(.Windows, r"C:\Users\Test\Sanguine\sanguine.exe", "sanguine-engine.exe") == r"C:\Users\Test\Sanguine\sanguine-engine.exe"
+    assert beside(.Posix, "/Applications/Sanguine.app/Contents/MacOS/sanguine", "sanguine-engine") == "/Applications/Sanguine.app/Contents/MacOS/sanguine-engine"
+}

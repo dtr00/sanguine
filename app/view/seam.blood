@@ -1,0 +1,157 @@
+/// The edge between the library and the page, which can be dragged to make the library wider or narrower.
+/// Pulled far enough in, the library goes down to its icons, and it comes back when pulled out again.
+namespace sanguine
+
+/// The library is never narrower than this, so that its names can be read, nor wider.
+const SIDE_LEAST: f32 = 211.0
+const SIDE_MOST: f32 = 440.0
+
+/// The room the page keeps, alone and with the strip on the right, where it has fewer columns.
+const PAGE_LEAST: f32 = 550.0
+const PAGE_LEAST_BESIDE: f32 = 363.0
+
+/// How wide the part that can be grabbed is, and how much of it lies over the library. Beside a scroll bar
+/// it is less, which leaves the whole bar to the bar.
+const SEAM: f32 = 15.0
+const SEAM_IN: f32 = 7.0
+const SEAM_IN_BAR: f32 = 2.0
+
+/// How far it stays from the page's round corners.
+const SEAM_END: f32 = 18.0
+
+/// The line on it is whole this far above and below the pointer, and gone this far.
+const LINE_WHOLE: f32 = 53.0
+const LINE_GONE: f32 = 176.0
+
+/// How long the pointer rests on it before it says what it is for. Longer than for a name, as it is often passed over.
+const SEAM_WAIT_MS: i64 = 750
+
+/// The library's edge in hand, and what to go back to: how wide the library is as chosen, whether it was
+/// down to its icons, and what the strip on the right showed. `from` is the width on screen at the press.
+@derive(Copy, Eq, Show)
+pub struct SideDrag { pub from: f32, pub wide: f32, pub shut: bool, pub panel: Panel, pub moved: bool = false }
+
+/// The most the library can take in a window `w` wide. `strip` runs from 0, without the strip on the right, to 1.
+fn side_most(w: f32, strip: f32) -> f32 {
+    let page = PAGE_LEAST + (PAGE_LEAST_BESIDE - PAGE_LEAST) * strip
+    std.f32.clamp(w - EDGE - 2.0 - (PANEL + EDGE) * strip - page, SIDE_LEAST, SIDE_MOST)
+}
+
+/// The open library's width in a window `w` wide: the one chosen, as far as there is room.
+fn App.side_room(s: App, w: f32) -> f32 { s.side_beside(w, if s.panel is .None { 0.0 } else { 1.0 }) }
+
+fn App.side_beside(s: App, w: f32, strip: f32) -> f32 { std.f32.round(std.f32.clamp(s.side_wide, SIDE_LEAST, side_most(w, strip))) }
+
+/// The edge was moved `dx` from where it was pressed. The pointer is at `x`, and `y` down the edge.
+fn App.drag_side(mut s: App, dx: f32, x: f32, y: f32, stage: ui.DragKind) {
+    match stage {
+        .Start => {
+            s.side_drag = .Some(SideDrag { from: s.side_width(s.view_w), wide: s.side_wide, shut: s.side_shut, panel: s.panel })
+            s.seam_at = .Some(y)
+        }
+        .Move => {
+            let .Some(d) = s.side_drag else { return }
+            s.seam_at = .Some(y)
+            if !d.moved && std.f32.abs(dx) < 1.0 { return }
+            s.side_drag = .Some(SideDrag { moved: true, ..d })
+            s.seam_hint = true
+            let to = d.from + dx
+            if to < SIDE_LEAST / 2.0 {
+                // Where there is no room for it, it is small without having been shut.
+                if !s.side_small(s.view_w) { s.side_shut = true }
+                s.side_wide = d.wide
+            } else {
+                if s.side_small(s.view_w) { s.open_side() }
+                s.side_wide = std.f32.clamp(to, SIDE_LEAST, side_most(s.view_w, if s.panel is .None { 0.0 } else { 1.0 }))
+            }
+        }
+        .End => {
+            let .Some(d) = s.side_drag else { return }
+            s.let_go_side()
+            if std.f32.abs(x - s.side_width(s.view_w)) <= SEAM / 2.0 { s.seam_at = .Some(y) }
+            if d.moved { return }
+            let twice = s.now_ms >= s.seam_clicked && s.now_ms - s.seam_clicked < 400
+            s.seam_clicked = if twice { 0 } else { s.now_ms }
+            if twice { s.toggle_side() }
+        }
+        .Cancel => s.let_go_side()
+    }
+}
+
+/// Leaves the library as wide as it is now.
+fn App.let_go_side(mut s: App) {
+    s.side_drag = .None
+    s.leave_seam()
+}
+
+fn App.leave_seam(mut s: App) {
+    s.seam_was = s.seam_at ?? s.seam_was
+    s.seam_at = .None
+    s.seam_hint = false
+}
+
+/// Puts the library back as it was before it was dragged. Answers whether it was in hand.
+fn App.undo_side(mut s: App) -> bool {
+    let .Some(d) = s.side_drag else { return false }
+    s.side_wide = d.wide
+    s.side_shut = d.shut
+    s.panel = d.panel
+    s.let_go_side()
+    true
+}
+
+pub fn seam_id() -> ui.Id { ui.key("root").child("body").child("seam").child("at").child("grab") }
+
+/// Lies over the edge of the library, which is `width` wide now, and takes no room.
+fn seam(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
+    let within = if s.room(.Lists, v.width(), v.height()).most() > 0.0 { SEAM_IN_BAR } else { SEAM_IN }
+    let high = std.f32.max(v.height() - TITLE_H - PLAYER_H - 2.0 * SEAM_END, 1.0)
+    let there = s.seam_at is .Some(_)
+    let over = v.style(ui.Style { overlay: true })
+    v.stack("seam", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fill }) { mut v =>
+        let shown = landed(v.spring("shown", if there { 1.0 } else { 0.0 }, ui.motion.LEAD))
+        // While it is in hand, nothing else in the window answers the pointer.
+        if s.side_drag is .Some(_) { v.rect("rest", ui.Box { w: .Fixed { pt: v.width() }, h: .Fill, style: over }) }
+        v.col("at", ui.Box { w: .Fixed { pt: width - within + SEAM }, h: .Fill, pad: ui.Insets { left: width - within, top: SEAM_END, right: 0.0, bottom: SEAM_END } }) { mut v =>
+            v.stack("grab", ui.Box { w: .Fixed { pt: SEAM }, h: .Fixed { pt: high }, style: over }) { mut v =>
+                // It fades where it was when the pointer has left.
+                let y = s.seam_at ?? s.seam_was
+                if shown > 0.0 { seam_line(mut v, k, within, y, high, shown) }
+                if s.seam_hint && !s.menu.open {
+                    v.col("hint", ui.Box { h: .Fill, style: k.arrive }) { mut v =>
+                        let tall = BUTTON
+                        v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: std.f32.round(std.f32.clamp(y - tall / 2.0, 0.0, high - tall)) })
+                        name_tag(mut v, s, k, "Drag to resize", SEAM + 7.0, tall)
+                    }
+                }
+            }
+            v.on_drag { ev => .Some(.DragSide { dx: ev.dx, x: ev.x, y: ev.y - ev.rect.y, stage: ev.kind }) }
+            v.on_input { move e =>
+                match e.kind {
+                    .Move => .Send(.SeamAt(e.y))
+                    .Leave => .Send(.SeamLeft)
+                    .Wheel { dy, .. } if !s.menu.open => .Send(.Roll { area: .Lists, by: dy })
+                    _ => shuts_menu(s, e)
+                }
+            }
+            v.decorative()
+        }
+    }
+}
+
+/// How strong the line is `far` from the pointer.
+fn line_ink(far: f32) -> f32 { 0.25 * ui.clamp01((LINE_GONE - std.f32.abs(far)) / (LINE_GONE - LINE_WHOLE)) }
+
+/// The line on the edge, by the pointer `y` down it.
+fn seam_line(mut v: ui.View<Msg>, k: Look, left: f32, y: f32, high: f32, shown: f32) {
+    let ends: [f32; 4] = [y - LINE_GONE, y - LINE_WHOLE, y + LINE_WHOLE, y + LINE_GONE]
+    v.col("line", ui.Box { w: .Fixed { pt: left + 1.0 }, h: .Fill, pad: ui.Insets { left, top: std.f32.round(std.f32.max(ends[0], 0.0)), right: 0.0, bottom: 0.0 } }) { mut v =>
+        for i in 0..3u64 {
+            let from = std.f32.round(std.f32.clamp(ends[i], 0.0, high))
+            let to = std.f32.round(std.f32.clamp(ends[i + 1], 0.0, high))
+            if to <= from { continue }
+            let st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: k.c.foreground.with_alpha(line_ink(from - y) * shown), to: k.c.foreground.with_alpha(line_ink(to - y) * shown), vertical: true }) })
+            v.rect("part$i", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: to - from }, style: st })
+        }
+    }
+}

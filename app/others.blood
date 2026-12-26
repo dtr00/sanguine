@@ -1,0 +1,226 @@
+/// Where to listen: the account's other devices, moving the music to one of them and back, and what can't be done there.
+/// `view/others.blood` draws the button and the line in the player bar. The list is a menu like the others.
+namespace sanguine
+
+/// Another device of the account. `why` says why the music can't go there: `offline`, `closed` when it takes no orders, or "".
+@derive(Eq, Show)
+pub struct Other { pub id: str, pub name: str, pub glyph: Glyph = .Loudspeaker, pub why: str = "" }
+
+/// A device of the home network. `cast` when it is spoken to as Google's are, and `dead` when it takes no
+/// login this app knows. The click on it is the yes to logging it in.
+@derive(Eq, Show)
+pub struct NearOne { pub id: str, pub name: str, pub glyph: Glyph = .Loudspeaker, pub cast: bool = false, pub dead: bool = false }
+
+@derive(Copy, Eq, Show)
+pub enum Looking { Now, Done, Failed }
+
+@derive(Eq, Show)
+pub struct Others {
+    pub looking: Looking = .Now
+    pub list: Vec<Other> = []
+    /// The one that has the music, or "" for none, and where it is on its way to, "" for this computer.
+    pub on: str = ""
+    pub moving: Option<str> = .None
+    /// What the one that has it doesn't let anyone do.
+    pub cannot: Vec<str> = []
+    /// Those of the home network that aren't in the account, as last seen, and how the last search for them went. Before the
+    /// first there is none.
+    pub near: Vec<NearOne> = []
+    pub near_looking: Option<Looking> = .None
+}
+
+/// The icon for a kind of device, as the engine calls it.
+pub fn device_glyph(kind: str) -> Glyph {
+    for (name, glyph) in [("computer", Glyph.Monitor), ("phone", .Phone), ("tablet", .Tablet), ("tv", .Television), ("console", .Gamepad), ("car", .Car), ("watch", .Watch)] { if kind == name { return glyph } }
+    .Loudspeaker
+}
+
+/// A device's name, or "" when it isn't in the list any more.
+fn Others.name_of(o: Others, id: str) -> str {
+    for d in o.list { if d.id == id { return d.name.clone() } }
+    if o.near_one(id) is .Some(d) { d.name.clone() } else { "" }
+}
+
+fn Others.near_one(o: Others, id: str) -> Option<NearOne> {
+    for d in o.near { if d.id == id { return .Some(d.clone()) } }
+    .None
+}
+
+/// Whether another device has the music.
+fn App.away(s: App) -> bool { s.others.on != "" }
+
+/// Whether the device that has the music lets nobody do `what`.
+fn App.barred_there(s: App, what: str) -> bool { s.away() && s.others.cannot.contains(what) }
+
+/// Whether the volume can't be changed from here.
+fn App.volume_dead(s: App) -> bool { if s.away() { s.barred_there("volume") } else { s.volume_fixed } }
+
+/// What is said of the one the music is on its way to.
+const CONNECTING: str = "Connecting"
+
+/// What a menu says at the end of a choice that the device that plays doesn't have.
+const NOT_THERE: str = "Not allowed"
+
+/// Why one of the player bar's controls is dead.
+fn there_words(can: str) -> str { "$can isn’t available on this device" }
+
+fn App.connects(s: App) -> bool { s.others.moving is .Some(_) }
+
+/// What the player bar says of where the music is, or "" while it is here.
+fn App.listening(s: App) -> str {
+    if s.others.moving is .Some(id) {
+        let name = if id == "" { "this computer" } else { s.others.name_of(id) }
+        return if name == "" { CONNECTING } else { "Connecting to $name" }
+    }
+    if s.away() { "Listening on ${s.others.name_of(s.others.on)}" } else { "" }
+}
+
+/// This computer first with the account's `own`, then those `near`.
+fn App.device_choices(s: App, own: Vec<Other>, near: Vec<NearOne>) -> Vec<Choice> {
+    let here = Choice { glyph: .Monitor, words: "This computer", does: .MoveTo(""), on: !s.away() && s.others.moving is .None, busy: s.others.moving == .Some(""), hint: if s.others.moving == .Some("") { CONNECTING } else { "" } }
+    let rest: Vec<Choice> = [Choice { glyph: .Search, words: "Your devices", does: .CloseMenu, dead: true, kind: .Head }, here]
+    for d in own {
+        let hint = if s.others.moving == .Some(d.id.clone()) { CONNECTING } else if s.others.on == d.id { "" } else if d.why == "offline" { "Offline" } else if d.why != "" { "Not available" } else { "" }
+        rest.push(Choice { glyph: d.glyph, words: d.name.clone(), does: .MoveTo(d.id.clone()), on: s.others.on == d.id && s.others.moving is .None, dead: d.why != "" && s.others.on != d.id, busy: s.others.moving == .Some(d.id.clone()), hint })
+    }
+    let note = s.account_note(near)
+    grouped([rest, s.near_choices(near), if note == "" { [] } else { [Choice { glyph: .Search, words: note, does: .CloseMenu, dead: true, busy: s.others.looking is .Now, kind: .Note }] }])
+}
+
+fn App.searches_near(s: App) -> bool { s.others.near_looking == .Some(.Now) }
+
+/// Those of the home network under a line that searches again, that line alone, or before the first search the way to it. The
+/// network is searched only when one of these is pressed.
+fn App.near_choices(s: App, near: Vec<NearOne>) -> Vec<Choice> {
+    let busy = s.searches_near()
+    if near.len() == 0 {
+        let .Some(looking) = s.others.near_looking else { return [Choice { glyph: .Search, words: "Find nearby devices", does: .FindNearby, under: "Speakers and TVs on your network" }] }
+        // Each fits on one line, so that nothing moves for it.
+        let words = match looking { .Now => "Looking for nearby devices", .Failed => "Couldn’t search. Check your network.", .Done => "No other devices nearby." }
+        return [Choice { glyph: .Again, words, does: .FindNearby, dead: busy, busy, kind: .Note }]
+    }
+    let all = [Choice { glyph: .Again, words: "Nearby", does: .FindNearby, dead: busy, busy, kind: .Head }]
+    for d in near {
+        let hint = if s.others.moving == .Some(d.id.clone()) { CONNECTING } else if d.dead { "Not available" } else { "" }
+        all.push(Choice { glyph: d.glyph, words: d.name.clone(), does: .MoveTo(d.id.clone()), dead: d.dead, busy: s.others.moving == .Some(d.id.clone()), hint, under: if d.cast { "Google Cast" } else { "Spotify Connect" } })
+    }
+    all
+}
+
+/// What is under them when the account's devices can't be had, or there are no others at all.
+fn App.account_note(s: App, near: Vec<NearOne>) -> str {
+    if s.others.looking is .Failed { return "Couldn’t search. Check your internet." }
+    if s.others.list.len() > 0 || near.len() > 0 || s.others.near_looking is .Some(_) { return "" }
+    if s.others.looking is .Now { "Looking for devices" } else { "Devices with Spotify open appear here." }
+}
+
+/// Whether line `c` has the button that searches again at its end.
+fn Choice.again(c: Choice) -> bool { c.kind != .Pick && c.does == Msg.FindNearby }
+
+/// Has the network searched, once.
+fn App.find_nearby(mut s: App) {
+    if s.searches_near() { return }
+    s.others.near_looking = .Some(.Now)
+    s.ask(.FindNearby)
+    if !s.menu.open || s.menu.about != .Some(.Devices) { return }
+    s.menu.held = .None
+    if !s.by_key && !s.typed { s.menu.at = .None; s.menu.sought_ms = .Some(s.now_ms) }
+    s.list_again()
+}
+
+/// The rows `were` with what is `now` known of them. They keep their order for as long as the list is open, and a new one
+/// comes where it belongs among them. While the pointer `holds` the list, a new one comes over all of them instead, as the
+/// list grows upwards, and one that is `lost` stays as it can't be used.
+fn steady<T: std.Clone>(were: Vec<T>, now: Vec<T>, holds: bool, id: |T| -> str, lost: |T| -> T) -> Vec<T> {
+    let out: Vec<T> = []
+    let at: Vec<u64> = []
+    for x in were {
+        let i = NO_ROW
+        for n in 0..now.len() { if id(now[n]) == id(x) { i = n; break } }
+        if i != NO_ROW { out.push(now[i].clone()); at.push(i) } else if holds { out.push(lost(x)); at.push(NO_ROW) }
+    }
+    let over: u64 = 0
+    for i in 0..now.len() {
+        if at.contains(i) { continue }
+        let to = out.len()
+        if holds { to = over; over += 1 } else { for n in 0..at.len() { if at[n] > i { to = n; break } } }
+        out.insert(to, now[i].clone()) ?? ()
+        at.insert(to, i) ?? ()
+    }
+    out
+}
+
+/// How far each choice is from the menu's lower edge, and last of all its upper edge.
+fn Menu.from_edge(m: Menu, h: f32) -> Vec<f32> {
+    let tall = m.high(h)
+    let y = MENU_PAD - m.scroll - tall
+    let all: Vec<f32> = []
+    for c in m.items { y += c.tall(); all.push(y - c.high()) }
+    all.push(0.0 - tall)
+    all
+}
+
+/// Lists what is known of the devices now. The choice the keys or the pointer are at stays the same one, and under the
+/// pointer it stays where it is: what has no room then is reached by scrolling, until the pointer leaves.
+fn App.list_again(mut s: App) {
+    let h = s.view_h
+    let was = s.menu.from_edge(h)
+    let were = s.menu.items.clone()
+    let holds = s.menu.held is .Some(_)
+    s.menu.own = steady(s.menu.own, s.others.list, holds, { d => d.id.clone() }, { d => Other { why: "closed", ..d.clone() } })
+    s.menu.near = steady(s.menu.near, s.others.near, holds, { d => d.id.clone() }, { d => NearOne { dead: true, ..d.clone() } })
+    s.menu.items = s.device_choices(s.menu.own, s.menu.near)
+    let n = s.menu.items.len()
+    let m = matched(were.len(), n, { i, j => were[i].kind == s.menu.items[j].kind && (were[i].kind != .Head || were[i].words == s.menu.items[j].words) && were[i].does == s.menu.items[j].does }, { _, _ => false }) ?? Match.none(n)
+    let (at, held) = (m.follows(s.menu.at), m.follows(s.menu.held))
+    // The keys stay on what searches, whatever becomes of it.
+    if at is .None && s.menu.at is .Some(old) && were[old].does == Msg.FindNearby { for i in 0..n { if s.menu.items[i].does == Msg.FindNearby { at = .Some(i) } } }
+    s.menu.at = if at is .Some(i) && (!s.menu.items[i].dead || s.menu.items[i].again()) { at } else { .None }
+    s.menu.tall = .None
+    let whole = s.menu.high(h)
+    if held is .Some(i) && s.menu.held is .Some(old) {
+        // How far down the list has to begin for it to be where it was.
+        let top = choices_tall(s.menu.items, i + 1) - s.menu.items[i].high() + MENU_PAD - was[old]
+        let tall = std.f32.min(whole, top)
+        if tall < whole { s.menu.tall = .Some(tall) }
+        s.menu.scroll = top - tall
+        // Those that wait out of sight are told of over them.
+        if tall < whole { for n in 0..s.menu.items.len() { if s.menu.items[n].kind == .Head && s.menu.items[n].words == "Nearby" { s.menu.items[n].hint = "${s.menu.near.len()} found" } } }
+    }
+    s.menu.held = held
+    s.menu.scroll = s.menu.room(h).at
+    let (is, still, now) = (s.menu.from_edge(h), !s.glides(), s.clock)
+    s.menu.glide.follow_up(m, was, is, still, now) { i => were[i].clone() }
+}
+
+/// The pointer left the list, so that all of it may show again.
+fn App.let_go_of_devices(mut s: App) {
+    if s.menu.held is .None { return }
+    s.menu.held = .None
+    s.list_again()
+}
+
+/// Moves the music to `id`, or here when that is "". The engine says when it is there, or that it stayed.
+fn App.move_music(mut s: App, id: str) {
+    if !s.can_play() || s.others.moving == .Some(id.clone()) || s.others.moving is .None && s.others.on == id { return }
+    s.others.moving = .Some(id.clone())
+    s.ask(.MoveTo(id.clone()))
+}
+
+/// Takes in what the engine knows of the devices. An open list follows.
+pub fn App.take_others(mut s: App, move others: Others) {
+    let away = s.away()
+    s.others = move others
+    // What was dragged there isn't what is coming up here, and the other way round.
+    if away != s.away() { s.queue_drag = .None; s.queue_glide.stop() }
+    if !s.menu.open || s.menu.about != .Some(.Devices) { return }
+    s.list_again()
+}
+
+/// Has the engine keep the list up to date for as long as it is open.
+pub fn App.watch_others(mut s: App) {
+    let looks = s.menu.open && s.menu.about == .Some(.Devices)
+    if looks == s.watches_others { return }
+    s.watches_others = looks
+    s.ask(.WatchOthers(looks))
+}

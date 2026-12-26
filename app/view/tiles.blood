@@ -1,0 +1,120 @@
+/// The tile that every row of covers is made of, and how many of them go where.
+namespace sanguine
+
+/// The room between a cover and the name under it.
+const TILE_UNDER: f32 = 6.0
+
+/// The words under a cover, with the room around them and the gap to the next row.
+const TILE_WORDS: f32 = 57.0
+
+/// How much wider a tile is than its cover, and the gap between two covers.
+const TILE_EDGE: f32 = 2.0 * ROW_PAD;
+const TILE_GAP: f32 = TILE_EDGE + 2.0;
+
+/// The height of a row of tiles whose covers are `size` across.
+fn tiles_tall(size: f32) -> f32 { size + TILE_WORDS }
+
+/// The room beside them in a page they just fit in, with the gap that the last one doesn't need.
+const TILES_SPARE: f32 = 2.0 * PAGE_PAD - TILE_GAP;
+
+/// How many tiles fit across a page `width` wide.
+fn tiles_across(width: f32) -> u64 { std.num.max(((width - TILES_SPARE) / (TILE + TILE_GAP)).to_u64(), 1) }
+
+/// How a row of tiles fills a page: how many are in it, how large their covers are, and how many of the gaps between them
+/// are a point wider for the last cover to end where the page does.
+@derive(Copy)
+struct Tiles { across: u64, size: f32, over: u64 }
+
+fn tiles_in(width: f32) -> Tiles {
+    let across = tiles_across(width)
+    let room = std.f32.floor(width) - 2.0 * PAGE_PAD - (across - 1).to_f32() * TILE_GAP
+    let size = std.f32.floor(room / across.to_f32())
+    Tiles { across, size, over: (room - size * across.to_f32()).to_u64() }
+}
+
+/// The room around rows of tiles and their headings, for covers and words to be `PAGE_PAD` in. A tile reaches a little past
+/// its cover, and the button at the end of a heading past its word.
+const TILES_PAD: ui.Insets = ui.Insets { left: PAGE_PAD - TILE_EDGE / 2.0, top: 0.0, right: PAGE_PAD - BUTTON_PAD, bottom: 0.0 };
+
+/// The room before tile `i` of a row.
+fn tile_gap(mut v: ui.View<Msg>, t: Tiles, i: u64) {
+    if i > 0 { v.spacer("gap $i", .Fixed { pt: TILE_GAP - TILE_EDGE + (if i <= t.over { 1.0 } else { 0.0 }) }, .Fixed { pt: 1.0 }) }
+}
+
+/// A row of tiles for `things`, the first of which is number `from` of what the row is part of.
+fn tile_row(mut v: ui.View<Msg>, s: App, k: Look, t: Tiles, from: u64, things: Vec<Thing>, lands: Option<Lands> = .None) {
+    for i in 0..things.len() {
+        tile_gap(mut v, t, i)
+        tile_of(mut v, s, k, from + i, things[i], t.size, if lands is .Some(l) { .Some(Lands { from: l.from + i, ..l }) } else { .None })
+    }
+}
+
+/// How many rows `n` things take, `across` in each.
+fn rows_for(n: u64, across: u64) -> u64 { (n + across - 1) / across }
+
+/// A release as a tile shows it, with its year and kind under its name.
+fn sanguine.library.Album.thing(a: sanguine.library.Album) -> Thing {
+    Thing { id: a.id.clone(), name: a.name.clone(), by: if a.year > 0 { "${a.year}  ·  ${kind_name(a.kind)}" } else { kind_name(a.kind) }, cover: a.cover.clone() }
+}
+
+fn Thing.link(t: Thing) -> Link { Link { id: t.id.clone(), cover: t.cover.clone() } }
+
+/// The colour of something without a picture. A playlist that has a page gets the colour it has in the sidebar.
+fn App.thing_seed(s: App, t: Thing) -> u64 {
+    // With a picture on its way the colour shows for a moment only, and isn't worth the search.
+    if t.id == sanguine.library.LIKED { sanguine.theme.LIKED_TILE } else if t.cover == "" && s.library.find(t.id) is .Some(i) { list_seed(s.library.playlists[i]) } else { seed_of(t.id) }
+}
+
+/// A cover `size` across with a name and a quiet line under it. A click opens its page, and the button that shows on
+/// the cover under the pointer plays it.
+fn tile_of(mut v: ui.View<Msg>, s: App, k: Look, i: u64, t: Thing, size: f32, lands: Option<Lands>) {
+    let part = if lands is .Some(l) { s.comes(mut v, l.x, l.from, l.turn) } else { 1.0 }
+    v.col_ix(i, ui.Box { w: .Fixed { pt: size + TILE_EDGE }, gap: TILE_UNDER, style: part_seen(mut v, k.row, part) }) { mut v =>
+        v.stack("cover", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+            let round = if is_artist(t.id) { size / 2.0 } else { 9.0 }
+            if lands is .Some(l) { landing_picture(mut v, "art", s, l.x, l.from, t.cover, s.thing_seed(t), size, round, true) } else { picture(mut v, "art", s, t.cover, s.thing_seed(t), size, round, true) }
+            v.col("corner", ui.Box { h: .Fill, justify: .End, align: .End, pad: ui.Insets.all(9.0) }) { mut v => play_corner(mut v, s, k, t, BUTTON_TALL) }
+        }
+        v.col("words", ui.Box { w: .Fixed { pt: size } }) { mut v =>
+            v.text_box("name", t.name, .Fill, .Fixed { pt: PAIR_H }, k.strong)
+            if t.by_uri == "" { v.text_box("by", t.by, .Fill, .Fixed { pt: PAIR_H }, k.hint) } else {
+                // No wider than its letters, as a click beside them opens the album.
+                v.button_box("by", t.by, .Fixed { pt: std.f32.min(snug(mut v, t.by, k.link), size) }, .Fixed { pt: PAIR_H }, k.link, .Visit { id: t.by_uri.clone(), name: first_name(t.by), cover: t.cover.clone() })
+                offers(mut v, s, v.scope_id().child("by"), .Page { id: t.by_uri.clone(), name: first_name(t.by), cover: t.cover.clone() }, scrolls_songs)
+                v.passed_by()
+            }
+        }
+    }
+    opens(mut v, s, v.scope_id().index(i), t)
+}
+
+/// What the tile, shortcut or card just closed does: a click opens its page, and it has that page's menu.
+/// The wheel scrolls the page.
+fn opens(mut v: ui.View<Msg>, s: App, id: ui.Id, t: Thing) {
+    v.on_click(.Visit { id: t.id.clone(), name: t.name.clone(), cover: t.cover.clone() })
+    let own = s.library.find(t.id) is .Some(i) && !s.library.playlists[i].visiting
+    let about: About = if own { .List(t.id.clone()) } else { .Page { id: t.id.clone(), name: t.name.clone(), cover: t.cover.clone() } }
+    offers(mut v, s, id, about, scrolls_songs)
+}
+
+/// The button that plays `t`, seen while the pointer is over what it is in. While `t` plays it is there all the time and has the
+/// level meter in it, until the pointer comes. Tab passes it by: the menu has the same.
+fn play_corner(mut v: ui.View<Msg>, s: App, k: Look, t: Thing, size: f32) {
+    if !s.can_play() { return }
+    let now = s.plays_now(t.id)
+    let at = turned(mut v, s, "mark ${t.id}", now)
+    let disc = ui.Style { bg: .Some(k.c.primary), corners: .Circle }
+    let face = v.style(if now { disc } else { ui.Style { bg: disc.bg, corners: .Circle, ..v.lookup_style(k.on_hover) } })
+    v.stack("play", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+        v.stack("face", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: face }) { mut v =>
+            if now { v.stack("plays", ui.Box { h: .Fixed { pt: size }, style: k.until_hover }) { mut v => meter(mut v, s, size, k.c.primary_foreground) } }
+            v.canvas_styled("mark", ui.Size { w: size, h: size }, if now { k.on_hover } else { ui.StyleId.none() }) { mut c, _ => paint_turn(mut c, .Pause, at, size, k.c.primary_foreground) }
+        }
+        // Over the button and not around it, or the button would wait for the pointer to reach it.
+        // With something in it, it has the hand though Tab passes it by.
+        v.stack("press", ui.Box { h: .Fixed { pt: size } }) { mut v => v.spacer("room", .Fill, .Fill) }
+        v.on_click(if now { .Toggle } else { .PlayList { id: t.id.clone(), name: t.name.clone(), cover: t.cover.clone() } })
+        v.describe(0, if now { "Pause" } else { "Play" })
+        v.decorative()
+    }
+}

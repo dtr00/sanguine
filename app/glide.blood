@@ -1,0 +1,278 @@
+/// How the rows of a list get to their new places when it changes: one that goes fades where it stood and then the others
+/// close up, and one that comes shows once there is room for it. Rows are followed by what they are, never by their place,
+/// and nothing is kept once all have arrived. `view/glide.blood` draws them.
+namespace sanguine
+
+/// In ns: how long a row that goes fades, when the others start to close up, how long rows travel, and how long after that
+/// starts the gap for a new one is half open. The new one then takes as long as one that goes.
+const FADE_NS: u64 = 110_000_000
+const HOLD_NS: u64 = 70_000_000
+const TRAVEL_NS: u64 = 180_000_000
+const OPEN_NS: u64 = 70_000_000
+
+/// How long after one another new rows of a short list show, and how long that may take for all of them.
+const APART_NS: u64 = 30_000_000
+const ALL_APART_NS: u64 = 120_000_000
+
+/// Stands for the upper edge of a list that grows upwards, which travels as its rows do.
+const UPPER: u64 = NO_ROW - 1;
+
+/// How far above its place a new row starts.
+const DROP: f32 = 4.0
+
+/// Row `i`, on its way since `from` from `dy` below its place, or from above it. A row that changes its course has one for
+/// each change, and they add up: it goes on from where it is, as fast as it went. One let go of stays over the others.
+@derive(Copy)
+struct Going { i: u64, dy: f32, from: u64, fresh: bool = false, dropped: bool = false }
+
+/// A row that is no longer in the list, `y` down from the list's start.
+struct Gone<T> { what: T, y: f32, from: u64 }
+
+pub struct Glide<T> {
+    going: Vec<Going> = []
+    gone: Vec<Gone<T>> = []
+    /// When all is in its place, on the host's clock.
+    ends: u64 = 0
+}
+
+/// How much of a list shows: `high` from `at` on, of rows that are `step` apart.
+@derive(Copy)
+struct Sight { at: f32, high: f32, step: f32 }
+
+/// How far something that takes `span` from `from` on is, from 0 to 1. It starts gently, lands softly and never goes past.
+fn way(now: u64, from: u64, span: u64) -> f32 {
+    if now <= from { return 0.0 }
+    if now - from >= span { return 1.0 }
+    let left = 1.0 - (now - from).to_f32() / span.to_f32()
+    1.0 - left * left * left * (4.0 - 3.0 * left)
+}
+
+fn Going.left(g: Going, now: u64) -> f32 { g.dy * (1.0 - way(now, g.from, if g.fresh { FADE_NS } else { TRAVEL_NS })) }
+
+/// How far row `i` is from its place.
+fn Glide.off<T>(g: Glide<T>, i: u64, now: u64) -> f32 {
+    let off: f32 = 0.0
+    for x in g.going { if x.i == i { off += x.left(now) } }
+    off
+}
+
+/// How much of row `i` is seen.
+fn Glide.seen<T>(g: Glide<T>, i: u64, now: u64) -> f32 {
+    for x in g.going { if x.i == i && x.fresh { return way(now, x.from, FADE_NS) } }
+    1.0
+}
+
+/// Which row each of the old ones is now, and which each of the new ones was. `NO_ROW` is none.
+struct Match {
+    now: Vec<u64>
+    was: Vec<u64>
+    /// Whether any stayed, and whether those that did are in the order they were.
+    kept: bool
+    ordered: bool
+}
+
+/// Matches `olds` rows with the `news` that took their place, or nothing when all are as they were. `same` compares an old
+/// one with a new one. What only `alike` finds is the same row too, but doesn't make it the same list.
+fn matched(olds: u64, news: u64, same: |u64, u64| -> bool, alike: |u64, u64| -> bool) -> Option<Match> {
+    let both = std.num.min(olds, news)
+    let head: u64 = 0
+    while head < both && same(head, head) { head += 1 }
+    if head == olds && head == news { return .None }
+    let tail: u64 = 0
+    while tail < both - head && same(olds - 1 - tail, news - 1 - tail) { tail += 1 }
+    let m = Match { now: Vec.filled(olds, NO_ROW), was: Vec.filled(news, NO_ROW), kept: head + tail > 0, ordered: true }
+    for i in 0..head { m.pair(i, i) }
+    for i in 0..tail { m.pair(olds - 1 - i, news - 1 - i) }
+    // Songs that only went, or only came, take one look each, however many there are.
+    let (fewer, more, comes) = (std.num.min(olds, news) - tail, std.num.max(olds, news) - tail, news > olds)
+    let pairs: Vec<u64> = []
+    for i in head..more { if head + pairs.len() < fewer && (if comes { same(head + pairs.len(), i) } else { same(i, head + pairs.len()) }) { pairs.push(i) } }
+    if head + pairs.len() == fewer {
+        for n in 0..pairs.len() { if comes { m.pair(head + n, pairs[n]) } else { m.pair(pairs[n], head + n) } }
+        m.kept = m.kept || pairs.len() > 0
+        return .Some(move m)
+    }
+    // One after the last one found is the likeliest. A long list that was shuffled isn't worth the search.
+    let looks: u64 = 0
+    for pass in 0..2u64 {
+        let next = head
+        for i in head..olds - tail {
+            if m.now[i] != NO_ROW { continue }
+            for k in 0..news - tail - head {
+                let j = head + (next - head + k) % (news - tail - head)
+                looks += 1
+                if m.was[j] == NO_ROW && (if pass == 0 { same(i, j) } else { alike(i, j) }) {
+                    m.pair(i, j)
+                    if pass == 0 { m.kept = true }
+                    next = j + 1
+                    break
+                }
+            }
+            if looks > 200_000 { m.kept = false; return .Some(move m) }
+        }
+    }
+    let last: u64 = 0
+    for j in m.now { if j != NO_ROW { if j < last { m.ordered = false }; last = j } }
+    .Some(move m)
+}
+
+/// `n` rows that are all as they were.
+fn Match.none(n: u64) -> Match { Match { now: [i for i in 0..n], was: [i for i in 0..n], kept: true, ordered: true } }
+
+/// Where the row that was `at` is now, if it still is.
+fn Match.follows(m: Match, at: Option<u64>) -> Option<u64> { if at is .Some(i) && i < m.now.len() && m.now[i] != NO_ROW { .Some(m.now[i]) } else { .None } }
+
+fn Match.pair(mut m: Match, i: u64, j: u64) { m.now[i] = j; m.was[j] = i }
+
+/// How far the list has to be scrolled further for the first row in sight to stay where it is, when some came or went above
+/// it. At the very top new ones are let in.
+fn Match.holds(m: Match, was: Sight) -> f32 {
+    if !m.kept || !m.ordered || was.at < was.step / 2.0 { return 0.0 }
+    let first = (was.at / was.step).to_u64()
+    for i in first..m.now.len() { if m.now[i] != NO_ROW { return (m.now[i].to_f32() - first.to_f32()) * was.step } }
+    0.0
+}
+
+/// Sets the rows on their way after the list changed as `m` says, with `was` in sight before and `is` now. `what` says what
+/// an old row was. With `still` they are in their places at once, and only those already on their way go on. Row `apart`, if any, is
+/// shown elsewhere.
+fn Glide.follow<T>(mut g: Glide<T>, m: Match, was: Sight, is: Sight, still: bool, now: u64, apart: u64, what: |u64| -> T) {
+    // Another list is just there.
+    if !m.kept { g.stop(); return }
+    let moved = is.at - was.at
+    g.gone.retain { x => x.from + FADE_NS > now }
+    for x in mut g.gone { x.y += moved }
+    let hold: u64 = 0
+    let first = (was.at / was.step).to_u64()
+    let end = std.num.min(first + (was.high / was.step).to_u64() + 2, m.now.len())
+    if !still {
+        for i in first..end {
+            if m.now[i] != NO_ROW || i == apart { continue }
+            g.gone.push(Gone { what: what(i), y: i.to_f32() * was.step + g.off(i, now) + moved, from: now })
+            hold = HOLD_NS
+        }
+    }
+    g.carry(m, now)
+    if still { return }
+    // Those a screen away on either side come along, as they may come into sight on the way.
+    let near = (is.high / is.step).to_u64() + 1
+    let from = (is.at / is.step).to_u64().saturating_sub(near)
+    let to = std.num.min((is.at / is.step).to_u64() + 2 * near + 1, m.was.len())
+    let start = now + hold
+    // Where rows left there is room already, and waiting for more would leave the list empty for a moment.
+    let opens = if hold > 0 { 0 } else { OPEN_NS }
+    for j in from..to {
+        let i = m.was[j]
+        if i == NO_ROW { g.going.push(Going { i: j, dy: 0.0 - DROP, from: start + opens, fresh: true }); continue }
+        g.send(i, j, first <= i && i < end, was, is, start)
+    }
+    // And those that leave it.
+    for i in first..end { if m.now[i] != NO_ROW && (m.now[i] < from || m.now[i] >= to) { g.send(i, m.now[i], true, was, is, start) } }
+    g.ends = std.num.max(g.ends, start + TRAVEL_NS)
+}
+
+/// Has the rows that are on their way go on as what they are now.
+fn Glide.carry<T>(mut g: Glide<T>, m: Match, now: u64) {
+    let on: Vec<Going> = []
+    for x in g.going {
+        if x.from + TRAVEL_NS <= now { continue }
+        if x.i == UPPER { on.push(x) } else if x.i < m.now.len() && m.now[x.i] != NO_ROW { on.push(Going { i: m.now[x.i], ..x }) }
+    }
+    g.going = move on
+}
+
+/// The same as `follow` for a short list whose lower edge stays and whose rows differ in height. `was` and `is` say how far
+/// each row is from that edge, and last of all the upper edge.
+fn Glide.follow_up<T>(mut g: Glide<T>, m: Match, was: Vec<f32>, is: Vec<f32>, still: bool, now: u64, what: |u64| -> T) {
+    g.gone.retain { x => x.from + FADE_NS > now }
+    let hold: u64 = 0
+    if !still {
+        for i in 0..m.now.len() {
+            if m.now[i] != NO_ROW { continue }
+            hold = HOLD_NS
+            // One that hardly came yet just stays away.
+            if g.seen(i, now) > 0.5 { g.gone.push(Gone { what: what(i), y: was[i] + g.off(i, now), from: now }) }
+        }
+    }
+    g.carry(m, now)
+    if still { return }
+    let start = now + hold
+    let comes = start + if hold > 0 { 0 } else { OPEN_NS }
+    let fresh = [j for j in 0..m.was.len() if m.was[j] == NO_ROW]
+    let apart = if fresh.len() > 1 { std.num.min(APART_NS, ALL_APART_NS / (fresh.len() - 1)) } else { 0 }
+    for n in 0..fresh.len() { g.going.push(Going { i: fresh[n], dy: 0.0 - DROP, from: comes + n * apart, fresh: true }) }
+    for j in 0..m.was.len() {
+        if m.was[j] != NO_ROW && was[m.was[j]] != is[j] { g.going.push(Going { i: j, dy: was[m.was[j]] - is[j], from: start }) }
+    }
+    let edge = was[was.len() - 1] - is[is.len() - 1]
+    if edge != 0.0 { g.going.push(Going { i: UPPER, dy: edge, from: start }) }
+    let last = if fresh.len() > 0 { comes + (fresh.len() - 1) * apart + FADE_NS } else { 0 }
+    g.ends = std.num.max(g.ends, std.num.max(start + TRAVEL_NS, last))
+}
+
+/// Sends the row that was at `i` on its way to `j`. One nobody saw comes from just out of sight.
+fn Glide.send<T>(mut g: Glide<T>, i: u64, j: u64, seen: bool, was: Sight, is: Sight, start: u64) {
+    let dy = i.to_f32() * was.step - was.at - (j.to_f32() * is.step - is.at)
+    let most = is.high + is.step
+    let dy = if seen { dy } else { std.f32.clamp(dy, 0.0 - most, most) }
+    if dy != 0.0 { g.going.push(Going { i: j, dy, from: start }) }
+}
+
+/// Makes room at `to` for the row in hand, which had it at `from`. Only rows from `first` to before `end` are seen.
+fn Glide.part<T>(mut g: Glide<T>, from: u64, to: u64, step: f32, first: u64, end: u64, now: u64) {
+    if from == to || now == 0 { return }
+    for x in mut g.going { x.i = after_move(x.i, from, to) }
+    let dy = if to > from { step } else { 0.0 - step }
+    for i in std.num.max(first, std.num.min(from, to))..std.num.min(end, std.num.max(from, to) + 1) { if i != to { g.going.push(Going { i, dy, from: now }) } }
+    g.ends = std.num.max(g.ends, now + TRAVEL_NS)
+}
+
+/// Lets go of row `i`, `dy` from its place.
+fn Glide.land<T>(mut g: Glide<T>, i: u64, dy: f32, now: u64) {
+    if now == 0 { return }
+    g.going = [x for x in g.going if x.i != i && x.from + TRAVEL_NS > now]
+    if dy != 0.0 { g.going.push(Going { i, dy, from: now, dropped: true }) }
+    g.ends = std.num.max(g.ends, now + TRAVEL_NS)
+}
+
+/// Everything is in its place.
+fn Glide.stop<T>(mut g: Glide<T>) {
+    g.going = []
+    g.gone = []
+    g.ends = 0
+}
+
+/// Whether what changes now is seen to move: not what was asked for with the keyboard.
+fn App.glides(s: App) -> bool { s.clock > 0 && !s.by_key && !s.typed }
+
+fn App.sight(s: App, area: Area, step: f32) -> Sight {
+    let r = s.room(area, s.view_w, s.view_h)
+    Sight { at: s.on_pixel(r.at), high: r.high, step }
+}
+
+/// Follows the songs coming up from what they `were`, with `sight` of them then. Row `apart` goes its own way.
+fn App.follow_queue(mut s: App, were: Vec<Coming>, sight: Sight, apart: u64) {
+    let same = matched(were.len(), s.coming(), { i, j => were[i].uid == s.up_next[j].uid && were[i].song.uri == s.up_next[j].song.uri }, { i, j => were[i].song.uri == s.up_next[j].song.uri })
+    let .Some(m) = same else { return }
+    s.roll_to(.Queue, sight.at + m.holds(sight))
+    let (is, still, now) = (s.sight(.Queue, QUEUE_ROW), !s.glides() || s.panel is .None, s.clock)
+    s.queue_glide.follow(m, sight, is, still, now, apart) { i => Coming { song: were[i].song.clone(), from: were[i].from.clone(), uid: "" } }
+    s.keep_drag(m)
+    s.follow_picked_coming(m)
+}
+
+/// The library's own playlists as their rows show them.
+fn App.list_rows(s: App) -> Vec<sanguine.library.Playlist> {
+    [sanguine.library.Playlist { name: s.library.playlists[i].name.clone(), id: s.library.playlists[i].id.clone(), cover: s.library.playlists[i].cover.clone(), radio_of: s.library.playlists[i].radio_of.clone() } for i in s.own_lists()]
+}
+
+/// Follows the library's playlists from what they `were`.
+fn App.follow_lists(mut s: App, were: Vec<sanguine.library.Playlist>, sight: Sight) {
+    let own = s.own_lists()
+    let same = matched(were.len(), own.len(), { i, j => were[i].id == s.library.playlists[own[j]].id }, { _, _ => false })
+    let .Some(m) = same else { return }
+    s.roll_to(.Lists, sight.at + m.holds(sight))
+    // One that is carried has the others make room for it.
+    let (is, still, now) = (s.sight(.Lists, s.side_row()), !s.glides() || !s.lists_here || s.carry is .Some(_), s.clock)
+    s.list_glide.follow(m, sight, is, still, now, NO_ROW) { i => were[i].clone() }
+}

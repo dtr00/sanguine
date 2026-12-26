@@ -1,0 +1,267 @@
+/// What a search found: the songs of the library and of Spotify, the best match, and the artists, albums and
+/// playlists, with where each part of the page goes. `view/found.blood` draws it.
+/// It comes in parts, as `search.blood` says, and what shows stays in its place while the rest fills in.
+namespace sanguine
+
+const EVERY_CHIP: [Chip; 5] = [Chip.All, .Songs, .Artists, .Albums, .Playlists];
+
+/// Those with a row of covers.
+const KINDS: [Chip; 3] = [Chip.Artists, .Albums, .Playlists];
+
+/// What of it is on the page.
+@derive(Copy, Eq, Show)
+pub enum Chip { All, Songs, Artists, Albums, Playlists }
+
+/// The best match: an artist, an album, a playlist or a song. `year` and `kind` are an album's.
+@derive(Eq, Show)
+pub struct Top { pub thing: Thing, pub year: u64 = 0, pub kind: str = "" }
+
+/// What a search found beside `App.rows`, which are all its songs.
+pub struct Hits {
+    pub chip: Chip = .All
+    pub top: Option<Top> = .None
+    pub artists: Vec<Thing> = []
+    pub albums: Vec<Thing> = []
+    pub playlists: Vec<Thing> = []
+    /// The songs beside the best match, each in the place it came to first.
+    pub songs: Vec<u64> = []
+    /// Whether Spotify has yet to say all but the songs, and whether it couldn't.
+    pub due: bool = false
+    pub lost: bool = false
+    /// Songs Spotify found for the words before, which show until it answers for these, and those of them that don't
+    /// go with these.
+    pub before: Vec<u64> = []
+    pub stale: Vec<u64> = []
+    /// Whether there are more songs, and more of everything else.
+    pub more_songs: More = .None
+    pub more_things: More = .None
+}
+
+/// How many songs are beside the best match.
+const FOUND_SONGS: u64 = 4
+
+/// How many songs of the library come before Spotify's.
+const OWN_FIRST: u64 = 5
+
+fn Chip.word(c: Chip) -> str { match c { .All => "All", .Songs => "Songs", .Artists => "Artists", .Albums => "Albums", .Playlists => "Playlists" } }
+
+/// What was found of the kind `chip`. Songs are in `App.rows`.
+fn App.things(s: App, chip: Chip) -> Vec<Thing> { s.still(s.hits.of(chip)) }
+
+fn App.set_things(mut s: App, chip: Chip, move things: Vec<Thing>) { s.hits.set(chip, move things) }
+
+fn Hits.of(h: Hits, chip: Chip) -> Vec<Thing> {
+    match chip { .Artists => h.artists.clone(), .Albums => h.albums.clone(), .Playlists => h.playlists.clone(), _ => [] }
+}
+
+fn Hits.set(mut h: Hits, chip: Chip, move things: Vec<Thing>) {
+    match chip { .Artists => h.artists = move things, .Albums => h.albums = move things, .Playlists => h.playlists = move things, _ => () }
+}
+
+/// The kinds with a row of covers, in their order. Each has its place until Spotify has said that there are none.
+fn App.found_kinds(s: App) -> Vec<Chip> { [kind for kind in KINDS if s.hits.due || s.things(kind).len() > 0] }
+
+/// What there is to choose from.
+fn App.chips(s: App) -> Vec<Chip> {
+    let out: Vec<Chip> = [.All]
+    if s.rows.len() > 0 || s.looking { out.push(.Songs) }
+    for kind in s.found_kinds() { out.push(kind) }
+    out
+}
+
+fn slot_of(kind: Chip) -> Slot { match kind { .Artists => .Artists, .Albums => .Albums, .Playlists => .Playlists, _ => .Found } }
+
+/// Whether more of a kind is on its way, for a row that has room for it. With fewer than were asked for at first there is no more.
+fn App.things_due(s: App, kind: Chip) -> bool { s.hits.due || s.hits.more_things == .Asked && s.hits.of(kind).len() >= FIRST_THINGS }
+
+/// Whether either of Spotify's answers is still to come.
+fn App.searching(s: App) -> bool { s.query != "" && (s.looking || s.hits.due) }
+
+/// Whether the search is over and there is nothing to show for it.
+fn App.found_nothing(s: App) -> bool { !s.searching() && s.rows.len() == 0 && s.found_kinds().len() == 0 && s.best() is .None }
+
+/// Takes the songs found for the words before off the page, now that there is an answer.
+fn App.drop_before(mut s: App) {
+    let top = s.top_song()
+    // A song that is still the best match is played by its row.
+    let kept = [i for i in s.hits.before if top == .Some(i)]
+    let old = std.mem.replace(mut s.hits.before, move kept)
+    s.hits.stale = []
+    s.rows = [i for i in s.rows if !old.contains(i) || top == .Some(i)]
+}
+
+/// Puts the library's own matches among the songs that show, first of all while there are none.
+fn App.own_first(mut s: App) {
+    s.add_rows(s.own_songs())
+    s.fill_places()
+}
+
+/// The song that is the best match, by its place in the library.
+fn App.top_song(s: App) -> Option<u64> {
+    let .Some(top) = s.best() else { return .None }
+    if is_song(top.thing.id) { s.library.spot_of(top.thing.id) } else { .None }
+}
+
+fn is_song(id: str) -> bool { id.starts_with("spotify:track:") }
+
+/// Fills the places beside the best match. A song there that turns out to be the best match itself, or doesn't go with
+/// what is typed any more, gives its place to the next one, so that the others stay where they are.
+fn App.fill_places(mut s: App) {
+    let top = s.top_song()
+    let next = [i for i in s.rows if top != .Some(i) && !s.hits.songs.contains(i) && !s.hits.stale.contains(i)]
+    let used: u64 = 0
+    let places: Vec<u64> = []
+    for i in s.hits.songs {
+        let here = top != .Some(i) && s.rows.contains(i)
+        if here && (used == next.len() || !s.hits.stale.contains(i)) { places.push(i); continue }
+        if used < next.len() { places.push(next[used]); used += 1 }
+    }
+    while places.len() < FOUND_SONGS && used < next.len() { places.push(next[used]); used += 1 }
+    s.hits.songs = move places
+}
+
+/// Shows only what was found of the kind `chip`, or some of everything.
+fn App.show_chip(mut s: App, chip: Chip) {
+    if s.query == "" || chip == s.hits.chip { return }
+    s.hits.chip = chip
+    s.leave_picks()
+    s.scroll = 0.0
+    s.settle()
+    // Other covers are in sight.
+    s.rows_rev += 1
+    s.want_more()
+}
+
+/// The line under the best match: what it is, who made it and when.
+fn Top.line(t: Top) -> str {
+    let what = match page_kind(t.thing.id) { .Artist => return "Artist", .Album => kind_name(t.kind), _ => if is_song(t.thing.id) { "Song" } else { "Playlist" } }
+    let who = if t.thing.by == "" { "" } else { "  ·  ${t.thing.by}" }
+    "$what$who${if t.year > 0 { "  ·  ${t.year}" } else { "" }}"
+}
+
+/// The bar with the chips. It stays while what is under it scrolls.
+const CHIPS_H: f32 = PAGE_TOP + CHIP_H + 20.0;
+const CHIP_H: f32 = BUTTON
+const CHIPS_TOP: f32 = PAGE_TOP
+
+/// Between two chips, and the room at both sides of a chip's word, where there is enough.
+const CHIP_GAP: f32 = 7.0
+const CHIP_PAD: f32 = 13.0
+
+/// The best match's card, exactly as high as the songs beside it.
+const TOP_H: f32 = 212.0
+const TOP_ROW: f32 = TOP_H / 4.0;
+
+/// The heading of a part, with the room under it.
+const FOUND_HEAD: f32 = SEE_ALL_H + 14.0;
+const FOUND_HEAD_END: f32 = 4.0
+
+/// The room between the card and the songs beside it, and over a part that is under another.
+const FOUND_GAP: f32 = 22.0
+const FOUND_OVER: f32 = 11.0
+
+/// The least room for both beside each other.
+const FOUND_BESIDE: f32 = 616.0
+
+/// Where the parts of All go in a window of one width, in points.
+@derive(Copy)
+struct FoundPage {
+    /// Whether there is a card or one may come, whether it is beside the songs, and how wide it is.
+    card: bool
+    beside: bool
+    card_w: f32
+    /// How many songs there is room for, and the height of all that.
+    songs: u64
+    middle: f32
+    /// How many rows of covers there are, and how many covers in each.
+    shelves: u64
+    across: u64
+}
+
+fn App.found_page(s: App, w: f32) -> FoundPage {
+    let width = s.page_width(w)
+    let inner = width - 2.0 * PAGE_PAD
+    let card = s.hits.due || s.best() is .Some(_)
+    let beside = card && inner >= FOUND_BESIDE
+    // Until all are here there is room for as many as there can be.
+    let songs = if s.searching() { FOUND_SONGS } else { s.hits.songs.len() }
+    let card_w = if beside { std.f32.floor((inner - FOUND_GAP) * 0.4) } else { inner }
+    let songs_h = if songs == 0 { 0.0 } else { FOUND_HEAD + songs.to_f32() * TOP_ROW }
+    let card_h = if card { FOUND_HEAD + TOP_H } else { 0.0 }
+    FoundPage {
+        card, beside, card_w, songs,
+        middle: if beside { card_h } else { card_h + songs_h + (if card && songs > 0 { FOUND_OVER } else { 0.0 }) },
+        shelves: s.found_kinds().len(), across: tiles_across(width),
+    }
+}
+
+/// How far down the first row of covers starts, how many rows there are, and how tall each is.
+fn App.found_grid(s: App, w: f32) -> (f32, u64, f32) {
+    let d = s.found_page(w)
+    let size = tiles_in(s.page_width(w)).size
+    if s.hits.chip != .All { return (0.0, std.num.max(rows_for(s.things(s.hits.chip).len(), d.across), if s.things_due(s.hits.chip) { 1 } else { 0 }), tiles_tall(size)) }
+    (if d.middle > 0.0 { d.middle + FOUND_OVER } else { 0.0 }, d.shelves, shelf_tall(size))
+}
+
+/// What shows under the chips in a window of `w` by `h`.
+fn App.found_room(s: App, w: f32, h: f32) -> Room {
+    let (top, count, tall) = s.found_grid(w)
+    // The page has a line of 1 at its top and bottom.
+    Room.new(std.f32.max(h - TITLE_H - 2.0 - PLAYER_H - CHIPS_H, 1.0), top + count.to_f32() * tall + LIST_END, s.scroll)
+}
+
+/// The rows of covers that show: the first, and the one after the last.
+fn App.found_rows(s: App, w: f32, h: f32) -> (u64, u64) {
+    let (top, count, tall) = s.found_grid(w)
+    s.found_room(w, h).parts(top, tall, count)
+}
+
+/// The things in row `r`: the first of a kind, or the next part of the only one that shows.
+fn App.found_row(s: App, r: u64, across: u64) -> Vec<Thing> {
+    let all = s.hits.chip == .All
+    let things = s.things(if all { s.found_kinds()[r] } else { s.hits.chip })
+    let from = if all { 0 } else { r * across }
+    [s.now_thing(things[i]) for i in from..std.num.min(from + across, things.len())]
+}
+
+/// The covers of the page: the best match's, those of the songs beside it, and those of the rows on screen and about to be.
+fn App.found_covers(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.showing() != .Found { return out }
+    if s.hits.chip == .All {
+        if s.best() is .Some(top) { out.push(top.thing.cover.clone()) }
+        for spot in s.hits.songs { let url = s.library.cover(spot); if url != "" { out.push("${SMALL}$url") } }
+    }
+    let across = tiles_across(s.page_width(s.view_w))
+    let (first, end) = s.found_rows(s.view_w, s.view_h)
+    let (over, under) = s.tiles_ready()
+    for r in first.saturating_sub(over)..std.num.min(end + under, s.found_grid(s.view_w).1) { for t in s.found_row(r, across) { out.push(t.cover.clone()) } }
+    out
+}
+
+/// Where the part `id` of the page leads, if it is a link to a page.
+fn App.found_link_at(s: App, id: ui.Id) -> Option<Link> {
+    let page = found_id()
+    let across = tiles_across(s.page_width(s.view_w))
+    if s.hits.chip == .All {
+        if id == found_card_id() {
+            if s.top_song() is .Some(spot) { return .Some(Link { words: "", ..s.album_link(spot) }) }
+            return if s.best() is .Some(top) { .Some(top.thing.link()) } else { .None }
+        }
+        let songs = page.child("middle").child("songs").child("rows")
+        for i in 0..s.hits.songs.len() { if id == songs.index(i).child("cells").child("what").child("song").child("artist") { return .Some(s.artist_link(s.hits.songs[i])) } }
+    }
+    let (first, end) = s.found_rows(s.view_w, s.view_h)
+    for r in first..end {
+        let things = s.found_row(r, across)
+        for i in 0..things.len() { if things[i].link_in(page.child("tiles").index(r).child("row").index(i), id) is .Some(link) { return .Some(link) } }
+    }
+    .None
+}
+
+/// What scrolls under the chips: all of it.
+pub fn found_id() -> ui.Id { ui.key("root").child("body").child("page").child("found_area").child("found").index(0) }
+
+pub fn found_card_id() -> ui.Id { found_id().child("middle").child("top").child("card") }
+
+pub fn chip_id(chip: Chip) -> ui.Id { ui.key("root").child("body").child("page").child("chips").child(chip.word()) }

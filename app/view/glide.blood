@@ -1,0 +1,93 @@
+/// The rows of a list while some of them are on their way.
+namespace sanguine
+
+/// A row as it shows now: row `at` of the list, or of those that are `gone`, `y` down from the list's top.
+@derive(Copy)
+struct Stand { at: u64, gone: bool, y: f32, high: f32, seen: f32, far: f32 }
+
+/// The rows to draw in the order they lie over each other, or none when all are in their places. The one that travels
+/// furthest is on top, and over it the row in hand: the row it is in place of, and how far down the list it is.
+fn App.places<T>(s: App, mut v: ui.View<Msg>, g: Glide<T>, sight: Sight, count: u64, hand: Option<(u64, f32)>) -> Vec<Stand> {
+    let out: Vec<Stand> = []
+    let moves = v.until(g.ends)
+    if !moves && hand is .None { return out }
+    let now = v.now_ns
+    let first = (sight.at / sight.step).to_u64()
+    let end = std.num.min(first + (sight.high / sight.step).to_u64() + 2, count)
+    if moves {
+        for n in 0..g.gone.len() {
+            let seen = 1.0 - way(now, g.gone[n].from, FADE_NS)
+            if seen > 0.0 { out.push(Stand { at: n, gone: true, y: s.whole(g.gone[n].y - sight.at), high: sight.step, seen, far: -2.0 }) }
+        }
+    }
+    let rows: Vec<u64> = [i for i in first..end]
+    if moves { for x in g.going { if x.i < count && !rows.contains(x.i) { rows.push(x.i) } } }
+    for i in rows {
+        if hand is .Some((held, _)) && held == i { continue }
+        let p = s.standing_at(g, i, i.to_f32() * sight.step - sight.at, sight.step, now, moves)
+        if p.seen > 0.0 && p.y > 0.0 - sight.step && p.y < sight.high { out.push(p) }
+    }
+    pile(mut out)
+    if hand is .Some((i, y)) { out.push(Stand { at: i, gone: false, y: s.whole(y - sight.at), high: sight.step, seen: 1.0, far: 0.0 }) }
+    out
+}
+
+/// How row `i` shows now, whose place is at `y`.
+fn App.standing_at<T>(s: App, g: Glide<T>, i: u64, y: f32, high: f32, now: u64, moves: bool) -> Stand {
+    let (off, seen): (f32, f32) = (0.0, 1.0)
+    let (fresh, dropped) = (false, false)
+    if moves { for x in g.going { if x.i == i { off += x.left(now); dropped = dropped || x.dropped; if x.fresh { fresh = true; seen = way(now, x.from, FADE_NS) } } } }
+    Stand { at: i, gone: false, y: y + s.whole(off), high, seen, far: if dropped { std.f32.INFINITY } else if fresh { -1.0 } else { std.f32.abs(off) } }
+}
+
+/// Puts the rows in the order they lie over each other.
+fn pile(mut all: Vec<Stand>) { all.sort_by({ a, b => if a.far < b.far { .Less } else if a.far > b.far { .Greater } else { a.at.cmp(b.at) } }) }
+
+/// The choices of the menu in the same way, `over` its list being as much lower than its place as its upper edge has yet to go.
+fn App.menu_places(s: App, mut v: ui.View<Msg>, over: f32) -> Vec<Stand> {
+    let m = s.menu
+    let out: Vec<Stand> = []
+    if !v.until(m.glide.ends) { return out }
+    let now = v.now_ns
+    let top = over + MENU_PAD - m.high(s.view_h)
+    for n in 0..m.glide.gone.len() {
+        let g = m.glide.gone[n]
+        let seen = 1.0 - way(now, g.from, FADE_NS)
+        if seen > 0.0 { out.push(Stand { at: n, gone: true, y: s.whole(g.y - g.what.tall() + g.what.high() - top), high: g.what.tall(), seen, far: -2.0 }) }
+    }
+    let y = 0.0 - s.on_pixel(m.scroll) - over
+    for i in 0..m.items.len() {
+        let p = s.standing_at(m.glide, i, y, m.items[i].tall(), now, true)
+        if p.seen > 0.0 { out.push(p) }
+        y += m.items[i].tall()
+    }
+    pile(mut out)
+    out
+}
+
+/// `y` on the nearest whole pixel, for letters to stay sharp on the way.
+fn App.whole(s: App, y: f32) -> f32 { std.f32.round(y * s.zoom_part()) / s.zoom_part() }
+
+/// The rows of a list at rest, or at their `places` on the way. `row` draws row `i` and `gone` one that is no longer there,
+/// each in the style it is given: a row on its way hides what it passes over, so it has the colour of the `ground`.
+fn rows_at(mut v: ui.View<Msg>, places: Vec<Stand>, first: u64, end: u64, ground: ui.Color, row: |mut ui.View<Msg>, u64, ui.StyleId| -> (), gone: |mut ui.View<Msg>, u64| -> ()) {
+    if places.len() == 0 { let shape = v.style(ui.Style { radius: 9.0 }); for i in first..end { row(mut v, i, shape) }; return }
+    let y: f32 = 0.0
+    for n in 0..places.len() {
+        let p = places[n]
+        if p.y != y { v.spacer("to $n", .Fixed { pt: 1.0 }, .Fixed { pt: p.y - y }) }
+        y = p.y + p.high
+        if !p.gone { row(mut v, p.at, v.style(ui.Style { bg: .Some(ground), opacity: p.seen })); continue }
+        v.col_at("gone", p.at, ui.Box { h: .Fixed { pt: p.high }, style: v.style(ui.Style { opacity: p.seen }) }) { mut v =>
+            // It can only be looked at.
+            v.describe(ui.DISABLED, "")
+            gone(mut v, p.at)
+        }
+    }
+}
+
+/// Style `st` of a row that is gone, which no longer lights up under the pointer.
+fn unlit(mut v: ui.View<Msg>, st: ui.StyleId) -> ui.StyleId { v.style(ui.Style { pad: v.lookup_style(st).pad }) }
+
+/// Where a list with `places` starts.
+fn starts(places: Vec<Stand>, at: ui.ListAt) -> ui.ListAt { if places.len() == 0 { at } else { ui.ListAt { first: 0, end: places.len(), anchor: 0, top: 0.0, ..at } } }

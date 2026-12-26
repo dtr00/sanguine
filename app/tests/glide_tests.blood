@@ -1,0 +1,631 @@
+/// How the rows of a list move when it changes.
+namespace sanguine
+
+/// A window with its state, whose clock only moves when it is told to.
+struct Bench { s: App, w: ui.Scene<Msg> }
+
+fn Bench.new(move s: App) -> Bench {
+    s.view_w = 1120.0
+    s.view_h = 740.0
+    let b = Bench { s: move s, w: ui.Scene.open<Msg>(512, 1120.0, 740.0) }
+    b.after(1_000)
+    b.after(1_000)
+    b
+}
+
+/// Draws the window `ms` later.
+fn Bench.after(mut b: Bench, ms: u64) {
+    let sh = ui.FakeShell {}
+    b.w.input_with(mut b.s, .Tick { now_ns: b.w.now_ns + ms * 1_000_000 }, show, update_into)
+    b.s.clock = b.w.now_ns
+    b.w.invalidate()
+    let _ = b.w.step_with(b.s, mut sh, ui.OutlineText {}, show)
+}
+
+fn Bench.does(mut b: Bench, move m: Msg) { on(mut b.s, move m); b.after(0) }
+
+fn Bench.top(b: Bench, id: ui.Id) -> f32 { (b.w.rect_of(id) ?? ui.Rect.new(0.0, -999.0, 0.0, 0.0)).y }
+
+/// `n` songs coming up, called s0, s1 and so on.
+priv fn queued(from: u64, n: u64) -> Vec<str> { ["s$i" for i in from..from + n] }
+
+priv fn tells(mut s: App, names: Vec<str>) { s.set_queue(lined_up([song(name) for name in names], ["context" for _ in names], names.clone())) }
+
+priv fn strip(n: u64) -> Bench {
+    let s = real()
+    tells(mut s, queued(0, n))
+    on(mut s, .ToggleQueue)
+    Bench.new(move s)
+}
+
+/// Where song `name` shows in the strip.
+priv fn Bench.at(b: Bench, name: str) -> f32 {
+    for i in 0..b.s.coming() { if b.s.up_next[i].uid == name { return b.top(b.s.queue_row_id(i)) } }
+    -999.0
+}
+
+priv fn queue_part() -> ui.Id { ui.key("root").child("body").child("panel").child("inside").child("body").child("next_area").child("next") }
+
+priv fn gone_part(n: u64) -> ui.Id { queue_part().child("gone").index(n) }
+
+priv fn Bench.removes(mut b: Bench, name: str) {
+    for i in 0..b.s.coming() { if b.s.up_next[i].uid == name { b.does(.Unqueue { n: i, uri: name.clone(), uid: name.clone(), by_key: false }); return } }
+}
+
+fn Bench.moves(b: Bench) -> bool { b.w.slab.v.springs.moving }
+
+test "a song taken out of the queue fades where it was, and then the ones below close up" {
+    let b = strip(30)
+    let tops = [b.at("s$i") for i in 0..8u64]
+    b.removes("s2")
+    // At first every row is exactly where it was.
+    for i in 0..8u64 { if i != 2 { assert b.at("s$i") == tops[i] } }
+    assert b.top(gone_part(0)) == tops[2] && b.moves()
+    b.after(60)
+    assert b.top(gone_part(0)) == tops[2] && b.at("s3") == tops[3]
+    b.after(60)
+    // It is gone while they are still on their way.
+    assert b.w.rect_of(gone_part(0)) is .None
+    let half = b.at("s3")
+    assert half < tops[3] && half > tops[2] && half == std.f32.round(half) && b.at("s4") - half == QUEUE_ROW
+    b.after(130)
+    for i in 3..8u64 { assert b.at("s$i") == tops[i - 1] }
+    b.after(1)
+    assert !b.moves() && b.at("s1") == tops[1]
+}
+
+test "a row never jumps or turns back when another change comes while it moves" {
+    let b = strip(30)
+    b.removes("s4")
+    let (last, first) = (b.at("s6"), b.at("s0"))
+    for step in 0..40u64 {
+        let before = b.at("s6")
+        if step == 13 { b.removes("s1") } else if step == 17 { b.removes("s3") } else { b.after(10); continue }
+        assert b.at("s6") == before
+        last = before
+    }
+    for _ in 0..5 { b.after(10); assert b.at("s6") <= last; last = b.at("s6") }
+    assert !b.moves() && b.at("s0") == first && b.at("s6") == first + 3.0 * QUEUE_ROW
+}
+
+test "a removed song that comes back halfway has the others make room from where they are" {
+    let b = strip(12)
+    let was = b.at("s5")
+    b.removes("s2")
+    b.after(150)
+    let mid = b.at("s5")
+    assert mid < was
+    let all = queued(0, 12)
+    b.s.set_queue(lined_up([song(name) for name in all], ["context" for _ in all], all), 1)
+    b.after(0)
+    assert b.at("s5") == mid
+    for _ in 0..30 { b.after(10); assert b.at("s5") <= was && b.at("s5") >= was - QUEUE_ROW }
+    assert b.at("s5") == was && !b.moves()
+}
+
+test "a queued song shows once there is room for it" {
+    let b = strip(8)
+    let (above, below) = (b.at("s1"), b.at("s2"))
+    tells(mut b.s, ["s0", "s1", "new", "s2", "s3", "s4", "s5", "s6", "s7"])
+    b.after(0)
+    assert b.at("s2") == below && b.at("new") == -999.0
+    b.after(60)
+    assert b.at("new") == -999.0 && b.at("s2") > below
+    b.after(20)
+    assert b.at("new") > above && b.at("s2") - below >= QUEUE_ROW / 2.0
+    b.after(120)
+    assert b.at("new") == below && b.at("s2") == below + QUEUE_ROW && !b.moves()
+}
+
+test "the queue moves up as it goes on, one song or several" {
+    for n in [1u64, 3] {
+        let b = strip(30)
+        let tops = [b.at("s$i") for i in 0..8u64]
+        tells(mut b.s, queued(n, 30))
+        b.after(0)
+        for i in n..8 { assert b.at("s$i") == tops[i] }
+        assert b.top(gone_part(0)) == tops[0]
+        b.after(260)
+        for i in n..8 { assert b.at("s$i") == tops[i - n] }
+        assert !b.moves()
+    }
+}
+
+test "in another order all rows go together, and the one that goes furthest is on top" {
+    let b = strip(6)
+    let tops = [b.at("s$i") for i in 0..6u64]
+    tells(mut b.s, ["s5", "s1", "s0", "s3", "s2", "s4"])
+    b.after(0)
+    for i in 0..6u64 { assert b.at("s$i") == tops[i] }
+    b.after(60)
+    // It passes over the others, so a click there is for it.
+    let y = b.at("s5")
+    assert y > tops[0] && y < tops[5]
+    let r = b.w.rect_of(queue_part()) ?? ui.Rect.zero()
+    b.w.input_with(mut b.s, .Move { x: r.x + 100.0, y: y + 20.0 }, show, update_into)
+    b.after(0)
+    assert b.w.hovered() == b.s.queue_row_id(0)
+    b.after(200)
+    assert b.at("s5") == tops[0] && b.at("s4") == tops[5] && !b.moves()
+}
+
+test "another queue is just there, and the same one again moves nothing" {
+    let b = strip(9)
+    tells(mut b.s, queued(0, 9))
+    b.after(0)
+    assert !b.moves()
+    tells(mut b.s, queued(100, 9))
+    b.after(0)
+    assert !b.moves() && b.s.queue_glide.gone.len() == 0
+    // The player may call the same song something else.
+    b.s.set_queue(lined_up([song(name) for name in queued(100, 9)], ["context" for _ in 0..9u64], [if i < 8 { "other$i" } else { "s108" } for i in 0..9u64]))
+    b.after(0)
+    let first = b.top(b.s.queue_row_id(0))
+    b.after(60)
+    assert b.s.queue_glide.gone.len() == 0 && b.top(b.s.queue_row_id(0)) == first
+}
+
+test "nothing moves for the keyboard or with reduced motion, and the keys go to the next song" {
+    let b = strip(9)
+    let tops = [b.at("s$i") for i in 0..9u64]
+    b.w.input_with(mut b.s, .Focus { id: b.s.queue_row_id(2) }, show, update_into)
+    b.w.input_with(mut b.s, .Key { key: .Delete }, show, update_into)
+    b.after(0)
+    assert b.at("s3") == tops[2] && !b.moves()
+    b.after(0)
+    assert b.w.focused() == b.s.queue_row_id(2)
+    // What the engine says of a key that was pressed.
+    on(mut b.s, .ByKey(.Next))
+    tells(mut b.s, ["s1", "s3", "s4", "s5"])
+    b.after(0)
+    assert b.at("s1") == tops[0] && !b.moves()
+    b.w.prefer(.Reduced)
+    b.removes("s3")
+    assert b.at("s4") == tops[1] && !b.moves()
+}
+
+test "a click while rows move is for the row that is seen there, and none is for the one that goes" {
+    let b = strip(30)
+    b.removes("s2")
+    let r = b.w.rect_of(queue_part()) ?? ui.Rect.zero()
+    let gone = b.top(gone_part(0))
+    b.s.asks = []
+    press(mut b.w, mut b.s, r.x + 100.0, gone + 20.0)
+    assert b.s.asks.len() == 0
+    b.after(130)
+    let y = b.at("s6")
+    press(mut b.w, mut b.s, r.x + 100.0, y + 3.0)
+    assert [b.s.up_next[i].song.uri.clone() for i in b.s.picked_coming()] == ["s6"]
+}
+
+test "someone far down the queue keeps their place when songs go above it" {
+    let b = strip(40)
+    on(mut b.s, .Roll { area: .Queue, by: 5.0 * QUEUE_ROW + 7.0 })
+    b.after(0)
+    let was = b.at("s8")
+    tells(mut b.s, queued(2, 40))
+    b.after(0)
+    assert b.at("s8") == was && b.s.queue_scroll == 3.0 * QUEUE_ROW + 7.0
+    b.after(100)
+    assert b.at("s8") == was
+    // At the end there is less to scroll, and the rows come down from where they were.
+    on(mut b.s, .Roll { area: .Queue, by: 9_000.0 })
+    b.after(300)
+    let was = b.at("s39")
+    b.removes("s41")
+    assert b.at("s39") == was
+    b.after(260)
+    assert b.at("s39") == was + QUEUE_ROW && !b.moves()
+}
+
+/// Liked Songs with `n` songs, or a playlist of one's own.
+priv fn songs(id: str, n: u64) -> Bench {
+    let s = real()
+    s.add_songs(id, "", [song("s$i") for i in 0..n], true, true)
+    s.open = s.library.find(id) ?? 0
+    s.refresh_rows()
+    Bench.new(move s)
+}
+
+priv fn row_of(s: App, uri: str) -> u64 { for i in 0..s.rows.len() { if s.library.uri(s.rows[i]) == uri { return i } }; 999 }
+
+test "a song leaves a playlist or Liked Songs as one leaves the queue, and comes back" {
+    for id in ["liked", "m"] {
+        let b = songs(id, 40)
+        let tops = [b.top(row_id(i)) for i in 0..6u64]
+        let spot = b.s.rows[1]
+        b.does(if id == "m" { .RemoveSong { spot, row: 1 } } else { .Like("s1") })
+        assert row_of(b.s, "s2") == 1 && b.top(row_id(1)) == tops[2]
+        b.after(260)
+        assert b.top(row_id(1)) == tops[1] && !b.moves()
+        // Spotify said no.
+        if id == "m" { b.s.add_songs("m", "", [song("s$i") for i in 0..40u64], true, true) } else { b.s.liked("s1", true) }
+        b.after(0)
+        assert b.top(row_id(2)) == tops[1]
+        b.after(260)
+        assert b.top(row_id(2)) == tops[2] && b.s.rows.len() == 40 && !b.moves()
+    }
+}
+
+test "a page that opens, fills up or is searched moves nothing" {
+    let b = songs("m", 12)
+    b.does(.Open(0))
+    assert !b.moves()
+    b.s.add_songs("t", "", [song("t$i") for i in 0..5u64], true, false)
+    b.does(.Open(2))
+    b.s.add_songs("t", "", [song("u$i") for i in 0..5u64], false, false)
+    b.after(0)
+    assert b.s.rows.len() == 10 && !b.moves()
+    b.does(.Search("s"))
+    b.does(.Search("s1"))
+    assert !b.moves()
+}
+
+test "a dragged song stays in the hand, the others part, and it glides to its place" {
+    let b = songs("m", 12)
+    let tops = [b.top(row_id(i)) for i in 0..6u64]
+    let (x, y) = (500.0f32, tops[1] + 10.0)
+    b.w.input_with(mut b.s, .Down { x, y }, show, update_into)
+    b.w.input_with(mut b.s, .Move { x, y: y + 20.0 }, show, update_into)
+    b.w.input_with(mut b.s, .Move { x, y: y + 70.0 }, show, update_into)
+    b.after(0)
+    assert b.top(row_id(1)) == tops[1] + 70.0 && b.top(row_id(2)) == tops[2] && b.top(row_id(3)) == tops[3]
+    b.after(60)
+    assert b.top(row_id(1)) == tops[1] + 70.0 && b.top(row_id(2)) < tops[2] && b.top(row_id(2)) > tops[1]
+    b.after(200)
+    assert b.top(row_id(2)) == tops[1] && !b.moves()
+    b.w.input_with(mut b.s, .Up { x, y: y + 70.0 }, show, update_into)
+    b.after(0)
+    // It is row 2 now.
+    assert row_of(b.s, "s1") == 2 && b.top(row_id(2)) == tops[1] + 70.0 && b.top(row_id(1)) == tops[1]
+    b.after(180)
+    assert b.top(row_id(2)) == tops[2] && !b.moves()
+}
+
+test "a song let go of while the others still part lies over them" {
+    let b = songs("m", 12)
+    let y = b.top(row_id(1)) + 10.0
+    b.w.input_with(mut b.s, .Down { x: 500.0, y }, show, update_into)
+    b.w.input_with(mut b.s, .Move { x: 500.0, y: y + 60.0 }, show, update_into)
+    b.w.input_with(mut b.s, .Up { x: 500.0, y: y + 60.0 }, show, update_into)
+    b.after(0)
+    // Row 2 is the one let go of, and row 1 still has a whole place to go.
+    let both = b.top(row_id(2)) + 1.0
+    assert b.top(row_id(1)) < both && both < b.top(row_id(1)) + ROW_H
+    b.w.input_with(mut b.s, .Move { x: 480.0, y: both }, show, update_into)
+    b.after(0)
+    assert b.w.hovered() == row_id(2)
+}
+
+priv fn list_part(i: u64) -> ui.Id { ui.key("root").child("body").child("side").child("covers").child("lists").index(i) }
+
+test "a playlist that goes, comes or is put back moves the others in the library" {
+    let b = songs("liked", 3)
+    let tops = [b.top(list_part(i)) for i in 0..3u64]
+    on(mut b.s, .AskDelete("m"))
+    b.does(.DeletePlaylist)
+    assert b.s.library.playlists[1].id == "t" && b.top(list_part(1)) == tops[2]
+    b.after(260)
+    assert b.top(list_part(1)) == tops[1]
+    let mine = sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }
+    let theirs = sanguine.library.Playlist { name: "Theirs", id: "t", state: .Waiting }
+    b.s.settled("m", false)
+    b.s.set_playlists([mine.clone(), theirs.clone()])
+    b.after(0)
+    assert b.top(list_part(2)) == tops[1]
+    b.after(260)
+    assert b.top(list_part(2)) == tops[2] && b.top(list_part(1)) == tops[1]
+    b.s.set_playlists([theirs.clone(), mine.clone()])
+    b.after(0)
+    assert b.top(list_part(1)) == tops[2] && b.top(list_part(2)) == tops[1]
+    b.s.set_playlists([theirs.clone(), mine.clone()])
+    b.after(260)
+    assert b.top(list_part(1)) == tops[1]
+}
+
+test "a shuffled queue is never empty on its way to another order" {
+    let b = strip(30)
+    let next = queued(40, 30)
+    next[3] = "s5"
+    tells(mut b.s, next)
+    b.after(0)
+    // The old ones are still nearly whole when they start to go, and the new ones come before the last of them is gone.
+    assert b.top(gone_part(0)) > 0.0 && b.at("s40") == -999.0
+    b.after(90)
+    assert b.top(gone_part(0)) > 0.0 && b.at("s40") > 0.0
+    b.after(170)
+    assert b.at("s40") > 0.0 && !b.moves()
+}
+
+priv fn now_part() -> ui.Id { ui.key("root").child("body").child("panel").child("inside").child("body").child("now") }
+
+priv fn fly_part(i: u64) -> ui.Id { ui.key("root").child("body").child("panel").child("inside").child("fly $i").child("up").child("now") }
+
+priv fn Bench.rect(b: Bench, id: ui.Id) -> ui.Rect { b.w.rect_of(id) ?? ui.Rect.zero() }
+
+/// A strip with a song playing and `n` coming up, which may be told of as often as one likes.
+priv fn player_with(n: u64) -> Bench {
+    let b = strip(n)
+    b.s.player = playing("now", .Playing)
+    b.after(300)
+    b
+}
+
+priv fn hears_song(mut b: Bench, uri: str) { b.s.heard(playing(uri, .Playing)); b.after(0) }
+
+test "the next song goes up from its row into Now playing, from pixel to pixel" {
+    let b = player_with(30)
+    let row = b.s.queue_row_id(0).child("row").child("song")
+    let from = [b.rect(row.child("cover")), b.rect(row.child("words").child("title")), b.rect(row.child("words").child("artist"))]
+    let to = [b.rect(now_part().child("song").child("cover").child("art")), b.rect(now_part().child("song").child("words").child("title")), b.rect(now_part().child("song").child("words").child("artist"))]
+    let second = b.at("s1")
+    hears_song(mut b, "s0")
+    let parts = [fly_part(1).child("song").child("cover").child("art"), fly_part(1).child("song").child("words").child("title"), fly_part(1).child("song").child("words").child("artist")]
+    for i in 0..3u64 { assert b.rect(parts[i]) == from[i] }
+    // The one before gives way in its place, and the rest has yet to move.
+    assert b.rect(fly_part(0).child("song").child("cover").child("art")) == to[0] && b.at("s1") == second && b.s.coming() == 29
+    let last = b.top(parts[0])
+    for _ in 0..17 {
+        b.after(10)
+        assert b.top(parts[0]) <= last && b.top(parts[0]) >= to[0].y && b.top(parts[0]) == std.f32.round(b.top(parts[0]))
+        last = b.top(parts[0])
+    }
+    assert b.at("s1") < second
+    b.after(10)
+    for i in 0..3u64 { assert b.rect([now_part().child("song").child("cover").child("art"), now_part().child("song").child("words").child("title"), now_part().child("song").child("words").child("artist")][i]) == to[i] }
+    assert b.at("s1") == from[0].y - (QUEUE_ROW - SIDE_GAP - ROW_ART) / 2.0
+}
+
+test "the list and the song may come in either order and far apart" {
+    for apart in [0u64, 50, 200, 500] {
+        for list_first in [false, true] {
+            let b = player_with(30)
+            let (first, slot) = (b.at("s0"), b.top(now_part().child("song").child("cover").child("art")))
+            if list_first { tells(mut b.s, queued(1, 30)); b.after(0) } else { hears_song(mut b, "s0") }
+            assert b.s.now_song().uri == "s0" && b.s.coming() == (if list_first { 30 } else { 29 }) && b.top(fly_part(1).child("song").child("cover").child("art")) > slot
+            // News from before it started changes nothing.
+            if list_first { b.s.heard(playing("now", .Playing)) } else { tells(mut b.s, queued(0, 30)) }
+            b.after(apart)
+            assert b.s.now_song().uri == "s0" && b.s.up_next[0].uid == "s1"
+            let at = b.at("s1")
+            if list_first { hears_song(mut b, "s0") } else { tells(mut b.s, queued(1, 30)); b.after(0) }
+            assert b.at("s1") == at && b.s.coming() == 30 && b.s.lands is .None
+            b.after(260)
+            assert !b.moves() && b.at("s1") == first && b.s.now_song().uri == "s0" && b.top(now_part().child("song").child("cover").child("art")) == slot
+            // The list after that is taken as it is.
+            tells(mut b.s, queued(0, 30))
+            assert b.s.up_next[0].uid == "s0"
+        }
+    }
+}
+
+test "a click far down goes up over those it passes, and the engine is told where it was" {
+    let b = player_with(30)
+    let from = b.top(b.s.queue_row_id(4).child("row").child("song").child("cover"))
+    b.s.asks = []
+    b.does(.SkipTo(5))
+    assert b.s.asks == [sanguine.player.Ask.SkipTo(5)] && b.top(fly_part(1).child("song").child("cover").child("art")) == from && b.top(gone_part(3)) > 0.0 && b.w.rect_of(gone_part(4)) is .None
+    // Songs it passes on the way there are not the one, nor is an old list.
+    hears_song(mut b, "now")
+    hears_song(mut b, "s2")
+    tells(mut b.s, queued(2, 30))
+    assert b.s.now_song().uri == "s4" && b.s.up_next[0].uid == "s5"
+    // A click meanwhile counts from what is seen.
+    b.does(.SkipTo(2))
+    assert b.s.asks[1] == sanguine.player.Ask.SkipTo(2) && b.s.player.track.uri == "s6" && b.s.up_next[0].uid == "s7"
+    b.after(260)
+    assert !b.moves()
+}
+
+test "pressing Next again and again goes on from what is seen" {
+    let b = player_with(30)
+    hears_song(mut b, "s0")
+    b.after(60)
+    let mid = b.top(fly_part(1).child("song").child("cover").child("art"))
+    let row = b.at("s1")
+    hears_song(mut b, "s1")
+    // The one on its way goes on while it fades, and the next one leaves from where its row was.
+    assert b.top(fly_part(1).child("song").child("cover").child("art")) == mid && b.top(fly_part(2).child("song").child("cover").child("art")) == row + (QUEUE_ROW - SIDE_GAP - ROW_ART) / 2.0
+    b.after(60)
+    hears_song(mut b, "s2")
+    b.after(200)
+    assert !b.moves() && b.s.now_song().uri == "s2" && b.s.up_next[0].uid == "s3"
+}
+
+test "nothing flies for a key, from out of sight, with the strip shut, back, or for other music" {
+    let b = player_with(30)
+    let top = b.at("s0")
+    on(mut b.s, .ByKey(.Next))
+    hears_song(mut b, "s0")
+    assert b.s.flights.len() == 0 && b.at("s1") == top && b.s.up_next[0].uid == "s1"
+    on(mut b.s, .Roll { area: .Queue, by: 5.0 * QUEUE_ROW })
+    b.after(0)
+    hears_song(mut b, "s1")
+    assert b.s.flights.len() == 0 && b.s.up_next[0].uid == "s2"
+    on(mut b.s, .ClosePanel)
+    b.after(400)
+    hears_song(mut b, "s2")
+    assert b.s.flights.len() == 0
+    on(mut b.s, .ToggleQueue)
+    b.after(400)
+    b.does(.Roll { area: .Queue, by: -900.0 })
+    // The song before is coming up again, as a list on repeat has it.
+    b.does(.Previous)
+    hears_song(mut b, "s9")
+    assert b.s.flights.len() == 0 && b.s.up_next[0].uid == "s3"
+    b.s.now_ms += 3_000
+    hears_song(mut b, "other")
+    assert b.s.flights.len() == 0 && b.s.up_next[0].uid == "s3"
+}
+
+test "a song that doesn't start after all is put back" {
+    let b = player_with(9)
+    b.does(.SkipTo(2))
+    b.s.asks = []
+    let p = playing("now", .Paused)
+    p.error = "No sound"
+    b.s.heard(p)
+    assert b.s.now_song().uri == "now" && b.s.asks == [sanguine.player.Ask.ShowQueue]
+    tells(mut b.s, queued(0, 9))
+    assert b.s.up_next[0].uid == "s0"
+}
+
+test "a song queued twice, or a list on repeat, loses none of its songs" {
+    let b = player_with(2)
+    b.s.set_queue(lined_up([song("a"), song("a"), song("c")], ["queue", "queue", "context"], ["1", "2", "3"]))
+    hears_song(mut b, "a")
+    // Its uid goes to the one after it.
+    b.s.set_queue(lined_up([song("a"), song("c")], ["queue", "context"], ["1", "3"]))
+    assert b.s.coming() == 2 && b.s.passed.len() == 0
+    tells(mut b.s, ["x", "y", "x", "y", "x"])
+    hears_song(mut b, "x")
+    hears_song(mut b, "y")
+    tells(mut b.s, ["x", "y", "x", "y", "x"])
+    assert b.s.coming() == 5
+}
+
+test "a removal while the list is behind takes out the right song" {
+    let b = player_with(9)
+    hears_song(mut b, "s0")
+    b.removes("s2")
+    // Told before the engine knew that s0 plays: with it, and without s2.
+    let names: Vec<str> = ["s0", "s1", "s3", "s4", "s5", "s6", "s7", "s8"]
+    b.s.set_queue(lined_up([song(n) for n in names], ["context" for _ in names], names.clone()), 1)
+    assert left_of(b.s) == "s1 s3 s4 s5 s6 s7 s8"
+}
+
+priv fn left_of(s: App) -> str { std.text.join(uids_of(s), " ") }
+
+/// Drags song `name` of the strip by `dy`, from the middle of its row.
+priv fn Bench.pulls(mut b: Bench, name: str, dy: f32) {
+    let (x, y) = (b.rect(queue_part()).x + 100.0, b.at(name) + 20.0)
+    b.w.input_with(mut b.s, .Down { x, y }, show, update_into)
+    b.w.input_with(mut b.s, .Move { x, y: y + dy / 2.0 }, show, update_into)
+    b.w.input_with(mut b.s, .Move { x, y: y + dy }, show, update_into)
+    b.after(0)
+}
+
+priv fn Bench.drops(mut b: Bench, y: f32) {
+    b.w.input_with(mut b.s, .Up { x: b.rect(queue_part()).x + 100.0, y }, show, update_into)
+    b.after(0)
+}
+
+test "a song dragged in the queue goes where it is let go of, and older lists don't undo it" {
+    let b = player_with(6)
+    b.s.asks = []
+    let tops = [b.at("s$i") for i in 0..6u64]
+    assert tops[0] == NEXT_TOP
+    b.pulls("s1", 2.0 * QUEUE_ROW)
+    assert b.at("s1") == tops[3] && b.at("s2") == tops[2]
+    b.after(60)
+    assert b.at("s1") == tops[3] && b.at("s2") < tops[2]
+    b.after(200)
+    b.drops(tops[3] + 20.0)
+    assert left_of(b.s) == "s0 s2 s3 s1 s4 s5" && b.at("s1") == tops[3]
+    assert b.s.asks == [sanguine.player.Ask.MoveInQueue { n: 1, uri: "s1", uid: "s1", to: 3, asked: 1 }]
+    tells(mut b.s, queued(0, 6))
+    assert left_of(b.s) == "s0 s2 s3 s1 s4 s5"
+    // One that knows of the move counts, whatever it says: here Spotify refused.
+    let all = queued(0, 6)
+    b.s.set_queue(lined_up([song(n) for n in all], ["context" for _ in all], all), 1)
+    b.after(0)
+    assert left_of(b.s) == "s0 s1 s2 s3 s4 s5" && b.at("s1") == tops[3]
+    b.after(260)
+    assert b.at("s1") == tops[1]
+}
+
+test "a press that doesn't move plays the song, and Escape puts one in hand back" {
+    let b = player_with(6)
+    let top = b.at("s1")
+    b.pulls("s1", 150.0)
+    assert b.s.queue_drag is .Some(_)
+    b.w.input_with(mut b.s, .Key { key: .Escape }, show, update_into)
+    b.after(0)
+    assert (b.s.queue_drag is .None) && b.at("s1") == top && b.s.panel is .Queue
+    b.s.asks = []
+    b.drops(top + 170.0)
+    assert left_of(b.s) == "s0 s1 s2 s3 s4 s5" && b.s.asks.len() == 0
+    press(mut b.w, mut b.s, b.rect(queue_part()).x + 100.0, top + 20.0)
+    assert b.s.asks == [sanguine.player.Ask.SkipTo(2)] && left_of(b.s) == "s2 s3 s4 s5"
+}
+
+test "a song let go of over Now playing plays, and all others stay" {
+    let b = player_with(6)
+    b.s.asks = []
+    let slot = b.rect(now_part())
+    let (from, up) = (b.at("s3"), slot.y + 20.0 - b.at("s3") - 20.0)
+    b.pulls("s3", up)
+    assert b.s.over_now() && b.w.rect_of(now_part()) is .Some(_)
+    // The row in hand is as far from the pointer as it was, over the headings too.
+    assert b.rect(ui.key("root").child("body").child("panel").child("inside").child("held").child("up").child("row")).y == from + up
+    b.drops(slot.y + 20.0)
+    assert b.s.asks == [sanguine.player.Ask.PlayFromQueue { n: 3, uri: "s3", uid: "s3", asked: 1 }]
+    assert b.s.player.track.uri == "s3" && left_of(b.s) == "s0 s1 s2 s4 s5"
+    // While Spotify moves it the old song plays on, and the lists still have it.
+    b.s.heard(playing("now", .Playing))
+    tells(mut b.s, queued(0, 6))
+    b.s.set_queue(lined_up([song(n) for n in ["s3", "s0", "s1", "s2", "s4", "s5"]], ["context" for _ in 0..6u64], ["q", "s0", "s1", "s2", "s4", "s5"]), 1)
+    assert b.s.player.track.uri == "s3" && b.s.now_song().uri == "s3"
+    b.s.heard(playing("s3", .Playing))
+    tells(mut b.s, ["s0", "s1", "s2", "s4", "s5"])
+    assert left_of(b.s) == "s0 s1 s2 s4 s5" && b.s.lands is .None
+    b.after(300)
+    assert b.rect(now_part().child("song").child("cover").child("art")).y == slot.y + (QUEUE_NOW - ROW_ART) / 2.0 && b.at("s0") == NEXT_TOP
+}
+
+test "a song that was clicked and is refused is first in the queue again" {
+    let b = player_with(4)
+    b.does(.SkipTo(1))
+    assert left_of(b.s) == "s1 s2 s3" && b.s.now_song().uri == "s0"
+    // As the engine tells it.
+    b.s.not_played()
+    b.s.heard(playing("now", .Playing))
+    tells(mut b.s, queued(0, 4))
+    assert left_of(b.s) == "s0 s1 s2 s3" && b.s.now_song().uri == "now"
+}
+
+test "one that Spotify won't play now is back in its place, and a barred one isn't asked for" {
+    let b = player_with(6)
+    let y = b.rect(now_part()).y + 10.0
+    b.pulls("s3", y - b.at("s3") - 20.0)
+    b.drops(y)
+    let all = queued(0, 6)
+    b.s.set_queue(lined_up([song(n) for n in all], ["context" for _ in all], all), 1)
+    b.s.not_played()
+    b.s.heard(playing("now", .Playing))
+    assert b.s.now_song().uri == "now" && b.s.player.track.uri == "now" && left_of(b.s) == "s0 s1 s2 s3 s4 s5"
+    b.s.kept = .Some(sanguine.player.Kept { explicit: false })
+    b.s.up_next[2].song.explicit = true
+    b.after(300)
+    b.s.asks = []
+    b.pulls("s2", y - b.at("s2") - 20.0)
+    b.drops(y)
+    assert b.s.asks.len() == 0 && said(b.s) == "Explicit songs are off [Open settings]" && left_of(b.s) == "s0 s1 s2 s3 s4 s5"
+    b.after(300)
+    b.pulls("s2", QUEUE_ROW)
+    b.drops(b.at("s2") + 20.0)
+    assert left_of(b.s) == "s0 s1 s3 s2 s4 s5"
+}
+
+test "a song in hand stays there when the queue changes, and is let go of when it plays" {
+    let b = player_with(8)
+    b.pulls("s3", QUEUE_ROW)
+    let y = b.at("s3")
+    hears_song(mut b, "s0")
+    assert b.at("s3") == y && b.s.queue_drag is .Some(d) && d.from == 2 && d.to == 4
+    b.s.set_queue(lined_up([song("s4"), song("s5")], ["context", "context"], ["s4", "s5"]))
+    assert b.s.queue_drag is .None
+}
+
+test "held at an edge the queue scrolls, and the song goes on with the hand" {
+    let b = player_with(40)
+    let foot = b.rect(queue_part()).y + b.rect(queue_part()).h
+    b.pulls("s0", foot - 5.0 - b.at("s0") - 20.0)
+    assert b.s.queue_drift() > 0.0
+    let y = b.at("s0")
+    for _ in 0..400 { if b.s.queue_drift() != 0.0 { on(mut b.s, .Drift) } }
+    b.after(0)
+    assert b.at("s0") == y && b.w.is_dragging() && b.s.queue_scroll == b.s.room(.Queue, 1120.0, 740.0).most()
+    b.drops(foot - 5.0)
+    assert b.s.up_next[39].uid == "s0" || b.s.up_next[38].uid == "s0"
+}

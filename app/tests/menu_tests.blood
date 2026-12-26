@@ -1,0 +1,492 @@
+namespace sanguine
+
+/// The words of a menu, top to bottom.
+fn offered(items: Vec<Choice>) -> Vec<str> { [c.words.clone() for c in items] }
+
+/// The same with "-" for each line between two groups.
+priv fn laid_out(items: Vec<Choice>) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in items { if c.parted { out.push("-") }; out.push(c.words.clone()) }
+    out
+}
+
+/// The choices of the open menu, or of its submenu, as parts of the window.
+fn choices_id(more: bool) -> ui.Id {
+    let key = if more { "more" } else { "sheet" }
+    ui.key("root").child("menu").child("window").child("${key}_place").child(key).child("choices").child("items")
+}
+
+/// What was asked of the engine, beside which playlists hold the song a menu was opened for.
+priv fn done(s: App) -> Vec<sanguine.player.Ask> { [a.clone() for a in s.asks if !(a is .Holders(_))] }
+
+const MENU_KEY: ui.Input = ui.Input.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }
+
+/// The menu for `about`, as the pointer opens it.
+priv fn ask(mut s: App, move about: About) { on(mut s, .OpenMenu { about, x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() }) }
+
+priv fn drawn(mut w: ui.Scene<Msg>, s: App) {
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+}
+
+priv fn opened(s: App, width: f32, height: f32) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(256, width, height)
+    drawn(mut w, s)
+    w
+}
+
+priv fn keys(mut w: ui.Scene<Msg>, mut s: App, pressed: Vec<ui.KeyIn>) {
+    for key in pressed { w.input_with(mut s, .Key { key }, show, update_into); drawn(mut w, s) }
+}
+
+/// The middle of a part of the window.
+priv fn middle(w: ui.Scene<Msg>, id: ui.Id) -> (f32, f32) {
+    let r = w.rect_of(id) ?? ui.Rect.zero()
+    assert r.w > 0.0 && r.h > 0.0
+    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+test "a song's menu offers what applies to it, what it does before where it goes" {
+    let s = real()
+    ask(mut s, .Row(0))
+    assert offered(s.menu.items) == ["Remove from Liked Songs", "Add to playlist", "Add to queue", "Go to artist", "Go to album"]
+    assert offered(s.menu.more) == ["New playlist", "Mix"]
+    on(mut s, .Open(1))
+    ask(mut s, .Row(1))
+    assert offered(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Remove from this playlist", "Add to queue", "Go to artist", "Go to album"]
+    // A page doesn't offer to go to itself.
+    on(mut s, .Visit { id: "spotify:album:x", name: "Album", cover: "" })
+    s.add_songs("spotify:album:x", "", [song("q")], true, true)
+    ask(mut s, .Row(0))
+    assert offered(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Add to queue", "Go to artist"]
+    // Without a player there is nothing to queue in, and no way to like.
+    s.account = .Connecting
+    ask(mut s, .Row(0))
+    assert offered(s.menu.items) == ["Add to playlist", "Go to artist"]
+    ask(mut s, .Row(9))
+    assert !s.menu.open
+    ask(mut s, .Playing)
+    assert !s.menu.open
+    s.player.track = song("elsewhere")
+    ask(mut s, .Playing)
+    assert s.menu.open
+    s.set_queue(lined_up([song("x")], ["queue"]))
+    ask(mut s, .Coming(0))
+    assert s.menu.open
+    ask(mut s, .Coming(1))
+    assert !s.menu.open
+}
+
+test "playlists, albums and artists have menus of their own" {
+    let s = real()
+    ask(mut s, .List("m"))
+    assert offered(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "Delete playlist"]
+    for id in ["liked", "t"] {
+        ask(mut s, .List(id.clone()))
+        assert offered(s.menu.items) == ["Play", "Add to playlist"]
+    }
+    ask(mut s, .Page { id: "spotify:artist:ann", name: "Ann", cover: "" })
+    assert offered(s.menu.items) == ["Play", "Go to artist radio", "Go to artist", "Copy link"]
+    ask(mut s, .Page { id: "spotify:album:x", name: "Album", cover: "" })
+    assert offered(s.menu.items) == ["Play", "Add to playlist", "Go to album radio", "Go to album", "Copy link"]
+    // Nothing in it and not yours: there is nothing to offer.
+    s.add_songs("t", "", [], true, true)
+    ask(mut s, .List("t"))
+    assert !s.menu.open
+}
+
+test "a line parts the groups of a menu, never at an end and never twice in a row" {
+    let s = real()
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "spotify:playlist:m", state: .Waiting, mine: true }, sanguine.library.Playlist { name: "Theirs", id: "spotify:playlist:t", state: .Waiting }])
+    s.add_songs("spotify:playlist:m", "", [song("spotify:track:1")], true, true)
+    on(mut s, .Open(1))
+    ask(mut s, .Row(0))
+    assert laid_out(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Remove from this playlist", "Add to queue", "-", "Go to song radio", "Go to artist", "Go to album", "-", "Copy link"]
+    ask(mut s, .List("spotify:playlist:m"))
+    assert laid_out(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "-", "Copy link", "-", "Delete playlist"]
+    ask(mut s, .List("spotify:playlist:t"))
+    assert laid_out(s.menu.items) == ["Play", "Add to playlist", "Remove from library", "-", "Copy link"]
+    ask(mut s, .List("liked"))
+    assert laid_out(s.menu.items) == ["Play", "Add to playlist"]
+    ask(mut s, .Page { id: "spotify:album:x", name: "Album", cover: "" })
+    assert laid_out(s.menu.items) == ["Play", "Add to playlist", "-", "Go to album radio", "Go to album", "-", "Copy link"]
+    // Groups with nothing in them leave no line.
+    s.account = .Connecting
+    ask(mut s, .Page { id: "spotify:album:x", name: "Album", cover: "" })
+    assert laid_out(s.menu.items) == ["Add to playlist", "-", "Go to album radio", "Go to album", "-", "Copy link"]
+    s.library.put(0, sanguine.library.Song { artist_uri: "", album_uri: "", ..s.library.song(0) })
+    on(mut s, .Open(0))
+    ask(mut s, .Row(0))
+    assert laid_out(s.menu.items) == ["Add to playlist"]
+    on(mut s, .ToggleMenu)
+    on(mut s, .ToggleMenu)
+    assert laid_out(s.menu.items) == ["-", "View profile", "Settings", "-", "Log out"]
+}
+
+test "the arrow keys and the pointer pass over the lines, and a click on one does nothing" {
+    let s = real()
+    s.library.put(0, sanguine.library.Song { uri: "spotify:track:1", ..s.library.song(0) })
+    ask(mut s, .Row(0))
+    let w = opened(s, OPEN_W, OPEN_H)
+    let n = s.menu.items.len()
+    for i in 0..n {
+        on(mut s, .ByKey(.MenuDown))
+        assert s.menu.at == .Some(i)
+    }
+    on(mut s, .ByKey(.MenuDown))
+    assert s.menu.at == .Some(0)
+    drawn(mut w, s)
+    let .Some(goes) = w.rect_of(choices_id(false).index(3)) else { assert false; return }
+    assert goes.h == MENU_ROW + MENU_PART
+    w.input_with(mut s, .Move { x: goes.x + 40.0, y: goes.y + 4.0 }, show, update_into)
+    press(mut w, mut s, goes.x + 40.0, goes.y + 4.0)
+    assert s.menu.open && s.menu.at == .Some(0) && s.open == 0 && done(s).len() == 0
+    w.input_with(mut s, .Move { x: goes.x + 40.0, y: goes.y + MENU_PART }, show, update_into)
+    assert s.menu.at == .Some(3)
+}
+
+test "a link is the page's address on the web" {
+    assert link_of("spotify:track:4uLU6h") == .Some("https://open.spotify.com/track/4uLU6h")
+    assert link_of("spotify:playlist:37i") == .Some("https://open.spotify.com/playlist/37i")
+    assert link_of("spotify:album:1") == .Some("https://open.spotify.com/album/1") && link_of("spotify:artist:2") == .Some("https://open.spotify.com/artist/2")
+    for uri in ["liked", "preview:song:3", "spotify:track:", "spotify:local:a:b:c:1", ""] { assert link_of(uri) is .None }
+    let s = real()
+    ask(mut s, .Page { id: "spotify:album:x", name: "Album", cover: "" })
+    on(mut s, .TakeChoice { more: false, at: 4 })
+    assert s.clip == "https://open.spotify.com/album/x" && !s.menu.open && s.asks.len() == 0
+}
+
+test "a list plays from its menu, once its songs are here" {
+    let s = real()
+    on(mut s, .PlayList { id: "m", name: "", cover: "" })
+    assert wants(s) == [sanguine.player.Ask.PlayFrom { context: "m", uri: "b", copy: 0 }] && s.open == 0
+    s.asks = []
+    let page = Msg.PlayList { id: "spotify:album:9", name: "Nine", cover: "" }
+    on(mut s, page.clone())
+    assert s.asks == [sanguine.player.Ask.Load("spotify:album:9")] && s.open == 0 && s.trail.len() == 0
+    s.add_songs("spotify:album:9", "Nine", [song("n")], true, false)
+    s.add_songs("spotify:album:9", "Nine", [song("o")], false, true)
+    assert wants(s).len() == 2 && s.asks[1] == sanguine.player.Ask.PlayFrom { context: "spotify:album:9", uri: "n", copy: 0 }
+    // Something else played meanwhile wins, and a list that can't be had says so.
+    on(mut s, .PlayList { id: "t", name: "", cover: "" })
+    on(mut s, .PlayRow(0))
+    s.asks = []
+    s.add_songs("t", "", [song("z")], true, true)
+    assert s.asks.len() == 0
+    on(mut s, .PlayList { id: "spotify:album:8", name: "Eight", cover: "" })
+    s.songs_failed("spotify:album:8", "Couldn't load. Try again")
+    assert said(s) == "Couldn't load [Try again]" && s.play_next == ""
+}
+
+test "a new playlist from a song's menu starts with that song" {
+    let s = real()
+    on(mut s, .NewPlaylistWith(1))
+    on(mut s, .Naming("Fresh"))
+    on(mut s, .CreatePlaylist)
+    assert s.asks == [sanguine.player.Ask.NewPlaylist("Fresh")]
+    // It failed, was tried again and worked.
+    on(mut s, .NotMade { name: "Fresh", why: "Couldn’t create the playlist. Check your library, then try again." })
+    on(mut s, .CreatePlaylist)
+    s.asks = []
+    s.created("new")
+    assert s.asks == [sanguine.player.Ask.AddTo { id: "new", uris: ["b"] }]
+    // One made with the plus is empty.
+    on(mut s, .StartNaming)
+    on(mut s, .Naming("Empty"))
+    on(mut s, .CreatePlaylist)
+    s.asks = []
+    s.created("other")
+    assert s.asks.len() == 0
+}
+
+test "a right-click opens the menu of what is under it, and plays, drags and opens nothing" {
+    let s = real()
+    s.library.albums.insert("spotify:artist:ann", [sanguine.library.Album { id: "spotify:album:1", name: "One", cover: "", year: 2020 }])
+    s.set_queue(lined_up([song("x")], ["queue"]))
+    on(mut s, .ToggleQueue)
+    s.player.track = song("a")
+    s.asks = []
+    let w = opened(s, 1540.0, OPEN_H)
+    let body = ui.key("root").child("body")
+    let row = row_id(1).child("cells")
+    let side = body.child("side").child("covers").child("lists")
+    for (id, first, last) in [
+        (row_id(0), "Remove from Liked Songs", "Go to album"),
+        (row.child("tools").child("like"), "Remove from Liked Songs", "Go to album"),
+        (row.child("what").child("song").child("artist"), "Play", "Copy link"),
+        (side.index(1), "Play", "Delete playlist"),
+        (side.index(0), "Play", "Add to playlist"),
+        (body.child("page").child("header"), "Play", "Add to playlist"),
+        (s.queue_row_id(0), "Add to Liked Songs", "Go to album"),
+        (ui.key("root").child("player").child("now"), "Remove from Liked Songs", "Go to album"),
+    ] {
+        // Each opens over the one before, with no click in between.
+        let (x, y) = middle(w, id)
+        right_click(mut w, mut s, x, y)
+        assert s.menu.open && !s.by_key && s.menu.x == std.f32.floor(x) && s.menu.y == std.f32.floor(y)
+        assert s.menu.items[0].words == first && s.menu.items[s.menu.items.len() - 1].words == last
+        assert done(s).len() == 0 && s.open == 0 && (s.drag is .None) && (s.carry is .None) && s.player.track.uri == "a"
+        drawn(mut w, s)
+    }
+    // Empty room shuts it and opens nothing, and does nothing when there is none.
+    for _ in 0..2 {
+        right_click(mut w, mut s, 770.0, 704.0)
+        assert !s.menu.open
+        drawn(mut w, s)
+    }
+    on(mut s, .Visit { id: "spotify:artist:ann", name: "Ann", cover: "" })
+    drawn(mut w, s)
+    let (x, y) = middle(w, artist_id().child("tiles").index(0).index(0))
+    right_click(mut w, mut s, x, y)
+    assert offered(s.menu.items) == ["Play", "Add to playlist", "Go to album radio", "Go to album", "Copy link"]
+    s.menu.open = false
+    // While a song is dragged it does nothing, or the drag would never end.
+    on(mut s, .Open(1))
+    on(mut s, .DragRow { row: 0, dy: 0.0, stage: .Start })
+    drawn(mut w, s)
+    let (x, y) = middle(w, row_id(0))
+    right_click(mut w, mut s, x, y)
+    assert !s.menu.open && s.drag is .Some(_)
+}
+
+test "the menu shuts for a click beside it, the wheel and Escape, and nothing else happens" {
+    let s = long(100)
+    let w = opened(s, OPEN_W, OPEN_H)
+    let (x, y) = middle(w, row_id(3))
+    for way in 0..4 {
+        right_click(mut w, mut s, x, y)
+        assert s.menu.open
+        drawn(mut w, s)
+        if way == 0 {
+            press(mut w, mut s, x, y - ROW_H)
+        } else if way == 1 {
+            w.input_with(mut s, .Key { key: .Escape }, show, update_into)
+        } else if way == 2 {
+            // Over an artist's name, where the list still has to scroll.
+            let (ax, ay) = middle(w, row_id(1).child("cells").child("what").child("song").child("artist"))
+            w.input_with(mut s, .Wheel { x: ax, y: ay, dy: 60.0 }, show, update_into)
+            assert s.scroll == 60.0
+        } else {
+            // Over the page's header, which doesn't scroll.
+            w.input_with(mut s, .Wheel { x: 700.0, y: 80.0, dy: 60.0 }, show, update_into)
+        }
+        assert !s.menu.open && done(s).len() == 0
+        drawn(mut w, s)
+    }
+    // On the menu itself neither button nor wheel reaches what is under it.
+    s.scroll = 0.0
+    right_click(mut w, mut s, x, y)
+    drawn(mut w, s)
+    let (mx, my) = middle(w, choices_id(false).index(2))
+    right_click(mut w, mut s, mx, my)
+    w.input_with(mut s, .Wheel { x: mx, y: my, dy: 60.0 }, show, update_into)
+    assert s.menu.open && s.menu.x == std.f32.floor(x) && s.scroll == 0.0
+    // Time and the engine leave it be.
+    on(mut s, .Wake)
+    on(mut s, .Tick)
+    assert s.menu.open
+    on(mut s, .ByKey(.ToggleSide))
+    assert !s.menu.open
+}
+
+test "a menu stays inside the window wherever it is asked for" {
+    let s = real()
+    for i in 0..40u64 { s.library.playlists.push(sanguine.library.Playlist { name: "List $i", id: "l$i", mine: true }) }
+    for (w, h) in [(LEAST_W, LEAST_H), (OPEN_W, OPEN_H)] {
+        s.view_h = h
+        for (x, y) in [(2.0f32, 2.0f32), (w - 2.0, 2.0), (2.0, h - 2.0), (w - 2.0, h - 2.0), (w / 2.0, h / 2.0)] {
+            on(mut s, .OpenMenu { about: .Row(0), x, y, above: y, by_key: false, from: ui.Id.none() })
+            s.menu.at = .Some(1)
+            s.menu.more_open = true
+            let scene = opened(s, w, h)
+            for more in [false, true] {
+                let place = ui.key("root").child("menu").child("window").child(if more { "more_place" } else { "sheet_place" }).child(if more { "more" } else { "sheet" })
+                let .Some(r) = scene.rect_of(place) else { assert false; return }
+                assert r.x >= MENU_EDGE && r.y >= MENU_EDGE && r.x + r.w <= w - MENU_EDGE && r.y + r.h <= h - MENU_EDGE
+            }
+        }
+    }
+    // The long one scrolls, with the wheel and with the keys, and no further than its end.
+    s.view_h = LEAST_H
+    on(mut s, .Roll { area: .More, by: 9_000.0 })
+    let end = choices_tall(s.menu.more, 42) + 2.0 * MENU_PAD + FILTER_H - (LEAST_H - 2.0 * MENU_EDGE)
+    assert s.menu.more_scroll == end && s.menu.scroll == 0.0
+    s.menu.more_at = .Some(41)
+    on(mut s, .ByKey(.MenuDown))
+    assert s.menu.more_at == .Some(0) && s.menu.more_scroll == 0.0
+    on(mut s, .ByKey(.MenuUp))
+    assert s.menu.more_at == .Some(41) && s.menu.more_scroll == end
+}
+
+test "opened by a key near the foot of the window, a menu sits above its row" {
+    let s = long(100)
+    let w = opened(s, OPEN_W, OPEN_H)
+    w.input_with(mut s, .Focus { id: row_id(8) }, show, update_into)
+    w.input_with(mut s, MENU_KEY, show, update_into)
+    drawn(mut w, s)
+    let (row, sheet) = (w.rect_of(row_id(8)) ?? ui.Rect.zero(), w.rect_of(ui.key("root").child("menu").child("window").child("sheet_place").child("sheet")) ?? ui.Rect.zero())
+    assert sheet.h > 0.0 && sheet.y + sheet.h == row.y
+}
+
+test "the submenu opens after a moment, waits for a pointer on its way, and gives way to one that isn't" {
+    let s = real()
+    s.now_ms = 1_000
+    ask(mut s, .Row(0))
+    let w = opened(s, OPEN_W, OPEN_H)
+    let .Some(first) = w.rect_of(choices_id(false).index(1)) else { assert false; return }
+    let (x, y) = (first.x + 60.0, first.y + 16.0)
+    w.input_with(mut s, .Move { x, y }, show, update_into)
+    assert s.menu.at == .Some(1) && !s.menu.more_open
+    on(mut s, .MenuDue(s.menu_waits - 1))
+    assert !s.menu.more_open
+    on(mut s, .MenuDue(s.menu_waits))
+    assert s.menu.more_open && s.menu.more_at is .None
+    drawn(mut w, s)
+    // Down and to the right, over the next choice, towards it.
+    w.input_with(mut s, .Move { x: x + 60.0, y: y + 20.0 }, show, update_into)
+    assert s.menu.at == .Some(1) && s.menu.more_open && s.menu.passing == .Some(2)
+    let wait = s.menu_waits
+    on(mut s, .MenuDue(wait))
+    assert s.menu.more_open
+    let (mx, my) = middle(w, choices_id(true).index(1))
+    w.input_with(mut s, .Move { x: mx, y: my }, show, update_into)
+    assert s.menu.more_at == .Some(1) && s.menu.passing is .None
+    s.now_ms = 2_000
+    on(mut s, .MenuDue(wait))
+    assert s.menu.more_open && s.menu.at == .Some(1)
+    // Stopped half way.
+    w.input_with(mut s, .Move { x, y }, show, update_into)
+    w.input_with(mut s, .Move { x: x + 60.0, y: y + 20.0 }, show, update_into)
+    s.now_ms = 3_000
+    on(mut s, .MenuDue(s.menu_waits))
+    assert !s.menu.more_open && s.menu.at == .Some(2)
+    // Straight down is not on the way.
+    on(mut s, .MenuOver { at: 1, x, y, towards: false })
+    on(mut s, .MenuDue(s.menu_waits))
+    drawn(mut w, s)
+    w.input_with(mut s, .Move { x, y: y + MENU_ROW }, show, update_into)
+    assert !s.menu.more_open && s.menu.at == .Some(2)
+}
+
+test "clicks on the choices do them, the one with a submenu included" {
+    let s = real()
+    let w = opened(s, OPEN_W, OPEN_H)
+    let (x, y) = middle(w, row_id(1).child("cells").child("n"))
+    right_click(mut w, mut s, x, y)
+    drawn(mut w, s)
+    let (ax, ay) = middle(w, choices_id(false).index(1))
+    press(mut w, mut s, ax, ay)
+    assert s.menu.open && s.menu.more_open
+    drawn(mut w, s)
+    let (mx, my) = middle(w, choices_id(true).index(1))
+    press(mut w, mut s, mx, my)
+    // It was in there, and the menu stays for the next one.
+    assert s.menu.open && s.menu.more_open && wants(s) == [sanguine.player.Ask.Holders("b"), sanguine.player.Ask.Put { id: "m", uri: "b", on: false }]
+}
+
+test "the keyboard works a song's menu and goes back to its row, without any motion" {
+    let s = real()
+    let w = opened(s, OPEN_W, OPEN_H)
+    w.input_with(mut s, MENU_KEY, show, update_into)
+    assert !s.menu.open
+    w.input_with(mut s, .Focus { id: row_id(1) }, show, update_into)
+    w.input_with(mut s, MENU_KEY, show, update_into)
+    drawn(mut w, s)
+    let .Some(r) = w.rect_of(row_id(1)) else { assert false; return }
+    assert s.menu.open && s.by_key && s.menu.at == .Some(0) && s.menu.y == r.y + r.h
+    // Into the submenu and out again, then out of the menu.
+    keys(mut w, mut s, [.Down, .Right])
+    assert s.menu.more_open && s.menu.more_at == .Some(0)
+    keys(mut w, mut s, [.Down, .Left])
+    assert !s.menu.more_open && (s.menu.more_at is .None) && s.menu.at == .Some(1)
+    keys(mut w, mut s, [.Escape])
+    assert !s.menu.open && s.by_key && w.focused() == row_id(1) && s.asks == [sanguine.player.Ask.Holders("b")]
+    s.asks = []
+    w.input_with(mut s, MENU_KEY, show, update_into)
+    drawn(mut w, s)
+    keys(mut w, mut s, [.Down, .Down, .Enter])
+    assert !s.menu.open && done(s) == [sanguine.player.Ask.Queue("b")] && w.focused() == row_id(1)
+    // From the submenu, Enter adds the song.
+    w.input_with(mut s, MENU_KEY, show, update_into)
+    drawn(mut w, s)
+    s.asks = []
+    keys(mut w, mut s, [.Down, .Enter, .Down, .Enter, .Space])
+    assert s.asks == [sanguine.player.Ask.Put { id: "m", uri: "b", on: false }, sanguine.player.Ask.Put { id: "m", uri: "b", on: true }]
+    keys(mut w, mut s, [.Escape])
+    assert !s.menu.open && w.focused() == row_id(1)
+}
+
+test "deleting from the keyboard starts on Cancel and goes back to the playlist" {
+    let s = real()
+    let w = opened(s, OPEN_W, OPEN_H)
+    let list = ui.key("root").child("body").child("side").child("covers").child("lists").index(1)
+    w.input_with(mut s, .Focus { id: list }, show, update_into)
+    w.input_with(mut s, MENU_KEY, show, update_into)
+    drawn(mut w, s)
+    keys(mut w, mut s, [.Up, .Enter])
+    assert s.deleting == .Some("m") && w.focused() == keep_id()
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    drawn(mut w, s)
+    assert (s.deleting is .None) && s.asks.len() == 0
+    on(mut s, .DialogDrawn)
+    w.input_with(mut s, .Tick { now_ns: w.now_ns + 1_000_000 }, show, update_into)
+    assert w.focused() == list && s.library.find("m") is .Some(_)
+}
+
+test "two playlists made one after the other each get their own song" {
+    for refused in [false, true] {
+        let s = real()
+        for (spot, name) in [(0u64, "One"), (1, "Two")] {
+            on(mut s, .NewPlaylistWith(spot))
+            on(mut s, .Naming(name.clone()))
+            on(mut s, .CreatePlaylist)
+        }
+        s.asks = []
+        if refused {
+            on(mut s, .NotMade { name: "One", why: "No" })
+            assert s.naming == .Some("One") && s.new_songs == [0]
+            on(mut s, .ClearSearch)
+        } else {
+            s.created("one")
+        }
+        s.created("two")
+        let want: Vec<sanguine.player.Ask> = [.AddTo { id: "two", uris: ["b"] }]
+        if !refused { want.insert(0, .AddTo { id: "one", uris: ["a"] }) ?? () }
+        assert s.asks == want && s.making.len() == 0
+    }
+}
+
+test "the dots at the end of a row open the row's menu and play nothing" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let cells = ui.key("root").child("body").child("page").child("songs_area").child("songs").index(1).child("cells")
+    let .Some(r) = w.rect_of(cells.child("dots")) else { assert false; return }
+    s.asks = []
+    // They show once the pointer is there.
+    w.input_with(mut s, .Move { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    press(mut w, mut s, r.x + r.w / 2.0, r.y + r.h / 2.0)
+    assert s.menu.open
+    assert s.player.track.uri == ""
+    assert done(s).len() == 0
+    let dots = laid_out(s.menu.items)
+    on(mut s, .OpenMenu { about: .Row(1), x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
+    assert dots == laid_out(s.menu.items)
+}
+
+test "a menu whose choice opens a dialog is gone at once, and fades otherwise" {
+    let s = real()
+    on(mut s, .OpenMenu { about: .List("m"), x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
+    let at: u64 = 0
+    for i in 0..s.menu.items.len() { if s.menu.items[i].words == "Rename playlist" { at = i } }
+    on(mut s, .TakeChoice { more: false, at })
+    assert s.renaming is .Some(_) && s.menu.gone
+    on(mut s, .ClearSearch)
+    on(mut s, .OpenMenu { about: .List("m"), x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
+    assert !s.menu.gone
+    on(mut s, .TakeChoice { more: false, at: 0 })
+    assert !s.menu.open && !s.menu.gone
+}

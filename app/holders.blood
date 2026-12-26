@@ -1,0 +1,97 @@
+/// Which of the account's own playlists a song is in, and putting it in or taking it out. The submenu of "Add to
+/// playlist" shows it: `menu.blood` makes that and `view/menu.blood` draws it.
+namespace sanguine
+
+/// What the engine says of a playlist: how many songs it has, and how many of them are the song last asked about, when
+/// that is known.
+@derive(Copy, Eq, Show)
+pub struct Holding { pub songs: u64, pub has: Option<u64> = .None }
+
+/// A song put in playlist `id`, or taken out, that the engine has yet to answer.
+@derive(Eq, Show)
+pub struct Putting { pub id: str, pub uri: str, pub on: bool }
+
+/// How a playlist stands to a song, as it is shown. Nothing where that isn't known.
+@derive(Copy, Eq, Show)
+pub struct Standing { pub songs: Option<u64> = .None, pub on: Option<bool> = .None }
+
+/// Asks which playlists hold the song `uri`. What was known of another song goes, and how many songs each has stays.
+fn App.ask_holders(mut s: App, uri: str) {
+    if s.holders_of != uri {
+        for (id, was) in s.holders.entries() { s.holders.insert(id.clone(), Holding { songs: was.songs }) }
+        s.holders_of = uri.clone()
+    }
+    s.ask(.Holders(uri.clone()))
+}
+
+/// What the engine knows of some playlists and the song `uri`.
+pub fn App.take_holders(mut s: App, uri: str, list: Vec<(str, Holding)>) {
+    for (id, now) in list {
+        let was = s.holders.lookup(id) ?? Holding { songs: 0 }
+        s.holders.insert(id.clone(), if uri == s.holders_of { now } else { Holding { songs: now.songs, has: was.has } })
+    }
+}
+
+/// The oldest change of song `uri` in playlist `id` is over, whether or not it could be made.
+pub fn App.put_over(mut s: App, id: str, uri: str) {
+    for i in 0..s.puts.len() { if s.puts[i].id == id && s.puts[i].uri == uri { let _ = try s.puts.remove(i); return } }
+}
+
+/// Whether all songs of playlist `i` are here. While they come again, the ones from before are.
+fn App.has_songs_of(s: App, i: u64) -> bool {
+    let p = s.library.playlists[i]
+    (p.state is .Done) || p.songs.len() > 0 && s.library.coming.contains(p.id)
+}
+
+/// How playlist `id` stands to the song `uri`, with what was just clicked taken as done.
+fn App.standing(s: App, id: str, uri: str) -> Standing {
+    let .Some(i) = s.library.find(id) else { return Standing {} }
+    let asked = Option<bool>.None
+    for p in s.puts { if p.id == id && p.uri == uri { asked = .Some(p.on) } }
+    if s.has_songs_of(i) {
+        let songs = s.library.playlists[i].songs
+        let there = s.library.spot_of(uri) is .Some(spot) && songs.contains(spot)
+        return Standing { songs: .Some(songs.len()), on: .Some(asked ?? there) }
+    }
+    let .Some(h) = s.holders.lookup(id) else { return Standing { on: asked } }
+    let has = if uri == s.holders_of { h.has } else { Option<u64>.None }
+    match (asked, has) {
+        (.Some(on), .Some(n)) => Standing { songs: .Some(if on && n == 0 { h.songs + 1 } else if !on { h.songs.saturating_sub(n) } else { h.songs }), on: asked }
+        (.Some(_), .None) => Standing { songs: .Some(h.songs), on: asked }
+        (.None, .Some(n)) => Standing { songs: .Some(h.songs), on: .Some(n > 0) }
+        (.None, .None) => Standing { songs: .Some(h.songs) }
+    }
+}
+
+/// Puts song `spot` of the library in playlist `id`, or takes every copy of it out when it is in there. Where that isn't
+/// known it is put in, which the engine does only if it isn't there.
+fn App.put_song(mut s: App, spot: u64, id: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.library.find(id) else { return }
+    if !s.editable(i) { return }
+    let uri = s.library.uri(spot)
+    let on = !(s.standing(id, uri).on ?? false)
+    s.puts.push(Putting { id: id.clone(), uri: uri.clone(), on })
+    s.ask(.Put { id: id.clone(), uri, on })
+    if !s.has_songs_of(i) || !s.library.put_in(i, spot, on) || i != s.open { return }
+    let last = row_id(s.rows.len() - (if s.rows.len() > 0 { 1 } else { 0 }))
+    s.refresh_rows()
+    // The mark and the keys stay with rows that are there.
+    if s.menu.about is .Some(.Row(row)) && !(row < s.rows.len() && s.rows[row] == spot) { s.menu.about = .None }
+    if s.rows.len() == 0 || on { return }
+    let end = row_id(s.rows.len() - 1)
+    if s.came_from == .Some(last) { s.came_from = .Some(end) }
+    if s.focus == last { cmds.focus(end) }
+}
+
+/// Makes what was clicked count again in a playlist whose songs just came from the engine, which may have sent them before
+/// it got to that.
+fn App.put_again(mut s: App, id: str) {
+    let .Some(i) = s.library.find(id) else { return }
+    for p in s.puts.clone() { if p.id == id && s.library.spot_of(p.uri) is .Some(spot) { let _ = s.library.put_in(i, spot, p.on) } }
+}
+
+/// The engine stopped, and what it was still to do is lost. The playlists that show it as done are asked for again.
+fn App.drop_puts(mut s: App) {
+    for p in std.mem.take(mut s.puts) { s.library.set_state(p.id, .Waiting) }
+    if s.menu.open && s.menu.lists.len() > 0 { s.ask_holders(s.holders_of.clone()) }
+}

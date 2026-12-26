@@ -1,0 +1,69 @@
+[package]
+name = "sanguine-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Sanguine's sound and Spotify connection, driven over stdin and stdout"
+
+[dependencies]
+librespot-core = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-protocol = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b", default-features = false }
+protobuf = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "io-util", "io-std", "net", "process"] }
+env_logger = { version = "0.11", default-features = false }
+# Debug and info messages are left out of a release build: only warnings and errors are ever shown there.
+log = { version = "0.4", features = ["release_max_level_warn"] }
+# Reading a playlist's songs in batches, Soloist's pairing, and plain web requests. All already built for librespot.
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
+# Listening to what Spotify says by itself, and for the other devices. Already built for librespot.
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
+base64 = "0.22"
+# Checking that Soloist's control socket answered as a WebSocket should.
+sha1 = "0.10"
+bytes = "1"
+# The table the known songs are kept in. Already built for librespot.
+hashbrown = { version = "0.17", default-features = false }
+# Reading what Spotify's web servers send packed. Already built for librespot.
+flate2 = "1"
+http = "1"
+http-body-util = "0.1"
+# The clock where the computer is, for the greeting and for Spotify's home. Already built for librespot's login.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+iana-time-zone = "0.1"
+# Looking for speakers and TVs on the home network, and logging them in. All but `ctr` already built for tokio and librespot.
+socket2 = { version = "0.6", features = ["all"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+aes = "0.8"
+ctr = "0.9"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+rand = { version = "0.9", default-features = false, features = ["thread_rng"] }
+# The secrets of a login.
+sha2 = "0.10"
+getrandom = "0.3"
+
+# Reading the window's requests on the program's own thread, and signing in to D-Bus for the media keys,
+# the desktop's look and its notifications. Already built for tokio.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+
+# Some tests run the player's loop on more than one thread.
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
+
+# The tests are built plain, which is quick. Without a debugger's notes they take a third of the room.
+[profile.dev]
+debug = false
+
+[profile.release]
+# The smallest code: the engine mostly waits, and its program's pages are most of its memory.
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[patch.crates-io]
+hyper-proxy2 = { git = "https://github.com/crmne/hyper-proxy2", rev = "efca4811371ddae81c06be168de54194938d70b1" }

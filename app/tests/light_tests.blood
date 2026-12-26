@@ -1,0 +1,218 @@
+/// The light a cover throws on its page: how bright it may be, where it ends, and when it changes.
+namespace sanguine
+
+/// Covers that are hard on it, by the name `painted` has for them.
+priv const HARD: [str; 8] = ["white", "black", "yellow", "blue", "clash", "halves", "liked", "soft"];
+
+/// Every size of header there is, in the usual window, the smallest, a low one and a wide one.
+priv fn shapes(dark: bool) -> Vec<LightShape> {
+    [LightShape { wide: 948.0, tall: 205.0, art: 141.0, dark }, LightShape { wide: 486.0, tall: 169.0, art: 105.0, dark }, LightShape { wide: 400.0, tall: 170.0, art: 66.0, dark }, LightShape { wide: 1245.0, tall: 205.0, art: 141.0, dark }]
+}
+
+priv fn painted_tones(name: str) -> Vec<u8> { tones_of(sanguine.dev.made_up.painted(name), 212) }
+
+priv fn shade_light(c: [f32; 3]) -> f32 { brightness(to_linear(c[0]), to_linear(c[1]), to_linear(c[2])) }
+
+priv fn clearness(a: f32, b: f32) -> f32 { (std.f32.max(a, b) + 0.05) / (std.f32.min(a, b) + 0.05) }
+
+test "grey words and the page's name can be read on the light of any cover" {
+    for dark in [true, false] {
+        let c = sanguine.theme.colors(dark)
+        for name in HARD {
+            for d in shapes(dark) {
+                let (pixels, (cols, rows)) = (light_pixels(painted_tones(name), d, true), d.pixels())
+                for r in 0..rows {
+                    // To the lower edge of what this row reaches into.
+                    let y = (r.to_f32() + 1.5) * d.tall / rows.to_f32()
+                    for x in 0..cols {
+                        // The grain can add a shade.
+                        let at = shade_at(pixels, r * cols + x, dark)
+                        for k in 0..3u64 { at[k] = std.f32.clamp(at[k] + (if dark { 1.0 } else { -1.0 }), 0.0, 255.0) }
+                        let on = shade_light(at)
+                        assert y < GREYS_AT || clearness(brightness_of(c.muted_foreground), on) >= 4.5
+                        assert y < COVER_TOP || clearness(brightness_of(c.foreground), on) >= 4.5
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a page at the wall has its light cut off there, and one with room beside it a light that ends" {
+    let s = real()
+    for (wide, cut) in [(OPEN_W, true), (2200.0f32, false)] { assert s.light_shape(wide, 205.0, 141.0).cut == cut }
+    for dark in [true, false] {
+        let soft = LightShape { wide: 948.0, tall: 205.0, art: 141.0, dark }
+        let cut = LightShape { cut: true, ..soft }
+        assert !soft.fits(cut)
+        for name in ["clash", "blue", "soft"] {
+            let (a, b) = (light_pixels(painted_tones(name), soft, true), light_pixels(painted_tones(name), cut, true))
+            // Opacities of the first pixel at the left and of one a little further in.
+            let (ends, at, by) = (a[3].to_f32(), b[3].to_f32(), b[6 * 4 + 3].to_f32())
+            assert at > 3.0 * ends && std.f32.abs(at - by) < 0.25 * by
+        }
+    }
+}
+
+test "the light ends softly at every edge but the page's top" {
+    for dark in [true, false] {
+        let c = sanguine.theme.colors(dark).background
+        let page = std.f32.round(from_linear(c.r))
+        for name in HARD {
+            for d in shapes(dark) {
+                let (pixels, (cols, rows)) = (light_pixels(painted_tones(name), d, true), d.pixels())
+                assert pixels.len() == cols * rows * 4
+                for x in 0..cols { assert std.f32.abs(shade_at(pixels, (rows - 1) * cols + x, dark)[0] - page) < 1.5 }
+                for r in 0..rows { assert std.f32.abs(shade_at(pixels, r * cols, dark)[0] - page) < 6.0 && std.f32.abs(shade_at(pixels, (r + 1) * cols - 1, dark)[0] - page) < 0.5 }
+            }
+        }
+    }
+}
+
+priv struct Lit { id: ui.ImageId, y: f32, dark: bool }
+
+priv const LIT_W: u64 = 960
+priv const LIT_H: u64 = 260
+
+priv fn lit_box(s: Lit, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(sanguine.theme.colors(s.dark).background) }) }) { mut v =>
+        v.spacer("over", .Fill, .Fixed { pt: s.y })
+        v.image("light", ui.Size { w: 948.0, h: 205.0 }, s.id)
+    }
+}
+
+priv fn light_seen(mut sh: ui.Window, mut w: ui.Scene<Msg>, s: Lit) -> Vec<u8> needs { ui.WindowHost } {
+    w.invalidate()
+    let kind = w.step_host_with(s, mut sh, lit_box)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let out: Vec<u8> = [0u8 for _ in 0..LIT_W * LIT_H * 4]
+    let _ = sh.read_pixels(mut out)
+    out
+}
+
+/// Whether the square of 12 pixels at `x`, `y` has one colour all over.
+priv fn flat(p: [u8], x: u64, y: u64) -> bool {
+    let first = (y * LIT_W + x) * 4
+    for j in 0..12u64 { for i in 0..12u64 { for k in 0..3u64 { if p[((y + j) * LIT_W + x + i) * 4 + k] != p[first + k] { return false } } } }
+    true
+}
+
+test "the light has no flat fields, its grain stays with it, and there is none beyond it" {
+    provide { ui.WindowHost } {
+        if !sanguine.platform.fine_light() { return }
+        for dark in [true, false] {
+            let d = LightShape { wide: 948.0, tall: 205.0, art: 141.0, dark }
+            for name in ["soft", "white", "black", "clash"] {
+                // White on the light page and black on the dark one hardly differ from it.
+                if name == (if dark { "black" } else { "white" }) { continue }
+                let sh = ui.Window.open(LIT_W.to_f32(), LIT_H.to_f32(), "light", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
+                if !sh.is_open() { return }
+                let w = ui.Scene.open<Msg>(16, LIT_W.to_f32(), LIT_H.to_f32())
+                let (pixels, (cols, rows)) = (light_pixels(painted_tones(name), d, true), d.pixels())
+                let s = Lit { id: sh.upload_image(pixels, cols, rows), y: 0.0, dark }
+                let was = light_seen(mut sh, mut w, s)
+                let page = shade_at([0, 0, 0, 0], 0, dark)
+                for y in 0..16u64 {
+                    for x in 0..78u64 {
+                        // Where it is at least a shade from the page all over.
+                        let inside = true
+                        for (cx, cy) in [(x * 12, y * 12), (x * 12 + 11, y * 12), (x * 12, y * 12 + 11), (x * 12 + 11, y * 12 + 11)] {
+                            let c = shade_at(pixels, std.num.min(cy * rows / 205, rows - 1) * cols + std.num.min(cx * cols / 948, cols - 1), dark)
+                            if std.f32.abs(c[0] - page[0]) < 1.0 && std.f32.abs(c[1] - page[1]) < 1.0 && std.f32.abs(c[2] - page[2]) < 1.0 { inside = false }
+                        }
+                        assert !inside || !flat(was, x * 12, y * 12)
+                    }
+                }
+                for y in 205..LIT_H { for x in 0..LIT_W { for k in 0..3u64 { assert was[(y * LIT_W + x) * 4 + k] == was[(LIT_H * LIT_W - 1) * 4 + k] } } }
+                // Drawn again it is the same, and 7 lower too.
+                assert light_seen(mut sh, mut w, s) == was
+                let low = light_seen(mut sh, mut w, Lit { y: 7.0, ..s })
+                assert low[7 * LIT_W * 4..212 * LIT_W * 4] == was[..205 * LIT_W * 4]
+                sh.close()
+            }
+        }
+    }
+}
+
+/// What `tend_light` in `main.blood` does, without a window.
+priv fn tend(mut s: App) -> str {
+    let _ = s.spent_lights(s.clock)
+    match s.light_step() {
+        .Stay => "stay"
+        .Out => { s.lights = []; "out" }
+        .Fit(of, shape) => { let n = s.lights.len() - 1; s.lights[n] = Light { of, shape, at: s.lights[n].at, under: ui.Color.from_rgb(0, 1.0) }; "fit" }
+        .Turn(lamp, at) => {
+            if at == 0 { s.lights = [] }
+            let (of, shape) = lamp ?? ("", LightShape { wide: 0.0, tall: 0.0, art: 0.0, dark: s.dark })
+            s.lights.push(Light { of, shape, at, under: ui.Color.from_rgb(0, 1.0) })
+            if at == 0 { "at once" } else { "softly" }
+        }
+    }
+}
+
+/// Two pages whose covers are here and one whose cover isn't, with Home open.
+priv fn three_covers() -> App {
+    let s = real()
+    s.clock = 1_000_000_000
+    for name in ["one", "two"] { s.tones.insert(name.clone(), tile_tones(1)) }
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .GoHome, mut cmds)
+    s
+}
+
+priv fn visit(mut s: App, name: str) { let cmds = ui.Cmds.new<Msg>(); update(mut s, .Visit { id: "spotify:playlist:$name", name: name.clone(), cover: name.clone() }, mut cmds); s.clock += 1_000_000_000 }
+
+test "a light that is ready is there with its page, and two pages change over softly" {
+    let s = three_covers()
+    assert tend(mut s) == "stay" && s.lights.len() == 0
+    visit(mut s, "one")
+    assert tend(mut s) == "at once" && tend(mut s) == "stay" && s.lights.len() == 1
+    visit(mut s, "two")
+    assert tend(mut s) == "softly" && s.lights.len() == 2 && s.lights[1].of == "two"
+    // The first one goes once it can't be seen.
+    s.clock += LIGHT_NS
+    assert tend(mut s) == "stay" && s.lights.len() == 1 && s.lights[0].of == "two"
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Search("words"), mut cmds)
+    assert tend(mut s) == "out"
+}
+
+test "a cover that comes late lights its page softly, and one that changes is followed" {
+    let s = three_covers()
+    visit(mut s, "one")
+    let _ = tend(mut s)
+    visit(mut s, "late")
+    // The light of the page before doesn't stay for it.
+    assert tend(mut s) == "softly" && s.lights[1].of == ""
+    s.clock += LIGHT_NS
+    s.tones.insert("late", tile_tones(2))
+    assert tend(mut s) == "softly" && s.lights[s.lights.len() - 1].of == "late"
+    s.library.playlists[s.open].cover = "two"
+    assert tend(mut s) == "softly" && s.lights[s.lights.len() - 1].of == "two"
+    // One that couldn't be had has a tile, whose colours count then.
+    s.library.playlists[s.open].cover = "lost"
+    let _ = s.gone.insert("lost")
+    assert tend(mut s) == "softly" && s.lights[s.lights.len() - 1].of.starts_with("tile ")
+}
+
+test "with the keyboard a light is there at once" {
+    let s = three_covers()
+    visit(mut s, "one")
+    visit(mut s, "two")
+    let _ = tend(mut s)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .ByKey(.Back), mut cmds)
+    assert s.open_id() == "spotify:playlist:one" && tend(mut s) == "at once" && s.lights.len() == 1
+}
+
+test "a light is made again for another size or look, but not for every step of a resize" {
+    let s = three_covers()
+    visit(mut s, "one")
+    let _ = tend(mut s)
+    s.view_w -= 4.0
+    assert tend(mut s) == "stay"
+    s.view_w -= 40.0
+    assert tend(mut s) == "fit" && tend(mut s) == "stay"
+    s.dark = !s.dark
+    assert tend(mut s) == "fit" && s.lights[0].shape.dark == s.dark
+}

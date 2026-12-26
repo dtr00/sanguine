@@ -1,0 +1,69 @@
+mod dbus;
+pub mod desktop;
+pub mod media;
+mod memory;
+
+use std::path::{Path, PathBuf};
+
+pub use memory::give_back as give_memory_back;
+
+/// Sanguine's folder for what must last: the sign-in, the saved library, the player.
+pub fn data_home() -> PathBuf {
+    super::home().join(".local/share/sanguine")
+}
+
+/// Sanguine's folder for what can be fetched again.
+pub fn cache_home() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| super::home().join(".cache")).join("sanguine")
+}
+
+/// The command that opens `url` in the person's browser.
+pub fn browser(url: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("xdg-open");
+    command.arg(url);
+    memory::as_set_by_the_computer(&mut command);
+    command
+}
+
+/// A command that runs `program` so that the kernel stops it if this program dies.
+pub fn tied_to_us(program: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("setpriv");
+    command.args(["--pdeathsig", "TERM"]).arg(program);
+    command
+}
+
+/// Nothing to do: the kernel never leaves the player running without us.
+pub async fn stop_left_over(_data: &Path) {}
+
+/// The port the program `pid` listens on for anyone. The player's control socket is for this
+/// computer only and is passed over.
+pub async fn pairing_port(pid: u32) -> Option<u16> {
+    let mine: std::collections::HashSet<String> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .ok()?
+        .flatten()
+        .filter_map(|e| std::fs::read_link(e.path()).ok())
+        .filter_map(|l| l.to_str()?.strip_prefix("socket:[")?.strip_suffix(']').map(String::from))
+        .collect();
+    listening(&std::fs::read_to_string("/proc/net/tcp").ok()?, &mine)
+}
+
+/// The first socket in the kernel's table that listens on every address and is one of `mine`.
+fn listening(table: &str, mine: &std::collections::HashSet<String>) -> Option<u16> {
+    table.lines().skip(1).find_map(|line| {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let (ip, port) = f.get(1)?.split_once(':')?;
+        (*f.get(3)? == "0A" && ip == "00000000" && mine.contains(*f.get(9)?)).then(|| u16::from_str_radix(port, 16).ok()).flatten()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_open_port_of_its_own_process_only() {
+        let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11 1\n   1: 00000000:1F91 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 99 1\n   2: 00000000:1F92 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12 1\n";
+        assert_eq!(listening(table, &["11".to_string(), "12".to_string()].into()), Some(0x1F92));
+        assert_eq!(listening(table, &["11".to_string()].into()), None);
+    }
+}

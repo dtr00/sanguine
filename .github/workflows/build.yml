@@ -1,0 +1,182 @@
+# Builds and tests both programs on Linux, macOS and Windows.
+#
+# It runs when asked (Actions > Build > Run workflow, or `gh workflow run build.yml -f part=engine
+# -f system=windows`), for version tags, and for pushes to `ci/...` branches. It does not run on
+# every push: this is a private repository, where Windows minutes count double and macOS minutes
+# tenfold against the account's free allowance.
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      part:
+        type: choice
+        options: [all, engine, window]
+      system:
+        type: choice
+        options: [all, linux, macos, windows]
+  push:
+    tags: ["v*"]
+    branches: ["ci/**"]
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.23"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      systems: ${{ steps.pick.outputs.systems }}
+      part: ${{ steps.pick.outputs.part }}
+    steps:
+      - id: pick
+        shell: bash
+        env:
+          SYSTEM: ${{ inputs.system || 'all' }}
+          PART: ${{ inputs.part || 'all' }}
+        run: |
+          echo "part=$PART" >> "$GITHUB_OUTPUT"
+          all='[{"name":"linux","os":"ubuntu-24.04"},{"name":"macos","os":"macos-15"},{"name":"windows","os":"windows-2025"}]'
+          if [ "$SYSTEM" = all ]; then picked=$all; else picked=$(echo "$all" | jq -c --arg s "$SYSTEM" '[.[] | select(.name == $s)]'); fi
+          echo "systems=$picked" >> "$GITHUB_OUTPUT"
+
+  engine:
+    needs: plan
+    if: ${{ needs.plan.outputs.part != 'window' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.systems) }}
+    name: engine (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - name: Test
+        run: cargo test --release
+      - name: Build
+        run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sanguine-engine-${{ matrix.name }}
+          path: |
+            engine/target/release/sanguine-engine
+            engine/target/release/sanguine-engine.exe
+          if-no-files-found: error
+
+  window:
+    needs: plan
+    if: ${{ needs.plan.outputs.part != 'engine' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.systems) }}
+    name: window (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries the window needs (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev
+          echo "BLOOD_CC=clang-19" >> "$GITHUB_ENV"
+      - name: Blood (Linux, macOS)
+        if: matrix.name != 'windows'
+        run: |
+          curl -fsSLO "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          sh install.sh --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Blood (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $llvm = Join-Path $env:ProgramFiles "LLVM\bin"
+          & "$llvm\clang.exe" --version
+          $llvm | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Invoke-WebRequest "https://github.com/anomalyco/blood/raw/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile install.ps1
+          $root = Join-Path $env:RUNNER_TEMP "blood"
+          pwsh -File install.ps1 -Version $env:BLOOD_VERSION -InstallRoot $root -NoPathUpdate
+          Join-Path $root "bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Fetch the libraries the window uses
+        working-directory: app
+        run: blood pkg fetch
+      - name: Check
+        run: blood check
+      - name: Test
+        # Some press everywhere in the window, for which these computers need longer than the usual 30 seconds.
+        run: blood test app --timeout=120
+      - name: Build
+        shell: bash
+        run: |
+          mkdir -p build
+          # As scripts/build does on Linux, where it was measured. It needs lld, which also folds equal code.
+          blood build sanguine.main --opt s${{ matrix.name == 'linux' && ' --lto full' || '' }} -o "build/sanguine${{ matrix.name == 'windows' && '.exe' || '' }}"
+      # Both programs need this Microsoft library, which a new Windows computer may not have.
+      - name: C runtime to ship beside the programs (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll" | Select-Object -Last 1
+          if (-not $dll) { throw "vcruntime140.dll not found" }
+          Copy-Item $dll build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sanguine-window-${{ matrix.name }}
+          path: |
+            build/sanguine
+            build/sanguine.exe
+            build/vcruntime140.dll
+          if-no-files-found: error
+
+  package:
+    needs: [plan, engine, window]
+    if: ${{ needs.plan.outputs.part == 'all' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Put the downloads together
+        run: |
+          mkdir -p out
+          if [ -d parts/sanguine-window-linux ]; then
+            mkdir linux
+            cp parts/sanguine-window-linux/sanguine parts/sanguine-engine-linux/sanguine-engine linux/
+            scripts/package linux
+            cp build/dist/sanguine-linux-x64.tar.gz out/
+          fi
+          if [ -d parts/sanguine-window-macos ]; then
+            app=macos/Sanguine/Sanguine.app/Contents
+            mkdir -p "$app/MacOS" "$app/Resources"
+            cp parts/sanguine-window-macos/sanguine parts/sanguine-engine-macos/sanguine-engine "$app/MacOS/"
+            chmod +x "$app/MacOS/sanguine" "$app/MacOS/sanguine-engine"
+            cp -r packaging/fonts "$app/MacOS/"
+            scripts/licenses "$app/MacOS/licenses.txt" aarch64-apple-darwin
+            cp packaging/macos/Info.plist "$app/"
+            cp packaging/LICENSE-lucide.txt "$app/Resources/"
+            cp packaging/macos/README.txt macos/Sanguine/
+            (cd macos && zip -qry ../out/sanguine-macos-arm64.zip Sanguine)
+          fi
+          if [ -d parts/sanguine-window-windows ]; then
+            mkdir -p windows/Sanguine
+            cp parts/sanguine-window-windows/sanguine.exe parts/sanguine-window-windows/vcruntime140.dll parts/sanguine-engine-windows/sanguine-engine.exe packaging/windows/README.txt packaging/LICENSE-lucide.txt windows/Sanguine/
+            cp -r packaging/fonts windows/Sanguine/
+            scripts/licenses windows/Sanguine/licenses.txt x86_64-pc-windows-msvc
+            (cd windows && zip -qr ../out/sanguine-windows-x64.zip Sanguine)
+          fi
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sanguine-downloads
+          path: out/*
+          if-no-files-found: error

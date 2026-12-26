@@ -1,0 +1,470 @@
+namespace sanguine
+
+/// The song the tests sing, and the one after it.
+const SUNG: str = "spotify:track:sung"
+const AFTER: str = "spotify:track:after"
+
+/// 40 made-up lines, one every 4 seconds from the third second on. Line 5 is a pause and line 7 a long one.
+pub fn verses(uri: str, timed: bool) -> Words {
+    let lines: Vec<Line> = []
+    for i in 0..40u64 {
+        lines.push(Line { at: 3_000 + i * 4_000, words: if i == 5 { "♪" } else if i == 7 { "and the teapot sails around the kitchen table while the spoons keep time and nobody minds the rain at all tonight, not even the cat on the piano" } else { "Tin boats go by, number $i" } })
+    }
+    Words { uri: uri.clone(), state: .Here, timed, by: "Musixmatch", lines: move lines }
+}
+
+/// With the lyrics open over Liked Songs, in the first moment of their song.
+fn singing(timed: bool) -> App {
+    let s = real()
+    s.library.listeners.insert("spotify:artist:ann", 1)
+    s.heard(playing(SUNG, .Playing))
+    on(mut s, .ToggleLyrics)
+    drawn_soon(mut s)
+    s.take_words(verses(SUNG, timed))
+    drawn_soon(mut s)
+    s
+}
+
+/// What the window does before each drawing. Letters are as wide as `OutlineText` makes them. Answers whether anything looks different.
+fn drawn_soon(mut s: App) -> bool {
+    let new = s.sing()
+    s.want_lyrics()
+    let size = s.lyrics_font().size_pt
+    let laid = s.lay_lyrics() { text =>
+        let n: u64 = 0
+        for _ in text.chars() { n += 1 }
+        n.to_f32() * 7.0 * size / 13.0
+    }
+    new || laid
+}
+
+/// Has the song be `ms` in, as it plays.
+fn sung_at(mut s: App, ms: u64) -> bool {
+    s.now_ms = s.player.at_ms + ms - std.num.min(ms, s.player.position_ms)
+    drawn_soon(mut s)
+}
+
+priv fn lyrics_scene(mut s: App, width: f32, height: f32) -> ui.Scene<Msg> {
+    s.view_w = width
+    s.view_h = height
+    drawn_soon(mut s)
+    let w = ui.Scene.open<Msg>(1024, width, height)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w
+}
+
+priv fn again(mut w: ui.Scene<Msg>, mut s: App) {
+    drawn_soon(mut s)
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+}
+
+priv fn lines_area() -> ui.Id { ui.key("root").child("body").child("page").child("lyrics_area") }
+priv fn line_id(i: u64) -> ui.Id { lines_area().child("lines").index(i) }
+priv fn follow_id() -> ui.Id { lines_area().child("follow").child("go") }
+priv fn empty_id(part: str) -> ui.Id { ui.key("root").child("body").child("page").child("empty").child(part) }
+priv fn mic_id() -> ui.Id { ui.key("root").child("player").child("right").child("lyrics") }
+
+/// How far the middle of line `i` is down the lines' room, where 1 is all of it.
+priv fn height_of(w: ui.Scene<Msg>, i: u64) -> f32 {
+    let area = w.rect_of(lines_area()) ?? ui.Rect.zero()
+    let r = w.rect_of(line_id(i)) ?? ui.Rect.zero()
+    (r.y + r.h / 2.0 - area.y) / area.h
+}
+
+test "the line being sung is the last one that started, and the window wakes for the next one" {
+    let s = singing(true)
+    assert s.lyrics.line == .None && s.next_line_in() == .Some(3_000)
+    for (at, line) in [(2_999u64, Option<u64>.None), (3_000, .Some(0)), (6_999, .Some(0)), (7_000, .Some(1)), (40_500, .Some(9))] {
+        let before = s.lyrics.line
+        assert sung_at(mut s, at) == (before != line) && s.lyrics.line == line
+        assert s.next_line_in() == .Some((if line is .Some(n) { 7_000 + n * 4_000 } else { 3_000 }) - at)
+    }
+    assert sung_at(mut s, 180_000) && s.lyrics.line == .Some(39) && s.next_line_in() is .None
+}
+
+test "nothing wakes the window while paused, hidden, shut, or for lyrics without times" {
+    let s = singing(true)
+    let _ = sung_at(mut s, 8_000)
+    s.frame.unseen = true
+    assert s.next_line_in() is .None
+    s.frame.unseen = false
+    on(mut s, .Toggle)
+    assert s.player.status == .Paused && s.next_line_in() is .None
+    s.now_ms += 60_000
+    assert !drawn_soon(mut s) && s.lyrics.line == .Some(1)
+    on(mut s, .Toggle)
+    assert s.next_line_in() is .Some(_)
+    on(mut s, .ToggleLyrics)
+    assert s.next_line_in() is .None
+    let loose = singing(false)
+    assert !sung_at(mut loose, 50_000) && loose.lyrics.line == .None && loose.next_line_in() is .None
+}
+
+test "the page glides from a line to the next, and is there at once after a jump" {
+    let s = singing(true)
+    let _ = sung_at(mut s, 40_000)
+    assert !s.lyrics.glide
+    let _ = sung_at(mut s, 44_000)
+    assert s.lyrics.line == .Some(10) && s.lyrics.glide
+    assert !drawn_soon(mut s) && s.lyrics.glide
+    let _ = sung_at(mut s, 80_000)
+    assert s.lyrics.line == .Some(19) && !s.lyrics.glide
+    on(mut s, .Scrub(83_500))
+    on(mut s, .ScrubEnd)
+    assert drawn_soon(mut s) && s.lyrics.line == .Some(20) && !s.lyrics.glide
+    on(mut s, .SingFrom(21))
+    assert drawn_soon(mut s) && s.lyrics.line == .Some(21) && !s.lyrics.glide
+    // The player's report lags a little behind: the line stays.
+    s.heard(sanguine.player.Player { position_ms: 86_800, at_ms: s.now_ms, ..playing(SUNG, .Playing) })
+    assert !drawn_soon(mut s) && s.lyrics.line == .Some(21)
+    s.heard(sanguine.player.Player { position_ms: 80_000, at_ms: s.now_ms, ..playing(SUNG, .Playing) })
+    assert drawn_soon(mut s) && s.lyrics.line == .Some(19)
+}
+
+/// How far apart two lines on one row are in the usual window.
+priv fn line_tall() -> f32 { let look = line_look(page_most(7.0)); look.row + 2.0 * look.over }
+
+test "a line change takes under 300 ms on screen, in steps of whole points" {
+    let s = singing(true)
+    let _ = sung_at(mut s, 60_000)
+    let w = lyrics_scene(mut s, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    w.input_with(mut s, .Tick { now_ns: w.now_ns + 16_000_000 }, show, update_into)
+    again(mut w, mut s)
+    let from = (w.rect_of(line_id(15)) ?? ui.Rect.zero()).y
+    let _ = sung_at(mut s, 63_100)
+    assert s.lyrics.line == .Some(15) && s.lyrics.glide
+    let (last, ended, steps) = (from, 0u64, 0u64)
+    for ms in 0..60u64 {
+        w.input_with(mut s, .Tick { now_ns: w.now_ns + (if ms == 0 { 0 } else { 10_000_000 }) }, show, update_into)
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let y = (w.rect_of(line_id(15)) ?? ui.Rect.zero()).y
+        assert y == std.f32.round(y) && y <= last
+        if y != last { ended = ms * 10; steps += 1 }
+        last = y
+    }
+    assert from - last == line_tall() && steps > 5 && ended < 300 && !w.wants_frame_now()
+}
+
+test "with motion reduced the page is at the next line at once" {
+    let s = singing(true)
+    let _ = sung_at(mut s, 60_000)
+    let w = lyrics_scene(mut s, OPEN_W, OPEN_H)
+    w.prefer(.Reduced)
+    again(mut w, mut s)
+    let from = (w.rect_of(line_id(15)) ?? ui.Rect.zero()).y
+    let _ = sung_at(mut s, 63_100)
+    again(mut w, mut s)
+    assert s.lyrics.glide && from - (w.rect_of(line_id(15)) ?? ui.Rect.zero()).y == line_tall()
+}
+
+test "the line being sung is at a third of the height in every window, but at both ends" {
+    for (width, height, queue) in [(OPEN_W, OPEN_H, false), (LEAST_W, LEAST_H, false), (LEAST_W, LEAST_H, true), (2560.0, 1440.0, false), (2560.0, 1440.0, true)] {
+        let s = singing(true)
+        if queue { on(mut s, .ToggleQueue) }
+        let _ = sung_at(mut s, 63_000)
+        let w = lyrics_scene(mut s, width, height)
+        let area = w.rect_of(lines_area()) ?? ui.Rect.zero()
+        let page = w.rect_of(ui.key("root").child("body").child("page")) ?? ui.Rect.zero()
+        // All 40 lines fit in the largest window, or nearly.
+        if s.lyrics.laid.tall > area.h * 1.7 { assert std.f32.abs(height_of(w, 15) - 1.0 / 3.0) < 0.01 }
+        let r = w.rect_of(line_id(15)) ?? ui.Rect.zero()
+        assert r.x >= page.x && r.x + r.w <= page.x + page.w && r.w <= s.page_most()
+        // As much room on its left as on its right.
+        assert std.f32.abs(r.x - page.x - (page.x + page.w - r.x - r.w)) <= 1.5
+        for (at, line) in [(0u64, 0u64), (170_000, 40)] {
+            let _ = sung_at(mut s, at)
+            again(mut w, mut s)
+            let end = w.rect_of(line_id(line)) ?? ui.Rect.zero()
+            assert end.h > 0.0 && end.y >= area.y && end.y + end.h <= area.y + area.h
+        }
+    }
+}
+
+test "scrolling stops it from going along, and Follow song brings it back" {
+    let s = singing(true)
+    let _ = sung_at(mut s, 60_000)
+    let w = lyrics_scene(mut s, OPEN_W, OPEN_H)
+    assert w.rect_of(follow_id()) is .None
+    let area = w.rect_of(lines_area()) ?? ui.Rect.zero()
+    w.input_with(mut s, .Wheel { x: area.x + 200.0, y: area.y + 100.0, dy: 72.0 }, show, update_into)
+    again(mut w, mut s)
+    w.input_with(mut s, .Tick { now_ns: w.now_ns + 16_000_000 }, show, update_into)
+    again(mut w, mut s)
+    let (before, at) = (w.rect_of(line_id(17)), s.lyrics.scroll)
+    assert !s.lyrics.follow && at > 0.0
+    let _ = sung_at(mut s, 64_000)
+    again(mut w, mut s)
+    assert w.rect_of(line_id(17)) == before && s.lyrics.line == .Some(15)
+    let b = w.rect_of(follow_id()) ?? ui.Rect.zero()
+    assert b.y + b.h < area.y + area.h && std.f32.abs(b.x + b.w / 2.0 - area.x - area.w / 2.0) <= 1.0
+    // Once it has faded in.
+    w.input_with(mut s, .Tick { now_ns: w.now_ns + 300_000_000 }, show, update_into)
+    again(mut w, mut s)
+    press(mut w, mut s, b.x + b.w / 2.0, b.y + b.h / 2.0)
+    assert s.lyrics.follow && drawn_soon(mut s) && s.lyrics.glide
+    // From far away it is there at once.
+    on(mut s, .Roll { area: .Lyrics, by: 900.0 })
+    on(mut s, .FollowSong)
+    assert drawn_soon(mut s) && !s.lyrics.glide
+    // The wheel at an end moves nothing, so it goes on.
+    let _ = sung_at(mut s, 0)
+    s.lyrics.line = .None
+    on(mut s, .Roll { area: .Lyrics, by: -50.0 })
+    assert s.lyrics.follow
+}
+
+test "a click on a line has the song go on from there, and goes along again" {
+    let s = singing(true)
+    let _ = sung_at(mut s, 60_000)
+    on(mut s, .Roll { area: .Lyrics, by: 100.0 })
+    let w = lyrics_scene(mut s, OPEN_W, OPEN_H)
+    let r = w.rect_of(line_id(20)) ?? ui.Rect.zero()
+    s.asks = []
+    press(mut w, mut s, r.x + 30.0, r.y + 10.0)
+    assert wants(s) == [sanguine.player.Ask.Seek(83_000)] && s.lyrics.follow
+    assert drawn_soon(mut s) && s.lyrics.line == .Some(20) && s.player.position_at(s.now_ms) == 83_000
+    // Without times there is nothing to jump to.
+    let loose = singing(false)
+    let v = lyrics_scene(mut loose, OPEN_W, OPEN_H)
+    let r = v.rect_of(line_id(3)) ?? ui.Rect.zero()
+    loose.asks = []
+    press(mut v, mut loose, r.x + 30.0, r.y + 10.0)
+    on(mut loose, .SingFrom(3))
+    assert loose.asks.len() == 0
+    v.input_with(mut loose, .Wheel { x: r.x + 30.0, y: r.y + 10.0, dy: 72.0 }, show, update_into)
+    again(mut v, mut loose)
+    assert loose.lyrics.scroll == 72.0 && v.rect_of(follow_id()) is .None
+}
+
+test "each song's lyrics are asked for once, the next one's a little ahead, and only while open" {
+    let s = real()
+    s.library.listeners.insert("spotify:artist:ann", 1)
+    s.heard(playing(SUNG, .Playing))
+    s.set_queue(lined_up([song(AFTER)], ["context"]))
+    drawn_soon(mut s)
+    assert s.asks.len() == 0
+    on(mut s, .ToggleLyrics)
+    drawn_soon(mut s)
+    drawn_soon(mut s)
+    assert s.asks == [sanguine.player.Ask.Lyrics(SUNG)] && s.page_waits()
+    s.now_ms += 179_000
+    drawn_soon(mut s)
+    assert s.asks.len() == 1
+    s.now_ms += 1_000
+    drawn_soon(mut s)
+    drawn_soon(mut s)
+    assert s.asks == [sanguine.player.Ask.Lyrics(SUNG), sanguine.player.Ask.Lyrics(AFTER)]
+    // It is ready when the song starts, at its top.
+    s.take_words(verses(SUNG, true))
+    drawn_soon(mut s)
+    on(mut s, .Roll { area: .Lyrics, by: 100.0 })
+    s.take_words(verses(AFTER, true))
+    s.heard(sanguine.player.Player { at_ms: s.now_ms, ..playing(AFTER, .Playing) })
+    assert drawn_soon(mut s) && s.lyrics.follow && s.lyrics.laid.of == AFTER && s.lyrics_at(s.view_h) == 0.0 && s.asks.len() == 2
+    on(mut s, .ToggleLyrics)
+    s.heard(playing("spotify:track:x", .Playing))
+    drawn_soon(mut s)
+    assert s.asks.len() == 2
+    // Again within the last few songs nothing is asked, and no more than those are kept.
+    for i in 0..9u64 { s.heard(playing("spotify:track:$i", .Playing)); if i == 0 { on(mut s, .ToggleLyrics) }; drawn_soon(mut s); s.take_words(verses("spotify:track:$i", true)) }
+    let n = s.asks.len()
+    s.heard(playing("spotify:track:7", .Playing))
+    drawn_soon(mut s)
+    assert s.asks.len() == n && s.lyrics.kept.len() == LYRICS_KEPT
+}
+
+test "an answer nobody waits for any more is dropped" {
+    let s = singing(true)
+    for i in 0..5u64 { s.heard(playing("spotify:track:$i", .Playing)); drawn_soon(mut s) }
+    s.take_words(verses("spotify:track:0", true))
+    s.take_words(Words { uri: "spotify:track:0", state: .Failed })
+    assert [w.uri.clone() for w in s.lyrics.kept if w.state != .Waiting].len() == 0 && s.lyrics.laid.of == ""
+    // Nor does a second one replace what is there.
+    s.take_words(verses("spotify:track:4", true))
+    s.take_words(Words { uri: "spotify:track:4", state: .Failed })
+    drawn_soon(mut s)
+    assert s.lyrics.laid.of == "spotify:track:4"
+}
+
+test "there are shapes of lines at first, and it says when there are none or when they couldn't be had" {
+    let s = real()
+    s.heard(playing(SUNG, .Playing))
+    on(mut s, .ToggleLyrics)
+    let w = lyrics_scene(mut s, LEAST_W, LEAST_H)
+    let bones = ui.key("root").child("body").child("page").child("bones")
+    assert w.rect_of(empty_id("t")) is .None && (w.rect_of(bones.index(4)) is .Some(_)) && s.page_waits()
+    s.take_words(Words { uri: SUNG, state: .Failed })
+    again(mut w, mut s)
+    assert w.a11y_name(empty_id("t")) == "Couldn’t get the lyrics." && !s.page_waits()
+    let b = w.rect_of(empty_id("again")) ?? ui.Rect.zero()
+    s.asks = []
+    press(mut w, mut s, b.x + 5.0, b.y + 5.0)
+    assert s.asks == [sanguine.player.Ask.Lyrics(SUNG)] && s.page_waits()
+    s.take_words(Words { uri: SUNG, state: .Here })
+    again(mut w, mut s)
+    assert w.a11y_name(empty_id("t")) == "No lyrics for this song." && w.rect_of(empty_id("again")) is .None
+    // A podcast isn't asked about.
+    s.asks = []
+    s.heard(playing("spotify:episode:e", .Playing))
+    again(mut w, mut s)
+    assert w.a11y_name(empty_id("t")) == "No lyrics for this song." && s.asks.len() == 0
+    // One that failed ahead of time is tried again when its song starts.
+    s.lyrics.kept.push(Words { uri: AFTER, state: .Failed })
+    s.heard(playing(AFTER, .Playing))
+    drawn_soon(mut s)
+    assert s.asks == [sanguine.player.Ask.Lyrics(AFTER)]
+    // An engine that starts again is asked again.
+    s.asks = []
+    s.engine_down("Stopped")
+    drawn_soon(mut s)
+    assert [a.clone() for a in s.asks if a is .Lyrics(_)].len() == 1
+}
+
+test "the button, Escape and Back each go back to the page as it was, scrolled where it was" {
+    let long = long(200)
+    for how in 0..3u64 {
+        let s = long.clone()
+        on(mut s, .Open(1))
+        on(mut s, .Open(0))
+        on(mut s, .Scroll(900.0))
+        s.heard(playing(SUNG, .Playing))
+        s.asks = []
+        let (steps, at, open) = (s.trail.len(), s.scroll, s.open)
+        on(mut s, .ToggleLyrics)
+        assert s.lyrics.open && s.trail.len() == steps + 1
+        // What comes meanwhile doesn't move the page under it.
+        s.refresh_rows()
+        match how { 0 => on(mut s, .ToggleLyrics), 1 => on(mut s, .ByKey(.ClearSearch)), _ => on(mut s, .Back) }
+        assert !s.lyrics.open && s.trail.len() == steps && s.scroll == at && at > 0.0 && s.open == open
+        assert [a.clone() for a in s.asks if a is .Load(_) | .Home].len() == 0
+        if how == 2 { on(mut s, .Forward); assert s.lyrics.open && s.trail.len() == steps + 1 && s.scroll == at }
+    }
+}
+
+test "a page or a search leaves the lyrics, and Back leads to them" {
+    let s = singing(true)
+    on(mut s, .Open(1))
+    assert !s.lyrics.open && s.open == 1
+    on(mut s, .Back)
+    assert s.lyrics.open && s.open == 0
+    on(mut s, .Back)
+    assert !s.lyrics.open && s.open == 0
+    on(mut s, .Forward)
+    on(mut s, .Forward)
+    assert !s.lyrics.open && s.open == 1 && s.ahead.len() == 0
+    on(mut s, .Back)
+    // The page under them is a step too.
+    on(mut s, .Open(0))
+    assert !s.lyrics.open && s.trail.len() == 2
+    on(mut s, .Back)
+    let steps = s.trail.len()
+    on(mut s, .Search("song"))
+    assert !s.lyrics.open && s.rows.len() > 0
+    on(mut s, .ClearSearch)
+    assert s.lyrics.open && s.query == "" && s.trail.len() == steps
+    // Over a search they go back to it, and more typing is one search.
+    on(mut s, .ClearSearch)
+    on(mut s, .Search("song"))
+    on(mut s, .ToggleLyrics)
+    assert s.lyrics.open && s.query == "song"
+    on(mut s, .Search("song a"))
+    assert !s.lyrics.open && s.query == "song a"
+    on(mut s, .ToggleLyrics)
+    on(mut s, .ClearSearch)
+    assert !s.lyrics.open && s.query == "song a"
+    on(mut s, .ClearSearch)
+    assert s.query == "" && !s.lyrics.open && s.trail.len() == 0
+}
+
+test "the queue stays beside the lyrics, and Escape shuts it first" {
+    let s = singing(true)
+    on(mut s, .ToggleQueue)
+    assert s.lyrics.open
+    on(mut s, .ClearSearch)
+    assert s.panel is .None && s.lyrics.open
+    on(mut s, .ClearSearch)
+    assert !s.lyrics.open
+}
+
+test "a playlist that goes away under the lyrics leaves them open" {
+    let s = real()
+    s.heard(playing(SUNG, .Playing))
+    on(mut s, .Open(1))
+    on(mut s, .ToggleLyrics)
+    s.set_playlists([])
+    assert s.lyrics.open && s.open == 0
+    on(mut s, .Back)
+    assert !s.lyrics.open && s.trail.len() == 0
+}
+
+test "the button is left of the queue's, says what it does, and is off while nothing plays" {
+    for (width, height) in [(LEAST_W, LEAST_H), (OPEN_W, OPEN_H), (2560.0, 1440.0)] {
+        let s = real()
+        let w = lyrics_scene(mut s, width, height)
+        let right = ui.key("root").child("player").child("right")
+        let at = w.rect_of(mic_id()) ?? ui.Rect.zero()
+        press(mut w, mut s, at.x + 14.0, at.y + 14.0)
+        assert !s.lyrics.open && at.w == BUTTON && at.h == BUTTON
+        s.heard(playing(SUNG, .Playing))
+        again(mut w, mut s)
+        let (queue, level) = (w.rect_of(right.child("queue")) ?? ui.Rect.zero(), w.rect_of(right.child("volume").child("level")) ?? ui.Rect.zero())
+        assert w.rect_of(mic_id()) == .Some(at) && at.y == queue.y && at.x + at.w <= queue.x && level.w >= 70.0 && level.x + level.w <= width - PLAYER_PAD + 1.0
+        // The controls are in the middle of the window.
+        let play = w.rect_of(ui.key("root").child("player").child("middle").child("controls").child("toggle")) ?? ui.Rect.zero()
+        assert std.f32.abs(play.x + play.w / 2.0 - width / 2.0) <= 1.0
+        assert w.a11y_name(mic_id()) == "Show lyrics"
+        press(mut w, mut s, at.x + 14.0, at.y + 14.0)
+        again(mut w, mut s)
+        assert s.lyrics.open && w.a11y_name(mic_id()) == "Hide lyrics"
+    }
+}
+
+/// `text` in rows of at most `n` letters.
+priv fn rows_of(text: str, n: u64) -> Vec<str> {
+    let ends = parted(text, n.to_f32()) { part =>
+        let n: u64 = 0
+        for _ in part.chars() { n += 1 }
+        n.to_f32()
+    }
+    if ends.len() == 0 { return [text.clone()] }
+    let from: u64 = 0
+    let out: Vec<str> = []
+    for end in ends { out.push(text[from..end].trim().clone()); from = end }
+    out
+}
+
+test "long lines are parted at spaces, and between letters where there are none" {
+    assert rows_of("one two three four", 40) == ["one two three four"]
+    assert rows_of("one two three four", 9) == ["one two", "three", "four"]
+    assert rows_of("one  two", 4) == ["one", "two"]
+    assert rows_of("unbelievable no", 5) == ["unbel", "ievab", "le no"]
+    assert rows_of("a unbelievable", 5) == ["a", "unbel", "ievab", "le"]
+    assert rows_of("", 5) == [""]
+    // No row starts with a mark that ends a sentence, or ends with one that opens a quote.
+    assert rows_of("紙の舟が走る、朝の海", 6) == ["紙の舟が走", "る、朝の海"]
+    assert rows_of("朝の海へ「紙の舟」", 5) == ["朝の海へ", "「紙の舟」"]
+    assert rows_of("紙の舟 sails home", 6) == ["紙の舟", "sails", "home"]
+    // Korean is written with spaces.
+    assert rows_of("종이배가 떠나요", 5) == ["종이배가", "떠나요"]
+}
+
+test "a long line takes as many rows as it needs, inside the page" {
+    for (width, height, queue) in [(LEAST_W, LEAST_H, true), (OPEN_W, OPEN_H, false)] {
+        let s = singing(true)
+        if queue { on(mut s, .ToggleQueue) }
+        let _ = sung_at(mut s, 31_500)
+        let w = lyrics_scene(mut s, width, height)
+        let rows = s.lyrics.laid.spots[7].ends.len()
+        let page = w.rect_of(ui.key("root").child("body").child("page")) ?? ui.Rect.zero()
+        assert rows >= 3
+        for r in 0..rows {
+            let t = w.rect_of(line_id(7).child("t$r")) ?? ui.Rect.zero()
+            assert t.h >= 22.0 && t.x > page.x && t.x + t.w < page.x + page.w
+        }
+    }
+}

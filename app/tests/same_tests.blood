@@ -1,0 +1,267 @@
+/// One thing shown in several places is the same in all of them, in the frame it changes in.
+namespace sanguine
+
+fn a_public(id: str, public: bool = true) -> sanguine.library.Playlist {
+    sanguine.library.Playlist { name: "List $id", id: "spotify:playlist:$id", cover: "cover $id", mine: true, state: .Waiting, public: .Some(public) }
+}
+
+/// The account's own profile, open, with three public playlists, one that isn't, and two of other people.
+priv fn on_my_profile() -> App {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    s.set_me("Ann", "face")
+    s.set_playlists([a_public("a"), a_public("b"), sanguine.library.Playlist { name: "Theirs", id: "t", public: .Some(true) }, a_public("hidden", false), sanguine.library.Playlist { name: "Shown", id: "u", shown: true }, a_public("c")])
+    on(mut s, .Visit { id: ME, name: "Ann", cover: "face" })
+    s.asks = []
+    s
+}
+
+/// The names of the tiles on the open profile, after a look at the heading and the scene that is drawn of them.
+priv fn tiles(s: App) -> str {
+    let w = ui.Scene.open<Msg>(1024, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let list = ui.key("root").child("body").child("page").child("home_area").child("home")
+    let names = [t.name.clone() for t in s.home_row(0, tiles_across(s.page_width(s.view_w)))]
+    for i in 0..names.len() + 1 { assert w.rect_of(list.index(1).child("tiles").index(i)) is .Some(_) == (i < names.len()) }
+    assert s.public_lists() == .Some(names.len())
+    let all = ""
+    for name in names { all.push(if all == "" { "" } else { ", " }); all.push(name) }
+    all
+}
+
+test "the own profile follows the library as playlists are deleted, brought back, made, renamed and moved" {
+    let s = on_my_profile()
+    assert tiles(s) == "List a, List b, Shown, List c"
+    on(mut s, .AskDelete("spotify:playlist:b"))
+    on(mut s, .DeletePlaylist)
+    assert tiles(s) == "List a, Shown, List c" && s.open_id() == ME
+    // An older answer about the profile changes nothing of that.
+    s.set_person(ME, "Ann", "face", [Thing { id: "spotify:playlist:b", name: "List b" }], 8)
+    assert tiles(s) == "List a, Shown, List c"
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert tiles(s) == "List a, List b, Shown, List c"
+    s.renames = "spotify:playlist:a"
+    s.renaming = .Some("Morning")
+    on(mut s, .SaveName)
+    assert tiles(s) == "Morning, List b, Shown, List c"
+    s.move_list("spotify:playlist:c", "spotify:playlist:a")
+    assert tiles(s) == "List c, Morning, List b, Shown"
+    s.moved("spotify:playlist:b")
+    // Made here with the setting on, given another picture, made private and public elsewhere: the library says it.
+    s.set_playlists([a_public("new"), sanguine.library.Playlist { cover: "other", ..a_public("c") }, a_public("a", false), a_public("hidden")])
+    assert tiles(s) == "List new, List c, List hidden" && s.home_covers()[1] == "other"
+    s.set_playlists([])
+    assert tiles(s) == ""
+}
+
+test "the own profile waits for the library and is shorter for a playlist less without losing its place" {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    on(mut s, .Visit { id: ME, name: "Ann", cover: "" })
+    s.set_person(ME, "Ann", "", [], 0)
+    assert s.lists_due() && s.public_lists() is .None
+    s.set_playlists([a_public("p$i") for i in 0..60u64])
+    assert !s.lists_due() && s.public_lists() == .Some(60)
+    on(mut s, .Scroll(1.0e6))
+    let end = s.scroll
+    let across = tiles_across(s.page_width(s.view_w))
+    for i in 0..across { s.delete_list("spotify:playlist:p$i") }
+    assert s.scroll < end && s.scroll == s.max_scroll()
+}
+
+/// Playlist `a` is in the library, on Home as a shortcut and on two shelves, on the profile, and what a search found.
+priv fn everywhere() -> App {
+    let s = App.signed_in()
+    s.now_ms = 1_800_000_000_000
+    s.set_account("in", "", "")
+    let old = Thing { id: "spotify:playlist:a", name: "Old", by: "Playlist", cover: "old" }
+    s.set_plays([Play { thing: old.clone(), at: s.now_ms - 5, times: 9, started: true }, Play { thing: Thing { id: "spotify:album:x", name: "X" }, at: s.now_ms - 9, times: 1, started: true }])
+    s.set_theirs([Shelf { key: "s", title: "For you", things: [Thing { id: "spotify:album:y", name: "Y" }, old.clone()] }, Shelf { key: "only", title: "Only it", things: [old.clone()] }])
+    s.set_playlists([a_public("z"), a_public("a"), a_public("b")])
+    s.add_songs("liked", "", [song("one"), song("two"), song("three")], true, true)
+    s.add_songs("spotify:playlist:a", "", [song("one"), song("two")], true, true)
+    s.add_songs("spotify:playlist:b", "", [song("one")], true, true)
+    on(mut s, .GoHome)
+    s
+}
+
+priv fn called_a(things: Vec<Thing>) -> str { for x in things { if x.id == "spotify:playlist:a" { return "${x.name} ${x.cover}" } }; "-" }
+
+/// What each place calls playlist `a`, and its picture there: "-" where it isn't.
+priv fn faces(s: App) -> Vec<str> {
+    let t = s.clone()
+    let out: Vec<str> = []
+    out.push(called_a([list_thing(t.library.playlists[i]) for i in t.own_lists()]))
+    // Home as it is on screen, without opening it again.
+    out.push(called_a([t.now_thing(x) for x in t.home.shortcuts]))
+    for r in 0..2u64 { out.push(if r < t.home.shelves.len() && t.on_home() { called_a(t.home_row(r, 9)) } else { "-" }) }
+    let menu = "-"
+    let spot = t.library.spot_of("two") ?? 0
+    for c in t.playlist_choices(spot) { if c.does is .PutSong { id, .. } && id == "spotify:playlist:a" { menu = "${c.words} ${called_a([list_thing(t.library.playlists[t.library.find(id) ?? 0])])[c.words.len() + 1..]}" } }
+    out.push(menu)
+    on(mut t, .Visit { id: ME, name: "Ann", cover: "" })
+    out.push(called_a(t.home_row(0, 9)))
+    // A search that Spotify answered with what it had of it.
+    let found = Thing { id: "spotify:playlist:a", name: "Old", by: "Ann", cover: "old" }
+    on(mut t, .Search("zzz"))
+    t.take_found("zzz", Hits { top: .Some(Top { thing: found.clone() }), playlists: [found.clone()] }, [])
+    out.push(if t.best() is .Some(top) { called_a([top.thing]) } else { "-" })
+    out.push(if t.things(.Playlists).len() > 0 { called_a(t.found_row(0, 9)) } else { "-" })
+    out
+}
+
+priv fn all_are(faces: Vec<str>, want: str) -> bool { for f in faces { if f != want { return false } }; faces.len() == 8 }
+
+test "a playlist has one name and one picture, whichever page shows it, and is on none once it is deleted" {
+    let s = everywhere()
+    assert all_are(faces(s), "List a cover a")
+    s.rename_list("spotify:playlist:a", "New")
+    assert all_are(faces(s), "New cover a")
+    // A list from before that doesn't take it back, and one after Spotify refused does.
+    s.set_playlists([a_public("z"), a_public("a"), a_public("b")])
+    assert all_are(faces(s), "New cover a")
+    s.settled("spotify:playlist:a", true)
+    s.set_playlists([a_public("z"), a_public("a"), a_public("b")])
+    assert all_are(faces(s), "List a cover a")
+    // Renamed and given another picture on a phone.
+    s.set_playlists([a_public("z"), sanguine.library.Playlist { name: "Phone", cover: "photo", ..a_public("a") }, a_public("b")])
+    assert all_are(faces(s), "Phone photo")
+    let home = s.home.shelves.clone()
+    s.delete_list("spotify:playlist:a")
+    assert all_are(faces(s), "-") && s.home.shelves.len() == home.len() - 1
+    s.set_playlists([a_public("z"), sanguine.library.Playlist { name: "Phone", cover: "photo", ..a_public("a") }, a_public("b")])
+    assert all_are(faces(s), "-")
+    // Undo has it in its places again, on a page that was filled without it too.
+    on(mut s, .TakeToast(s.toasts.list[s.toasts.list.len() - 1].id))
+    assert all_are(faces(s), "Phone photo")
+    assert s.home.shelves == home
+    assert s.own_place("spotify:playlist:a") == .Some(2)
+    s.delete_list("spotify:playlist:a")
+    on(mut s, .Visit { id: "spotify:album:x", name: "X", cover: "" })
+    on(mut s, .GoHome)
+    on(mut s, .TakeToast(s.toasts.list[s.toasts.list.len() - 1].id))
+    assert all_are(faces(s), "Phone photo")
+    // Deleted on a phone, and Spotify's own list has it again: a deletion that didn't work, or an undo there.
+    s.moved("spotify:playlist:a")
+    s.set_playlists([a_public("z"), a_public("b")])
+    assert all_are(faces(s), "-")
+    s.set_playlists([a_public("z"), a_public("a"), a_public("b")])
+    assert all_are(faces(s), "List a cover a")
+}
+
+test "one of someone else's that leaves the library stays where Spotify shows it" {
+    let s = everywhere()
+    s.set_playlists([a_public("z"), sanguine.library.Playlist { mine: false, ..a_public("a") }])
+    s.keep_list("spotify:playlist:a", false)
+    s.set_playlists([a_public("z"), sanguine.library.Playlist { mine: false, ..a_public("a") }])
+    assert s.own_place("spotify:playlist:a") is .None && s.home.shelves.len() == 5 && s.home.shelves[1].things[0].id == "spotify:playlist:a"
+}
+
+/// Which places have the heart of song `uri` filled, and how many liked songs each counts.
+priv fn hearts(s: App, uri: str) -> str {
+    let t = s.clone()
+    t.menu = Menu { open: true, account: true }
+    t.read_card()
+    let liked = t.library.find("liked") ?? 0
+    let menu = "-"
+    for c in t.song_choices(t.library.spot_of(uri) ?? 0, NO_ROW) { if c.glyph == Glyph.Heart { menu = "on" } else if c.glyph == Glyph.HeartOutline { menu = "off" } }
+    on(mut t, .Open(liked))
+    let row = "-"
+    for i in 0..t.rows.len() { if t.library.uri(t.rows[i]) == uri { row = "$i" } }
+    "${t.library.is_liked(uri)} $menu $row ${t.rows.len()} ${t.card.liked ?? 0}"
+}
+
+test "a heart is the same everywhere, and one Spotify refuses goes back to its place" {
+    let s = everywhere()
+    assert hearts(s, "two") == "true on 1 3 3"
+    on(mut s, .Like("two"))
+    assert hearts(s, "two") == "false off - 2 2"
+    s.like_told("two", true)
+    assert hearts(s, "two") == "true on 1 3 3" && s.hearts_due.len() == 0
+    // Pressed again before the first answer, only the last one counts, whatever is said meanwhile.
+    on(mut s, .Like("two"))
+    on(mut s, .Like("two"))
+    assert hearts(s, "two") == "true on 0 3 3"
+    s.like_told("two", false)
+    s.add_songs("liked", "", [song("one"), song("three")], true, true)
+    assert hearts(s, "two") == "true on 0 3 3"
+    s.like_told("two", true)
+    assert hearts(s, "two") == "true on 0 3 3"
+    // Taken out on a phone.
+    s.add_songs("liked", "", [song("one"), song("three")], true, true)
+    assert hearts(s, "two") == "false off - 2 2"
+}
+
+test "a menu that is open says how things are when they change elsewhere, and shuts for what is gone" {
+    let s = everywhere()
+    on(mut s, .Open(s.library.find("spotify:playlist:a") ?? 0))
+    on(mut s, .OpenMenu { about: .Row(1), x: 0.0, y: 0.0, above: 0.0, by_key: false, from: row_id(1) })
+    assert s.menu.items[0].words == "Remove from Liked Songs" && s.menu.lists.len() == 4
+    s.menu.more_open = true
+    s.menu.more_at = .Some(3)
+    s.set_playlists([a_public("new"), a_public("b"), a_public("a")])
+    assert [c.words.clone() for c in s.menu.more] == ["New playlist", "List new", "List b", "List a"] && s.menu.more_at == .Some(2)
+    s.add_songs("liked", "", [song("one")], true, true)
+    assert s.menu.items[0].words == "Add to Liked Songs"
+    // A song came before it, then it left.
+    s.add_songs("spotify:playlist:a", "", [song("three"), song("one"), song("two")], true, true)
+    assert s.menu.open && s.menu.about == .Some(About.Row(2))
+    s.add_songs("spotify:playlist:a", "", [song("three"), song("one")], true, true)
+    assert !s.menu.open
+}
+
+test "an open page changes in place when it changes elsewhere, and the keys stay with their song" {
+    let s = everywhere()
+    let songs = [song("s$i") for i in 0..80u64]
+    s.add_songs("spotify:playlist:a", "", songs, true, true)
+    on(mut s, .Open(s.library.find("spotify:playlist:a") ?? 0))
+    s.scroll_to(20.0 * ROW_H)
+    s.focus = row_id(25)
+    let less = songs.clone()
+    let _ = less.remove(3) ?? song("")
+    let _ = less.remove(3) ?? song("")
+    s.add_songs("spotify:playlist:a", "", less, true, true)
+    assert s.scroll == 18.0 * ROW_H && s.refocus == .Some(row_id(23)) && s.rows.len() == 78
+    // Its own row went: the keys go to the one that came up.
+    s.refocus = .None
+    s.focus = row_id(77)
+    let _ = less.pop() ?? song("")
+    s.add_songs("spotify:playlist:a", "", less, true, true)
+    assert s.refocus == .Some(row_id(76)) && s.standing("spotify:playlist:a", "s79").on == .Some(false) && s.standing("spotify:playlist:a", "s0").songs == .Some(77)
+    assert s.count_text().starts_with("77 songs")
+}
+
+test "someone's name and picture are the same on their page and on their playlists" {
+    let s = everywhere()
+    s.set_playlists([a_public("z"), sanguine.library.Playlist { name: "Ben's", id: "spotify:playlist:q" }])
+    s.set_maker("spotify:playlist:q", "Ben", "spotify:user:ben", 0, "")
+    s.set_person("spotify:user:ben", "Benjamin", "new face", [], 0)
+    on(mut s, .Open(s.library.find("spotify:playlist:q") ?? 0))
+    assert s.library.playlists[s.open].by == "Benjamin" && s.maker_face() == "new face"
+    on(mut s, .Visit { id: ME, name: "Ann", cover: "" })
+    s.set_me("Anna", "me")
+    assert s.library.playlists[s.open].name == "Anna" && s.page_picture() == "me" && s.maker_face() != "old"
+}
+
+test "coming back after a while asks once what changed, and so does opening a playlist again" {
+    let s = everywhere()
+    s.asks = []
+    s.come_back(false)
+    s.come_back(true)
+    s.now_ms += 5_000
+    s.come_back(false)
+    s.come_back(true)
+    assert s.asks.len() == 0
+    s.now_ms += AWAY_MS
+    s.come_back(false)
+    assert s.asks == [sanguine.player.Ask.CatchUp(HOME)] && s.asks[0].encode() == r#"{"do":"catch_up","open":"home"}"#
+    s.library.playlists.push(sanguine.library.Playlist { name: "Q", id: "spotify:playlist:q", state: .Done, visiting: true, by: "Ben" })
+    s.asks = []
+    on(mut s, .Open(s.library.playlists.len() - 1))
+    assert s.asks == [sanguine.player.Ask.LookAt("spotify:playlist:q")]
+    s.asks = []
+    // The engine knows of the library's own whether they changed, and may ask nothing.
+    on(mut s, .Open(s.library.find("spotify:playlist:a") ?? 0))
+    assert s.asks == [sanguine.player.Ask.LookAt("spotify:playlist:a")]
+}

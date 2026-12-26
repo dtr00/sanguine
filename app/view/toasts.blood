@@ -1,0 +1,113 @@
+/// The stack of toasts: pills in the middle of the window, just below the search. Only the pills hear the pointer, and
+/// what is between them while they are spread.
+namespace sanguine
+
+/// How far down the window the front one is.
+const TOAST_TOP: f32 = TITLE_H + 7.0;
+
+/// The widest one is, and the least room beside it.
+const TOAST_MOST: f32 = FIND_W
+const TOAST_EDGE: f32 = 13.0
+
+/// The room at both ends of a pill. A button in it is as far from the end as from above and below, and its word as far as
+/// that room.
+const TOAST_PAD: f32 = 13.0
+const TOAST_BUTTON: f32 = 27.0
+const TOAST_IN: f32 = (TOAST_H - TOAST_BUTTON) / 2.0;
+const TOAST_WORD: f32 = TOAST_PAD - TOAST_IN;
+
+/// How much narrower each is on both sides than the one in front of it.
+const TOAST_STEP: f32 = 11.0
+
+/// How much narrower than its words need a pill may be for them to begin to show.
+const TOAST_OPENS: f32 = 22.0
+
+pub fn toast_id(id: u64) -> ui.Id { ui.key("root").child("toasts").child("place").index(id).child("pill") }
+
+pub fn toast_button_id(id: u64) -> ui.Id { toast_id(id).child("in").child("act") }
+
+fn toast_ground_id(key: str) -> ui.Id { ui.key("root").child("toasts").child(key).child("at") }
+
+/// How wide toast `t` is by itself, in a window `w` wide. It is as far from both sides, on whole points.
+fn toast_wide(mut v: ui.View<Msg>, k: Look, t: Toast, w: f32) -> f32 {
+    let wide = TOAST_PAD + ICON + ICON_GAP + snug(mut v, t.says(), k.strong) + toast_end(mut v, k, t)
+    w - 2.0 * std.f32.floor((w - std.f32.min(std.f32.min(wide, TOAST_MOST), w - 2.0 * TOAST_EDGE)) / 2.0)
+}
+
+/// The room after its words.
+fn toast_end(mut v: ui.View<Msg>, k: Look, t: Toast) -> f32 { if t.button == "" { TOAST_PAD } else { TOAST_IN + toast_button_wide(mut v, k, t) + TOAST_IN } }
+
+fn toast_button_wide(mut v: ui.View<Msg>, k: Look, t: Toast) -> f32 { snug(mut v, t.button, k.strong_on) + 2.0 * TOAST_WORD }
+
+fn toasts(mut v: ui.View<Msg>, s: App, k: Look) {
+    let count = s.toasts.list.len()
+    let moves = v.until(s.toasts.ends)
+    if count == 0 && !moves { return }
+    let (now, w) = (if moves { v.now_ns } else { std.u64.MAX }, v.width())
+    let wides = [toast_wide(mut v, k, t, w) for t in s.toasts.list]
+    // The ones behind go by the width of the front one, and from one width to the next as that comes or goes.
+    let front = if count > 0 { wides[count - 1] } else { 0.0 }
+    if moves && count > 0 {
+        let newest = s.toasts.list[count - 1]
+        if count > 1 { front = wides[count - 2] + (front - wides[count - 2]) * newest.pose(now).seen }
+        for t in s.toasts.gone { if t.id > newest.id { front += (toast_wide(mut v, k, t, w) - front) * t.pose(now).seen } }
+    }
+    v.stack("toasts", ui.Box { h: .Fixed { pt: 0.0 } }) { mut v =>
+        // The last one may be on its way out, which leaves none to be pointed at.
+        if s.toasts.spread && count > 0 {
+            // Where they were at rest, or one that spreads would leave the pointer that was on it.
+            toast_ground(mut v, "ground", w, wides[count - 1], 0.0, TOAST_H + 2.0 * TOAST_PEEK)
+            for n in 1..count { toast_ground(mut v, "gap $n", w, std.f32.max(wides[count - 1 - n], wides[count - n]), n.to_f32() * (TOAST_H + TOAST_GAP) - TOAST_GAP, TOAST_GAP) }
+        }
+        for i in 0..count { toast_pill(mut v, s, k, s.toasts.list[i], s.toasts.list[i].pose(now), wides[i], front, w, i + 1 == count || s.toasts.spread, true) }
+        if moves { for t in s.toasts.gone { toast_pill(mut v, s, k, t, t.pose(now), toast_wide(mut v, k, t, w), front, w, false, false) } }
+    }
+}
+
+/// Keeps the pointer on the stack where there is no pill.
+fn toast_ground(mut v: ui.View<Msg>, key: str, w: f32, wide: f32, y: f32, high: f32) {
+    v.row(key, ui.Box { pad: ui.Insets { left: (w - wide) / 2.0, top: TOAST_TOP + y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.rect("at", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: v.style(ui.Style { overlay: true, blocks_input: false }) })
+        v.on_click(.Wake)
+        v.decorative()
+    }
+}
+
+/// One toast as it stands at `p`, `wide` by itself. What is behind the front one at rest only peeks out under it. `live` when
+/// its button can be pressed, and `there` unless it is leaving.
+fn toast_pill(mut v: ui.View<Msg>, s: App, k: Look, t: Toast, p: Pose, wide: f32, front: f32, w: f32, live: bool, there: bool) {
+    if p.seen <= 0.0 { return }
+    let under = std.f32.max(front - 2.0 * TOAST_STEP * p.back, TOAST_H)
+    let left = s.whole((w - (wide * p.own + under * (1.0 - p.own))) / 2.0)
+    let now = w - 2.0 * left
+    // The further back, the less light falls on it. Its edge has to stay visible over the page.
+    let shade = if s.dark { k.c.sidebar } else { k.c.muted }
+    let look = v.style(ui.Style {
+        bg: .Some(sanguine.theme.tint(k.c.card, shade, 0.4 * p.back)), border_w: 1.0, border: .Some(sanguine.theme.tint(k.c.input, if s.dark { k.c.sidebar } else { k.c.disabled }, 0.14 * p.back)), corners: .Capsule,
+        shadow_blur: 11.0, shadow_dy: 3.0, shadow_alpha: if s.dark { 0.4 } else { 0.1 }, opacity: std.f32.max(p.seen, 0.01), whole: true, overlay: true, blocks_input: false,
+    })
+    // Its words come once there is room for them, and are gone before another one covers them.
+    let says = std.f32.min(ui.clamp01(1.0 - (wide - now) / TOAST_OPENS), ui.clamp01(2.0 * p.own - 1.0))
+    v.row_at("place", t.id, ui.Box { pad: ui.Insets { left, top: TOAST_TOP + s.whole(p.y), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("pill", ui.Box { w: .Fixed { pt: now }, h: .Fixed { pt: TOAST_H }, style: look }) { mut v =>
+            if says <= 0.0 { return }
+            let end = toast_end(mut v, k, t)
+            let from = s.whole((now - wide) / 2.0) + TOAST_PAD
+            v.row("in", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: from, top: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: says }) }) { mut v =>
+                let (glyph, ink): (Glyph, ui.Color) = match t.tone { .Done => (.Check, k.c.primary_icon), .Failed => (.Alert, k.c.destructive), .Told => (.Info, k.c.muted_foreground) }
+                icon(mut v, "icon", glyph, ICON, ink)
+                v.spacer("after", .Fixed { pt: ICON_GAP }, .Fixed { pt: 1.0 })
+                v.text_box("t", t.says(), .Fixed { pt: wide - TOAST_PAD - ICON - ICON_GAP - end }, .Fixed { pt: ONE_LINE }, k.strong)
+                if t.button == "" { return }
+                v.spacer("before", .Fixed { pt: TOAST_IN }, .Fixed { pt: 1.0 })
+                v.button_box("act", t.button, .Fixed { pt: toast_button_wide(mut v, k, t) }, .Fixed { pt: TOAST_BUTTON }, k.toast_button, .TakeToast(t.id))
+                v.describe(if live && there { 0 } else { ui.DISABLED }, "${t.button}: ${t.says()}")
+            }
+        }
+        if !there { return }
+        v.on_click(.DropToast(t.id))
+        v.decorative()
+        // The page goes on scrolling under it.
+        v.on_input { move e => match scrolls_songs(e) { .Pass => shuts_menu(s, e), done => done } }
+    }
+}

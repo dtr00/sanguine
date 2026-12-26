@@ -1,0 +1,263 @@
+/// The list of songs. Only the rows on screen are made, so a long list costs the same as a short one.
+namespace sanguine
+
+/// Only the rows in view are built, so 5,000 songs cost the same as 15.
+fn song_list(mut v: ui.View<Msg>, s: App, k: Look, narrow: bool) {
+    let h = s.list_height(v.width(), v.height())
+    let (first, end) = s.rows_in_view(h)
+    let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * ROW_H - s.on_pixel(s.scroll), sticky: .None, count: s.rows.len() }
+    let covers = s.has_row_covers(v.width())
+    let clip = v.style(ui.Style { clip_children: true })
+    let hand: Option<(u64, f32)> = if s.drag is .Some(d) && d.moved { .Some((d.to, s.hand_y(d))) } else { .None }
+    let places = s.places(mut v, s.song_glide, Sight { at: s.on_pixel(s.scroll), high: h, step: ROW_H }, s.rows.len(), hand)
+    let due = s.songs_part() == .Bones
+    v.stack("songs_area", ui.Box { h: .Fixed { pt: h } }) { mut v =>
+        if due || s.lands(.Songs, v.now_ns) { song_bones(mut v, s, k, narrow, due) }
+        if s.rows.len() == 0 { return }
+        v.list("songs", ui.Box { h: .Fill, pad: s.page_sides(v.width()), style: clip }, starts(places, at)) { mut v =>
+            rows_at(mut v, places, first, end, k.c.background, { mut v, i, style => song_row(mut v, s, k, i, narrow, covers, style) }) { mut v, n =>
+                let (spot, number) = s.song_glide.gone[n].what
+                song_cells(mut v, s, k, spot, number - 1, NO_ROW, narrow, covers)
+            }
+        }
+        scroll_bar(mut v, s, k, .Songs)
+    }
+    area_hears(mut v, s, .Songs)
+}
+
+/// The wheel is heard by the innermost part with a handler, so each one in the list has to pass it on.
+fn scrolls_songs(e: ui.InputEvent) -> ui.Reply<Msg> { if e.kind is .Wheel { dy, .. } { .Send(.Scroll(dy)) } else { .Pass } }
+
+/// A name in a row that opens the page `id`, with that page's own menu.
+fn page_link(mut v: ui.View<Msg>, s: App, k: Look, key: str, words: str, id: str, name: str, cover: str) {
+    v.button_box(key, words, .Hug, .Fixed { pt: PAIR_H }, k.link, .Visit { id: id.clone(), name: name.clone(), cover: cover.clone() })
+    offers(mut v, s, v.scope_id().child(key), .Page { id: id.clone(), name: name.clone(), cover: cover.clone() }, scrolls_songs)
+}
+
+/// The first row in a list `h` points tall, and the one after the last.
+fn App.rows_in_view(s: App, h: f32) -> (u64, u64) {
+    let first = (s.scroll / ROW_H).to_u64()
+    (first, std.num.min(first + (h / ROW_H).to_u64() + 2, s.rows.len()))
+}
+
+/// Whether each row shows its album's cover, in a window `w` points wide. On an album's own page they
+/// would all be the same, and in a small window the title needs the room.
+fn App.has_row_covers(s: App, w: f32) -> bool {
+    if s.query == "" && s.library.playlists[s.open].id.starts_with("spotify:album:") { return false }
+    s.room_for_covers(w)
+}
+
+fn App.room_for_covers(s: App, w: f32) -> bool {
+    let left = s.page_width(w) - 2.0 * PAGE_PAD - NUM_W - TOOLS_W - TIME_W - CELL_GAP * 3.0 - (if s.page_tight(w) { 0.0 } else { MORE_W + CELL_GAP })
+    let title = if s.page_narrow(w) { left } else { (left - CELL_GAP) / 2.0 }
+    title >= ROW_ART + CELL_GAP + 106.0
+}
+
+/// A song's title over its artist, who is a link where they have a page.
+fn song_words(mut v: ui.View<Msg>, s: App, k: Look, song: sanguine.library.Song, on: bool) {
+    v.col("song", ui.Box { pad: PAIR_PAD }) { mut v =>
+        v.text_box("title", song.title, .Fill, .Fixed { pt: PAIR_H }, if on { k.strong_on } else { k.strong })
+        if song.artist_uri == "" {
+            v.text_box("artist", song.artist, .Fill, .Fixed { pt: PAIR_H }, k.hint)
+        } else {
+            page_link(mut v, s, k, "artist", song.artist, song.artist_uri, first_name(song.artist), song.cover)
+        }
+    }
+}
+
+fn song_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, narrow: bool, covers: bool, style: ui.StyleId) {
+    // `i` is the place on screen and `at` the row shown there; they differ only during a drag.
+    let at = s.shown(i)
+    v.col_ix(at, ui.Box { h: .Fixed { pt: ROW_H }, style: s.row_shape(mut v, style) }) { mut v => song_cells(mut v, s, k, s.rows[at], i, at, narrow, covers) }
+    row_hears(mut v, s, v.scope_id().index(at), at)
+    // In a playlist of your own a row can be dragged to a new place. A press that doesn't move
+    // still selects the song.
+    if s.can_reorder() { v.on_drag { ev => .Some(.DragRow { row: at, dy: ev.dy, stage: ev.kind }) } }
+}
+
+/// What the row just closed, whose id is `id`, does as row `row`: a click selects it, with Ctrl it too and with Shift all up to
+/// it, and a double click plays it. The keys do the same.
+fn row_hears(mut v: ui.View<Msg>, s: App, id: ui.Id, row: u64) {
+    v.on_click(.PickRow { row, how: .Alone })
+    offers(mut v, s, id, .Pick(row)) { e =>
+        match row_does(s, e) {
+            .None => scrolls_songs(e)
+            .Some(.Press) => .Pass
+            .Some(.Pick(how)) => .Send(.PickRow { row, how })
+            .Some(.Play) => .Send(.PlayRow(row))
+            .Some(.Step { down, reach }) => .Send(.StepRow { row, down, reach })
+            .Some(.All) => .Pass
+        }
+    }
+    if s.is_picked(row) { v.describe(ui.SELECTED, "") }
+}
+
+/// What a press or a key on a song's row asks for. `Press` is the start of a click or a drag.
+@derive(Copy)
+enum RowDoes { Press, Pick { how: Pick }, Play, Step { down: bool, reach: bool }, All }
+
+fn row_does(s: App, e: ui.InputEvent) -> Option<RowDoes> {
+    match e.kind {
+        .Down { button: .Left, clicks } => {
+            if e.mods.cmd || e.mods.shift { return .Some(.Pick(if !e.mods.shift { .Flip } else if e.mods.cmd { .More } else { .To })) }
+            // The row may be about to be dragged, so a single one counts when it is let go.
+            .Some(if clicks == 2 { .Play } else { .Press })
+        }
+        .Key { key, .. } if s.rows_hear() && !e.mods.opt && !e.mods.ctrl => {
+            if e.mods.cmd { return if key is .Space { .Some(.Pick(.Flip)) } else if (key is .Char { ch }) && ch == 'a' && !e.mods.shift { .Some(.All) } else { .None } }
+            match key {
+                .Enter if !e.mods.shift => .Some(.Play)
+                .Down | .Up => .Some(.Step { down: key is .Down, reach: e.mods.shift })
+                _ => .None
+            }
+        }
+        _ => .None
+    }
+}
+
+/// A press on empty room of the page, where nothing is selected any more.
+fn lets_go(s: App, e: ui.InputEvent) -> ui.Reply<Msg> { if s.picks.count > 0 && e.kind is .Down { button: .Left, .. } { .Send(.ClearPicks) } else { .Pass } }
+
+/// Has the part just closed be such empty room.
+fn room_hears(mut v: ui.View<Msg>, s: App) {
+    v.on_input { move e => match lets_go(s, e) { .Pass => shuts_menu(s, e), done => done } }
+    v.passed_by()
+}
+
+/// Style `st` of a row, whose corners are round only where there is room beside the list. From wall to wall they are square.
+fn App.row_shape(s: App, mut v: ui.View<Msg>, st: ui.StyleId) -> ui.StyleId {
+    let base = v.lookup_style(st)
+    if s.page_sides(v.width()).left > 0.0 || base.radius == 0.0 && base.radii is .None { return st }
+    v.style(ui.Style { radius: 0.0, radii: .None, ..base })
+}
+
+/// Style `st` of a row while it is selected. Rows `over` and `under` it that are too make one block with it.
+fn picked_look(mut v: ui.View<Msg>, k: Look, st: ui.StyleId, over: bool, under: bool) -> ui.StyleId {
+    let base = v.lookup_style(st)
+    let (top, end) = (if over { 0.0f32 } else { base.radius }, if under { 0.0f32 } else { base.radius })
+    v.style(ui.Style { bg: .Some(k.c.selected), hover_bg: .Some(k.c.selected_hover), pressed_bg: .Some(k.c.selected_pressed), radii: .Some(ui.CornerRadii.new(top, top, end, end)), ..base })
+}
+
+/// Row `row`'s three dots, in room that is always there. They are seen under the pointer, while their menu is open, and on the
+/// row that was selected last, whose menu is for all that are. The others of those have none. Tab passes them by: the row has
+/// the same menu.
+fn row_dots(mut v: ui.View<Msg>, s: App, k: Look, row: u64, open: bool) {
+    let picked = s.is_picked(row)
+    if picked && s.picks.last != row { v.spacer("dots", .Fixed { pt: MORE_W }, .Fixed { pt: 1.0 }); return }
+    v.stack("dots", ui.Box { w: .Fixed { pt: MORE_W }, h: .Fixed { pt: MORE_W }, style: if open || picked { ui.StyleId.none() } else { k.on_hover } }) { mut v =>
+        if row != NO_ROW { more_button(mut v, s, k, MORE_W, if picked { .Pick(row) } else { .Row(row) }, scrolls_songs) }
+        v.decorative()
+    }
+}
+
+/// What is in the row of song `spot`, at place `i` of the screen's list. It is row `at`, or `NO_ROW` once it is gone.
+fn song_cells(mut v: ui.View<Msg>, s: App, k: Look, spot: u64, i: u64, at: u64, narrow: bool, covers: bool) {
+    let song = s.library.song(spot)
+    // What a search found is the song itself, wherever it plays from.
+    let on = if s.query != "" { song.uri == s.player.track.uri } else { s.plays_here(song.uri, s.open_id()) }
+    let barred = s.barred(song)
+    // Its heart still works, and stays as it is.
+    let faded = k.faded_if(barred)
+    let open = at != NO_ROW && s.menu.open && s.menu.about == .Some(.Row(at))
+    let carried = s.drag is .Some(d) && d.moved && d.from == at
+    let turn = 2 + i.saturating_sub((s.scroll / ROW_H).to_u64())
+    let come = s.comes(mut v, .Songs, i, turn)
+    let picked = at != NO_ROW && s.is_picked(at)
+    let still = s.drag is .None
+    let (over, under) = (picked && still && at > 0 && s.is_picked(at - 1), picked && still && s.is_picked(at + 1))
+    let look = if come < 1.0 { part_seen(mut v, k.table_row, come) } else if at == NO_ROW { unlit(mut v, k.table_row) } else if carried { k.table_row_carried } else if picked { picked_look(mut v, k, k.table_row, over, under) } else if open { if s.marks_open() { picked_look(mut v, k, k.table_row, false, false) } else { k.table_row_open } } else { k.table_row }
+    v.row("cells", ui.Box { h: .Fixed { pt: ROW_H - 1.0 }, gap: CELL_GAP, align: .Center, style: s.row_shape(mut v, look) }) { mut v =>
+        number_cell(mut v, s, k, i, song.uri, on, barred, at)
+        // One cell, so the album beside it stays under its heading with or without covers.
+        v.row("what", ui.Box { gap: CELL_GAP, align: .Center, style: faded }) { mut v =>
+            if covers { landing_picture(mut v, "art", s, .Songs, i, song.cover, seed_of(song.album), ROW_ART, ROW_ART_R, false) }
+            song_words(mut v, s, k, song, on)
+        }
+        if !narrow {
+            v.row("album_cell", ui.Box { style: faded }) { mut v =>
+                if song.album_uri == "" {
+                    v.text_box("album", song.album, .Fill, .Fixed { pt: PAIR_H }, k.hint)
+                } else {
+                    page_link(mut v, s, k, "album", song.album, song.album_uri, song.album, song.cover)
+                }
+            }
+        }
+        v.row("tools", ui.Box { w: .Fixed { pt: TOOLS_W }, align: .Center }) { mut v =>
+            heart_button(mut v, k, s, "like", song.uri, BUTTON)
+        }
+        v.row("time", ui.Box { w: .Fixed { pt: TIME_W }, style: faded }) { mut v => v.text_box("t", sanguine.player.clock_text(song.duration_ms), .Fill, .Fixed { pt: ONE_LINE }, k.hint) }
+        if s.page_tight(v.width()) { return }
+        row_dots(mut v, s, k, at, open)
+    }
+    if under { v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(k.c.selected) }) }) } else { rule(mut v, k) }
+}
+
+/// `A` from `A, B`: an artist page is the first artist's.
+fn first_name(names: str) -> str {
+    let at = names.find(", ") ?? names.len()
+    names[0..at].clone()
+}
+
+/// The number of row `row`, or the level meter for the current song. While the pointer is over the row it is an icon that
+/// plays its song when it is pressed, or pauses the current one and lets it go on from here.
+fn number_cell(mut v: ui.View<Msg>, s: App, k: Look, i: u64, uri: str, on: bool, barred: bool, row: u64) {
+    // One that is passed over keeps its number: there is nothing to play.
+    let still = row == NO_ROW || (s.drag is .Some(d) && d.moved) || barred && !on
+    v.stack("n", ui.Box { w: .Fixed { pt: NUM_W }, h: .Fixed { pt: NUM_W }, style: k.faded_if(barred) }) { mut v =>
+        v.row("rest", ui.Box { h: .Fixed { pt: NUM_W }, align: .Center, justify: .Center, style: if still { ui.StyleId.none() } else { k.until_hover } }) { mut v =>
+            if on {
+                meter(mut v, s, NUM_W, k.c.primary_icon)
+            } else {
+                // From four digits up a number reaches into the room on both sides of its column.
+                v.row("room", ui.Box { w: .Fixed { pt: NUM_W + 22.0 }, justify: .Center }) { mut v => v.text("num", "${i + 1}", k.hint) }
+            }
+        }
+        if !still {
+            let going = turned(mut v, s, "going $uri", on && s.player.busy())
+            let ink = if on { k.c.primary_icon } else { k.c.foreground }
+            v.canvas_styled("go", ui.Size { w: NUM_W, h: NUM_W }, k.on_hover) { mut c, _ => paint_turn(mut c, .SmallPause, going, NUM_W, ink) }
+        }
+        // Over the icon and not around it, or the icon would wait for the pointer to reach this cell.
+        if on || !still { play_press(mut v, .PressMark(row), NUM_W, on && s.player.busy()) }
+    }
+}
+
+/// Lies over the mark that plays a row, `size` across, and hears the press. Tab stops at the row, where Enter plays.
+fn play_press(mut v: ui.View<Msg>, move does: Msg, size: f32, going: bool) {
+    v.rect("press", ui.Box { h: .Fixed { pt: size } })
+    v.on_click(move does)
+    v.describe(0, if going { "Pause" } else { "Play" })
+    v.passed_by()
+}
+
+/// The little level meter in place of the current song's number, and on the cover of what plays, in a square `size` across. It
+/// follows the clock, not the sound, and settles when the music stops.
+fn meter(mut v: ui.View<Msg>, s: App, size: f32, ink: ui.Color) {
+    let going = v.spring("going", if s.player.status is .Playing { 1.0 } else { 0.0 }, s.pace(ui.motion.SWIFT))
+    let sways = going == 1.0 && !s.frame.unseen
+    v.canvas("now", ui.Size { w: size, h: size }) { mut c, _ =>
+        for i in 0..BARS.len() {
+            let bar = BARS[i]
+            let part = bar.rest + (ui.canvas.sway(c.t_ns, bar.period_ns, bar.phase, BAR_LOW) - bar.rest) * going
+            let (mid, half) = (size / 2.0, if sways { BAR_HALF } else { BAR_HALF * part })
+            // Between two pixels, for a bar as thick as two to be sharp.
+            let x = std.f32.floor(mid) + (i.to_f32() - 1.0) * 5.0
+            let drift = if sways { ui.canvas.Drift.Sway { period_ns: bar.period_ns, phase: bar.phase, low: BAR_LOW } } else { ui.canvas.Drift.Still }
+            c.line(ui.canvas.Pt.new(x, mid - half), ui.canvas.Pt.new(x, mid + half), ui.canvas.StrokeStyle { width: 2.0, ink, caps: ui.CAP_ROUND, drift })
+        }
+    }
+}
+
+/// One bar of the meter: how it moves, and the share of its length it settles to.
+struct Bar { period_ns: u64, phase: f32, rest: f32 }
+
+/// Their periods share no short multiple, so the bars never fall into step.
+const BARS: [Bar; 3] = [
+    Bar { period_ns: 790_000_000, phase: 0.1, rest: 0.2 },
+    Bar { period_ns: 670_000_000, phase: 0.6, rest: 0.4 },
+    Bar { period_ns: 1_010_000_000, phase: 0.35, rest: 0.2 },
+];
+
+/// Half a bar at its longest, without its round ends, and the least of it that shows while it moves.
+const BAR_HALF: f32 = 5.5
+const BAR_LOW: f32 = 0.15

@@ -1,0 +1,70 @@
+/// How large everything in the window is drawn. The window keeps its size, so zooming in leaves less room.
+namespace sanguine
+
+/// The steps, in percent: from Spotify's Dense to its Spacious.
+pub const ZOOMS: [u64; 7] = [70, 80, 90, 100, 110, 120, 130];
+
+/// The least room the window's parts need, in points.
+pub const LEAST_W: f32 = 770.0
+pub const LEAST_H: f32 = 484.0
+
+/// The size the window opens at.
+pub const OPEN_W: f32 = 1232.0
+pub const OPEN_H: f32 = 814.0
+
+/// Chooses `percent`, one of `ZOOMS`, or the largest step below it that the window has room for.
+pub fn App.set_zoom(mut s: App, percent: u64) {
+    let (w, h) = s.window_size()
+    let fits = zoom_that_fits(percent, w, h)
+    s.zoom = fits
+    s.fit_zoom(w, h)
+    // The settings show it where it is chosen.
+    if s.settings && fits == percent { return }
+    s.toast(Toast { id: 0, tone: if fits == percent { .Told } else { .Failed }, words: if fits == percent { "Zoom $percent%" } else { "Can’t zoom in. Make the window larger." }, kind: "zoom", deeds: [Deed {}] })
+}
+
+/// Goes one step up or down from what shows now, stopping at the ends.
+fn App.step_zoom(mut s: App, larger: bool) {
+    let next = s.zoomed
+    for z in ZOOMS { if larger && z > s.zoomed { next = z; break } else if !larger && z < s.zoomed { next = z } }
+    s.set_zoom(next)
+}
+
+/// The size of the window on the screen, whatever the zoom.
+fn App.window_size(s: App) -> (f32, f32) { (std.f32.round(s.view_w * s.zoom_part()), std.f32.round(s.view_h * s.zoom_part())) }
+
+/// The zoom that shows, where 1 is 100%.
+fn App.zoom_part(s: App) -> f32 { s.zoomed.to_f32() / 100.0 }
+
+/// The largest step up to `percent` at which nothing is cut off in a window `w` by `h` on the screen. At 100%
+/// or less there is always room, as the window gets no smaller than that.
+fn zoom_that_fits(percent: u64, w: f32, h: f32) -> u64 {
+    let best = std.num.min(percent, 100)
+    for z in ZOOMS { if z <= percent && z > best && LEAST_W * z.to_f32() / 100.0 <= w && LEAST_H * z.to_f32() / 100.0 <= h { best = z } }
+    best
+}
+
+/// Notes the size of the window, `w` by `h` on the screen. A desktop can make it smaller than it asked to be;
+/// until there is room again it then shows a smaller zoom than the one chosen.
+fn App.fit_zoom(mut s: App, w: f32, h: f32) {
+    let was = s.zoomed
+    let tall = s.view_h
+    s.zoomed = zoom_that_fits(s.zoom, w, h)
+    s.view_w = w / s.zoom_part()
+    s.view_h = h / s.zoom_part()
+    // The lyrics follow the window's edge at once.
+    if s.view_h != tall { s.lyrics.glide = false }
+    s.keep_place()
+    if s.zoomed == was { return }
+    // There may be less to scroll now.
+    for area in [Area.Songs, Area.Lists, Area.Queue, Area.Settings, Area.Found] { s.roll_to(area, s.room(area, s.view_w, s.view_h).at) }
+}
+
+/// `y` on the nearest whole pixel, so that a list's parts keep their distances while it scrolls.
+fn App.on_pixel(s: App, y: f32) -> f32 { if s.zoomed == 100 { y } else { std.f32.round(y * s.zoom_part()) / s.zoom_part() } }
+
+/// The zoom kept in the words of the look file, or 100.
+fn kept_zoom(words: str) -> u64 {
+    for z in ZOOMS { if words.contains("zoom$z") { return z } }
+    100
+}

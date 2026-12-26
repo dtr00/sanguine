@@ -1,0 +1,53 @@
+namespace sanguine.player
+
+test "position moves only while playing and stops at the end" {
+    let p = Player { status: .Playing, position_ms: 1000, at_ms: 5000 }
+    p.track.duration_ms = 200_000
+    assert p.position_at(6500) == 2500
+    assert p.position_at(4000) == 1000
+    assert p.position_at(9_000_000) == 200_000
+    p.status = .Paused
+    assert p.position_at(60_000) == 1000
+}
+
+test "asks match what the engine reads" {
+    assert Ask.Connect.encode() == r#"{"do":"connect"}"#
+    assert Ask.Seek(30000).encode() == r#"{"do":"seek","ms":30000}"#
+    assert Ask.PlayFrom { context: "c", uri: "u", copy: 1 }.encode() == r#"{"do":"play","context":"c","uri":"u","copy":1}"#
+    assert Ask.PlayList { uris: ["a", "b"], at: 1 }.encode() == r#"{"do":"play","uris":["a","b"],"at":1}"#
+    assert Ask.Search { words: "say \"hi\"", part: .Songs }.encode() == r#"{"do":"search","q":"say \"hi\"","part":"songs"}"#
+    assert Ask.SearchMore { words: "w", part: .Rest }.encode() == r#"{"do":"search_more","q":"w","part":"rest"}"#
+    assert Ask.PlayList { uris: ["a"], at: 0, found_by: "w" }.encode() == r#"{"do":"play","uris":["a"],"at":0,"found_by":"w"}"#
+    assert Ask.Like { uri: "u", on: true }.encode() == r#"{"do":"like","uri":"u","on":true}"#
+    assert Ask.Repeat(.Track).encode() == r#"{"do":"repeat","mode":"track"}"#
+    assert Ask.RemoveFrom { id: "p", uri: "u", copy: 2, asked: 4 }.encode() == r#"{"do":"remove_from","id":"p","uri":"u","copy":2,"asked":4}"#
+    assert Ask.Holders("u").encode() == r#"{"do":"holders","uri":"u"}"# && Ask.Put { id: "p", uri: "u", on: true }.encode() == r#"{"do":"put","id":"p","uri":"u","on":true}"#
+    assert Ask.HoldersOf { uris: ["u"], asked: 4 }.encode() == r#"{"do":"holders_of","uris":["u"],"asked":4}"#
+    assert Ask.PutAll { id: "p", uris: ["u", "v"], on: true, asked: 4 }.encode() == r#"{"do":"put_all","id":"p","uris":["u","v"],"on":true,"asked":4}"#
+    assert Ask.RemoveRows { id: "p", rows: [("u", 0), ("u", 1)], asked: 5 }.encode() == r#"{"do":"remove_rows","id":"p","rows":[["u",0],["u",1]],"asked":5}"#
+    assert Ask.LikeAll { uris: ["u"], on: false, asked: 6 }.encode() == r#"{"do":"like_all","uris":["u"],"on":false,"asked":6}"#
+    assert Ask.QueueAll { uris: ["u"], asked: 7 }.encode() == r#"{"do":"queue_all","uris":["u"],"asked":7}"# && Ask.Restore { id: "p", asked: 5 }.encode() == r#"{"do":"restore","id":"p","asked":5}"#
+    assert Ask.AddTo { id: "p", uris: ["u"] }.encode() == r#"{"do":"add_to","id":"p","uris":["u"]}"#
+    assert Ask.Lyrics("u").encode() == r#"{"do":"lyrics","uri":"u"}"#
+    assert Ask.RemoveFromQueue { n: 2, uri: "u", uid: "71", asked: 3 }.encode() == r#"{"do":"remove_from_queue","n":2,"uri":"u","uid":"71","asked":3}"#
+    assert Ask.RemoveAllFromQueue { songs: [(4, "u", "71"), (2, "v", "72")], asked: 3 }.encode() == r#"{"do":"remove_all_from_queue","songs":[[4,"u","71"],[2,"v","72"]],"asked":3}"#
+    assert Ask.PutAllBack { removed: [4, 3], asked: 5 }.encode() == r#"{"do":"put_all_back","removed":[4,3],"asked":5}"#
+    assert Ask.SkipTo(3).encode() == r#"{"do":"skip_to","n":3}"#
+    assert Ask.MoveIn { id: "p", uri: "u", copy: 1, before: "", before_copy: 0 }.encode() == r#"{"do":"move_in","id":"p","uri":"u","copy":1,"before":"","before_copy":0}"#
+    assert Ask.Rename { id: "p", name: "N" }.encode() == r#"{"do":"rename","id":"p","name":"N"}"#
+    assert Ask.Cover { key: "small u", url: "u", download: true }.encode() == r#"{"do":"cover","key":"small u","url":"u","download":true}"#
+    assert Ask.Set(Kept { level: .Quiet, device: "a\"b", device_name: "Desk", room: 0, notify: true }).encode() == r#"{"do":"set","settings":{"normalize":true,"level":"quiet","device":"a\"b","device_name":"Desk","exclusive":false,"full_volume":false,"cache_mb":0,"notify":true,"autoplay":true,"explicit":true,"publish":false}}"#
+    assert Ask.OpenAccountPage(.LoginMethods).encode() == r#"{"do":"open_account_page","page":"login_methods"}"#
+    assert Ask.OpenAtLogin(.Minimized).encode() == r#"{"do":"at_login","how":"minimized"}"#
+    assert Ask.Quality(5).encode() == r#"{"do":"quality","value":5}"#
+    assert Ask.Tune(.CrossfadeFor(7)).encode() == r#"{"do":"tune","what":"crossfade_for","to":7}"#
+    assert Ask.Tune(.Gapless(false)).encode() == r#"{"do":"tune","what":"gapless","to":false}"#
+    assert Ask.ApplyNow.encode() == r#"{"do":"apply_now"}"#
+    assert Ask.ShowQueue.encode() == r#"{"do":"show_queue"}"#
+}
+
+test "clock text" {
+    assert clock_text(0) == "0:00"
+    assert clock_text(61_500) == "1:01"
+    assert clock_text(3_661_000) == "1:01:01"
+}

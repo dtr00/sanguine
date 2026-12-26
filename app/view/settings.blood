@@ -1,0 +1,274 @@
+/// The settings: a dialog with their pages on the left and the one that is open on the right.
+namespace sanguine
+
+/// The largest they get, and the room around them in a small window.
+const SHEET_W: f32 = 986.0
+const SHEET_H: f32 = 740.0
+const SHEET_EDGE: f32 = 53.0
+
+/// How far in everything on their left side begins, so that its icons and words are in one line.
+const SHEET_IN: f32 = FIELD_ICON
+
+/// The least width for all of it to have its usual room, and the room around a page then and in less.
+const SHEET_ROOMY: f32 = 836.0
+const SHEET_PAD: f32 = 35.0
+const SHEET_PAD_LESS: f32 = 22.0
+
+/// The room beside and between the parts on their left, and over the first.
+const SHEET_GAP: f32 = 13.0
+const SHEET_TOP: f32 = 9.0
+
+/// How much closer to the heading over them they start than to each other, as its line is taller than its letters.
+const SHEET_NAME_UP: f32 = 6.0
+
+/// The heading of some pages, or of a card.
+const GROUP_HEAD: f32 = 27.0
+
+/// The room at the sides of a card with settings.
+const GROUP_PAD: f32 = 18.0
+
+/// How big they are in a window `w` by `h`. What is left over is even, so they start on a whole point.
+fn settings_size(w: f32, h: f32) -> (f32, f32) {
+    (sheet_fits(w, SHEET_W), sheet_fits(h, SHEET_H))
+}
+
+fn sheet_fits(all: f32, most: f32) -> f32 {
+    let room = std.f32.floor(all) - 2.0 * SHEET_EDGE
+    if room <= most { std.f32.max(room, 1.0) } else { most - (room - most) % 2.0 }
+}
+
+/// The room for what a search in them found, under its field.
+fn found_height(h: f32) -> f32 { std.f32.max(settings_size(0.0, h).1 - SHEET_TOP - 2.0 * BUTTON + SHEET_NAME_UP - 3.0 * SHEET_GAP, 1.0) }
+
+/// The height of `n` pages under `groups` headings, each but the first `above` under the pages before it.
+fn pages_tall(n: u64, groups: u64, above: f32) -> f32 { n.to_f32() * FOUND_ROW + groups.to_f32() * (GROUP_HEAD + SIDE_GAP) + (groups.to_f32() - 1.0) * (above + SIDE_GAP) - SIDE_GAP }
+
+/// How far apart the lines on their left are.
+const FOUND_ROW: f32 = BUTTON + SIDE_GAP;
+
+/// Notes how tall the settings are, now that they are drawn as `w`. Answers whether that is new.
+fn App.measure_settings(mut s: App, w: ui.Scene<Msg>) -> bool {
+    let .Some(r) = w.rect_of(settings_all_id()) else { return false }
+    if std.f32.abs(r.h - s.settings_tall) < 0.5 { return false }
+    s.settings_tall = r.h
+    s.roll_to(.Settings, s.settings_scroll)
+    true
+}
+
+/// The width of their left side when they are `w` wide.
+fn sheet_side(w: f32) -> f32 { if w >= SHEET_ROOMY { 246.0 } else { 185.0 } }
+
+fn settings_dialog(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
+    let (w, h) = settings_size(v.width(), v.height())
+    over_window(mut v, s, k, "settings", s.settings, .Fixed { pt: w }, .Fixed { pt: h }, 0.0, k.sheet, .CloseSettings) { mut v =>
+        let area: Area = if s.settings_query.trim() == "" { .Settings } else { .Found }
+        // A step a little shorter than what shows, so that no line is missed.
+        let step = s.room(area, v.width(), v.height()).high * 0.9
+        v.key(.PageDown, ui.Mods {}, .Roll { area, by: step })
+        v.key(.PageUp, ui.Mods {}, .Roll { area, by: -step })
+        v.row("sides", ui.Box { h: .Fill }) { mut v =>
+            settings_side(mut v, s, k, sheet_side(w))
+            v.rect("line", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: k.line })
+            settings_page(mut v, s, k, w >= SHEET_ROOMY)
+        }
+    }
+}
+
+fn settings_side(mut v: ui.View<Msg>, s: App, k: Look, wide: f32) {
+    v.col("side", ui.Box { w: .Fixed { pt: wide }, h: .Fill, gap: SHEET_GAP, style: k.sheet_side, pad: ui.Insets { left: SHEET_GAP, top: SHEET_TOP, right: SHEET_GAP, bottom: SHEET_GAP } }) { mut v =>
+        // As much room between its letters and the field as over them.
+        v.row("name", ui.Box { h: .Fixed { pt: BUTTON - SHEET_NAME_UP }, pad: ui.Insets.xy(SHEET_IN, 0.0) }) { mut v => v.row("line", ui.Box { h: .Fixed { pt: BUTTON }, align: .Center }) { mut v => v.text("t", "Settings", k.strong) } }
+        v.stack("find", ui.Box { h: .Fixed { pt: BUTTON } }) { mut v =>
+            v.field("search", "Search settings", s.settings_query, ui.FieldSpec { h: .Fill, style: if s.settings_query == "" { k.search_small_empty } else { k.search_small } }) { move text => .FindSetting(text) }
+            v.row("glass", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(FIELD_ICON, 0.0) }) { mut v => icon(mut v, "icon", .Search, ICON, k.c.muted_foreground) }
+        }
+        if s.settings_query.trim() == "" { page_links(mut v, s, k, wide > 220.0) } else { found_links(mut v, s, k) }
+    }
+}
+
+fn page_links(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
+    let shown = s.shown_settings()
+    let pages = s.settings_pages()
+    let groups: Vec<str> = []
+    for p in pages { if !groups.contains(p.group()) { groups.push(p.group()) } }
+    let above: f32 = if roomy { 13.0 } else { 4.0 }
+    // A low window has room for all the pages, but not for headings over them.
+    let headed = pages_tall(pages.len(), groups.len(), above) <= found_height(v.height())
+    let group = ""
+    v.col("pages", ui.Box { gap: SIDE_GAP }) { mut v =>
+        for p in pages {
+            if p.group() != group {
+                if group != "" { v.spacer("above_${p.group()}", .Fill, .Fixed { pt: if headed { above } else { 9.0 } }) }
+                group = p.group()
+                if headed { v.row("group_$group", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center, pad: ui.Insets.xy(SHEET_IN, 0.0) }) { mut v => v.text("t", group, k.tag) } }
+            }
+            settings_link(mut v, k, p.place(), p, p.name(), p == shown)
+        }
+    }
+}
+
+/// The settings that were looked for, each leading to its page.
+fn found_links(mut v: ui.View<Msg>, s: App, k: Look) {
+    let found = s.found_settings()
+    let clip = v.style(ui.Style { clip_children: true })
+    let at = ui.ListAt { first: 0, end: 1, anchor: 0, top: -s.on_pixel(s.room(.Found, v.width(), v.height()).at), sticky: .None, count: 1 }
+    v.stack("found", ui.Box { h: .Fill }) { mut v =>
+        v.list("list", ui.Box { h: .Fill, style: clip }, at) { mut v =>
+            v.col_ix(0, ui.Box { gap: SIDE_GAP }) { mut v =>
+                if found.len() == 0 {
+                    v.row("none", ui.Box { pad: ui.Insets.xy(9.0, 4.0) }) { mut v => v.text_box("t", "No settings match “${s.settings_query.trim()}”.", .Fill, .Hug, k.hint) }
+                }
+                for i in 0..found.len() { settings_link(mut v, k, i, found[i].0, found[i].1, false) }
+            }
+        }
+        scroll_bar(mut v, s, k, .Found)
+    }
+    area_hears(mut v, s, .Found)
+}
+
+fn settings_link(mut v: ui.View<Msg>, k: Look, i: u64, to: SettingsPage, words: str, on: bool) {
+    v.row_ix(i, ui.Box { h: .Fixed { pt: BUTTON }, gap: ICON_GAP, align: .Center, style: v.style(ui.Style { pad: ui.Insets.xy(SHEET_IN, 0.0), ..v.lookup_style(if on { k.row_on } else { k.row }) }) }) { mut v =>
+        icon(mut v, "icon", to.glyph(), ICON, if on { k.c.foreground } else { k.c.muted_foreground })
+        v.text_box("t", words, .Fill, .Fixed { pt: ONE_LINE }, if on { k.strong } else { k.quiet_strong })
+    }
+    v.on_click(.ShowSettings(to))
+    if on { v.describe(ui.SELECTED, "") }
+}
+
+fn settings_page(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let at = ui.ListAt { first: 0, end: 1, anchor: 0, top: -s.on_pixel(s.room(.Settings, v.width(), v.height()).at), sticky: .None, count: 1 }
+    v.stack("page", ui.Box { h: .Fill }) { mut v =>
+        v.stack("area", ui.Box { h: .Fixed { pt: s.room(.Settings, v.width(), v.height()).high } }) { mut v =>
+            v.list("list", ui.Box { h: .Fill, style: clip }, at) { mut v => all_settings(mut v, s, k, roomy) }
+            scroll_bar(mut v, s, k, .Settings)
+        }
+        area_hears(mut v, s, .Settings)
+        if s.waits_tall() > 0.0 { v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => waits_note(mut v, s, k, roomy) } }
+        v.row("corner", ui.Box { h: .Fixed { pt: SHEET_TOP + BUTTON }, justify: .End, pad: ui.Insets { left: 0.0, top: SHEET_TOP, right: SHEET_TOP, bottom: 0.0 } }) { mut v =>
+            close_button(mut v, k, .CloseSettings)
+            pressed_by_key(mut v, .CloseSettings)
+        }
+    }
+}
+
+fn all_settings(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
+    let page = s.shown_settings()
+    let all = s.settings_on(page)
+    let side: f32 = if roomy { SHEET_PAD } else { SHEET_PAD_LESS }
+    v.col_ix(0, ui.Box { gap: 26.0, pad: ui.Insets { left: side, top: side - NAME_IN, right: side, bottom: side } }) { mut v =>
+        v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+            v.text_box("name", page.name(), .Fill, .Fixed { pt: NAME_LINE }, k.page_name)
+            v.text_box("about", page.about(), .Fill, .Fixed { pt: ONE_LINE }, k.quiet)
+        }
+        let from: u64 = 0
+        while from < all.len() {
+            let to = from + 1
+            while to < all.len() && all[to].section == all[from].section { to += 1 }
+            section_of(mut v, s, k, all, from, to, roomy)
+            from = to
+        }
+    }
+}
+
+/// Settings `from` to `to` of `all`: their heading, and a card with them.
+fn section_of(mut v: ui.View<Msg>, s: App, k: Look, all: Vec<Setting>, from: u64, to: u64, roomy: bool) {
+    let name = all[from].section
+    v.col(name, ui.Box { gap: 9.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v => v.text("t", name, k.strong) }
+        v.col("card", ui.Box { style: k.group }) { mut v =>
+            for i in from..to {
+                if i > from { v.rect("above_$i", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line }) }
+                setting(mut v, s, k, all[i], roomy)
+            }
+        }
+    }
+}
+
+/// The height of the note at the foot of a page with something that waits, and nothing on any other.
+fn App.waits_tall(s: App) -> f32 { if s.waits_on(s.shown_settings()) { 58.0 } else { 0.0 } }
+
+/// What was changed waits for the player, which can be told not to. It is always in sight.
+fn waits_note(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
+    v.rect("above", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line })
+    v.row("waits", ui.Box { h: .Fixed { pt: s.waits_tall() - 1.0 }, gap: 18.0, align: .Center, pad: ui.Insets.xy(if roomy { SHEET_PAD } else { SHEET_PAD_LESS }, 0.0) }) { mut v =>
+        v.text_box("t", s.waits_text(), .Fill, .Hug, k.hint)
+        word_button(mut v, "apply", "Apply now", BUTTON, if s.applying { k.waiting } else { k.outline }, .ApplyNow)
+        if s.applying { v.describe(ui.DISABLED, "") } else { pressed_by_key(mut v, .ApplyNow) }
+    }
+}
+
+/// One setting: its name and what it does, with the control at the end of the line.
+/// Its words are on one line where there is room, so that all of it lands on whole points.
+fn setting(mut v: ui.View<Msg>, s: App, k: Look, one: Setting, roomy: bool) {
+    v.row(one.name, ui.Box { gap: 18.0, align: .Center, pad: ui.Insets { left: 0.0, top: GROUP_PAD - WORDS_TOP, right: 0.0, bottom: GROUP_PAD - WORDS_END } }) { mut v =>
+        v.col("words", ui.Box { gap: 5.0 }) { mut v =>
+            v.text_box("name", one.name, .Fill, .Fixed { pt: PAIR_H }, k.strong)
+            v.text_box("does", one.does, .Fill, if roomy { .Fixed { pt: PAIR_H } } else { .Hug }, k.hint)
+        }
+        match one.control {
+            .Switch { on, does } => if one.section == "Between songs" && s.lands(.Tunes, v.now_ns) {
+                v.stack("comes", ui.Box { w: .Fixed { pt: SWITCH_W }, h: .Fixed { pt: SWITCH_H } }) { mut v =>
+                    v.row("shape", ui.Box { style: still(mut v, s.leaves(mut v, .Tunes, 0, 0)) }) { mut v => switch_bone(mut v, k) }
+                    v.row("new", ui.Box { style: still(mut v, s.comes(mut v, .Tunes, 0, 0)) }) { mut v => switch(mut v, s, k, "on", on, does.clone()) }
+                }
+            } else { switch(mut v, s, k, "on", on, does.clone()) }
+            .Pick(from) => if from == .Quality && s.lands(.Quality, v.now_ns) {
+                v.row("comes", ui.Box { w: .Hug }) { mut v =>
+                    under(mut v, 200.0) { mut v => v.row("shape", ui.Box { style: still(mut v, s.leaves(mut v, .Quality, 0, 0)) }) { mut v => pick_bone(mut v, k) } }
+                    v.row("new", ui.Box { w: .Hug, style: still(mut v, s.comes(mut v, .Quality, 0, 0)) }) { mut v => picker(mut v, s, k, from) }
+                }
+            } else { picker(mut v, s, k, from) }
+            .Coming { list } => if list { pick_bone(mut v, k) } else { switch_bone(mut v, k) }
+            .Press { words, does } => word_button(mut v, "press", words, BUTTON, k.outline, does.clone())
+            .Length => length_slider(mut v, s, k)
+            .Nothing => ()
+        }
+    }
+}
+
+fn switch_bone(mut v: ui.View<Msg>, k: Look) { bone(mut v, k, "shape", SWITCH_W, SWITCH_H, SWITCH_H / 2.0, .Some(k.c.card)) }
+
+/// As wide as a list with what most have chosen, for the words beside it to break where they will.
+fn pick_bone(mut v: ui.View<Msg>, k: Look) {
+    let pad = v.lookup_style(k.picker).pad
+    bone(mut v, k, "shape", pad.left + pad.right + 2.0 * (ICON + ICON_GAP) + snug(mut v, sanguine.player.QUALITIES[0], k.strong), BUTTON, 9.0, .Some(k.c.card))
+}
+
+/// The widest the words on it get.
+const PICK_MOST: f32 = 165.0
+
+/// Shows what is chosen, and opens the list of what can be.
+fn picker(mut v: ui.View<Msg>, s: App, k: Look, from: Picker) {
+    let all = s.picks(from)
+    let on: u64 = 0
+    for i in 0..all.len() { if all[i].on { on = i } }
+    let id = v.scope_id().child("pick")
+    v.row("pick", ui.Box { w: .Hug, h: .Fixed { pt: BUTTON }, gap: ICON_GAP, align: .Center, style: k.picker }) { mut v =>
+        icon(mut v, "icon", all[on].glyph, ICON, k.c.muted_foreground)
+        // A device can have a long name.
+        let words = all[on].words
+        v.text_box("t", words, .Fixed { pt: std.f32.min(snug(mut v, words, k.strong), PICK_MOST) }, .Fixed { pt: ONE_LINE }, k.strong)
+        icon(mut v, "down", .Down, ICON, k.c.muted_foreground)
+    }
+    // Pressing opens it, which only the handler below can place. This lets Tab stop at it.
+    v.on_click(.Wake)
+    v.describe(0, all[on].words)
+    opens_menu(mut v, s, id, .Setting(from), true, nothing_else)
+}
+
+/// A switch, whose knob has 2 around it.
+const SWITCH_W: f32 = 39.0
+const SWITCH_H: f32 = 21.0
+
+fn switch(mut v: ui.View<Msg>, s: App, k: Look, key: str, on: bool, move msg: Msg) {
+    let at = v.spring(key, if on { 1.0 } else { 0.0 }, s.pace(ui.motion.SWIFT))
+    let track = v.style(ui.Style {
+        bg: .Some(if on { k.c.primary } else { k.c.muted_foreground }), corners: .Capsule, pressed_opacity: .Some(0.85), transition: .Curve(ui.motion.SWIFT.enter),
+        pad: ui.Insets { left: 2.0 + std.f32.round((SWITCH_W - SWITCH_H) * ui.clamp01(at)), top: 2.0, right: 0.0, bottom: 2.0 },
+    })
+    let knob = v.style(ui.Style { bg: .Some(k.c.background), corners: .Circle })
+    v.row(key, ui.Box { w: .Fixed { pt: SWITCH_W }, h: .Fixed { pt: SWITCH_H }, style: track }) { mut v => v.rect("knob", ui.Box { w: .Fixed { pt: SWITCH_H - 4.0 }, h: .Fixed { pt: SWITCH_H - 4.0 }, style: knob }) }
+    v.on_click(move msg)
+    v.describe(if on { ui.CHECKED } else { 0 }, "")
+}

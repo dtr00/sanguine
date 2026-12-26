@@ -1,0 +1,533 @@
+namespace sanguine
+
+priv fn devices_id() -> ui.Id { ui.key("root").child("player").child("right").child("devices") }
+
+priv fn devices(on: str) -> Others {
+    Others { looking: .Done, list: [Other { id: "p", name: "Ann’s phone", glyph: .Phone }, Other { id: "k", name: "Kitchen" }, Other { id: "t", name: "TV", glyph: .Television, why: "offline" }], on: on.clone() }
+}
+
+priv fn open_list(mut s: App, by_key: bool) { on(mut s, .OpenMenu { about: .Devices, x: 990.0, y: 790.0, above: 750.0, by_key, from: devices_id() }) }
+
+priv fn hints(s: App) -> Vec<str> { [c.hint.clone() for c in s.menu.items] }
+
+/// The sentence under the choices, or "".
+priv fn noted(s: App) -> str { for c in s.menu.items { if c.kind == .Note { return c.words.clone() } }; "" }
+
+priv fn nearby(s: App) -> Vec<str> { [c.words.clone() for c in s.menu.items if c.under != ""] }
+
+priv fn marked(s: App) -> Vec<str> { [c.words.clone() for c in s.menu.items if c.on] }
+
+test "the list has this computer first and marks where the music is" {
+    let s = real()
+    s.take_others(devices(""))
+    open_list(mut s, false)
+    assert offered(s.menu.items) == ["Your devices", "This computer", "Ann’s phone", "Kitchen", "TV", "Find nearby devices"]
+    assert marked(s) == ["This computer"] && hints(s) == ["", "", "", "", "Offline", ""] && noted(s) == "" && s.listening() == ""
+    s.take_others(devices("k"))
+    assert marked(s) == ["Kitchen"] && s.listening() == "Listening on Kitchen"
+}
+
+test "a click moves the music, and what the engine says of it counts" {
+    let s = real()
+    s.take_others(devices(""))
+    open_list(mut s, false)
+    s.asks = []
+    on(mut s, .TakeChoice { more: false, at: 3 })
+    assert !s.menu.open && s.asks == [.MoveTo("k")] && s.listening() == "Connecting to Kitchen"
+    s.take_others(devices("k"))
+    assert s.listening() == "Listening on Kitchen"
+    // It is there already.
+    s.asks = []
+    open_list(mut s, false)
+    on(mut s, .TakeChoice { more: false, at: 3 })
+    assert s.asks == [] && s.others.moving is .None
+    open_list(mut s, false)
+    on(mut s, .TakeChoice { more: false, at: 1 })
+    assert s.asks == [.MoveTo("")] && s.listening() == "Connecting to this computer"
+    open_list(mut s, false)
+    assert marked(s) == [] && hints(s) == ["", "Connecting", "", "", "Offline", ""]
+}
+
+test "a refusal goes back to how it was and offers to try again" {
+    let s = real()
+    s.take_others(devices(""))
+    on(mut s, .MoveTo("k"))
+    s.take_others(devices(""))
+    s.went_wrong("Couldn’t move the music", "Try again", .Some(.MoveTo("k")))
+    let t = s.toasts.list[0]
+    assert !s.away() && s.listening() == "" && t.words == "Couldn’t move the music" && t.button == "Try again" && t.tone is .Failed
+    s.asks = []
+    on(mut s, .TakeToast(t.id))
+    assert s.asks == [.MoveTo("k")] && s.others.moving == .Some("k")
+}
+
+test "the keys pass over a device that can't be used, and a press on it does nothing" {
+    let s = real()
+    s.take_others(devices(""))
+    open_list(mut s, true)
+    assert s.menu.at == .Some(1)
+    for want in [2u64, 3, 5, 1] { on(mut s, .ByKey(.MenuDown)); assert s.menu.at == .Some(want) }
+    for want in [5u64, 3] { on(mut s, .ByKey(.MenuUp)); assert s.menu.at == .Some(want) }
+    s.asks = []
+    on(mut s, .TakeChoice { more: false, at: 4 })
+    assert s.menu.open && s.asks == []
+    on(mut s, .ByKey(.MenuPick))
+    assert !s.menu.open && s.asks == [.MoveTo("k")]
+}
+
+test "devices that come and go keep the keys on the same one" {
+    let s = real()
+    s.take_others(devices(""))
+    open_list(mut s, true)
+    for _ in 0..2u64 { on(mut s, .ByKey(.MenuUp)) }
+    let more = devices("")
+    more.list.insert(0, Other { id: "a", name: "Ann’s tablet" }) ?? ()
+    s.take_others(more)
+    assert offered(s.menu.items)[4] == "Kitchen" && s.menu.at == .Some(4)
+    s.take_others(Others { looking: .Done })
+    assert s.menu.at is .None && noted(s) == "Devices with Spotify open appear here."
+    s.take_others(Others { looking: .Failed })
+    assert noted(s) == "Couldn’t search. Check your internet."
+}
+
+test "the engine keeps the list up to date only while it is open" {
+    let s = real()
+    s.asks = []
+    s.watch_others()
+    assert s.asks == []
+    open_list(mut s, false)
+    s.watch_others()
+    s.watch_others()
+    assert s.asks == [.WatchOthers(true)]
+    on(mut s, .CloseMenu)
+    s.watch_others()
+    assert s.asks == [.WatchOthers(true), .WatchOthers(false)]
+    // One that started anew has forgotten.
+    open_list(mut s, false)
+    s.watch_others()
+    s.engine_down("The player engine stopped")
+    s.asks = []
+    s.watch_others()
+    assert s.asks == [.WatchOthers(true)] && s.others == Others {}
+}
+
+test "what a device doesn't allow does nothing and says why" {
+    let s = real()
+    s.player.track = song("a")
+    let o = devices("k")
+    o.cannot = ["shuffle", "seek", "volume", "next"]
+    s.take_others(o)
+    s.asks = []
+    let was = s.player.clone()
+    for m in [Msg.Shuffle, .Next, .Scrub(5), .ScrubEnd, .Volume(9), .Mute, .ByKey(.Next)] { on(mut s, m.clone()) }
+    assert s.asks == [] && s.player == was && s.scrub is .None
+    on(mut s, .Previous)
+    assert s.asks == [.Previous]
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let bar = ui.key("root").child("player")
+    s.asks = []
+    for id in [bar.child("middle").child("controls").child("shuffle"), bar.child("right").child("volume").child("mute")] {
+        assert w.rect_of(id) is .Some(_)
+        w.input_with(mut s, .Activate { id }, show, update_into)
+    }
+    assert s.asks == []
+    // Its volume is its own, whatever ours is fixed at.
+    s.volume_fixed = true
+    s.take_others(devices("k"))
+    on(mut s, .Volume(9))
+    assert s.asks == [.Volume(9)]
+}
+
+test "the queue of another device plays and is changed from here" {
+    let s = real()
+    s.player.track = song("a")
+    s.set_queue(lined_up([song("x"), song("y")], ["context", "context"], ["1", "2"]))
+    s.take_others(devices("k"))
+    s.asks = []
+    on(mut s, .Unqueue { n: 0, uri: "x", uid: "1", by_key: false })
+    assert s.asks == [.RemoveFromQueue { n: 0, uri: "x", uid: "1", asked: 1 }] && s.coming() == 1
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert s.coming() == 2
+    on(mut s, .OpenMenu { about: .Coming(0), x: 9.0, y: 9.0, above: 9.0, by_key: false, from: ui.Id.none() })
+    assert [c.words.clone() for c in s.menu.items if c.dead].len() == 0
+    s.asks = []
+    on(mut s, .SkipTo(2))
+    assert s.asks == [.SkipTo(2)]
+    s.take_others(devices(""))
+    s.set_queue(lined_up([song("x")], ["context"], ["1"]))
+    on(mut s, .OpenMenu { about: .Coming(0), x: 9.0, y: 9.0, above: 9.0, by_key: false, from: ui.Id.none() })
+    assert ![c.dead for c in s.menu.items].contains(true)
+}
+
+test "a press on the button opens the list over it, and Escape shuts it" {
+    for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+        let s = real()
+        s.view_w = width
+        s.view_h = height
+        s.take_others(devices("k"))
+        let w = ui.Scene.open<Msg>(256, width, height)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let r = w.rect_of(devices_id()) ?? ui.Rect.zero()
+        assert r.w == BUTTON && r.x > width / 2.0
+        w.input_with(mut s, .Down { x: r.x + 9.0, y: r.y + 9.0 }, show, update_into)
+        assert s.menu.open && s.menu.about == .Some(.Devices)
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let sheet = w.rect_of(ui.key("root").child("menu").child("window").child("sheet_place").child("sheet")) ?? ui.Rect.zero()
+        // Right over it, their right edges in line.
+        assert sheet.h > 0.0 && sheet.y + sheet.h - MENU_RISE == std.f32.floor(r.y - 4.0) && sheet.x + sheet.w == std.f32.floor(r.x + r.w) && sheet.x >= MENU_EDGE
+        on(mut s, .ByKey(.CloseMenu))
+        assert !s.menu.open
+    }
+}
+
+test "what the engine says of the devices is read" {
+    let .Some(.Others(o)) = sanguine.bridge.read(std.bytes.of_str(r#"{"t":"others","looking":"done","list":[{"id":"p","name":"Phone","kind":"phone","why":"closed"}],"on":"p","moving":"","cannot":["seek"],"near":{"looking":"failed","list":[{"id":"near:cast:x","name":"TV","kind":"tv","via":"cast","why":""}]}}"#))? else { assert false; return }
+    assert o == Others { looking: .Done, list: [Other { id: "p", name: "Phone", glyph: .Phone, why: "closed" }], on: "p", moving: .Some(""), cannot: ["seek"], near_looking: .Some(.Failed), near: [NearOne { id: "near:cast:x", name: "TV", glyph: .Television, cast: true }] }
+    assert sanguine.player.Ask.MoveTo("p").encode() == "{\"do\":\"move_to\",\"id\":\"p\"}" && sanguine.player.Ask.WatchOthers(true).encode() == "{\"do\":\"watch_others\",\"on\":true}"
+}
+
+/// The account's devices, and those of the network once it was `searched`.
+priv fn around(searched: bool) -> App {
+    let s = real()
+    let o = devices("")
+    o.near_looking = .Some(.Done)
+    o.near = [NearOne { id: "near:cast:a", name: "Bedroom TV", glyph: .Television, cast: true }, NearOne { id: "near:connect:b", name: "Hall" }, NearOne { id: "near:connect:c", name: "Old one", dead: true }]
+    if !searched { o.near = []; o.near_looking = .None }
+    s.take_others(o)
+    s
+}
+
+test "the network is searched when that is pressed, once each time, and never otherwise" {
+    let s = around(false)
+    s.asks = []
+    for by_key in [false, true] {
+        open_list(mut s, by_key)
+        s.watch_others()
+        s.take_others(s.others.clone())
+        on(mut s, .CloseMenu)
+        s.watch_others()
+    }
+    assert s.asks == [.WatchOthers(true), .WatchOthers(false), .WatchOthers(true), .WatchOthers(false)]
+    s.asks = []
+    open_list(mut s, true)
+    let last = s.menu.items[s.menu.items.len() - 1]
+    assert last.words == "Find nearby devices" && last.under == "Speakers and TVs on your network" && last.parted
+    on(mut s, .ByKey(.MenuUp))
+    on(mut s, .ByKey(.MenuPick))
+    // The list stays open, and the engine hears of it once however often it is pressed.
+    on(mut s, .ByKey(.MenuPick))
+    on(mut s, .FindNearby)
+    assert s.menu.open && s.asks == [.FindNearby] && noted(s) == "Looking for nearby devices"
+    let steps: Vec<(Looking, str)> = [(.Done, "No other devices nearby."), (.Failed, "Couldn’t search. Check your network.")]
+    for (went, words) in steps {
+        let o = devices("")
+        o.near_looking = .Some(went)
+        s.take_others(o)
+        // That line searches again, and the keys are on it.
+        assert noted(s) == words
+        assert s.menu.at is .Some(i) && s.menu.items[i].words == words && s.menu.items[i].again()
+        s.asks = []
+        on(mut s, .ByKey(.MenuPick))
+        assert s.asks == [.FindNearby] && noted(s) == "Looking for nearby devices"
+        assert s.menu.at is .Some(i) && s.menu.items[i].again()
+    }
+}
+
+test "each kind of device is named under it, and the group once" {
+    let s = around(true)
+    s.others.near_looking = .Some(.Now)
+    open_list(mut s, false)
+    let near = [c.clone() for c in s.menu.items if c.under != ""]
+    assert [c.words.clone() for c in near] == ["Bedroom TV", "Hall", "Old one"] && [c.under.clone() for c in near] == ["Google Cast", "Spotify Connect", "Spotify Connect"]
+    let heads = [c.clone() for c in s.menu.items if c.kind == .Head]
+    assert [c.words.clone() for c in heads] == ["Your devices", "Nearby"] && heads[1].busy && heads[1].hint == "" && near[2].hint == "Not available" && noted(s) == ""
+}
+
+test "a click on a device of the network connects to it at once, and nothing else does" {
+    let s = around(true)
+    s.asks = []
+    open_list(mut s, false)
+    s.take_others(s.others.clone())
+    // Being listed, looked at and passed over asks nothing of any.
+    for i in 0..s.menu.items.len() { if !s.menu.items[i].dead { on(mut s, .MenuOver { at: i, x: 900.0, y: 600.0, towards: false }) } }
+    assert s.asks == []
+    let hall = s.menu.items.len() - 2
+    on(mut s, .TakeChoice { more: false, at: hall })
+    assert s.asks == [.MoveTo("near:connect:b")] && !s.menu.open && !s.has_dialog() && s.listening() == "Connecting to Hall"
+    // Opened again it says so there, and another click starts nothing twice.
+    open_list(mut s, false)
+    assert s.menu.items[hall].hint == "Connecting" && marked(s) == []
+    on(mut s, .TakeChoice { more: false, at: hall })
+    assert s.asks == [.MoveTo("near:connect:b")]
+    // Another one takes its place.
+    on(mut s, .MoveTo("near:cast:a"))
+    on(mut s, .MoveTo(""))
+    assert s.asks == [.MoveTo("near:connect:b"), .MoveTo("near:cast:a"), .MoveTo("")] && s.listening() == "Connecting to this computer"
+    // One that can't be used does nothing.
+    s.asks = []
+    open_list(mut s, false)
+    on(mut s, .TakeChoice { more: false, at: s.menu.items.len() - 1 })
+    assert s.asks == [] && s.menu.open
+}
+
+test "a refusal by a device of the network can be tried again" {
+    let s = around(true)
+    s.went_wrong("Couldn’t connect to the device", "Try again", .Some(.MoveTo("near:cast:a")))
+    s.asks = []
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert s.asks == [.MoveTo("near:cast:a")]
+}
+
+test "taller choices are where the pointer finds them" {
+    let s = around(true)
+    s.view_w = LEAST_W
+    s.view_h = LEAST_H
+    on(mut s, .OpenMenu { about: .Devices, x: 600.0, y: 460.0, above: 423.0, by_key: false, from: devices_id() })
+    let w = ui.Scene.open<Msg>(256, LEAST_W, LEAST_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let items = ui.key("root").child("menu").child("window").child("sheet_place").child("sheet").child("choices").child("items")
+    for i in 0..s.menu.items.len() {
+        if s.menu.items[i].dead || s.menu.items[i].again() { continue }
+        let r = w.rect_of(items.index(i)) ?? ui.Rect.zero()
+        assert r.h == s.menu.items[i].tall()
+        w.input_with(mut s, .Move { x: r.x + 40.0, y: r.y + r.h - 5.0 }, show, update_into)
+        assert s.menu.at == .Some(i)
+    }
+}
+
+priv fn device_sheet_id() -> ui.Id { ui.key("root").child("menu").child("window").child("sheet_place").child("sheet") }
+
+priv fn device_rows_id() -> ui.Id { device_sheet_id().child("choices").child("items") }
+
+priv fn Bench.sheet(b: Bench) -> ui.Rect { b.w.rect_of(device_sheet_id()) ?? ui.Rect.zero() }
+
+/// Where the row called `name` shows, or far away when it doesn't.
+priv fn Bench.row(b: Bench, name: str) -> f32 {
+    for i in 0..b.s.menu.items.len() { if b.s.menu.items[i].words == name { let r = b.w.rect_of(device_rows_id().index(i)) ?? ui.Rect.new(0.0, -999.0, 0.0, 0.0); return r.y + r.h } }
+    -999.0
+}
+
+priv fn found_near(names: Vec<str>) -> Others {
+    let o = devices("")
+    o.near_looking = .Some(.Done)
+    o.near = [NearOne { id: "near:cast:$n", name: n.clone(), cast: true } for n in names]
+    o
+}
+
+/// The open list with `names` found nearby, at rest.
+priv fn listing(searched: bool, names: Vec<str>) -> Bench {
+    let s = real()
+    let o = found_near(names)
+    if !searched { o.near_looking = .None }
+    s.take_others(o)
+    let b = Bench.new(move s)
+    b.does(.OpenMenu { about: .Devices, x: 990.0, y: 700.0, above: 660.0, by_key: false, from: devices_id() })
+    b.after(400)
+    b
+}
+
+priv fn Bench.hears(mut b: Bench, names: Vec<str>) { b.s.take_others(found_near(names)); b.after(0) }
+
+test "the menu grows and shrinks over its button, smoothly and for no longer than 300 ms" {
+    let b = listing(false, [])
+    let low = b.sheet().y + b.sheet().h
+    assert low == 660.0
+    b.does(.FindNearby)
+    // From the way to look, to looking, to the devices, to none.
+    let steps: Vec<Vec<str>> = [["Bath", "Den", "Hall", "Loft", "Porch"], ["Den"], []]
+    for n in 0..steps.len() + 1 {
+        let (was, last) = (b.sheet().h, b.sheet().h)
+        let most: f32 = 0.0
+        for _ in 0..30u64 {
+            b.after(10)
+            let r = b.sheet()
+            assert std.f32.abs(r.y + r.h - low) < 0.01
+            most = std.f32.max(most, std.f32.abs(r.h - last))
+            last = r.h
+        }
+        // Never in one jump, and then nothing is drawn any more.
+        assert last != was && most < std.f32.abs(last - was) * 0.4 + 2.0
+        assert !b.moves()
+        if n < steps.len() { b.hears(steps[n].clone()) }
+    }
+}
+
+test "several found at once come one after another, and those that were there slide" {
+    let b = listing(true, ["Den"])
+    let den = b.row("Den")
+    b.hears(["Attic", "Bath", "Den", "Hall", "Loft"])
+    // In its place it was, as the first is drawn.
+    assert std.f32.abs(b.row("Den") - den) < 1.0
+    let came: Vec<u64> = [0, 0, 0, 0]
+    for ms in 0..31u64 {
+        for n in 0..4u64 { if came[n] == 0 && b.row(["Attic", "Bath", "Hall", "Loft"][n]) > 0.0 { came[n] = ms * 10 } }
+        b.after(10)
+    }
+    assert came[0] > 0 && came[0] < came[1] && came[1] < came[2] && came[2] < came[3] && came[3] < 300
+    assert b.row("Den") == den - 2.0 * MENU_PAIR && !b.moves()
+}
+
+test "under the pointer a device never moves, whatever comes or goes" {
+    let b = listing(true, ["Den", "Hall"])
+    for name in ["Den", "Hall", "Kitchen", "This computer"] {
+        b.hears(["Den", "Hall"])
+        b.after(400)
+        let y = b.row(name)
+        b.w.input_with(mut b.s, .Move { x: 960.0, y: y - 12.0 }, show, update_into)
+        assert b.s.menu.held is .Some(i) && b.s.menu.items[i].words == name
+        let steps: Vec<Vec<str>> = [["Attic", "Den", "Hall", "Loft"], ["Attic", "Loft"], ["Loft"], []]
+        for near in steps {
+            b.hears(near.clone())
+            for _ in 0..30u64 { b.after(10); assert std.f32.abs(b.row(name) - y) < 0.01 }
+            assert b.sheet().y + b.sheet().h == 660.0
+            // Those with no room yet are counted.
+            if b.s.menu.tall is .Some(_) { assert [c.hint.clone() for c in b.s.menu.items if c.kind == .Head] == ["", "${b.s.menu.near.len()} found"] }
+            b.w.input_with(mut b.s, .Move { x: 961.0, y: y - 12.0 }, show, update_into)
+            assert b.s.menu.held is .Some(i) && b.s.menu.items[i].words == name
+        }
+        // One that left can't be pressed.
+        assert [c.hint.clone() for c in b.s.menu.items if c.words == "Hall"] == ["Not available"]
+        b.w.input_with(mut b.s, .Move { x: 300.0, y: 300.0 }, show, update_into)
+        assert b.s.menu.held is .None && b.s.menu.tall is .None && noted(b.s) == "No other devices nearby."
+        b.after(400)
+        assert !b.moves()
+    }
+}
+
+test "the order of the list stays until it is opened again" {
+    let b = listing(true, ["Den", "Hall"])
+    b.w.input_with(mut b.s, .Move { x: 960.0, y: b.row("Den") - 12.0 }, show, update_into)
+    b.hears(["Bath", "Den", "Garage", "Hall"])
+    assert nearby(b.s) == ["Bath", "Garage", "Den", "Hall"]
+    b.w.input_with(mut b.s, .Move { x: 300.0, y: 300.0 }, show, update_into)
+    assert nearby(b.s) == ["Bath", "Garage", "Den", "Hall"]
+    open_list(mut b.s, false)
+    assert nearby(b.s) == ["Bath", "Den", "Garage", "Hall"]
+}
+
+test "opened by the keyboard nothing in the list moves, and the keys stay on their device" {
+    let b = listing(true, ["Den"])
+    b.does(.ByKey(.MenuUp))
+    b.after(400)
+    assert b.s.menu.at is .Some(i) && b.s.menu.items[i].words == "Den"
+    b.hears(["Bath", "Den", "Hall"])
+    assert !b.moves() && b.s.menu.at is .Some(i) && b.s.menu.items[i].words == "Den"
+    assert b.sheet().h == b.s.menu.high(740.0) && b.row("Hall") > 0.0
+}
+
+test "in the least window the list ends over its button and is scrolled" {
+    let s = around(true)
+    s.view_h = LEAST_H
+    s.take_others(found_near(["$i" for i in 0..20u64]))
+    on(mut s, .OpenMenu { about: .Devices, x: 600.0, y: 460.0, above: 423.0, by_key: false, from: devices_id() })
+    assert s.menu.high(LEAST_H) == 423.0 - MENU_EDGE && s.menu.room(LEAST_H).most() > 0.0
+}
+
+test "what the music is on its way to is named in full beside the spinner, in every window" {
+    for (width, high) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+        let s = real()
+        s.view_w = width
+        s.view_h = high
+        s.take_others(devices(""))
+        on(mut s, .MoveTo("k"))
+        let w = opened(s, width, high)
+        let line = ui.key("root").child("player").child("listening Connecting to Kitchen").child("waits").child("t")
+        let (sign, words) = (w.rect_of(line.child("wait")) ?? ui.Rect.zero(), w.rect_of(line.child("t")) ?? ui.Rect.zero())
+        assert sign.w == ICON && words.w > 120.0 && sign.x + sign.w < words.x && words.x + words.w <= width
+    }
+}
+
+/// Where the button that searches again is, or the spinner in its place.
+priv fn Bench.again(b: Bench, what: str) -> ui.Rect {
+    for i in 0..b.s.menu.items.len() {
+        if !b.s.menu.items[i].again() { continue }
+        let line = device_rows_id().index(i).child(if b.s.menu.items[i].kind == .Head { "head" } else { "note" })
+        return b.w.rect_of(if what == "wait" { line.child("searches").child("wait") } else { line.child(what) }) ?? ui.Rect.zero()
+    }
+    ui.Rect.zero()
+}
+
+priv fn middle_of(r: ui.Rect) -> (f32, f32) { (r.x + r.w / 2.0, r.y + r.h / 2.0) }
+
+test "the button that searches again is in line with the checks, and the spinner takes its very place" {
+    let both: Vec<Vec<str>> = [["Den", "Hall"], []]
+    for names in both {
+        let b = listing(true, names.clone())
+        let (r, sheet) = (b.again("again"), b.sheet())
+        // Its icon ends where a check does.
+        assert r.w == AGAIN && r.h == AGAIN && r.x + r.w - (AGAIN - ICON) / 2.0 == sheet.x + sheet.w - MENU_PAD - MENU_IN
+        let (x, y) = middle_of(r)
+        b.s.asks = []
+        b.w.input_with(mut b.s, .Move { x, y }, show, update_into)
+        assert b.w.described(b.w.hovered()) == "Search again" && b.s.menu.at is .None
+        b.w.input_with(mut b.s, .Down { x, y }, show, update_into)
+        b.w.input_with(mut b.s, .Up { x, y }, show, update_into)
+        assert b.s.asks == [.FindNearby] && b.s.menu.open
+        b.after(0)
+        let was = [b.row(n) for n in names]
+        assert middle_of(b.again("wait")) == (x, y) && b.sheet() == sheet
+        b.after(400)
+        assert middle_of(b.again("wait")) == (x, y) && b.sheet() == sheet && [b.row(n) for n in names] == was
+        // Where it was a press does nothing now.
+        b.w.input_with(mut b.s, .Down { x, y }, show, update_into)
+        b.w.input_with(mut b.s, .Up { x, y }, show, update_into)
+        assert b.s.asks == [.FindNearby] && b.s.menu.open
+        // Beside the button the line can't be pressed either.
+        b.hears(names.clone())
+        b.w.input_with(mut b.s, .Down { x: x - 60.0, y }, show, update_into)
+        b.w.input_with(mut b.s, .Up { x: x - 60.0, y }, show, update_into)
+        assert b.s.asks == [.FindNearby] && b.s.menu.open && b.again("again") == r
+    }
+}
+
+test "the button that searches again says so beside it, over the menu" {
+    let b = listing(true, ["Den"])
+    let (x, y) = middle_of(b.again("again"))
+    b.w.input_with(mut b.s, .Move { x, y }, show, update_into)
+    let points = b.w.hovered()
+    let place = b.w.rect_of(points)
+    let _ = b.s.point_tip(points, b.s.tip_of(points, b.w.described(points), place), place, false)
+    assert b.s.tip_waits()
+    on(mut b.s, .NameDue(b.s.name_waits))
+    b.after(0)
+    let tip = b.w.rect_of(ui.key("root").child("tip").child("place").child("box")) ?? ui.Rect.zero()
+    assert tip.w > 0.0 && tip.y + tip.h == std.f32.round(b.again("again").y - 4.0)
+    // Nothing else in a menu has any.
+    let den = b.w.rect_of(device_rows_id().index(b.s.menu.items.len() - 1)) ?? ui.Rect.zero()
+    b.w.input_with(mut b.s, .Move { x: den.x + 50.0, y: den.y + 20.0 }, show, update_into)
+    let row = b.w.hovered()
+    let _ = b.s.point_tip(row, b.s.tip_of(row, b.w.described(row), .Some(ui.Rect.new(0.0, 0.0, 20.0, 20.0))), .Some(ui.Rect.new(900.0, 300.0, 20.0, 20.0)), false)
+    assert !b.s.tip_shows()
+}
+
+test "one that is gone is said to be, and there is nothing to try again" {
+    let s = around(true)
+    s.went_wrong("Couldn’t find that device", "Search again", .None)
+    assert s.toasts.list[0].words == "Couldn’t find that device. Search again." && s.toasts.list[0].button == ""
+}
+
+test "a double click on what searches doesn't connect to a device that came under it" {
+    let b = listing(true, ["Den"])
+    let (x, y) = middle_of(b.again("again"))
+    b.s.now_ms = 5_000
+    b.w.input_with(mut b.s, .Move { x, y }, show, update_into)
+    b.w.input_with(mut b.s, .Down { x, y }, show, update_into)
+    b.w.input_with(mut b.s, .Up { x, y }, show, update_into)
+    b.s.asks = []
+    b.hears(["Attic", "Den"])
+    b.after(400)
+    b.s.now_ms = 5_400
+    let under = b.w.rect_of(device_rows_id().index(b.s.menu.items.len() - 2)) ?? ui.Rect.zero()
+    assert under.y < y && y < under.y + under.h
+    for late in [false, true] {
+        if late { b.s.now_ms = 6_000 }
+        b.w.input_with(mut b.s, .Down { x: x - 1.0, y }, show, update_into)
+        b.w.input_with(mut b.s, .Up { x: x - 1.0, y }, show, update_into)
+        assert b.s.asks == if late { [sanguine.player.Ask.MoveTo("near:cast:Attic")] } else { [] }
+    }
+}

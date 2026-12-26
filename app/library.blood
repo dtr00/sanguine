@@ -1,0 +1,596 @@
+/// Songs, playlists and search. Pure data.
+namespace sanguine.library
+
+@derive(Eq, Show)
+pub struct Song {
+    pub uri: str
+    pub title: str
+    pub artist: str
+    pub album: str
+    pub duration_ms: u64
+    /// Address of the album picture, or empty.
+    pub cover: str = ""
+    pub artist_uri: str = ""
+    pub album_uri: str = ""
+    /// Whether it is marked explicit.
+    pub explicit: bool = false
+}
+
+pub fn Song.none() -> Song { Song.new("", "", "", "", 0) }
+
+/// A song as the library keeps it, under its address. What many songs have alike, such as an album's name and the
+/// address of its picture, is in `Library.names` once, and here only as its place there.
+pub struct Kept {
+    pub title: str
+    /// Its length in ms, with `EXPLICIT` set when it is marked explicit.
+    pub ms: u32
+    pub artist: u32
+    pub album: u32
+    pub artist_uri: u32
+    pub album_uri: u32
+    pub cover: u32
+}
+
+/// The bit of `Kept.ms` that says the song is marked explicit, and the rest, which is its length.
+const EXPLICIT: u32 = 0x8000_0000
+const LENGTH: u32 = 0x7FFF_FFFF
+
+/// The place of "" among the names, which is not kept.
+const NO_NAME: u32 = 0xFFFF_FFFF
+
+/// What most addresses start with. Kept as one letter, so that a song's address fits in the 23 bytes that need no
+/// memory of their own.
+const STARTS: [str; 4] = ["spotify:track:", "spotify:album:", "spotify:artist:", "https://i.scdn.co/image/"];
+const MARKS: [str; 5] = ["\u{1}", "\u{2}", "\u{3}", "\u{4}", "\u{5}"];
+
+/// `text` as it is kept: a known start as its mark, and the last mark before a text that starts like a mark itself.
+fn packed(text: str) -> str {
+    if text.len() == 0 { return "" }
+    for i in 0..STARTS.len() { if text.starts_with(STARTS[i]) { return std.text.concat(MARKS[i], text[STARTS[i].len()..]) } }
+    if text.byte(0) <= 5u8 { std.text.concat(MARKS[4], text) } else { text.clone() }
+}
+
+/// The text that was `packed`.
+fn unpacked(kept: str) -> str {
+    if kept.len() == 0 { return "" }
+    let mark = kept.byte(0).to_u64()
+    if mark == 0 || mark > 5 { kept.clone() } else if mark == 5 { kept[1..].clone() } else { std.text.concat(STARTS[mark - 1], kept[1..]) }
+}
+
+@derive(Eq, Show)
+pub enum Fill {
+    /// Not asked for yet.
+    Waiting
+    Loading
+    Done
+    Failed { why: str }
+}
+
+@derive(Eq, Show)
+pub struct Playlist {
+    pub name: str
+    /// Positions in `Library.songs`.
+    pub songs: Vec<u64> = []
+    /// Its address on Spotify, or `liked`.
+    pub id: str = ""
+    pub cover: str = ""
+    pub state: Fill = .Done
+    /// An album or artist that was opened, rather than part of the library.
+    pub visiting: bool = false
+    /// Whether this account made it, and so may change it.
+    pub mine: bool = false
+    /// Whether Spotify makes it for this person, such as a Daily Mix.
+    pub for_you: bool = false
+    /// Who made it, as they are called on Spotify: nothing until that is known, and for a playlist of the
+    /// account's own. An album has its first artist's address, its year and its kind too.
+    pub by: str = ""
+    pub by_uri: str = ""
+    pub year: u64 = 0
+    /// `album`, `single`, `ep` or `compilation`.
+    pub kind: str = ""
+    /// Whether anyone may see a person's playlist, where that is known. One of the account's own is when it shows on their profile.
+    pub public: Option<bool> = .None
+    /// Whether one of someone else's in this library shows on the account's profile too.
+    pub shown: bool = false
+    /// What it was opened as the radio of, by address.
+    pub radio_of: str = ""
+    /// Whether it is on its way into the library.
+    pub adding: bool = false
+}
+
+@derive(Eq, Show)
+pub struct Album {
+    pub id: str
+    pub name: str
+    pub cover: str
+    /// 0 when Spotify doesn't say.
+    pub year: u64 = 0
+    /// `album`, `single`, `ep` or `compilation`.
+    pub kind: str = "album"
+    /// 0 when Spotify doesn't say.
+    pub songs: u64 = 0
+}
+
+/// Whether it goes with the singles and EPs rather than the albums.
+pub fn Album.short(a: Album) -> bool { a.kind == "single" || a.kind == "ep" }
+
+pub struct Library {
+    /// Every song known, by its address as `packed`, so one in several playlists is kept once. A song's place here is
+    /// what the rest of the app knows it by: `song` reads the one at a place, and `place` adds one.
+    pub songs: Map<str, Kept> = Map.new()
+    /// The names, addresses and pictures of the songs' artists and albums, each once and `packed`.
+    pub names: Map<str, u8> = Map.new()
+    /// Liked Songs comes first.
+    pub playlists: Vec<Playlist> = []
+    /// The addresses of the liked songs, `packed`. `is_liked` asks.
+    pub hearts: Set<str> = Set.new()
+    /// What each artist released, the newest first, and the address of their photo, by the artist's address.
+    pub albums: Map<str, Vec<Album>> = Map.new()
+    pub photos: Map<str, str> = Map.new()
+    /// The public playlists of each person whose profile was opened, by their address.
+    pub people: Map<str, sanguine.Profile> = Map.new()
+    /// How many people listened to each artist in the last month, by the artist's address.
+    pub listeners: Map<str, u64> = Map.new()
+    /// The title of each song in `plain` letters, for searching, and at the place of each artist's and album's name
+    /// that name in them. Made the first time anyone searches and kept up from then on, so a library that is never
+    /// searched doesn't carry it.
+    pub hay: Vec<str> = []
+    pub hay_names: Vec<str> = []
+    /// The songs so far of lists that show only once they are whole, by the list's address. See `gather`.
+    pub coming: Map<str, Vec<u64>> = Map.new()
+    /// Hearts filled and emptied since Liked Songs began to come again: Spotify made up that list before.
+    heart_changes: Vec<(str, bool)> = []
+    /// Where in Liked Songs those were that just left it, by their addresses, in case Spotify keeps them.
+    left: Vec<(str, u64)> = []
+    /// Goes up whenever the list of playlists is replaced or put in another order.
+    pub rev: u64 = 0
+}
+
+/// Takes a fresh list of the account's playlists. Those that stay keep the songs already loaded,
+/// Liked Songs stays first, Spotify's DJ is left out, and albums and artists that were opened stay
+/// reachable.
+pub fn Library.set_playlists(mut l: Library, list: Vec<Playlist>) {
+    let old = std.mem.take(mut l.playlists)
+    let next: Vec<Playlist> = []
+    // Where each was, and which of those from before are there again. With hundreds of them, looking through all for each adds up.
+    let was: Map<str, u64> = Map.new()
+    for i in 0..old.len() { was.insert(old[i].id.clone(), i) }
+    let there: Set<str> = Set.new()
+    let _ = there.insert(LIKED.clone())
+    let liked = Playlist { name: "Liked Songs", id: LIKED, state: .Loading }
+    for p in old { if p.id == LIKED { liked = p.clone() } }
+    liked.cover = LIKED_COVER.clone()
+    next.push(move liked)
+    for p in list {
+        if p.id == DJ { continue }
+        let kept = p.clone()
+        if was.lookup(p.id) is .Some(i) {
+            kept.songs = old[i].songs.clone()
+            kept.state = old[i].state.clone()
+            kept.by = old[i].by.clone()
+            kept.by_uri = old[i].by_uri.clone()
+            kept.year = old[i].year
+            kept.kind = old[i].kind.clone()
+            kept.radio_of = old[i].radio_of.clone()
+            // The list only says it of the account's own.
+            if !p.mine { kept.public = old[i].public }
+        }
+        let _ = there.insert(p.id.clone())
+        next.push(move kept)
+    }
+    for p in old {
+        if p.visiting && !there.contains(p.id) { next.push(Playlist { adding: false, ..p.clone() }) }
+    }
+    l.playlists = move next
+    l.rev += 1
+}
+
+/// Has `list` among the library's own again, just before playlist `before`, or last when that is "" or gone.
+pub fn Library.bring(mut l: Library, list: Playlist, before: str) {
+    match l.find(list.id) {
+        .Some(i) => l.playlists[i].visiting = false
+        .None => l.playlists.push(Playlist { visiting: false, adding: false, ..list.clone() })
+    }
+    if l.move_list(list.id, before) is .None { let _ = l.move_list(list.id, "") }
+}
+
+/// Moves playlist `id` to just before playlist `before`, or after the last of the library's own when
+/// that is "". Answers where it was and where it is, or nothing when either is not there.
+pub fn Library.move_list(mut l: Library, id: str, before: str) -> Option<(u64, u64)> {
+    let from = l.find(id)?
+    let next: u64 = 0
+    if before == "" {
+        for i in 0..l.playlists.len() { if !l.playlists[i].visiting { next = i + 1 } }
+    } else {
+        next = l.find(before)?
+    }
+    let to = if next > from { next - 1 } else { next }
+    let moved = l.playlists.remove(from) ?? Playlist { name: "" }
+    l.playlists.insert(to, move moved) ?? ()
+    l.rev += 1
+    .Some((from, to))
+}
+
+pub const LIKED: str = "liked"
+
+/// Its cover, as Spotify shows it.
+pub const LIKED_COVER: str = "https://misc.scdn.co/liked-songs/liked-songs-300.jpg"
+
+/// Spotify's DJ, which has this address for everyone. It holds no songs, so there is nothing to play.
+/// Left out here rather than in the engine, so that a list saved with it in doesn't show it either.
+pub const DJ: str = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq"
+
+pub fn Library.find(l: Library, id: str) -> Option<u64> {
+    for i in 0..l.playlists.len() { if l.playlists[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Where `song` is kept, adding it if it is new.
+pub fn Library.place(mut l: Library, song: Song) -> u64 {
+    let key = packed(song.uri)
+    if l.songs.index_of_str_opt(key) is .Some(i) {
+        // The first copy may be from before that was known.
+        if song.explicit && (l.songs.values_view()[i].ms & EXPLICIT) == 0u32 {
+            let marked = l.song(i)
+            marked.explicit = true
+            let kept = l.keep(marked)
+            l.songs.insert(move key, move kept)
+        }
+        return i
+    }
+    let kept = l.keep(song)
+    l.songs.insert(move key, move kept)
+    l.songs.len() - 1
+}
+
+fn Library.keep(mut l: Library, song: Song) -> Kept {
+    Kept {
+        title: song.title.clone(), ms: std.num.min(song.duration_ms, LENGTH.to_u64()).to_u32() | (if song.explicit { EXPLICIT } else { 0u32 }),
+        artist: l.name(song.artist), album: l.name(song.album), artist_uri: l.name(song.artist_uri), album_uri: l.name(song.album_uri), cover: l.name(song.cover),
+    }
+}
+
+/// The place of `text` among the names, adding it if it is new.
+fn Library.name(mut l: Library, text: str) -> u32 {
+    if text == "" { return NO_NAME }
+    let key = packed(text)
+    if l.names.index_of_str_opt(key) is .Some(i) { return i.to_u32() }
+    l.names.insert(move key, 0)
+    (l.names.len() - 1).to_u32()
+}
+
+/// The place of `text` among the names, if a song has it.
+fn Library.named(l: Library, text: str) -> Option<u32> {
+    if text == "" { return .Some(NO_NAME) }
+    .Some(l.names.index_of_str_opt(packed(text))?.to_u32())
+}
+
+fn Library.name_at(l: Library, at: u32) -> str { if at == NO_NAME { "" } else { unpacked(l.names.keys_view()[at.to_u64()]) } }
+
+/// The song at `spot`.
+pub fn Library.song(l: Library, spot: u64) -> Song {
+    let k = l.songs.values_view()[spot]
+    Song {
+        uri: l.uri(spot), title: k.title.clone(), artist: l.name_at(k.artist), album: l.name_at(k.album), duration_ms: (k.ms & LENGTH).to_u64(),
+        cover: l.name_at(k.cover), artist_uri: l.name_at(k.artist_uri), album_uri: l.name_at(k.album_uri), explicit: (k.ms & EXPLICIT) != 0u32,
+    }
+}
+
+/// Parts of the song at `spot`, for those who need only one of many songs.
+pub fn Library.uri(l: Library, spot: u64) -> str { unpacked(l.songs.keys_view()[spot]) }
+pub fn Library.cover(l: Library, spot: u64) -> str { l.name_at(l.songs.values_view()[spot].cover) }
+pub fn Library.artist(l: Library, spot: u64) -> str { l.name_at(l.songs.values_view()[spot].artist) }
+pub fn Library.ms(l: Library, spot: u64) -> u64 { (l.songs.values_view()[spot].ms & LENGTH).to_u64() }
+
+/// Stands for the address of the first artist of the song at `spot`: the same number for the same address.
+pub fn Library.artist_key(l: Library, spot: u64) -> u32 { l.songs.values_view()[spot].artist_uri }
+
+/// Where the song with the address `uri` is kept, if it is.
+pub fn Library.spot_of(l: Library, uri: str) -> Option<u64> { l.songs.index_of_str_opt(packed(uri)) }
+
+/// Puts `song` where the one at `spot` was. For tests and made-up libraries: every song is taken out and put back.
+pub fn Library.put(mut l: Library, spot: u64, song: Song) {
+    let key = packed(song.uri)
+    if key == l.songs.keys_view()[spot] {
+        let kept = l.keep(song)
+        l.songs.insert(move key, move kept)
+        return
+    }
+    let all = [l.song(i) for i in 0..l.songs.len()]
+    l.songs = Map.new()
+    for i in 0..all.len() { let _ = l.place(if i == spot { song } else { all[i] }) }
+}
+
+pub fn Library.is_liked(l: Library, uri: str) -> bool { l.hearts.contains(packed(uri)) }
+
+/// Those of `songs` whose first artist has the address `id`.
+pub fn Library.songs_by(l: Library, songs: Vec<u64>, id: str) -> Vec<u64> {
+    let .Some(artist) = l.named(id) else { return [] }
+    let kept = l.songs.values_view()
+    [spot for spot in songs if kept[spot].artist_uri == artist]
+}
+
+/// Likes or unlikes a song, and moves it in or out of Liked Songs.
+pub fn Library.like(mut l: Library, uri: str, on: bool) {
+    if l.is_liked(uri) == on { return }
+    if on { let _ = l.hearts.insert(packed(uri)) } else { let _ = l.hearts.remove(packed(uri)) }
+    let .Some(at) = l.find(LIKED) else { return }
+    let .Some(spot) = l.spot_of(uri) else { return }
+    if !on { for i in 0..l.playlists[at].songs.len() { if l.playlists[at].songs[i] == spot { l.left.push((uri.clone(), i)) } } }
+    l.playlists[at].songs = moved_first(l.playlists[at].songs, spot, on)
+    if l.coming.contains(LIKED) { l.heart_changes.push((uri.clone(), on)) }
+}
+
+/// The same for a change that couldn't be made: a song that comes back goes where it was.
+pub fn Library.like_back(mut l: Library, uri: str, on: bool) {
+    let was = Option<u64>.None
+    for (gone, i) in l.left { if gone == uri { was = .Some(i) } }
+    l.like(uri, on)
+    if !on || was is .None { return }
+    let (.Some(at), .Some(spot), .Some(i)) = (l.find(LIKED), l.spot_of(uri), was) else { return }
+    let songs = moved_first(l.playlists[at].songs, spot, false)
+    songs.insert(std.num.min(i, songs.len()), spot) ?? ()
+    l.playlists[at].songs = move songs
+}
+
+/// Likes all of `spots`, the first of them the newest, or none. Answers where in Liked Songs those were that left it.
+pub fn Library.like_all(mut l: Library, spots: Vec<u64>, on: bool) -> Vec<(u64, u64)> {
+    let changed: Set<u64> = Set.new()
+    for spot in spots {
+        let key = l.songs.keys_view()[spot].clone()
+        if l.hearts.contains(key) == on { continue }
+        let _ = changed.insert(spot)
+        if l.coming.contains(LIKED) { l.heart_changes.push((l.uri(spot), on)) }
+        if on { let _ = l.hearts.insert(move key) } else { let _ = l.hearts.remove(key) }
+    }
+    let out: Vec<(u64, u64)> = []
+    let .Some(at) = l.find(LIKED) else { return out }
+    if changed.len() == 0 { return out }
+    let next: Vec<u64> = if on { [spot for spot in changed.items_view()] } else { [] }
+    for i in 0..l.playlists[at].songs.len() {
+        let spot = l.playlists[at].songs[i]
+        if !changed.contains(spot) { next.push(spot) } else if !on { out.push((i, spot)) }
+    }
+    l.playlists[at].songs = move next
+    out
+}
+
+/// Likes songs again that are not to have left, each where it was.
+pub fn Library.like_again(mut l: Library, out: Vec<(u64, u64)>) {
+    let back = [o for o in out if !l.hearts.contains(l.songs.keys_view()[o.1])]
+    for o in back {
+        let _ = l.hearts.insert(l.songs.keys_view()[o.1].clone())
+        if l.coming.contains(LIKED) { l.heart_changes.push((l.uri(o.1), true)) }
+    }
+    let .Some(at) = l.find(LIKED) else { return }
+    l.playlists[at].songs = with_back(l.playlists[at].songs, back)
+}
+
+/// `now` with `out` in it again, each where it was.
+pub fn with_back(now: Vec<u64>, out: Vec<(u64, u64)>) -> Vec<u64> {
+    let all: Vec<u64> = []
+    let next: u64 = 0
+    for (at, spot) in out {
+        while all.len() < at && next < now.len() { all.push(now[next]); next += 1 }
+        all.push(spot)
+    }
+    for n in next..now.len() { all.push(now[n]) }
+    all
+}
+
+/// `songs` with `spot` before all others, or without it.
+fn moved_first(songs: Vec<u64>, spot: u64, there: bool) -> Vec<u64> {
+    let next: Vec<u64> = if there { [spot] } else { [] }
+    for i in songs { if i != spot { next.push(i) } }
+    next
+}
+
+/// Has song `spot` in playlist `i`, at its end unless it is there, or nowhere in it. Answers whether that changed anything.
+pub fn Library.put_in(mut l: Library, i: u64, spot: u64, on: bool) -> bool {
+    if l.playlists[i].songs.contains(spot) == on { return false }
+    if on { l.playlists[i].songs.push(spot) } else { l.playlists[i].songs = [song for song in l.playlists[i].songs if song != spot] }
+    true
+}
+
+/// Keeps a part of a list aside. Nothing shows any of it until `add_songs` adds the last part.
+pub fn Library.gather(mut l: Library, id: str, songs: Vec<Song>, first: bool) {
+    if l.find(id) is .None { return }
+    if id == LIKED && first { l.heart_changes = [] }
+    let held: Vec<u64> = if first { [] } else { l.coming.remove(id) ?? [] }
+    for song in songs { held.push(l.place(song)) }
+    l.coming.insert(id.clone(), move held)
+}
+
+/// Adds a page of songs to the playlist called `id`. `first` starts it over.
+pub fn Library.add_songs(mut l: Library, id: str, songs: Vec<Song>, first: bool, done: bool) {
+    let .Some(at) = l.find(id) else { return }
+    let held = l.coming.remove(id)
+    if first {
+        l.playlists[at].songs = []
+        // Songs unliked on another device lose their heart here too.
+        if id == LIKED { l.hearts = Set.new(); l.heart_changes = [] }
+    } else if move held is .Some(spots) {
+        if id == LIKED {
+            l.hearts = Set.new()
+            for spot in spots { let _ = l.hearts.insert(l.songs.keys_view()[spot].clone()) }
+        }
+        l.playlists[at].songs = move spots
+    }
+    for song in songs {
+        let spot = l.place(song)
+        l.playlists[at].songs.push(spot)
+        if id == LIKED { let _ = l.hearts.insert(packed(song.uri)) }
+    }
+    if id == LIKED && done {
+        for (uri, on) in std.mem.take(mut l.heart_changes) { l.like(uri, on) }
+    }
+    l.playlists[at].state = if done { .Done } else { .Loading }
+}
+
+/// Whether playlist `p` of the library shows on the account's profile.
+pub fn Playlist.on_profile(p: Playlist) -> bool { !p.visiting && p.id != LIKED && (if p.mine { p.public == .Some(true) } else { p.shown }) }
+
+pub fn Library.set_state(mut l: Library, id: str, state: Fill) {
+    for p in mut l.playlists { if p.id == id { p.state = state.clone() } }
+}
+
+pub fn Song.new(uri: str, title: str, artist: str, album: str, duration_ms: u64) -> Song {
+    Song { uri: uri.clone(), title: title.clone(), artist: artist.clone(), album: album.clone(), duration_ms }
+}
+
+/// Katakana in the order of the narrow ones, U+FF61 to U+FF9D.
+const KATAKANA: str = "。「」、・ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン"
+
+/// `text` for comparing: small letters, and one width for the ones Japanese keyboards type in two.
+pub fn plain(text: str) -> str {
+    // The wide and narrow forms start with the byte 0xEF; the wide space doesn't.
+    let other = text.contains("\u{3000}")
+    for i in 0..text.len() { if text.byte(i) == 0xEFu8 { other = true; break } }
+    if !other { return std.text.lower(text) }
+    let out: Vec<u32> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let (c, size) = ui.utf8_scalar(text, at, text.len())
+        at += size
+        let last = if out.len() > 0 { out[out.len() - 1] } else { 0u32 }
+        if c == 0x3000u32 { out.push(' ') }
+        else if c >= 0xFF01u32 && c <= 0xFF5Eu32 { out.push(c - 0xFEE0u32) }
+        else if c >= 0xFF61u32 && c <= 0xFF9Du32 {
+            // Three bytes a letter.
+            let (letter, _) = ui.utf8_scalar(KATAKANA, (c - 0xFF61u32).to_u64() * 3, KATAKANA.len())
+            out.push(letter)
+        }
+        // A narrow letter's voice marks are letters of their own; a wide one has them built in.
+        else if c == 0xFF9Eu32 && last == 'ウ' { out[out.len() - 1] = 'ヴ' }
+        else if (c == 0xFF9Eu32 && last >= 'カ' && last <= 'ホ') || (c == 0xFF9Fu32 && last >= 'ハ' && last <= 'ホ') { out[out.len() - 1] = last + c - 0xFF9Du32 }
+        else { out.push(c) }
+    }
+    let wide = ""
+    for c in out { std.text.push_scalar(mut wide, c) }
+    std.text.lower(wide)
+}
+
+/// Whether song `k`, whose title is `title` in plain letters, has `word` in it. `named` says which names do, by their place.
+fn has_word(k: Kept, title: str, word: str, named: Vec<bool>) -> bool {
+    (k.artist != NO_NAME && named[k.artist.to_u64()]) || (k.album != NO_NAME && named[k.album.to_u64()]) || title.contains(word)
+}
+
+/// The words of `query` as they are compared.
+pub fn needles(query: str) -> Vec<str> { [w.clone() for w in plain(query).split(" ") if w != ""] }
+
+/// How close `name`, which is `plain`, is to the words typed so far: 3 when it starts with them, 2 when it has them one
+/// after another, 1 when each begins a word of it, and 0 when one doesn't.
+pub fn likeness(name: str, words: Vec<str>) -> u64 {
+    if words.len() == 0 { return 0 }
+    for w in words { if !begins_word(name, w) { return 0 } }
+    let typed = words[0].clone()
+    for i in 1..words.len() { typed.push(" "); typed.push(words[i]) }
+    if name.starts_with(typed) { 3 } else if name.contains(typed) { 2 } else { 1 }
+}
+
+/// Whether a word of `name` begins with `word`. Where words have no spaces between them, as in Japanese, it may be anywhere.
+fn begins_word(name: str, word: str) -> bool {
+    if word.byte(0) >= 0x80u8 { return name.contains(word) }
+    let from: u64 = 0
+    loop {
+        let left = name[from..]
+        if !left.contains(word) { return false }
+        let at = from + (left.find(word) ?? 0)
+        if at == 0 || !is_letter(name.byte(at - 1)) { return true }
+        from = at + 1
+    }
+}
+
+/// Of a letter that isn't a plain one, the last byte counts as one too.
+fn is_letter(b: u8) -> bool { b >= 0x80u8 || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '\'' }
+
+/// Up to `most` of `spots`, those whose title is closest to `query` first, then those of artists called so.
+pub fn Library.closest(mut l: Library, spots: Vec<u64>, query: str, most: u64) -> Vec<u64> {
+    l.prepare()
+    let words = needles(query)
+    let kept = l.songs.values_view()
+    let near = [{
+        let title = likeness(l.hay[i], words)
+        if title > 0 { title + 1 } else if kept[i].artist != NO_NAME && likeness(l.hay_names[kept[i].artist.to_u64()], words) > 0 { 1 } else { 0 }
+    } for i in spots]
+    let out: Vec<u64> = []
+    for far in 0..5u64 { for n in 0..spots.len() { if near[n] == 4 - far && out.len() < most { out.push(spots[n]) } } }
+    out
+}
+
+/// Those of `songs` whose artist or album is called something with the words of `query`.
+pub fn Library.called(mut l: Library, songs: Vec<u64>, query: str) -> Vec<u64> {
+    l.prepare()
+    let words = needles(query)
+    let so = [likeness(name, words) > 0 for name in l.hay_names]
+    let kept = l.songs.values_view()
+    [i for i in songs if (kept[i].artist != NO_NAME && so[kept[i].artist.to_u64()]) || (kept[i].album != NO_NAME && so[kept[i].album.to_u64()])]
+}
+
+/// Prepares the songs and names that are new for searching.
+fn Library.prepare(mut l: Library) {
+    let kept = l.songs.values_view()
+    // Songs and names are only ever added, so the ones not yet prepared are the ones at the end.
+    for _ in l.hay_names.len()..l.names.len() { l.hay_names.push("") }
+    for i in l.hay.len()..l.songs.len() {
+        l.hay.push(plain(kept[i].title))
+        for at in [kept[i].artist, kept[i].album] {
+            if at != NO_NAME && l.hay_names[at.to_u64()] == "" { l.hay_names[at.to_u64()] = plain(l.name_at(at)) }
+        }
+    }
+}
+
+/// Songs containing every word of `query`, in library order.
+pub fn Library.search(mut l: Library, query: str) -> Vec<u64> { l.matching([i for i in 0..l.songs.len()], query) }
+
+/// Those of `spots` that do.
+pub fn Library.matching(mut l: Library, spots: Vec<u64>, query: str) -> Vec<u64> {
+    let words = needles(query)
+    if words.len() == 0 || spots.len() == 0 { return [] }
+    l.prepare()
+    let kept = l.songs.values_view()
+    let hits = spots.clone()
+    // A word has no space in it, so it is in one of the three or in none. A name is looked at once, for all its songs.
+    for word in words {
+        let named: Vec<bool> = [name.contains(word) for name in l.hay_names]
+        hits = [i for i in hits if has_word(kept[i], l.hay[i], word, named)]
+    }
+    hits
+}
+
+/// What songs can have alike: the address of their first artist, or of their album.
+@derive(Copy, Eq, Show)
+pub enum Alike { Artist, Album }
+
+/// What most of `songs` have alike, with how many do: up to `most` of them, each by its first song.
+/// Of two with as many, the one met first. Songs that have no such address don't count.
+pub fn Library.most_of(l: Library, songs: Vec<u64>, what: Alike, most: u64) -> Vec<(u64, u64)> {
+    let seen: Map<u32, u64> = Map.new()
+    let found: Vec<(u64, u64)> = []
+    let kept = l.songs.values_view()
+    for spot in songs {
+        let id = if what == .Artist { kept[spot].artist_uri } else { kept[spot].album_uri }
+        if id == NO_NAME { continue }
+        if seen.lookup(id) is .Some(n) { found[n].1 += 1 } else { seen.insert(id, found.len()); found.push((spot, 1)) }
+    }
+    // Sorted by place too, since those with as many have to stay in their order.
+    let order: Vec<(u64, u64)> = []
+    for n in 0..found.len() { order.push((found[n].1, n)) }
+    order.sort_by({ a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } })
+    order.truncate(most)
+    [found[o.1] for o in order]
+}
+
+/// How long `songs` last, in ms.
+pub fn Library.length(l: Library, songs: Vec<u64>) -> u64 {
+    let ms: u64 = 0
+    let kept = l.songs.values_view()
+    for i in songs { ms += (kept[i].ms & LENGTH).to_u64() }
+    ms
+}
+
+/// Total length of `songs`, such as `3 hr 12 min`.
+pub fn Library.length_text(l: Library, songs: Vec<u64>) -> str {
+    let min = l.length(songs) / 60_000
+    if min >= 60 { "${min / 60} hr ${min % 60} min" } else { "$min min" }
+}

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Builds build/dist/sanguine-linux-x64.tar.gz: unpack it anywhere and run ./install. No compilers needed.
+#   scripts/package [folder]     (a folder with both programs already built, instead of building them)
+set -e
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+[ "$(uname -s) $(uname -m)" = "Linux x86_64" ] || { echo "This makes the Linux download, so it needs 64-bit Linux." >&2; exit 1; }
+programs=${1:-$here/build}
+[ -n "$1" ] || "$here/scripts/build"
+out="$here/build/dist/Sanguine"; rm -rf "$out"; mkdir -p "$out"
+cp "$programs/sanguine" "$programs/sanguine-engine" "$here/packaging/linux/install" "$here/packaging/linux/sanguine.svg" "$here/packaging/LICENSE-lucide.txt" "$out/"
+cp -r "$here/packaging/fonts" "$out/"
+if [ -f "$programs/licenses.txt" ]; then cp "$programs/licenses.txt" "$out/"; else "$here/scripts/licenses" "$out/licenses.txt"; fi
+chmod +x "$out/sanguine" "$out/sanguine-engine" "$out/install"
+tar -C "$here/build/dist" -czf "$here/build/dist/sanguine-linux-x64.tar.gz" Sanguine

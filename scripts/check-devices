@@ -1,0 +1,21 @@
+#!/bin/sh
+# Looks at the devices of a real account with the engine's own code. It says only kinds and numbers, never names.
+#   scripts/check-devices <Sanguine's folder>              counts them and says which has the music; changes nothing
+#   scripts/check-devices <Sanguine's folder> --move <n>   moves the music to number <n> and back (silent when paused)
+#   scripts/check-devices <Sanguine's folder> --queue      with the music paused on another device: takes the last song Spotify
+#                                                          names out of its queue and puts it back
+# The login is read in that folder, usually ~/.local/share/sanguine, and nothing is written there.
+set -e
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+usage() { sed -n '3,7s/^# *//p' "$0"; exit 2; }
+[ -d "$1" ] || usage
+SANGUINE_CHECK_FOLDER=$(CDPATH='' cd -- "$1" && pwd)
+export SANGUINE_CHECK_FOLDER
+unset SANGUINE_CHECK_MOVE SANGUINE_CHECK_QUEUE
+case "$2" in
+  "") ;;
+  --move) [ -n "$3" ] || usage; export SANGUINE_CHECK_MOVE="$3" ;;
+  --queue) export SANGUINE_CHECK_QUEUE=1 ;;
+  *) usage ;;
+esac
+cd "$here/engine" && exec cargo test --quiet --bin sanguine-engine others::on_the_account::check -- --exact --ignored --nocapture

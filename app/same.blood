@@ -1,0 +1,142 @@
+/// One thing is shown in many places: a playlist in the sidebar, on Home, in what a search found and in a menu. What is
+/// true of it is kept once, in the library, and the places ask here. This file also holds what was changed here and the
+/// engine has yet to answer, so that a list Spotify made before that doesn't take it back.
+namespace sanguine
+
+/// A change of the library that is on screen and on its way to Spotify.
+@derive(Eq, Show)
+pub struct Changing { pub id: str, pub to: Change }
+
+@derive(Eq, Show)
+pub enum Change { Gone, Named { name: str } }
+
+/// `t` as it is now: a playlist of the library may have another name or picture since a page was made of it. Where the
+/// library has no picture of one, the page's own is as good.
+fn App.now_thing(s: App, t: Thing) -> Thing {
+    if page_kind(t.id) != .Playlist { return t.clone() }
+    let .Some(i) = s.library.find(t.id) else { return t.clone() }
+    let p = s.library.playlists[i]
+    if p.visiting { t.clone() } else { Thing { name: p.name.clone(), cover: if p.cover == "" { t.cover.clone() } else { p.cover.clone() }, ..t.clone() } }
+}
+
+/// Those of `things` that weren't deleted.
+fn App.still(s: App, things: Vec<Thing>) -> Vec<Thing> { if s.deleted.len() == 0 { things.clone() } else { [t.clone() for t in things if !s.deleted.contains(t.id)] } }
+
+/// The best match of the search on screen.
+fn App.best(s: App) -> Option<Top> {
+    let .Some(top) = s.hits.top else { return .None }
+    if s.deleted.contains(top.thing.id) { .None } else { .Some(Top { thing: s.now_thing(top.thing), ..top.clone() }) }
+}
+
+/// Puts on Home what it was filled with, without the playlists that were deleted since. They come back in their places.
+fn App.sift_home(mut s: App) {
+    s.home.shortcuts = s.still(s.home.all_shortcuts)
+    let shelves: Vec<Shelf> = []
+    for shelf in s.home.all_shelves {
+        let things = s.still(shelf.things)
+        if things.len() > 0 { shelves.push(Shelf { things: move things, ..shelf.clone() }) }
+    }
+    s.home.shelves = move shelves
+    s.home.rev += 1
+}
+
+/// Playlist `id` was deleted, or is there again. Every page follows.
+fn App.set_deleted(mut s: App, id: str, gone: bool) {
+    if s.deleted.contains(id) == gone { return }
+    if gone { let _ = s.deleted.insert(id.clone()) } else { let _ = s.deleted.remove(id) }
+    s.sift_home()
+    if gone || !s.on_home() { return }
+    // The page may have been filled while it was gone.
+    for t in s.home.all_shortcuts { if t.id == id { return } }
+    for shelf in s.home.all_shelves { for t in shelf.things { if t.id == id { return } } }
+    s.fill_home()
+}
+
+/// Notes a change of the library's playlist `id`. The last one of a kind counts.
+fn App.note_change(mut s: App, id: str, to: Change) { s.changing.push(Changing { id: id.clone(), to: to.clone() }) }
+
+/// The engine is through with the oldest change of playlist `id` of that kind. The list it sends next has it, or doesn't.
+pub fn App.settled(mut s: App, id: str, renamed: bool) {
+    for i in 0..s.changing.len() {
+        if s.changing[i].id == id && (s.changing[i].to is .Named(_)) == renamed { let _ = try s.changing.remove(i); return }
+    }
+}
+
+/// `list` with what was changed since it was made.
+fn App.with_changes(s: App, list: Vec<sanguine.library.Playlist>) -> Vec<sanguine.library.Playlist> {
+    if s.changing.len() == 0 { return list.clone() }
+    let out: Vec<sanguine.library.Playlist> = []
+    for p in list {
+        let (now, gone) = (p.clone(), false)
+        for c in s.changing { if c.id == p.id { match c.to { .Gone => gone = true, .Named(name) => now.name = name.clone() } } }
+        if !gone { out.push(move now) }
+    }
+    out
+}
+
+/// Notes which of the account's own playlists the fresh `list` doesn't have any more, and which it has again.
+fn App.note_deleted(mut s: App, list: Vec<sanguine.library.Playlist>) {
+    let there: Set<str> = Set.new()
+    for p in list { let _ = there.insert(p.id.clone()) }
+    for b in s.bringing { let _ = there.insert(b.list.id.clone()) }
+    let gone = [p.id.clone() for p in s.library.playlists if p.mine && !p.visiting && !there.contains(p.id)]
+    for id in gone { s.set_deleted(id, true) }
+    for p in list { s.set_deleted(p.id, false) }
+    for id in [b.list.id.clone() for b in s.bringing] { s.set_deleted(id, false) }
+}
+
+/// How long after the person was last here they can't have missed much, in ms.
+const AWAY_MS: u64 = 60_000
+
+/// The person came to the window, or `left` it. Spotify tells of most changes by itself, and may have been out of reach.
+pub fn App.come_back(mut s: App, left: bool) {
+    let since = std.mem.replace(mut s.here_at, s.now_ms)
+    if !left && since > 0 && s.now_ms >= since + AWAY_MS && s.can_play() { s.ask(.CatchUp(s.open_id())) }
+}
+
+/// The menu that is open says how things are now. One for something that is gone shuts.
+fn App.renew_menu(mut s: App) {
+    if !s.menu.open || s.menu.about is .Some(.Setting(_)) { return }
+    if s.menu.account { s.menu.items = s.account_choices(); return }
+    let .Some(about) = s.menu.about.clone() else { return }
+    let (items, lists) = s.menu_for(about)
+    if items.len() == 0 { s.menu.open = false; return }
+    // Another line would be under the pointer, about to be pressed.
+    if items.len() == s.menu.items.len() { s.menu.items = move items }
+    let (filter, at, scroll) = (s.menu.filter.clone(), s.menu.more_at, s.menu.more_scroll)
+    let was = if at is .Some(i) { s.menu.more[i].does.clone() } else { Msg.Wake }
+    s.menu.lists = move lists
+    s.menu.filter_lists(filter)
+    s.menu.more_scroll = scroll
+    s.menu.more_at = .None
+    if at is .None { return }
+    for i in 0..s.menu.more.len() { if s.menu.more[i].does == was { s.menu.more_at = .Some(i) } }
+}
+
+/// Where row `row` of `were`, the songs of the open list before it changed, is now.
+fn App.row_since(s: App, were: Vec<u64>, row: u64) -> u64 {
+    let m = matched(were.len(), s.rows.len(), { i, j => were[i] == s.rows[j] }, { _, _ => false })
+    if m is .Some(c) { if row < c.now.len() && c.kept { c.now[row] } else { NO_ROW } } else { row }
+}
+
+/// Keeps the keyboard and the open menu with their songs, after the open list changed from what it `were` without anyone
+/// here doing it.
+fn App.keep_marks(mut s: App, were: Vec<u64>) {
+    if s.showing() != .Songs { return }
+    if s.menu.open && s.menu.about is .Some(.Row(row)) {
+        let now = s.row_since(were, row)
+        s.menu.about = if now == NO_ROW { .None } else { .Some(.Row(now)) }
+        if now == NO_ROW { s.menu.open = false } else { s.renew_menu() }
+    }
+    if s.menu.open && s.menu.about == .Some(.Picked) {
+        s.menu.songs = [s.rows[row] for row in s.picked_rows()]
+        if s.menu.songs.len() == 0 { s.menu.open = false } else { s.renew_menu() }
+    }
+    for row in 0..were.len() {
+        if s.focus != row_id(row) { continue }
+        let now = s.row_since(were, row)
+        let to = if now != NO_ROW { now } else { std.num.min(row, s.rows.len().saturating_sub(1)) }
+        if to != row && s.rows.len() > 0 { s.refocus = .Some(row_id(to)) }
+        return
+    }
+}

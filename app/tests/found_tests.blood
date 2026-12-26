@@ -1,0 +1,398 @@
+namespace sanguine
+
+priv fn hit(kind: str, i: u64) -> Thing { Thing { id: "spotify:$kind:$i", name: "$kind $i", by: if kind == "artist" { "Artist" } else { "Ann" }, cover: "$kind cover $i" } }
+
+/// 20 of each kind, with `kind` as the best match, or none.
+priv fn all_kinds(kind: str) -> Hits {
+    let hits = Hits { artists: [hit("artist", i) for i in 0..20u64], albums: [hit("album", i) for i in 0..20u64], playlists: [hit("playlist", i) for i in 0..20u64] }
+    if kind == "song" { hits.top = .Some(Top { thing: Thing { id: "spotify:track:1", name: "Song 1", by: "Ann, Bob", cover: "song cover" } }) }
+    else if kind != "" { hits.top = .Some(Top { thing: hit(kind, 0), year: if kind == "album" { 2024 } else { 0 }, kind: if kind == "album" { "album" } else { "" } }) }
+    hits
+}
+
+/// Songs of Spotify's, `from` on.
+priv fn some_songs(from: u64, n: u64) -> Vec<sanguine.library.Song> {
+    [sanguine.library.Song { cover: "song cover", ..song("spotify:track:${from + i}") } for i in 0..n]
+}
+
+pub fn ask_for(words: str, part: Half) -> sanguine.player.Ask { sanguine.player.Ask.Search { words: words.clone(), part } }
+
+/// A search for "song" that has two songs of the library, and nothing of Spotify's yet.
+pub fn looking() -> App {
+    let s = real()
+    on(mut s, .Search("song"))
+    s.asks = []
+    s
+}
+
+/// The same with both answers in, and nothing else asked for.
+pub fn answered(kind: str) -> App {
+    let s = looking()
+    s.take_found("song", all_kinds(kind), some_songs(1, 5))
+    s.add_songs("search", "song", some_songs(3, 40), true, true)
+    s
+}
+
+pub fn found_scene(mut s: App, width: f32, height: f32) -> ui.Scene<Msg> {
+    s.view_w = width
+    s.view_h = height
+    let w = ui.Scene.open<Msg>(1024, width, height)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w
+}
+
+priv fn song_at(i: u64) -> ui.Id { found_id().child("middle").child("songs").child("rows").index(i) }
+priv fn tile_at(r: u64, i: u64) -> ui.Id { found_id().child("tiles").index(r).child("row").index(i) }
+priv fn card_heart() -> ui.Id { found_card_id().child("foot").child("words").child("heart").child("like") }
+
+priv fn on_card(name: str) -> ui.Id { found_card_id().child("foot").child("does").child(name) }
+
+priv fn press_on(mut s: App, id: ui.Id) {
+    // High enough for all of it to show.
+    let w = found_scene(mut s, OPEN_W, 1200.0)
+    let .Some(r) = w.rect_of(id) else { assert false; return }
+    press(mut w, mut s, r.x + 4.0, r.y + r.h / 2.0)
+}
+
+test "a kind without results has no chip, choosing one is instant, and a new search starts at All" {
+    let s = looking()
+    // Until Spotify has said which there are, each has its place.
+    assert s.chips() == [.All, .Songs, .Artists, .Albums, .Playlists]
+    s.take_found("song", Hits { albums: [hit("album", 1)] }, [])
+    // Liked Songs has the word in its name.
+    assert s.chips() == [.All, .Songs, .Albums, .Playlists]
+    s = answered("artist")
+    assert s.chips() == [.All, .Songs, .Artists, .Albums, .Playlists]
+    for chip in s.chips() {
+        press_on(mut s, chip_id(chip))
+        assert s.hits.chip == chip && s.scroll == 0.0
+        let w = found_scene(mut s, OPEN_W, OPEN_H)
+        assert !w.wants_frame_now()
+        assert (w.rect_of(row_id(0)) is .Some(_)) == (chip == .Songs) && (w.rect_of(tile_at(2, 0)) is .Some(_)) == (chip == .Artists || chip == .Albums || chip == .Playlists)
+        assert (w.rect_of(found_card_id()) is .Some(_)) == (chip == .All)
+    }
+    // What was found before stays until there is an answer, and then none of it does.
+    on(mut s, .Search("songs"))
+    assert s.hits.chip == .All && s.chips() == [.All, .Songs, .Artists, .Albums, .Playlists] && s.searching()
+    // Spotify found only an album, beside Liked Songs.
+    s.take_found("songs", Hits { albums: [hit("album", 1)] }, [])
+    s.add_songs("search", "songs", [], true, true)
+    assert s.chips() == [.All, .Albums, .Playlists]
+    on(mut s, .Search("x"))
+    s.take_found("x", Hits {}, [])
+    s.add_songs("search", "x", [], true, true)
+    let w = found_scene(mut s, LEAST_W, LEAST_H)
+    assert s.found_nothing() && s.chips() == [.All] && (w.rect_of(ui.key("root").child("body").child("page").child("empty").child("t")) is .Some(_))
+}
+
+test "nothing that is there moves when either answer comes, whichever is first" {
+    for (width, height, queue) in [(OPEN_W, OPEN_H, false), (LEAST_W, LEAST_H, false), (LEAST_W, LEAST_H, true), (2560.0, 1440.0, false)] {
+        for found_first in [true, false] {
+            let s = looking()
+            if queue { on(mut s, .ToggleQueue) }
+            let w = found_scene(mut s, width, height)
+            let parts = [chip_id(.All), chip_id(.Songs), found_id().child("middle").child("top"), song_at(0), song_at(1)]
+            let before = [w.rect_of(p) for p in parts]
+            for r in before { assert r is .Some(_) }
+            let own = s.hits.songs.clone()
+            assert own == [0, 1]
+            for step in 0..2u64 {
+                if (step == 0) == found_first { s.take_found("song", all_kinds("artist"), some_songs(1, 5)) } else { s.add_songs("search", "song", some_songs(3, 40), true, true); on(mut s, .SongsWaited) }
+                let now = found_scene(mut s, width, height)
+                assert [now.rect_of(p) for p in parts] == before
+                assert s.hits.songs.len() == 4 && s.hits.songs[0..2] == own[0..2]
+            }
+            let four = s.hits.songs.clone()
+            // Nor for a heart, or what the library learns.
+            on(mut s, .Like(s.library.uri(four[3])))
+            on(mut s, .Like(s.library.uri(four[0])))
+            assert s.hits.songs == four && s.rows[0..2] == [0, 1]
+        }
+    }
+}
+
+test "typing on keeps the page as it was until the answer, with the library's own songs for the new words" {
+    for found_first in [true, false] {
+        let s = answered("artist")
+        let rows = s.rows.len()
+        let w = found_scene(mut s, OPEN_W, OPEN_H)
+        let parts = [found_id().child("middle").child("top"), song_at(0), song_at(3), tile_at(0, 0), tile_at(1, 5)]
+        let before = [w.rect_of(p) for p in parts]
+        on(mut s, .Search("song bob"))
+        assert s.rows[0..2] == [0, 1] && s.rows.len() == rows && s.hits.songs.len() == 4
+        let w = found_scene(mut s, OPEN_W, OPEN_H)
+        assert [w.rect_of(p) for p in parts] == before
+        // But no best match that isn't one for these: the shapes of one show.
+        assert s.hits.top is .None && (w.rect_of(found_card_id().child("bones")) is .Some(_))
+        for step in 0..2u64 { if (step == 0) == found_first { s.take_found("song bob", all_kinds("album"), []) } else { s.add_songs("search", "song bob", some_songs(90, 9), true, true) } }
+        assert s.rows.len() == 11 && s.hits.before.len() == 0 && !s.searching()
+        for spot in s.rows { assert spot < 2 || s.library.uri(spot).starts_with("spotify:track:9") }
+        assert s.hits.top is .Some(top) && top.thing.id == "spotify:album:0"
+        on(mut s, .Search("zebra"))
+        s.search_failed("zebra", .Rest, "")
+        s.search_failed("zebra", .Songs, "no")
+        assert s.found_nothing()
+    }
+}
+
+test "the best match isn't repeated, and gives its place among the songs to another" {
+    let s = looking()
+    s.add_songs("search", "song", some_songs(1, 6), true, true)
+    on(mut s, .SongsWaited)
+    let before = s.hits.songs.clone()
+    assert s.library.uri(before[2]) == "spotify:track:1"
+    s.take_found("song", all_kinds("song"), some_songs(1, 5))
+    let top = s.top_song()
+    let after = s.hits.songs.clone()
+    assert top == .Some(before[2]) && !after.contains(before[2]) && after.len() == 4
+    assert after[0] == before[0] && after[1] == before[1] && after[3] == before[3]
+    // It is still in the list of all songs, once.
+    assert [i for i in s.rows if top == .Some(i)].len() == 1
+    // Even as the only song it isn't there twice.
+    let one = real()
+    on(mut one, .Search("zebra"))
+    one.take_found("zebra", all_kinds("song"), some_songs(1, 1))
+    one.add_songs("search", "zebra", some_songs(1, 1), true, true)
+    assert one.hits.songs.len() == 0 && one.rows.len() == 1
+    let w = found_scene(mut one, OPEN_W, OPEN_H)
+    assert (w.rect_of(found_card_id()) is .Some(_)) && (w.rect_of(found_id().child("middle").child("songs")) is .None)
+}
+
+test "answers to other words are passed over, and without the second one songs are found as before" {
+    let s = looking()
+    s.take_found("son", all_kinds("artist"), some_songs(1, 5))
+    s.search_failed("son", .Rest, "")
+    // Its songs with all of these words are a start, and "artist 0" is none.
+    assert s.hits.due && s.hits.top is .None && s.rows.len() == 7
+    assert s.hits.artists.len() == 0 && s.hits.albums.len() == 0
+    s.take_found("other", all_kinds("artist"), some_songs(60, 5))
+    assert s.hits.due && s.rows.len() == 7
+    s.search_failed("song", .Rest, "")
+    assert s.looking && !s.hits.due && s.waits()
+    s.add_songs("search", "song", some_songs(3, 40), true, true)
+    assert !s.waits() && s.rows.len() == 42 && s.chips() == [.All, .Songs, .Playlists]
+    let w = found_scene(mut s, OPEN_W, OPEN_H)
+    let (.Some(row), .Some(page)) = (w.rect_of(song_at(0)), w.rect_of(found_id())) else { assert false; return }
+    assert (w.rect_of(found_card_id()) is .None) && row.w == page.w - 2.0 * PAGE_PAD
+    // The other way around there are the songs of the second answer.
+    let t = looking()
+    t.search_failed("song", .Songs, "no")
+    t.take_found("song", all_kinds("album"), some_songs(1, 5))
+    assert !t.waits() && t.rows.len() == 7 && t.hits.songs.len() == 4
+}
+
+test "a click on the card opens the page, or a song's album" {
+    for (kind, id) in [("artist", "spotify:artist:0"), ("album", "spotify:album:0"), ("playlist", "spotify:playlist:0"), ("song", "spotify:album:x")] {
+        let s = answered(kind)
+        press_on(mut s, found_card_id().child("cover"))
+        assert s.query == "" && s.open_id() == id.clone() && s.trail.len() == 2
+        on(mut s, .Back)
+        let w = found_scene(mut s, OPEN_W, OPEN_H)
+        let .Some(r) = w.rect_of(found_card_id()) else { assert false; return }
+        right_click(mut w, mut s, r.x + 8.0, r.y + 8.0)
+        assert s.menu.open && s.menu.items[0].words == (if kind == "song" { "Add to Liked Songs" } else { "Play" })
+    }
+}
+
+test "the button on the card plays, then pauses, and a song has a heart after its name" {
+    for (kind, id) in [("artist", "spotify:artist:0"), ("album", "spotify:album:0"), ("playlist", "spotify:playlist:0")] {
+        let s = answered(kind)
+        assert found_scene(mut s, OPEN_W, OPEN_H).rect_of(card_heart()) is .None
+        press_on(mut s, on_card("play"))
+        assert s.query == "song" && s.play_next == id.clone() && s.asks == [sanguine.player.Ask.Load(id.clone())]
+        s.add_songs(id, "", some_songs(100, 3), true, true)
+        s.heard(playing("spotify:track:100", .Playing))
+        s.asks = []
+        press_on(mut s, on_card("play"))
+        assert s.asks == [sanguine.player.Ask.Pause]
+    }
+    let s = answered("song")
+    press_on(mut s, on_card("play"))
+    assert s.player.track.uri == "spotify:track:1" && (s.asks[0] is .PlayList { at: 2, .. }) && s.query == "song"
+    s.heard(playing("spotify:track:1", .Playing))
+    s.asks = []
+    press_on(mut s, on_card("play"))
+    press_on(mut s, on_card("play"))
+    assert s.asks == [sanguine.player.Ask.Pause, .Resume]
+    s.asks = []
+    press_on(mut s, card_heart())
+    assert s.asks == [sanguine.player.Ask.Like { uri: "spotify:track:1", on: true }] && s.query == "song"
+}
+
+test "the songs, their artists and every tile do what they do elsewhere" {
+    let s = answered("artist")
+    press_on(mut s, song_at(2).child("cells").child("time"))
+    assert s.player.track.uri == "" && s.picked_rows() == [s.row_of(s.hits.songs[2])]
+    press_on(mut s, song_at(2).child("cells").child("what").child("cover"))
+    assert s.player.track.uri == "spotify:track:1" && s.asks[0] is .PlayList { at: 2, .. }
+    press_on(mut s, song_at(2).child("cells").child("what").child("song").child("artist"))
+    assert s.open_id() == "spotify:artist:ann"
+    for (r, id) in [(0u64, "spotify:artist:1"), (1, "spotify:album:1")] {
+        let s = answered("artist")
+        press_on(mut s, tile_at(r, 1).child("cover"))
+        assert s.open_id() == id.clone()
+    }
+    for (r, chip) in [(0u64, Chip.Artists), (1, .Albums)] {
+        let s = answered("artist")
+        press_on(mut s, found_id().child("tiles").index(r).child("head").child("all"))
+        assert s.hits.chip == chip
+    }
+    let s = answered("artist")
+    press_on(mut s, found_id().child("middle").child("songs").child("head").child("all"))
+    assert s.hits.chip == .Songs && s.showing() == .Songs
+}
+
+test "Back returns to the search with its chip, its places and where it was scrolled to" {
+    for chip in [Chip.All, .Songs, .Albums] {
+        let s = answered("song")
+        found_scene(mut s, OPEN_W, OPEN_H)
+        on(mut s, .ShowChip(chip))
+        on(mut s, .Scroll(90.0))
+        let (rows, songs) = (s.rows.clone(), s.hits.songs.clone())
+        s.asks = []
+        on(mut s, .Visit { id: "spotify:album:3", name: "A", cover: "" })
+        assert s.hits.top is .None && s.hits.albums.len() == 0 && s.hits.chip == .All
+        s.asks = []
+        // A song liked meanwhile doesn't come first now.
+        on(mut s, .Like("spotify:track:5"))
+        s.asks = []
+        on(mut s, .Back)
+        assert s.query == "song" && s.hits.chip == chip && s.scroll == 90.0 && s.rows == rows && s.hits.songs == songs && s.asks.len() == 0
+        on(mut s, .Forward)
+        assert s.open_id() == "spotify:album:3" && s.query == ""
+    }
+    // One that only half answered is asked again, and keeps what it has.
+    let s = looking()
+    s.take_found("song", all_kinds("album"), some_songs(1, 5))
+    on(mut s, .Visit { id: "spotify:album:3", name: "A", cover: "" })
+    assert !s.looking
+    s.asks = []
+    on(mut s, .Back)
+    // Its songs are still on their way.
+    assert s.asks.len() == 0 && s.waits() && s.rows.len() == 7 && s.hits.albums.len() == 20
+    s.add_songs("search", "song", some_songs(3, 4), true, true)
+    assert !s.waits()
+}
+
+test "all of it fits, from the smallest window with the queue to the widest" {
+    for (width, height, queue) in [(LEAST_W, LEAST_H, false), (LEAST_W, LEAST_H, true), (946.0, 660.0, true), (OPEN_W, OPEN_H, false), (OPEN_W, OPEN_H, true), (2560.0, 1440.0, false), (2560.0, 1440.0, true)] {
+        for kind in ["song", "artist", ""] {
+            let s = answered(kind)
+            if queue { on(mut s, .ToggleQueue) }
+            let w = found_scene(mut s, width, height)
+            let .Some(page) = w.rect_of(ui.key("root").child("body").child("page")) else { assert false; return }
+            let last = page.x
+            for chip in s.chips() {
+                let .Some(r) = w.rect_of(chip_id(chip)) else { assert false; return }
+                assert r.x > last && r.x + r.w <= page.x + page.w - PAGE_PAD + 2.0 && r.h == CHIP_H
+                last = r.x + r.w
+            }
+            let d = s.found_page(width)
+            assert d.beside == (kind != "" && s.page_width(width) >= FOUND_BESIDE + 2.0 * PAGE_PAD) && d.across <= 9
+            if kind != "" {
+                let .Some(card) = w.rect_of(found_card_id()) else { assert false; return }
+                let (.Some(art), .Some(play)) = (w.rect_of(found_card_id().child("cover")), w.rect_of(on_card("play"))) else { assert false; return }
+                assert card.h == TOP_H && card.x >= page.x + PAGE_PAD - 1.0 && card.x + card.w <= page.x + page.w - PAGE_PAD + 2.0
+                // The same room on every side, for the button in the corner too, and the words end before it.
+                assert art.w == TOP_ART && art.x - card.x == TOP_PAD && art.y - card.y == TOP_PAD
+                assert play.w == TOP_PLAY && card.x + card.w - play.x - play.w == TOP_PAD && card.y + card.h - play.y - play.h == TOP_PAD
+                let .Some(line) = w.rect_of(found_card_id().child("foot").child("words").child("line").child("t")) else { assert false; return }
+                assert card.y + card.h - line.y - line.h == TOP_PAD && line.x + line.w <= play.x - CELL_GAP
+                if kind == "song" {
+                    let (.Some(heart), .Some(name)) = (w.rect_of(card_heart()), w.rect_of(found_card_id().child("foot").child("words").child("name").child("t"))) else { assert false; return }
+                    assert heart.x > name.x && heart.x + heart.w <= play.x - CELL_GAP && heart.y + heart.h / 2.0 == name.y + name.h / 2.0 + 0.5
+                }
+                if d.beside {
+                    let (.Some(first), .Some(fourth)) = (w.rect_of(song_at(0)), w.rect_of(song_at(3))) else { assert false; return }
+                    assert first.y == card.y && fourth.y + fourth.h == card.y + card.h && first.x == card.x + card.w + FOUND_GAP
+                }
+            }
+        }
+    }
+}
+
+test "a long name goes to two lines, wherever it can be parted, and moves nothing" {
+    let kitchen = "Every Song We Danced To in the Kitchen That Summer and Every Other One"
+    for name in ["Short", kitchen, "夜に駆ける残酷な天使のテーゼ夜に駆ける残酷な天使のテーゼ夜に駆ける残酷な天使のテーゼ夜に駆ける残酷な天使のテーゼ", "Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft", ""] {
+        let s = looking()
+        s.take_found("song", Hits { top: .Some(Top { thing: Thing { name: name.clone(), ..hit("album", 0) } }) }, [])
+        let w = found_scene(mut s, OPEN_W, OPEN_H)
+        let words = found_card_id().child("foot").child("words")
+        let .Some(line) = w.rect_of(words.child("line").child("t")) else { assert false; return }
+        let .Some(first) = w.rect_of(words.child("name").child("t")) else { assert false; return }
+        let two = name.len() > 10
+        assert first.h == (if two { TOP_LINE } else { NAME_LINE }) && line.h == PAIR_H
+        assert (w.rect_of(words.child("name").child("rest")) is .Some(_)) == two
+        if w.rect_of(words.child("name").child("rest")) is .Some(r) { assert r.y == first.y + TOP_LINE && r.y + r.h <= line.y }
+    }
+}
+
+test "the line on the card says what it is, who made it and when" {
+    assert Top { thing: hit("artist", 0) }.line() == "Artist"
+    assert Top { thing: hit("album", 0), year: 2024, kind: "album" }.line() == "Album  ·  Ann  ·  2024"
+    assert Top { thing: hit("album", 0), kind: "ep" }.line() == "EP  ·  Ann"
+    assert Top { thing: hit("playlist", 0) }.line() == "Playlist  ·  Ann"
+    assert Top { thing: Thing { by: "", ..hit("playlist", 0) } }.line() == "Playlist"
+    assert Top { thing: hit("track", 0) }.line() == "Song  ·  Ann"
+}
+
+test "the covers in sight are asked for, and links are known by where the pointer is" {
+    let s = answered("album")
+    found_scene(mut s, OPEN_W, OPEN_H)
+    let want = s.wanted_covers()
+    for url in ["album cover 0", "${SMALL}song cover", "artist cover 0", "artist cover 5", "playlist cover 0"] { assert want.contains(url) }
+    assert !want.contains("artist cover 6")
+    let before = s.cover_stamp()
+    on(mut s, .ShowChip(.Artists))
+    assert s.cover_stamp() != before && s.wanted_covers().contains("artist cover 19") && !s.wanted_covers().contains("album cover 1")
+    let far = answered("album")
+    found_scene(mut far, LEAST_W, LEAST_H)
+    let top = far.cover_stamp()
+    assert !far.wanted_covers().contains("playlist cover 0")
+    on(mut far, .Scroll(500.0))
+    assert far.cover_stamp() != top && far.wanted_covers().contains("playlist cover 0")
+    on(mut s, .ShowChip(.All))
+    assert s.link_at(found_card_id()) == .Some(hit("album", 0).link()) && s.link_at(tile_at(1, 2)) == .Some(hit("album", 2).link())
+    let artist = song_at(0).child("cells").child("what").child("song").child("artist")
+    assert s.link_at(artist) is .Some(l) && l.id == "spotify:artist:ann" && l.words == "View artist"
+    assert answered("song").link_at(found_card_id()) is .Some(l) && l.id == "spotify:album:x" && l.words == ""
+    for id in [found_card_id(), artist, tile_at(0, 1)] { let w = found_scene(mut s, OPEN_W, OPEN_H); assert w.rect_of(id) is .Some(_) }
+}
+
+test "the keyboard reaches the chips and the card, and nothing moves for it" {
+    let s = answered("artist")
+    let w = found_scene(mut s, OPEN_W, OPEN_H)
+    w.input_with(mut s, .Focus { id: chip_id(.All) }, show, update_into)
+    let seen: Vec<ui.Id> = []
+    for _ in 0..12u64 { w.input_with(mut s, .Key { key: .Tab }, show, update_into); seen.push(w.focused()) }
+    for id in [chip_id(.Songs), chip_id(.Playlists), found_card_id(), on_card("play"), song_at(0)] { assert seen.contains(id) }
+    w.input_with(mut s, .Focus { id: chip_id(.Albums) }, show, update_into)
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    assert s.hits.chip == .Albums
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert !w.wants_frame_now() && w.focused() == chip_id(.Albums)
+}
+
+test "what the engine found is read, with and without a best match" {
+    let line = r#"{"t":"found","q":"a b","top":{"id":"spotify:album:1","name":"One","by":"Ann","cover":"c","year":1999,"kind":"ep"},"songs":[{"uri":"u","title":"T","ms":5}],"artists":[{"id":"spotify:artist:a","name":"Ann","by":"Artist","cover":""}],"albums":[],"playlists":[]}"#
+    let .Some(.Found { words, hits, songs }) = sanguine.bridge.read(line)? else { assert false; return }
+    assert words == "a b" && songs.len() == 1 && songs[0].title == "T" && hits.artists.len() == 1 && !hits.due
+    assert hits.top is .Some(t) && t.year == 1999 && t.kind == "ep" && t.thing.name == "One"
+    let .Some(.Found { hits: none, .. }) = sanguine.bridge.read(r#"{"t":"found","q":"a","top":{"id":"","year":0},"songs":[],"artists":[],"albums":[],"playlists":[]}"#)? else { assert false; return }
+    assert none.top is .None
+    assert sanguine.bridge.read(r#"{"t":"search_failed","q":"a","part":"rest","why":"no"}"#)? is .Some(.SearchFailed { words: "a", part: .Rest, why: "no" })
+}
+
+test "a song's heart comes after the last line of its name and never reaches the button" {
+    for name in ["Short", "Every Song We Danced To in the Kitchen That Summer", "Every Song We Danced To in the Kitchen That Summer and Every Other One We Knew"] {
+        let s = answered("song")
+        if s.hits.top is .Some(top) { s.hits.top = .Some(Top { thing: Thing { name: name.clone(), ..top.thing.clone() } }) }
+        let w = found_scene(mut s, OPEN_W, OPEN_H)
+        let words = found_card_id().child("foot").child("words").child("name")
+        let last = if name == "Short" { "t" } else { "rest" }
+        let (.Some(heart), .Some(line), .Some(play)) = (w.rect_of(card_heart()), w.rect_of(words.child(last)), w.rect_of(on_card("play"))) else { assert false; return }
+        assert heart.x > line.x + 20.0 && heart.x + heart.w <= play.x - CELL_GAP && heart.y + heart.h / 2.0 == line.y + line.h / 2.0 + 0.5
+    }
+}

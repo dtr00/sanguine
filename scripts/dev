@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs blood from the project folder, e.g. `scripts/dev check`, `scripts/dev test app`.
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+export PATH="$HOME/.blood/bin:$PATH"
+cd "$here/.." && exec blood "$@"

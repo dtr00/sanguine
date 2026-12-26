@@ -1,0 +1,148 @@
+/// Which pictures the window asks for, keeps and lets go.
+namespace sanguine
+
+/// Pictures that want `keys` and have them, each `bytes` large.
+priv fn having(keys: Vec<str>, bytes: u64) -> Pictures {
+    let f = Pictures {}
+    f.want(keys.clone(), 0)
+    for key in keys { f.put(key, "/c/$key", bytes) }
+    f
+}
+
+priv fn keys_of(needs: Vec<Need>) -> Vec<str> { [n.key.clone() for n in needs] }
+
+test "a few pictures are downloaded at a time, the most looked at first, and a lost one isn't asked for again" {
+    let f = Pictures {}
+    f.want(["c$i" for i in 0..40u64], 0)
+    // Whether they are here is asked for all of them.
+    assert f.next().len() == 40 && f.next().len() == 0
+    for i in 0..40u64 { f.none_here("c$i") }
+    let first = f.next()
+    assert first.len() == ON_THE_WAY && first[0].key == "c0" && first[0].from == .Spotify && f.next().len() == 0
+    // Three came. The page changed meanwhile, so what it needs goes next.
+    for i in 0..3u64 { assert f.told("c$i") }
+    f.want(["new", "c5", "c20", "c21", "c22"], 0)
+    assert keys_of(f.next()) == ["new", "c20", "c21", "c22"]
+    f.none_here("new")
+    assert f.next().len() == 0
+    let _ = f.told("c5")
+    assert keys_of(f.next()) == ["new"]
+    f.miss("new")
+    assert f.next().len() == 0
+    // It is tried again once something else is on show.
+    f.want(["new"], 0)
+    assert keys_of(f.next()) == ["new"]
+}
+
+test "a picture on this computer doesn't wait for those being downloaded" {
+    let f = having(["a"], 10)
+    let far = ["c$i" for i in 0..40u64]
+    f.want(far.clone(), 0)
+    let _ = f.next()
+    for key in far { f.none_here(key) }
+    assert f.next().len() == ON_THE_WAY && f.excess(0, 99) == ["a"] && f.bytes == 0
+    // The small copy comes from the same file as the large one.
+    f.want(["${SMALL}a", "b"], 0)
+    let back = f.next()
+    assert back.len() == 2 && back[0].from == .File("/c/a") && back[1].from == .Engine
+    // The file is gone since: it is asked for again, once.
+    f.miss("${SMALL}a")
+    let again = f.next()
+    assert again.len() == 1 && again[0].from == .Engine
+    f.miss("${SMALL}a")
+    assert f.next().len() == 0
+}
+
+test "a picture the engine tells of twice is read once" {
+    let f = Pictures {}
+    f.want(["a"], 0)
+    let _ = f.next()
+    assert f.told("a") && !f.told("a")
+    f.put("a", "/c/a", 10)
+    assert !f.told("a") && f.next().len() == 0
+}
+
+test "pictures off the screen stay while there is room, and the one seen longest ago goes first" {
+    let f = having(["a", "b", "c", "d"], 1_000_000)
+    f.want(["b"], 0)
+    f.want(["d"], 0)
+    assert f.excess(3_000_000, 99).len() == 0
+    // A little more goes than has to.
+    let gone = f.excess(2_000_000, 99)
+    assert gone.len() == 2 && !gone.contains("b") && !gone.contains("d") && f.bytes == 2_000_000
+    // What is on show stays, whatever it takes.
+    assert f.excess(0, 0) == ["b"] && f.excess(0, 0).len() == 0
+}
+
+test "no more pictures are held than the window has places for" {
+    let f = having(["c$i" for i in 0..40u64], 1)
+    f.want(["c3"], 0)
+    let gone = f.excess(ROOM, 10)
+    assert gone.len() == 30 && !gone.contains("c3")
+}
+
+test "the room is given back after a while without anything new, or once nobody sees the window" {
+    let f = having(["c$i" for i in 0..100u64], 14_700)
+    f.want([], 5)
+    assert f.room(6, false) == ROOM && f.room(6, true) == ROOM_AT_REST && f.excess(ROOM, 960).len() == 0
+    let .Some(due) = f.rest_due(6) else { assert false; return }
+    assert f.room(due, false) == ROOM_AT_REST
+    assert f.excess(ROOM_AT_REST, 960).len() > 60 && f.held.len() > 15
+    // Nothing is waited for then.
+    assert f.rest_due(due) is .None
+}
+
+test "covers are made ready where the list moves to, and further the faster it does" {
+    let s = long(1000)
+    s.view_h = OPEN_H
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Scroll(ROW_H * 200.0), mut cmds)
+    update(mut s, .Pace, mut cmds)
+    update(mut s, .Pace, mut cmds)
+    assert !s.moving && s.lead == AHEAD && !s.lead_up
+    // The first notch up already turns it round.
+    update(mut s, .Scroll(-72.0), mut cmds)
+    let (first, end) = s.rows_in_view(s.list_height(s.view_w, s.view_h))
+    assert s.moving && s.lead_up && s.row_covers().contains("${SMALL}c${(first - AHEAD) / 2}") && !s.row_covers().contains("${SMALL}c${(end + AHEAD) / 2}")
+    let slow = s.cover_stamp()
+    for _ in 0..3u64 {
+        update(mut s, .Scroll(-ROW_H * 5.0), mut cmds)
+        assert s.cover_stamp() != slow
+        update(mut s, .Pace, mut cmds)
+    }
+    assert s.lead == AHEAD_MOST
+    // Once it stands still, more is read downwards.
+    update(mut s, .Pace, mut cmds)
+    assert !s.moving && s.lead == AHEAD && !s.lead_up
+}
+
+test "a list that races past asks for nothing until it slows" {
+    let s = long(5000)
+    let cmds = ui.Cmds.new<Msg>()
+    let still = s.cover_stamp()
+    for _ in 0..50u64 {
+        update(mut s, .Scroll(ROW_H * RACES), mut cmds)
+        update(mut s, .Pace, mut cmds)
+        assert s.moving && s.cover_stamp() == still
+    }
+    update(mut s, .Scroll(30.0), mut cmds)
+    assert s.moving && s.cover_stamp() != still
+}
+
+priv fn lone_cover(s: App, mut v: ui.View<Msg>) { picture(mut v, "art", s, "x", 0, 100.0, 9.0, true) }
+
+test "only a cover that had to be downloaded fades in" {
+    let s = App.signed_in()
+    s.view_h = OPEN_H
+    for far in [false, true] {
+        let w = ui.Scene.open<Msg>(64, 200.0, 200.0)
+        let sh = ui.FakeShell {}
+        s.art = Map.new()
+        if far { let _ = s.far.insert("x") }
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, lone_cover)
+        s.art.insert("x", ui.ImageId.none())
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, lone_cover)
+        assert w.slab.v.springs.moving == far
+    }
+}

@@ -1,0 +1,452 @@
+namespace sanguine
+
+/// What the front toast says, with its button, or "" when there is none.
+fn said(s: App) -> str { let n = s.toasts.list.len(); if n == 0 { "" } else { told_by(s.toasts.list[n - 1]) } }
+
+priv fn told_by(t: Toast) -> str { "${t.says()}${if t.button == "" { "" } else { " [${t.button}]" }}" }
+
+/// All of them, the front one first.
+priv fn all_said(s: App) -> str { std.text.join([told_by(s.toasts.list[s.toasts.list.len() - 1 - i]) for i in 0..s.toasts.list.len()], ", ") }
+
+const SECOND: u64 = 1_000
+
+/// Lets `ms` go by, with what the window's loop does then.
+priv fn Bench.waits(mut b: Bench, ms: u64) {
+    b.after(ms)
+    b.s.point_toasts(b.w.hovered())
+    let _ = b.s.tend_toasts()
+    if b.s.toasts_due() is .Some(due) && due <= b.s.clock { on(mut b.s, .ToastsDue) }
+    b.after(0)
+}
+
+priv fn ready_bench() -> Bench { Bench.new(real()) }
+
+priv fn Bench.pill(b: Bench, back: u64) -> ui.Rect {
+    let n = b.s.toasts.list.len()
+    if back >= n { return ui.Rect.zero() }
+    b.w.rect_of(toast_id(b.s.toasts.list[n - 1 - back].id)) ?? ui.Rect.zero()
+}
+
+priv fn Bench.points(mut b: Bench, x: f32, y: f32) {
+    b.w.input_with(mut b.s, .Move { x, y }, show, update_into)
+    b.waits(0)
+}
+
+/// Three toasts that arrived one after another, all in their places.
+priv fn stack_of(n: u64) -> Bench {
+    let b = ready_bench()
+    let words: Vec<str> = ["Link copied", "Song added to queue", "Song added to Liked Songs", "Song removed from Late Night Drive", "Sound is on", "Playlist deleted"]
+    for i in 0..n { b.s.say(words[i], ""); b.after(300) }
+    b
+}
+
+test "a toast goes after four seconds, and one with a button or a failure after seven" {
+    for (kind, stays) in [(0u64, 4u64), (1, 7), (2, 7)] {
+        let b = ready_bench()
+        if kind == 0 { b.s.say("Link copied", "") } else if kind == 1 { b.s.say_barred() } else { b.s.went_wrong("Couldn’t move the song", "Try again", .None) }
+        b.waits(stays * SECOND - 10)
+        assert b.s.toasts.list.len() == 1
+        b.waits(10)
+        assert b.s.toasts.list.len() == 0 && b.moves()
+        b.waits(150)
+        assert !b.moves() && b.w.rect_of(ui.key("root").child("toasts")) is .None && b.s.toasts_due() is .None
+    }
+}
+
+test "the newest is in front, three show, and at most five are kept" {
+    let b = stack_of(6)
+    assert all_said(b.s) == "Playlist deleted, Sound is on, Song removed from Late Night Drive, Song added to Liked Songs, Song added to queue"
+    let (one, two, three) = (b.pill(0), b.pill(1), b.pill(2))
+    assert one.y == TOAST_TOP && two.y == one.y + TOAST_PEEK && three.y == two.y + TOAST_PEEK
+    assert one.w - two.w == 2.0 * TOAST_STEP && two.w - three.w == 2.0 * TOAST_STEP && one.h == TOAST_H && three.h == TOAST_H
+    assert b.pill(3) == ui.Rect.zero() && b.pill(4) == ui.Rect.zero()
+    // All are in the middle of the window.
+    for p in [one, two, three] { assert p.x == 1120.0 - p.x - p.w }
+    // The front one goes, and the ones behind it move up.
+    on(mut b.s, .DropToast(b.s.toasts.list[4].id))
+    b.after(300)
+    assert b.pill(0).y == TOAST_TOP && b.pill(2).y == TOAST_TOP + 2.0 * TOAST_PEEK && b.pill(3) == ui.Rect.zero()
+}
+
+test "the pointer spreads them into a list with even gaps, and crosses it without a flicker" {
+    let b = stack_of(5)
+    let front = b.pill(0)
+    // The least of the last one is enough.
+    let low = b.pill(2)
+    b.points(front.x + front.w / 2.0, low.y + low.h - 2.0)
+    assert b.s.toasts.spread
+    b.after(200)
+    assert !b.moves()
+    for i in 0..5u64 {
+        assert b.pill(i).y == TOAST_TOP + i.to_f32() * (TOAST_H + TOAST_GAP)
+        assert b.pill(i).x == 1120.0 - b.pill(i).x - b.pill(i).w
+    }
+    // Every point down the middle, one after another.
+    let y = TOAST_TOP
+    while y < b.pill(4).y + TOAST_H { b.points(560.0, y); assert b.s.toasts.over && b.s.toasts.spread; y += 1.0 }
+    // Beside the short ones there is only the page.
+    b.points(b.pill(2).x - 12.0, b.pill(2).y + 10.0)
+    assert !b.s.toasts.over && !b.s.toasts.spread
+    b.after(200)
+    assert b.pill(1).y == TOAST_TOP + TOAST_PEEK
+}
+
+test "the edge of what peeks out doesn't gather and spread them over and over" {
+    let b = ready_bench()
+    b.s.say("Zoom", "")
+    b.s.went_wrong("Couldn't reach the far end of this rather long line of words", "Try later", .None)
+    b.after(300)
+    let two = b.pill(1)
+    let (x, y) = (two.x + 14.0, two.y + two.h - 2.0)
+    for _ in 0..40u64 { b.points(x, y); assert b.s.toasts.spread; b.after(16) }
+}
+
+test "time stands still for all under the pointer, out of sight and behind a dialog" {
+    for how in 0..3u64 {
+        let b = stack_of(3)
+        b.waits(SECOND)
+        if how == 0 { b.points(560.0, TOAST_TOP + 10.0) } else if how == 1 { b.s.frame.unseen = true } else { on(mut b.s, .ByKey(.OpenSettings)) }
+        b.waits(0)
+        assert b.s.toasts_due() is .None
+        b.waits(60 * SECOND)
+        assert b.s.toasts.list.len() == 3
+        // One that comes meanwhile has all of its time left.
+        b.s.say("Sound is on", "")
+        b.waits(60 * SECOND)
+        if how == 0 { b.points(560.0, 600.0) } else if how == 1 { b.s.frame.unseen = false } else { on(mut b.s, .CloseSettings) }
+        b.waits(0)
+        assert b.s.toasts.list.len() == 4
+        // The first was 1.9 seconds old.
+        b.waits(2_050)
+        assert b.s.toasts.list.len() == 4
+        b.waits(80)
+        assert b.s.toasts.list.len() == 3
+        b.waits(1_700)
+        assert all_said(b.s) == "Sound is on"
+    }
+}
+
+test "the same again is one toast with a number, in front and with all of its time" {
+    let b = ready_bench()
+    on(mut b.s, .QueueSong(0))
+    b.s.say("Link copied", "")
+    b.waits(3 * SECOND)
+    on(mut b.s, .QueueSong(1))
+    on(mut b.s, .QueueSong(0))
+    assert all_said(b.s) == "3 songs added to queue, Link copied"
+    b.waits(3_990)
+    assert all_said(b.s) == "3 songs added to queue"
+    b.s.say("Link copied", "")
+    b.s.say("Link copied", "")
+    assert said(b.s) == "Link copied"
+    // Each zoom takes the place of the last one.
+    on(mut b.s, .ByKey(.ZoomIn))
+    on(mut b.s, .ByKey(.ZoomIn))
+    assert b.s.toasts.list.len() == 3 && said(b.s) == "Zoom 120%"
+}
+
+test "a toast comes from above with a fade in under 300 ms, and turns without a jump" {
+    let b = ready_bench()
+    b.s.say("Link copied", "")
+    b.after(0)
+    let first = b.s.toasts.list[0].pose(b.s.clock + 1)
+    assert first.y < 0.0 && first.seen < 0.1
+    b.after(100)
+    assert b.moves() && b.pill(0).y > TOAST_TOP - TOAST_DROP && b.pill(0).y <= TOAST_TOP
+    b.after(100)
+    assert !b.moves() && b.pill(0).y == TOAST_TOP
+    for i in 0..3u64 { b.s.say("Number $i", "") }
+    b.after(300)
+    // In and out again while they move: no step is longer than the way allows.
+    let y = b.pill(1).y
+    for n in 0..60u64 {
+        if n == 3 || n == 24 { b.points(560.0, TOAST_TOP + 10.0) }
+        if n == 13 || n == 30 { b.points(560.0, 600.0) }
+        b.after(8)
+        let next = b.pill(1).y
+        assert std.f32.abs(next - y) <= 5.0 && next == std.f32.round(next)
+        y = next
+    }
+    assert !b.moves()
+}
+
+test "what is done with the keyboard comes and goes at once" {
+    let b = ready_bench()
+    on(mut b.s, .ByKey(.ZoomIn))
+    b.after(0)
+    assert !b.moves() && b.pill(0).y == TOAST_TOP
+    on(mut b.s, .ByKey(.ClearSearch))
+    b.after(0)
+    assert b.s.toasts.list.len() == 0 && !b.moves()
+}
+
+test "Escape and a press send one away, but not before what is open" {
+    let b = stack_of(2)
+    on(mut b.s, .ToggleQueue)
+    on(mut b.s, .ByKey(.ClearSearch))
+    assert b.s.toasts.list.len() == 2 && b.s.panel is .None
+    on(mut b.s, .ByKey(.ClearSearch))
+    assert all_said(b.s) == "Link copied"
+    b.after(300)
+    let p = b.pill(0)
+    press(mut b.w, mut b.s, p.x + 20.0, p.y + 12.0)
+    assert b.s.toasts.list.len() == 0
+}
+
+test "a press beside the pills reaches what is under them, and one on them doesn't" {
+    let b = stack_of(3)
+    // The page starts under them.
+    let p = b.pill(0)
+    b.points(p.x - 6.0, p.y + 10.0)
+    assert !b.s.toasts.over
+    b.points(p.x + 20.0, p.y + 10.0)
+    assert b.s.toasts.over
+}
+
+test "the button is named, does what it says, and spreads the stack while it has the keys" {
+    let b = ready_bench()
+    b.s.say("Link copied", "")
+    b.s.say_barred()
+    b.after(300)
+    let id = b.s.toasts.list[1].id
+    let act = toast_button_id(id)
+    assert b.w.described(act) == "Open settings: Explicit songs are off"
+    b.s.focus = act
+    b.waits(0)
+    assert b.s.toasts.spread && b.s.toasts_due() is .None
+    b.after(200)
+    let (pill, button) = (b.w.rect_of(toast_id(id)) ?? ui.Rect.zero(), b.w.rect_of(act) ?? ui.Rect.zero())
+    assert button.y - pill.y == TOAST_IN && pill.x + pill.w - button.x - button.w == TOAST_IN && pill.y + pill.h - button.y - button.h == TOAST_IN
+    press(mut b.w, mut b.s, button.x + 10.0, button.y + 10.0)
+    assert b.s.settings && b.s.settings_page == .Playback && all_said(b.s) == "Link copied"
+}
+
+test "long words are cut, and every pill fits the narrowest window" {
+    for zoomed in [100u64, 130] {
+        let s = real()
+        s.library.playlists[1].name = "Every Song We Danced To in the Kitchen That Summer, and Those We Only Hummed on the Way"
+        s.zoom = zoomed
+        s.fit_zoom(LEAST_W * zoomed.to_f32() / 100.0, LEAST_H * zoomed.to_f32() / 100.0)
+        on(mut s, .Open(1))
+        on(mut s, .RemoveSong { spot: s.rows[0], row: 0 })
+        let w = ui.Scene.open<Msg>(512, s.view_w, s.view_h)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let p = w.rect_of(toast_id(1)) ?? ui.Rect.zero()
+        let t = w.rect_of(toast_id(1).child("in").child("t")) ?? ui.Rect.zero()
+        assert p.h == TOAST_H && p.w <= TOAST_MOST + 2.0 && p.x >= TOAST_EDGE && t.h == ONE_LINE && t.w > 200.0
+        assert w.rect_of(toast_button_id(1)) is .Some(_)
+    }
+}
+
+test "Undo puts songs back in the queue where they were" {
+    let s = real()
+    s.set_queue(lined_up([song("a"), song("b"), song("c"), song("d")], ["queue", "context", "context", "context"], ["1", "2", "3", "4"]))
+    for _ in 0..2u64 { on(mut s, .Unqueue { n: 1, uri: s.up_next[1].song.uri.clone(), uid: s.up_next[1].uid.clone(), by_key: false }) }
+    assert said(s) == "2 songs removed from queue [Undo]" && uids_of(s) == ["1", "4"]
+    s.asks = []
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert uids_of(s) == ["1", "2", "3", "4"] && [q.from.clone() for q in s.up_next] == ["queue", "context", "context", "context"] && all_said(s) == ""
+    assert s.asks == [sanguine.player.Ask.PutBack { removed: 2, asked: 3 }, .PutBack { removed: 1, asked: 4 }]
+    // Lists made before the engine knew of it don't take them away again.
+    s.set_queue(lined_up([song("a"), song("d")], ["queue", "context"], ["1", "4"]), 2)
+    assert uids_of(s) == ["1", "2", "3", "4"]
+    s.set_queue(lined_up([song("a"), song("c"), song("d")], ["queue", "context", "context"], ["1", "3", "4"]), 3)
+    assert uids_of(s) == ["1", "2", "3", "4"]
+    s.set_queue(lined_up([song("a"), song("d")], ["queue", "context"], ["1", "4"]), 4)
+    assert uids_of(s) == ["1", "4"]
+}
+
+test "other music, or an engine that starts anew, leaves no Undo for the queue" {
+    for how in 0..3u64 {
+        let s = real()
+        s.set_queue(lined_up([song("a"), song("b")], ["context", "context"], ["1", "2"]))
+        on(mut s, .Unqueue { n: 0, uri: "a", uid: "1", by_key: false })
+        s.say("Link copied", "")
+        if how == 0 { on(mut s, .PlayRow(1)) } else if how == 1 { on(mut s, .PlayList { id: "m", name: "", cover: "" }) } else { s.engine_down("The player stopped. It’s starting again.") }
+        assert !all_said(s).contains("Undo") && all_said(s).contains("Link copied")
+    }
+}
+
+test "Undo puts a song back in its row of a playlist, the right copy of it" {
+    let s = real()
+    s.add_songs("m", "", [song("b"), song("c"), song("b"), song("a")], true, true)
+    on(mut s, .Open(1))
+    let rows = s.rows.clone()
+    on(mut s, .RemoveSong { spot: s.rows[2], row: 2 })
+    assert said(s) == "Song removed from Mix [Undo]"
+    s.asks = []
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert s.rows == rows && s.asks == [sanguine.player.Ask.InsertIn { id: "m", uri: "b", before: "a", before_copy: 0, removed: 1 }]
+    // The last one, while another page is open.
+    on(mut s, .RemoveSong { spot: s.rows[3], row: 3 })
+    on(mut s, .Open(0))
+    s.asks = []
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert s.library.playlists[1].songs == rows && s.asks == [sanguine.player.Ask.InsertIn { id: "m", uri: "a", before: "", before_copy: 0, removed: 2 }]
+    // With the playlist goes its Undo.
+    on(mut s, .Open(1))
+    on(mut s, .RemoveSong { spot: s.rows[0], row: 0 })
+    s.set_playlists([sanguine.library.Playlist { name: "Theirs", id: "t", state: .Waiting }])
+    assert all_said(s) == ""
+}
+
+priv fn own_names(s: App) -> str { std.text.join([s.library.playlists[i].name.clone() for i in s.own_lists()], " ") }
+
+priv fn three_lists() -> App {
+    let s = real()
+    s.set_playlists([sanguine.library.Playlist { name: "A", id: "spotify:playlist:a", mine: true }, sanguine.library.Playlist { name: "B", id: "spotify:playlist:b" }, sanguine.library.Playlist { name: "C", id: "spotify:playlist:c", mine: true }])
+    s.asks = []
+    s
+}
+
+test "Undo brings a playlist back where it was, deleted or only taken out" {
+    for (id, words) in [("spotify:playlist:b", "Playlist removed from library [Undo]"), ("spotify:playlist:a", "Playlist deleted [Undo]"), ("spotify:playlist:c", "Playlist deleted [Undo]")] {
+        let s = three_lists()
+        let was = [sanguine.library.Playlist { songs: [], ..p.clone() } for p in s.library.playlists if p.id != "liked"]
+        if id == "spotify:playlist:b" { on(mut s, .KeepList { id: id.clone(), on: false }) } else { on(mut s, .AskDelete(id.clone())); on(mut s, .DeletePlaylist) }
+        assert said(s) == words && own_names(s) != "Liked Songs A B C"
+        // The engine's list has come by the time most people press it.
+        let without = [p.clone() for p in was if p.id != id]
+        s.set_playlists(without)
+        s.asks = []
+        on(mut s, .TakeToast(s.toasts.list[0].id))
+        assert own_names(s) == "Liked Songs A B C" && all_said(s) == ""
+        assert s.asks[0] == sanguine.player.Ask.BringBack { id: id.clone(), before: if id == "spotify:playlist:a" { "spotify:playlist:b" } else if id == "spotify:playlist:b" { "spotify:playlist:c" } else { "" } }
+        // One made before that doesn't take it away.
+        s.set_playlists(without)
+        assert own_names(s) == "Liked Songs A B C"
+        s.moved(id)
+        s.set_playlists(without)
+        assert own_names(s) != "Liked Songs A B C"
+    }
+}
+
+test "a failure takes the place of what was said as done, and Try again does it once more" {
+    let s = three_lists()
+    on(mut s, .KeepList { id: "spotify:playlist:b", on: false })
+    let ask = s.asks[0].clone()
+    s.went_wrong("Couldn’t remove the playlist", "Try again", .Some(ask.clone()))
+    s.settled("spotify:playlist:b", false)
+    s.set_playlists([sanguine.library.Playlist { songs: [], ..p.clone() } for p in three_lists().library.playlists if p.id != "liked"])
+    assert all_said(s) == "Couldn’t remove the playlist [Try again]" && s.toasts.list[0].tone == .Failed
+    s.asks = []
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert s.asks == [ask] && all_said(s) == "Playlist removed from library [Undo]"
+    // Of three taken from the queue, one stayed.
+    let s = real()
+    s.set_queue(lined_up([song("a"), song("b"), song("c")], ["context", "context", "context"], ["1", "2", "3"]))
+    s.asks = []
+    for _ in 0..3u64 { on(mut s, .Unqueue { n: 0, uri: s.up_next[0].song.uri.clone(), uid: s.up_next[0].uid.clone(), by_key: false }) }
+    s.set_queue(lined_up([song("b")], ["context"], ["2"]), 3)
+    s.went_wrong("Couldn’t remove the song", "Try again", .Some(s.asks[1].clone()))
+    assert all_said(s) == "Couldn’t remove the song [Try again], 2 songs removed from queue [Undo]"
+    on(mut s, .TakeToast(s.toasts.list[1].id))
+    assert s.coming() == 0 && all_said(s) == "3 songs removed from queue [Undo]"
+}
+
+test "a song that couldn't be put in a new playlist isn't said to be in it" {
+    let s = real()
+    s.making = [Making { name: "Trip", songs: [s.rows[0]] }]
+    s.set_playlists([sanguine.library.Playlist { name: "Trip", id: "new", mine: true }])
+    s.created("new")
+    let ask = [a.clone() for a in s.asks if a is .AddTo { .. }][0].clone()
+    assert said(s) == "Song added to Trip"
+    s.went_wrong("Couldn’t add the song", "Try again", .Some(move ask))
+    assert all_said(s) == "Couldn’t add the song. Try again."
+}
+
+test "a setting Spotify kept is only said beside it while the settings are open" {
+    for ask in [sanguine.player.Ask.Quality(2), .Tune(.Gapless(true))] {
+        let s = real()
+        on(mut s, .OpenSettings)
+        s.went_wrong("Couldn’t change the setting", "Try again later", .Some(ask.clone()))
+        assert all_said(s) == ""
+        // Anything else that goes wrong meanwhile is said, in whatever words.
+        s.went_wrong("Couldn’t open the profile", "Try again later", .None)
+        assert all_said(s) == "Couldn’t open the profile. Try again later."
+    }
+}
+
+test "the last toast can go while the pointer spreads them" {
+    let b = Bench.new(real())
+    b.does(.Open(1))
+    b.does(.RemoveSong { spot: b.s.rows[0], row: 0 })
+    b.s.toasts.over = true
+    let _ = b.s.tend_toasts()
+    b.after(300)
+    assert b.s.toasts.spread
+    b.s.went_wrong("No connection", "Check the internet", .Some(b.s.asks[b.s.asks.len() - 1].clone()))
+    b.after(20)
+    assert all_said(b.s) == "" && b.moves()
+    let _ = b.s.tend_toasts()
+    b.after(400)
+    assert !b.s.toasts.spread && !b.moves()
+}
+
+test "a song that may have been put back already isn't offered to be put back again" {
+    let s = real()
+    on(mut s, .Open(1))
+    on(mut s, .RemoveSong { spot: s.rows[0], row: 0 })
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    s.went_wrong("Couldn’t put the song back", "Try again", .Some(s.asks[s.asks.len() - 1].clone()))
+    assert all_said(s) == "Couldn’t put the song back. Check the playlist."
+}
+
+test "without a connection the change is taken back, and the player bar says why" {
+    let s = real()
+    on(mut s, .Open(1))
+    on(mut s, .RemoveSong { spot: s.rows[0], row: 0 })
+    s.went_wrong("No connection", "Check your internet", .Some(s.asks[s.asks.len() - 1].clone()))
+    assert all_said(s) == "" && s.offline
+}
+
+test "a song that doesn't start says so once, and Try again plays it" {
+    let s = real()
+    s.play_error = ""
+    on(mut s, .PlayRow(1))
+    let ask = [a.clone() for a in s.asks if a is .PlayFrom { .. }][0].clone()
+    let stopped = sanguine.player.Player { error: "Couldn’t play that. Try again.", ..playing("b", .Paused) }
+    s.heard(stopped.clone())
+    s.heard(stopped.clone())
+    assert all_said(s) == "Couldn’t play that [Try again]" && s.toasts.list[0].deeds.len() == 1 && headline(s).1 == "Ann, Bob"
+    s.asks = []
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert s.asks[0] == ask && s.player.status == .Loading && s.pending == "b"
+    s.heard(playing("b", .Playing))
+    s.heard(sanguine.player.Player { error: "Couldn’t resume the music. Pick a song to play.", ..playing("b", .Paused) })
+    assert said(s) == "Couldn’t resume the music. Pick a song to play."
+}
+
+test "liking says so from a menu and not from a heart, and a playlist's check mark is enough" {
+    let s = real()
+    on(mut s, .Like("c"))
+    assert all_said(s) == ""
+    on(mut s, .OpenMenu { about: .Row(0), x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
+    on(mut s, .TakeChoice { more: false, at: 0 })
+    assert said(s) == "Song removed from Liked Songs"
+    s.went_wrong("Couldn’t remove from Liked Songs", "Try again", .Some(s.asks[s.asks.len() - 1].clone()))
+    assert all_said(s) == "Couldn’t remove from Liked Songs [Try again]"
+    s.clear_toasts()
+    on(mut s, .OpenMenu { about: .Row(0), x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
+    on(mut s, .PutSong { spot: s.rows[0], id: "m" })
+    assert all_said(s) == "" && s.menu.open
+    s.went_wrong("Couldn’t add the song", "Try again", .Some(s.asks[s.asks.len() - 1].clone()))
+    assert all_said(s) == "Couldn’t add the song [Try again]"
+}
+
+test "a playlist is said to be in the library once it is" {
+    let s = real()
+    on(mut s, .Visit { id: "spotify:playlist:x", name: "X", cover: "" })
+    on(mut s, .KeepList { id: "spotify:playlist:x", on: true })
+    assert all_said(s) == ""
+    s.set_playlists([sanguine.library.Playlist { name: "X", id: "spotify:playlist:x" }, sanguine.library.Playlist { name: "Mix", id: "m", mine: true }])
+    assert said(s) == "Playlist added to library"
+}
+
+test "playing, skipping and the rest of the player say nothing" {
+    let s = real()
+    s.set_queue(lined_up([song("a"), song("b")], ["context", "context"], ["1", "2"]))
+    for m in [Msg.PlayRow(0), .Toggle, .Next, .Previous, .Shuffle, .NextRepeat, .Volume(20), .Mute, .Scrub(5), .ScrubEnd, .SkipTo(1), .Like("a")] { on(mut s, m.clone()) }
+    assert all_said(s) == ""
+}

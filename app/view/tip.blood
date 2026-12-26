@@ -1,0 +1,94 @@
+/// The words beside a link that is only a name, such as an album in a song's row, and beside a button that is only an
+/// icon. They follow what the window knows of the pointer, so the rows have no part in it. They come and go as the
+/// names beside the library's icons do.
+namespace sanguine
+
+/// How long the pointer rests on a link before the first one. Rows are crossed all the time, icons are not.
+pub const TIP_WAIT_MS: i64 = 500
+
+/// How soon after leaving a link the next one's words come at once: about as long as it takes from row to row.
+const TIP_WARM_MS: u64 = 400
+
+/// The room between the words and the link. Under it there has to be room for the pointer, too.
+const TIP_ABOVE: f32 = 4.0
+const TIP_BELOW: f32 = 24.0
+const TIP_H: f32 = 29.0
+
+/// The least room to the edge of the window.
+const TIP_EDGE: f32 = 9.0
+
+/// The only button in a menu that is no more than an icon.
+const SEARCH_AGAIN: str = "Search again"
+
+/// Notes the link `id`, at `place` in the window, that the pointer is on now. Answers whether anything looks different.
+pub fn App.point_tip(mut s: App, id: ui.Id, link: Option<Link>, place: Option<ui.Rect>, pressed: bool) -> bool {
+    let shown = s.tip_shows()
+    // One that was put away can come back once the pointer has been elsewhere.
+    if s.tip_hidden != 0 && id.bits != s.tip_hidden {
+        if s.named == s.tip_hidden { s.named = 0 }
+        s.tip_hidden = 0
+    }
+    let next = if link is .Some(l) && l.words != "" && place is .Some(at) && (!s.menu.open || l.words == SEARCH_AGAIN) && !s.hands_full() { Option<Tip>.Some(Tip { words: l.words.clone(), at }) } else { Option<Tip>.None }
+    if next is .None {
+        // The icon strip may be saying a name of its own.
+        if s.tip is .Some(_) { s.leave_side(); if shown { s.tip_left = s.now_ms } }
+        return shown
+    }
+    if pressed { s.tip = move next; s.named = id.bits; s.hide_tip(); return shown }
+    if id.bits == s.named {
+        if s.tip is .None { return false }
+        s.tip = move next
+        return shown
+    }
+    if s.now_ms < s.tip_left + TIP_WARM_MS { s.names = .Next }
+    let _ = s.name_at(id.bits)
+    s.tip = move next
+    shown || s.tip_shows()
+}
+
+/// What the part `id` at `at` says under the pointer: where it leads, or, for an icon, the name `said` that a screen
+/// reader is given. A button that is square is only an icon. Those in the library say theirs beside it themselves.
+pub fn App.tip_of(s: App, id: ui.Id, said: str, at: Option<ui.Rect>) -> Option<Link> {
+    if s.link_at(id) is .Some(link) { return .Some(link) }
+    let .Some(r) = at else { return .None }
+    let in_library = r.y >= TITLE_H && r.y < s.view_h - PLAYER_H && r.x + r.w <= s.side_width(s.view_w)
+    if said == "" || in_library || r.w != r.h || r.w > TOP_PLAY { return .None }
+    .Some(Link { id: "", cover: "", words: said.clone() })
+}
+
+/// Puts the words away until the pointer comes to another link, or back to this one.
+fn App.hide_tip(mut s: App) {
+    if s.tip is .None { return }
+    s.tip = .None
+    s.tip_hidden = s.named
+    s.names = .Off
+    s.tip_left = 0
+}
+
+fn App.tip_shows(s: App) -> bool { s.tip is .Some(_) && s.names is .First | .Next }
+
+pub fn App.tip_waits(s: App) -> bool { s.tip is .Some(_) && s.names is .Waiting }
+
+/// Whether the link is no longer where its words think it is.
+pub fn App.tip_astray(s: App, place: Option<ui.Rect>) -> bool { s.tip is .Some(t) && place != .Some(t.at) }
+
+/// Where words `wide` across go for a link at `at`, in a window `w` wide: over its middle, or under it where there is no room.
+fn tip_place(at: ui.Rect, wide: f32, w: f32) -> (f32, f32) {
+    let above = at.y - TIP_ABOVE - TIP_H
+    let left = std.f32.clamp(at.x + (at.w - wide) / 2.0, TIP_EDGE, std.f32.max(w - TIP_EDGE - wide, TIP_EDGE))
+    (std.f32.round(left), std.f32.round(if above >= TIP_EDGE { above } else { at.y + at.h + TIP_BELOW }))
+}
+
+fn link_tip(mut v: ui.View<Msg>, s: App, k: Look) {
+    if !s.tip_shows() { return }
+    let .Some(t) = s.tip else { return }
+    let tag = v.lookup_style(k.name_tag)
+    let wide = std.f32.ceil(v.measure_text(t.words, v.lookup_style(k.strong).font)) + tag.pad.left + tag.pad.right
+    let (left, top) = tip_place(t.at, wide, v.width())
+    // It takes no room, and nothing in it hears the pointer.
+    v.stack("tip", ui.Box { h: .Fixed { pt: 0.0 }, style: name_fade(s, k) }) { mut v =>
+        v.row("place", ui.Box { pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.row("box", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: TIP_H }, style: k.name_tag }) { mut v => v.text_box("t", t.words, .Fill, .Fixed { pt: ONE_LINE }, k.strong) }
+        }
+    }
+}

@@ -1,0 +1,212 @@
+namespace sanguine.library
+
+test "search needs every word, in any order, ignoring case" {
+    let l = Library {}
+    let _ = l.place(Song.new("a", "Paper Lanterns", "Mara Vale", "Small Hours", 60_000))
+    let _ = l.place(Song.new("b", "Paper Drive", "Juno Park", "Blue Room", 120_000))
+    assert l.search("PAPER") == [0, 1]
+    assert l.search("vale paper") == [0]
+    assert l.search("paper zebra").len() == 0
+    assert l.search("   ").len() == 0
+    assert l.length_text([0, 1]) == "3 min"
+}
+
+test "pages join up, and a song in two playlists is kept once" {
+    let l = Library {}
+    l.playlists.push(Playlist { name: "Liked Songs", id: LIKED, state: .Waiting })
+    l.playlists.push(Playlist { name: "Mix", id: "m", state: .Waiting })
+    let a = Song.new("a", "A", "", "", 1)
+    let b = Song.new("b", "B", "", "", 1)
+    l.add_songs(LIKED, [a.clone()], true, false)
+    assert l.playlists[0].state == Fill.Loading
+    l.add_songs(LIKED, [b.clone()], false, true)
+    l.add_songs("m", [b.clone(), a.clone()], true, true)
+    l.add_songs("gone", [a.clone()], true, true)
+    assert l.playlists[0].songs == [0, 1]
+    assert l.playlists[1].songs == [1, 0]
+    assert l.songs.len() == 2
+    assert l.playlists[0].state == Fill.Done
+}
+
+test "liking moves a song to the top of Liked Songs, and unliking takes it out" {
+    let l = Library {}
+    l.playlists.push(Playlist { name: "Liked Songs", id: LIKED })
+    l.playlists.push(Playlist { name: "Mix", id: "m" })
+    let a = Song.new("a", "A", "", "", 1)
+    let b = Song.new("b", "B", "", "", 1)
+    l.add_songs(LIKED, [a.clone()], true, true)
+    l.add_songs("m", [b.clone()], true, true)
+    assert l.is_liked("a") && !l.is_liked("b")
+    l.like("b", true)
+    l.like("b", true)
+    assert l.playlists[0].songs == [1, 0]
+    l.like("a", false)
+    assert l.playlists[0].songs == [1]
+    assert l.playlists[1].songs == [1]
+}
+
+test "a fresh list of playlists keeps loaded songs, drops deleted ones and keeps visits" {
+    let l = Library {}
+    l.set_playlists([Playlist { name: "Mix", id: "m", state: .Waiting }, Playlist { name: "Gone", id: "g", state: .Waiting }])
+    l.add_songs("m", [Song.new("a", "A", "", "", 1)], true, true)
+    l.playlists.push(Playlist { name: "Album", id: "spotify:album:x", visiting: true })
+    l.set_playlists([Playlist { name: "New", id: "n", state: .Waiting }, Playlist { name: "Mix renamed", id: "m", state: .Waiting, mine: true }])
+    let names: Vec<str> = []
+    for p in l.playlists { names.push(p.name.clone()) }
+    assert names == ["Liked Songs", "New", "Mix renamed", "Album"]
+    assert l.playlists[2].songs == [0] && l.playlists[2].state == Fill.Done && l.playlists[2].mine
+}
+
+test "searching prepares songs once, including ones added since the last search" {
+    let l = Library {}
+    l.playlists.push(Playlist { name: "Mix", id: "m" })
+    l.add_songs("m", [Song.new("a", "Paper Lanterns", "Mara Vale", "Small Hours", 1)], true, false)
+    assert l.hay.len() == 0
+    assert l.search("PAPER vale") == [0] && l.hay.len() == 1
+    l.add_songs("m", [Song.new("b", "Paper Drive", "Juno Park", "Blue Room", 1)], false, true)
+    assert l.playlists[0].songs == [0, 1] && l.hay.len() == 1
+    assert l.search("paper") == [0, 1] && l.search("blue room") == [1] && l.hay.len() == 2
+    l.add_songs("m", [Song.new("b", "Paper Drive", "Juno Park", "Blue Room", 1)], true, true)
+    assert l.playlists[0].songs == [1]
+}
+
+test "a saved list that comes in parts shows only once it is whole" {
+    let l = Library {}
+    l.playlists.push(Playlist { name: "Liked Songs", id: LIKED })
+    l.playlists.push(Playlist { name: "Mix", id: "m", state: .Loading })
+    l.add_songs(LIKED, [real(1, 1), real(2, 1)], true, true)
+    l.gather(LIKED, [real(2, 1), real(3, 1)], true)
+    // Parts of two lists can come by turns.
+    l.gather("m", [real(1, 1)], true)
+    l.gather(LIKED, [real(4, 2)], false)
+    l.gather("gone", [real(9, 9)], true)
+    assert l.playlists[0].songs == [0, 1] && l.is_liked(real(1, 1).uri) && !l.is_liked(real(3, 1).uri) && l.playlists[1].songs.len() == 0 && l.playlists[1].state == Fill.Loading
+    l.add_songs(LIKED, [real(5, 2)], false, true)
+    assert [l.song(i) for i in l.playlists[0].songs] == [real(2, 1), real(3, 1), real(4, 2), real(5, 2)] && l.hearts.len() == 4
+    assert !l.is_liked(real(1, 1).uri) && l.is_liked(real(2, 1).uri) && l.is_liked(real(5, 2).uri) && l.playlists[1].songs.len() == 0
+    l.add_songs("m", [real(5, 2)], false, true)
+    assert [l.song(i) for i in l.playlists[1].songs] == [real(1, 1), real(5, 2)] && l.playlists[1].state == Fill.Done && l.hearts.len() == 4
+    // Parts that never came to an end are dropped once the list is told afresh.
+    l.gather("m", [real(3, 1)], true)
+    l.add_songs("m", [real(2, 1)], true, false)
+    l.add_songs("m", [real(4, 2)], false, true)
+    assert [l.song(i) for i in l.playlists[1].songs] == [real(2, 1), real(4, 2)] && l.coming.len() == 0 && l.spot_of(real(9, 9).uri) is .None
+}
+
+test "a search looks through names once for all their songs, and finds a word in any of the three" {
+    let l = Library {}
+    for n in 0..6u64 { let _ = l.place(real(n, n / 3)) }
+    let _ = l.place(Song.new("bare", "Lonely Only", "", "", 1))
+    let _ = l.place(Song.new("title", "", "Only Lonely", "Tides Out", 1))
+    assert l.search("only") == [0, 1, 2, 3, 4, 5, 6, 7] && l.search("only hours") == [0, 1, 2, 3, 4, 5]
+    assert l.search("tides") == [0, 1, 2, 3, 4, 5, 7] && l.search("know tides mara") == [0, 1, 2, 3, 4, 5] && l.search("lonely") == [6, 7]
+    // Addresses are no names, and words don't run from one text into the next.
+    assert l.search("spotify").len() == 0 && l.search("scdn").len() == 0 && l.search("tidessmall").len() == 0
+    let _ = l.place(Song.new("late", "Later", "New Tides", "", 1))
+    assert l.search("tides new") == [8] && l.search("tides out") == [7]
+}
+
+test "Spotify's DJ is left out, but not a playlist that shares its name" {
+    let l = Library {}
+    l.set_playlists([Playlist { name: "DJ", id: "spotify:playlist:37i9dQZF1EYkqdzj48dyYq" }, Playlist { name: "DJ", id: "spotify:playlist:mine" }])
+    assert l.playlists.len() == 2 && l.playlists[1].id == "spotify:playlist:mine"
+}
+
+test "search finds songs in any script, whatever the case or width" {
+    let l = Library {}
+    for title in ["夜に駆ける", "봄날", "Τα Παιδιά του Πειραιά", "Группа Крови", "ＦＵＬＬ　ＭＯＯＮ", "ﾃｰｾﾞ ﾊﾟﾚｰﾄﾞ", "حبيبي", "Đời"] { let _ = l.place(Song.new(title, title, "", "", 1)) }
+    assert l.search("駆ける") == [0]
+    assert l.search("봄") == [1]
+    assert l.search("ΠΕΙΡΑΙΆ") == [2]
+    assert l.search("КРОВИ группа") == [3]
+    assert l.search("full moon") == [4]
+    assert l.search("テーゼ パレード") == [5]
+    assert l.search("حبيب") == [6]
+    assert l.search("đời") == [7]
+    assert l.search("ｆｕｌｌ　ｍｏｏｎ") == [4]
+}
+
+/// A song as Spotify names things.
+priv fn real(n: u64, album: u64) -> Song {
+    Song {
+        uri: "spotify:track:4uLU6hMCjMI75M1A2tKUQ$n", title: "Somewhere Only We Know (Remastered) $n", artist: "Mara Vale, The Low Tides", album: "Small Hours $album", duration_ms: 200_000 + n,
+        cover: "https://i.scdn.co/image/ab67616d0000b273aabbccddeeff0011223344$album", artist_uri: "spotify:artist:0OdUWJ0sBjDrqHygGUXeC$album", album_uri: "spotify:album:1DFixLWuPkv3KT3TnV35m$album",
+    }
+}
+
+test "a song comes back from the library as it went in" {
+    let l = Library {}
+    let odd = Song { uri: "\u{1}odd", title: "", artist: "\u{5}", album: "spotify:track:", duration_ms: 0, cover: "file:///tmp/a.jpg", artist_uri: "", album_uri: "local" }
+    let long = Song { duration_ms: 9_000_000_000, ..real(9, 9) }
+    for song in [real(1, 1), real(2, 1), odd.clone(), real(3, 2)] { let _ = l.place(song) }
+    assert l.song(0) == real(1, 1) && l.song(1) == real(2, 1) && l.song(2) == odd && l.song(3) == real(3, 2)
+    assert l.uri(3) == real(3, 2).uri && l.cover(1) == real(1, 1).cover && l.artist(0) == "Mara Vale, The Low Tides" && l.ms(1) == 200_002
+    assert l.spot_of(real(2, 1).uri) == .Some(1) && l.spot_of(odd.uri) == .Some(2) && l.spot_of("spotify:track:none") is .None && l.spot_of("") is .None
+    // The first one stays.
+    assert l.place(Song { title: "Other", ..real(1, 1) }) == 0 && l.song(0).title == real(1, 1).title && l.songs.len() == 4
+    // Longer than 24 days is kept as that.
+    assert l.song(l.place(long)).duration_ms == 0x7FFF_FFFF && !l.song(4).explicit
+}
+
+test "a song keeps whether it is explicit, and a copy that says so marks the one kept" {
+    let l = Library {}
+    let long = Song { duration_ms: 9_000_000_000, explicit: true, ..real(9, 9) }
+    let _ = l.place(real(1, 1))
+    assert l.place(Song { explicit: true, ..real(2, 1) }) == 1 && l.song(1) == Song { explicit: true, ..real(2, 1) } && l.ms(1) == 200_002
+    assert !l.song(0).explicit && l.place(Song { explicit: true, ..real(1, 1) }) == 0 && l.song(0) == Song { explicit: true, ..real(1, 1) }
+    // A copy that doesn't say so takes nothing away.
+    assert l.place(real(1, 1)) == 0 && l.song(0).explicit && l.songs.len() == 2
+    let at = l.place(long)
+    assert l.song(at).explicit && l.ms(at) == 0x7FFF_FFFF && l.length([0, 1]) == 400_003
+}
+
+test "what songs of one album have alike is kept once" {
+    let l = Library {}
+    for n in 0..30u64 { let _ = l.place(real(n, n / 10)) }
+    // An artist's name, and for each of three albums its name, its address, its artist's and its picture's.
+    assert l.names.len() == 1 + 3 * 4
+    assert l.songs_by([0, 5, 10, 25, 29], real(0, 2).artist_uri) == [25, 29] && l.songs_by([0, 1], "spotify:artist:nobody").len() == 0
+    assert l.most_of([29, 0, 1, 11, 2], .Album, 5) == [(0, 3), (29, 1), (11, 1)] && l.most_of([29, 0, 1, 11, 2], .Artist, 1) == [(0, 3)]
+    assert l.artist_key(0) == l.artist_key(9) && l.artist_key(0) != l.artist_key(10)
+    // No address is none, not one more.
+    let bare = l.place(Song.new("bare", "Bare", "X", "Y", 1))
+    assert l.most_of([bare, bare], .Album, 5).len() == 0 && l.songs_by([bare, 0], "") == [bare]
+}
+
+test "a heart goes by the song's whole address" {
+    let l = Library {}
+    l.playlists.push(Playlist { name: "Liked Songs", id: LIKED })
+    l.add_songs(LIKED, [real(1, 1), real(2, 1)], true, true)
+    let other = l.place(real(3, 1))
+    assert l.is_liked(real(1, 1).uri) && l.is_liked(real(2, 1).uri) && !l.is_liked(real(3, 1).uri) && !l.is_liked("4uLU6hMCjMI75M1A2tKUQ1")
+    l.like(real(3, 1).uri, true)
+    assert l.is_liked(real(3, 1).uri) && l.playlists[0].songs == [other, 0, 1]
+    l.like(real(1, 1).uri, false)
+    assert !l.is_liked(real(1, 1).uri) && l.playlists[0].songs == [other, 1]
+    // One that isn't in the library has a heart all the same.
+    l.like("spotify:track:elsewhere", true)
+    assert l.is_liked("spotify:track:elsewhere") && l.playlists[0].songs == [other, 1]
+}
+
+test "a song put in another's place takes it, with a new address too" {
+    let l = Library {}
+    for n in 0..3u64 { let _ = l.place(real(n, 0)) }
+    l.put(1, Song { title: "New", ..real(1, 0) })
+    assert l.song(1).title == "New" && l.spot_of(real(1, 0).uri) == .Some(1) && l.songs.len() == 3
+    l.put(1, Song { uri: "spotify:track:moved", ..real(1, 0) })
+    assert l.song(1).uri == "spotify:track:moved" && l.spot_of("spotify:track:moved") == .Some(1) && l.spot_of(real(1, 0).uri) is .None
+    assert l.song(0) == real(0, 0) && l.song(2) == real(2, 0) && l.songs.len() == 3
+}
+
+test "a fresh list of playlists keeps what is known about who made each" {
+    let l = Library {}
+    l.set_playlists([Playlist { name: "Theirs", id: "t", state: .Waiting }])
+    let i = l.find("t") ?? 0
+    l.playlists[i].by = "Ann"
+    l.playlists[i].by_uri = "spotify:user:ann"
+    l.playlists[i].year = 1999
+    l.playlists[i].kind = "ep"
+    l.set_playlists([Playlist { name: "Theirs", id: "t", state: .Waiting }])
+    let p = l.playlists[l.find("t") ?? 0]
+    assert p.by == "Ann" && p.by_uri == "spotify:user:ann" && p.year == 1999 && p.kind == "ep"
+}

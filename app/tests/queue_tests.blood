@@ -1,0 +1,405 @@
+namespace sanguine
+
+/// These songs coming up, why each is there, and their uids.
+fn lined_up(songs: Vec<sanguine.library.Song>, from: Vec<str>, uids: Vec<str> = []) -> Vec<Coming> {
+    [Coming { song: songs[i].clone(), from: from[i].clone(), uid: if i < uids.len() { uids[i].clone() } else { "" } } for i in 0..songs.len()]
+}
+
+/// A window with these songs coming up. A song's uid is where it was at first, so the same song twice has two.
+priv fn coming_up(songs: Vec<str>) -> App {
+    let s = real()
+    s.view_w = OPEN_W
+    s.view_h = OPEN_H
+    s.set_queue(lined_up([song(uri) for uri in songs], ["context" for _ in songs], ["$i" for i in 0..songs.len()]))
+    on(mut s, .ToggleQueue)
+    s.asks = []
+    s
+}
+
+/// The songs coming up, by their uids.
+priv fn left(s: App) -> str { std.text.join(uids_of(s), " ") }
+
+fn uids_of(s: App) -> Vec<str> { [q.uid.clone() for q in s.up_next] }
+
+/// The engine tells of the songs with these uids, out of `a b c d e`.
+priv fn told(mut s: App, uids: Vec<str>, removed: u64) {
+    let next: Vec<sanguine.library.Song> = []
+    for uid in uids { let at = std.num.parse_u64(uid) ?? 0; next.push(song("abcde"[at..at + 1])) }
+    s.set_queue(lined_up(next, ["context" for _ in uids], uids), removed)
+}
+
+priv fn unqueue_at(s: App, i: u64) -> Msg { .Unqueue { n: i, uri: s.up_next[i].song.uri.clone(), uid: s.up_next[i].uid.clone(), by_key: false } }
+
+priv fn draws(mut w: ui.Scene<Msg>, s: App) {
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+}
+
+priv fn shows(s: App) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(512, s.view_w, s.view_h)
+    draws(mut w, s)
+    w
+}
+
+priv fn row_part(s: App, i: u64) -> ui.Id { s.queue_row_id(i).child("row") }
+
+priv fn dots_at(s: App, i: u64) -> ui.Id { row_part(s, i).child("dots").child("more") }
+
+test "removing a song takes out that one, says so and asks the engine" {
+    let s = coming_up(["x", "y", "x"])
+    on(mut s, unqueue_at(s, 2))
+    assert left(s) == "0 1" && said(s) == "Song removed from queue [Undo]"
+    assert s.asks == [sanguine.player.Ask.RemoveFromQueue { n: 2, uri: "x", uid: "2", asked: 1 }]
+    // The last one, and then nothing is there to remove.
+    let gone = unqueue_at(s, 1)
+    on(mut s, gone.clone())
+    on(mut s, unqueue_at(s, 0))
+    on(mut s, move gone)
+    assert s.coming() == 0 && s.asks.len() == 3
+}
+
+test "songs removed one after another stay away until the engine knows of each" {
+    let s = coming_up(["a", "b", "c", "d"])
+    on(mut s, unqueue_at(s, 1))
+    on(mut s, unqueue_at(s, 1))
+    assert left(s) == "0 3"
+    // One told before either was heard of, one after the first, and one after both.
+    told(mut s, ["0", "1", "2", "3"], 0)
+    assert left(s) == "0 3"
+    told(mut s, ["0", "2", "3"], 1)
+    assert left(s) == "0 3" && s.queue_edits.len() == 1
+    told(mut s, ["0", "3"], 2)
+    assert left(s) == "0 3" && s.queue_edits.len() == 0
+    // It failed: the engine knows of both and has one again.
+    told(mut s, ["0", "2", "3"], 2)
+    assert left(s) == "0 2 3"
+}
+
+test "a song that moved up is the one that goes" {
+    let s = coming_up(["a", "b", "c"])
+    let late = unqueue_at(s, 2)
+    s.set_queue(lined_up([song("b"), song("c")], ["context", "context"], ["1", "2"]))
+    on(mut s, move late)
+    assert left(s) == "1" && s.asks == [sanguine.player.Ask.RemoveFromQueue { n: 1, uri: "c", uid: "2", asked: 1 }]
+}
+
+test "every song coming up can be removed from its menu, and only there" {
+    let s = coming_up(["x", "y", "z"])
+    s.up_next[0].from = "queue"
+    s.up_next[2].from = "autoplay"
+    for i in 0..3u64 {
+        on(mut s, .OpenMenu { about: .Coming(i), x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
+        assert offered(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Remove from queue", "Add to queue", "Go to artist", "Go to album"]
+    }
+    on(mut s, .TakeChoice { more: false, at: 2 })
+    assert left(s) == "0 1" && !s.menu.open
+    on(mut s, .OpenMenu { about: .Row(0), x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
+    assert !offered(s.menu.items).contains("Remove from queue")
+}
+
+test "an open menu stays with its song while the queue moves on" {
+    let s = coming_up(["a", "b", "c"])
+    on(mut s, .OpenMenu { about: .Coming(2), x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
+    s.set_queue(lined_up([song("b"), song("c")], ["context", "context"], ["1", "2"]))
+    assert s.menu.open && s.menu.about == .Some(.Coming(1))
+    on(mut s, .TakeChoice { more: false, at: 2 })
+    assert left(s) == "1"
+}
+
+test "the three dots open the menu and don't play, a click selects and the mark plays" {
+    let s = coming_up(["x", "y"])
+    let w = shows(s)
+    let r = w.rect_of(dots_at(s, 1)) ?? ui.Rect.zero()
+    assert r.w == MORE_W && r.h == MORE_W
+    // They show once the pointer is there.
+    w.input_with(mut s, .Move { x: r.x + 14.0, y: r.y + 14.0 }, show, update_into)
+    draws(mut w, s)
+    press(mut w, mut s, r.x + 14.0, r.y + 14.0)
+    assert s.asks == [sanguine.player.Ask.Holders("y")]
+    assert s.menu.about == .Some(.Coming(1))
+    assert s.menu.open
+    s.asks = []
+    on(mut s, .CloseMenu)
+    draws(mut w, s)
+    let words = rect(w, row_part(s, 1).child("song").child("words"))
+    press(mut w, mut s, words.x + 60.0, words.y + 10.0)
+    assert s.asks.len() == 0 && s.picked_coming() == [1]
+    let c = w.rect_of(row_part(s, 1).child("song").child("cover")) ?? ui.Rect.zero()
+    press(mut w, mut s, c.x + 16.0, c.y + 16.0)
+    assert s.player.track.uri == "y"
+    assert s.asks == [sanguine.player.Ask.SkipTo(2)]
+}
+
+test "Delete removes the song the keys are on and leaves them in the list" {
+    let s = coming_up(["a", "b", "c"])
+    let w = shows(s)
+    w.input_with(mut s, .Focus { id: s.queue_row_id(1) }, show, update_into)
+    w.input_with(mut s, .Key { key: .Delete }, show, update_into)
+    draws(mut w, s)
+    assert left(s) == "0 2" && s.by_key && w.focused() == s.queue_row_id(1)
+    w.input_with(mut s, .Key { key: .Delete }, show, update_into)
+    draws(mut w, s)
+    w.input_with(mut s, .Tick { now_ns: w.now_ns + 1_000_000 }, show, update_into)
+    assert left(s) == "0" && w.focused() == s.queue_row_id(0)
+    w.input_with(mut s, .Key { key: .Delete }, show, update_into)
+    assert s.coming() == 0 && s.asks.len() == 3
+}
+
+priv fn rect(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect { w.rect_of(id) ?? ui.Rect.zero() }
+
+priv fn ends(r: ui.Rect) -> f32 { r.x + r.w }
+
+test "all in the strip starts and ends as far from its sides" {
+    let s = coming_up(["x", "y"])
+    s.up_next[0].song.title = "A title much longer than there is room for in a strip as narrow as this one is"
+    s.player.track = song("now")
+    let w = shows(s)
+    let inside = ui.key("root").child("body").child("panel").child("inside")
+    let (strip, body) = (rect(w, inside), inside.child("body"))
+    let row = rect(w, row_part(s, 0))
+    assert row.x - strip.x == ends(strip) - ends(row)
+    assert ends(rect(w, inside.child("head").child("close"))) == ends(row)
+    let cover = rect(w, row_part(s, 0).child("song").child("cover"))
+    let dots = rect(w, dots_at(s, 0))
+    assert cover.x - row.x == ends(row) - ends(dots)
+    assert rect(w, inside.child("head").child("t")).x == cover.x && rect(w, body.child("now").child("song").child("cover").child("art")).x == cover.x && rect(w, body.child("next_head").child("t")).x == cover.x
+    let words = rect(w, row_part(s, 0).child("song").child("words"))
+    assert rect(w, body.child("now").child("song").child("words")).x == words.x && ends(words) < dots.x
+    // With a short title nothing is elsewhere.
+    assert rect(w, row_part(s, 1).child("song").child("words")).w == words.w && rect(w, dots_at(s, 1)).x == dots.x
+}
+
+test "the song playing stops with a click in the strip and goes on with another, and has the menu of three dots" {
+    let s = coming_up(["x"])
+    s.heard(playing("now", .Playing))
+    let now = ui.key("root").child("body").child("panel").child("inside").child("body").child("now")
+    let w = shows(s)
+    let r = w.rect_of(now) ?? ui.Rect.zero()
+    assert r.h == QUEUE_ROW - SIDE_GAP
+    s.asks = []
+    for want in [sanguine.player.Ask.Pause, .Resume] {
+        press(mut w, mut s, r.x + 80.0, r.y + 10.0)
+        assert s.asks[s.asks.len() - 1] == want.clone()
+        draws(mut w, s)
+    }
+    let dots = w.rect_of(now.child("dots").child("more")) ?? ui.Rect.zero()
+    // They show once the pointer is there.
+    w.input_with(mut s, .Move { x: dots.x + 15.0, y: dots.y + 15.0 }, show, update_into)
+    draws(mut w, s)
+    press(mut w, mut s, dots.x + 15.0, dots.y + 15.0)
+    assert s.menu.open && s.menu.about == .Some(.Playing) && s.player.busy()
+}
+
+priv fn picks_coming(mut s: App, n: u64, how: Pick) { on(mut s, .PickComing { n, how }) }
+
+priv fn coming_menu(mut s: App, n: u64) { on(mut s, .OpenMenu { about: .PickComing(n), x: 900.0, y: 300.0, above: 300.0, by_key: false, from: ui.Id.none() }) }
+
+priv fn choose_from(mut s: App, words: str, more: bool = false) {
+    let items = if more { s.menu.more } else { s.menu.items }
+    for i in 0..items.len() { if items[i].words == words { on(mut s, .TakeChoice { more, at: i }); return } }
+    assert false
+}
+
+test "songs coming up are selected as in a list, and only there or on the page" {
+    let s = coming_up(["a", "b", "a", "c", "d"])
+    on(mut s, .PickRow { row: 0, how: .Alone })
+    picks_coming(mut s, 1, .Flip)
+    assert s.picked_coming() == [1] && s.picked_rows().len() == 0
+    picks_coming(mut s, 3, .To)
+    assert s.picked_coming() == [1, 2, 3] && s.picks.last == 3 && s.asks.len() == 0
+    // The page's rows are not these, and another page leaves them.
+    assert !s.is_picked(1) && !s.count_text().contains("selected")
+    on(mut s, .Open(1))
+    assert s.picks.count == 3
+    on(mut s, .ByKey(.PickAll))
+    assert s.picked_coming().len() == 5
+    on(mut s, .ByKey(.ClearSearch))
+    assert s.picks.count == 0 && s.panel is .Queue
+    picks_coming(mut s, 0, .Alone)
+    on(mut s, .PickRow { row: 1, how: .Flip })
+    assert s.picked_coming().len() == 0 && s.picked_rows() == [1]
+    picks_coming(mut s, 0, .Alone)
+    on(mut s, .ClosePanel)
+    assert s.picks.count == 0
+}
+
+test "what is selected in the queue follows its songs as it goes on" {
+    let s = coming_up(["a", "b", "c", "d"])
+    picks_coming(mut s, 0, .Alone)
+    picks_coming(mut s, 2, .Flip)
+    // The first one starts.
+    told(mut s, ["1", "2", "3"], 0)
+    assert s.picked_coming() == [1] && s.picks.last == 1
+    // The song goes elsewhere, and one is queued before it.
+    on(mut s, .DragComing { row: 1, dy: 0.0, y: 60.0, stage: .Start })
+    on(mut s, .DragComing { row: 1, dy: 0.0 - QUEUE_ROW, y: 9.0, stage: .Move })
+    on(mut s, .DragComing { row: 1, dy: 0.0 - QUEUE_ROW, y: 9.0, stage: .End })
+    assert left(s) == "2 1 3" && s.picked_coming() == [0]
+    s.set_queue(lined_up([song("z"), song("c"), song("b"), song("d")], ["queue", "context", "context", "context"], ["9", "2", "1", "3"]), s.last_edit)
+    assert s.picked_coming() == [1]
+    // Other music was chosen.
+    s.set_queue(lined_up([song("x"), song("y")], ["context", "context"], ["7", "8"]), s.last_edit)
+    assert s.picks.count == 0
+}
+
+test "several leave the queue in one change and come back to their places in one" {
+    let s = coming_up(["a", "b", "c", "d", "e"])
+    picks_coming(mut s, 0, .Alone)
+    picks_coming(mut s, 2, .To)
+    picks_coming(mut s, 4, .Flip)
+    coming_menu(mut s, 1)
+    assert s.picks.count == 4 && offered(s.menu.items) == ["Add 2 to Liked Songs", "Add to playlist", "Remove 4 from queue", "Add 4 to queue", "Go to artist radio", "Go to artist", "Go to album"]
+    s.asks = []
+    choose_from(mut s, "Remove 4 from queue")
+    let named: Vec<(u64, str, str)> = [(4, "e", "4"), (2, "c", "2"), (1, "b", "1"), (0, "a", "0")]
+    assert left(s) == "3" && s.picks.count == 0 && said(s) == "4 songs removed from queue [Undo]"
+    assert s.asks == [sanguine.player.Ask.RemoveAllFromQueue { songs: named.clone(), asked: 1 }] && s.last_edit == 4
+    // A list from before it, and one the engine told in between, change nothing.
+    told(mut s, ["0", "1", "2", "3", "4"], 0)
+    assert left(s) == "3"
+    s.asks = []
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert left(s) == "0 1 2 3 4" && s.asks == [sanguine.player.Ask.PutAllBack { removed: [4, 3, 2, 1], asked: 5 }] && s.picks.count == 0
+    told(mut s, ["3"], 4)
+    assert left(s) == "0 1 2 3 4"
+    // Refused: all are there again, with one toast that offers it once more.
+    picks_coming(mut s, 0, .Alone)
+    picks_coming(mut s, 1, .To)
+    coming_menu(mut s, 0)
+    choose_from(mut s, "Remove 2 from queue")
+    let ask = s.asks[s.asks.len() - 1].clone()
+    told(mut s, ["0", "1", "2", "3", "4"], s.last_edit)
+    s.went_wrong("Couldn’t remove the songs", "Try again", .Some(ask))
+    assert left(s) == "0 1 2 3 4" && said(s) == "Couldn’t remove the songs [Try again]" && s.toasts.list.len() == 1
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert left(s) == "2 3 4" && said(s) == "2 songs removed from queue [Undo]"
+}
+
+test "another device's queue is changed as this one's, unless it won't have that" {
+    let s = coming_up(["a", "b"])
+    s.others.on = "p"
+    picks_coming(mut s, 0, .Alone)
+    picks_coming(mut s, 1, .To)
+    coming_menu(mut s, 0)
+    choose_from(mut s, "Remove 2 from queue")
+    assert s.coming() == 0 && s.asks[s.asks.len() - 1] is .RemoveAllFromQueue { .. } && said(s) == "2 songs removed from queue [Undo]"
+    on(mut s, .TakeToast(s.toasts.list[0].id))
+    assert left(s) == "0 1"
+    on(mut s, .DragComing { row: 1, dy: 0.0, y: 60.0, stage: .Start })
+    on(mut s, .DragComing { row: 1, dy: 0.0 - QUEUE_ROW, y: 9.0, stage: .Move })
+    on(mut s, .DragComing { row: 1, dy: 0.0 - QUEUE_ROW, y: 9.0, stage: .End })
+    assert left(s) == "1 0" && s.asks[s.asks.len() - 1] is .MoveInQueue { .. }
+    // One that keeps its order may still lose songs, and one that forbids both says so in the menu.
+    s.asks = []
+    s.others.cannot = ["reorder"]
+    on(mut s, .DragComing { row: 1, dy: 0.0, y: 60.0, stage: .Start })
+    assert s.queue_drag is .None
+    on(mut s, unqueue_at(s, 0))
+    assert left(s) == "0"
+    s.others.cannot = ["unqueue", "reorder"]
+    coming_menu(mut s, 0)
+    assert [c.hint.clone() for c in s.menu.items if c.dead && c.words == "Remove from queue"] == [NOT_THERE.clone()]
+    on(mut s, .ByKey(.UnqueueMany))
+    on(mut s, unqueue_at(s, 0))
+    assert s.coming() == 1
+}
+
+test "an action from the menu ends the selection, and a menu that was only looked at doesn't" {
+    let s = coming_up(["a", "b", "c"])
+    s.add_songs("liked", "", [song("a"), song("b"), song("c")], true, true)
+    for queue in [false, true] {
+        for words in ["Add 2 to queue", "Remove 2 from Liked Songs", "Go to artist"] {
+            on(mut s, .Open(0))
+            for n in 0..2u64 { on(mut s, if queue { .PickComing { n, how: .To } } else { .PickRow { row: n, how: .To } }) }
+            let about: About = if queue { .PickComing(0) } else { .Pick(0) }
+            on(mut s, .OpenMenu { about: about.clone(), x: 400.0, y: 300.0, above: 300.0, by_key: false, from: ui.Id.none() })
+            on(mut s, .CloseMenu)
+            assert s.picks.count == 2
+            on(mut s, .OpenMenu { about, x: 400.0, y: 300.0, above: 300.0, by_key: false, from: ui.Id.none() })
+            choose_from(mut s, words)
+            assert s.picks.count == 0
+            if words.starts_with("Remove") { on(mut s, .TakeToast(s.toasts.list[s.toasts.list.len() - 1].id)); assert s.picks.count == 0 }
+        }
+    }
+    // Several playlists one after another, from one menu that goes on being for the same songs.
+    on(mut s, .Open(0))
+    on(mut s, .PickRow { row: 0, how: .Alone })
+    on(mut s, .PickRow { row: 1, how: .Flip })
+    on(mut s, .OpenMenu { about: .Pick(0), x: 400.0, y: 300.0, above: 300.0, by_key: false, from: ui.Id.none() })
+    let songs = s.menu.songs.clone()
+    choose_from(mut s, "Mix", true)
+    assert s.menu.open && s.picks.count == 2 && s.menu.songs == songs
+    on(mut s, .CloseMenu)
+    assert s.picks.count == 0
+    // One song is the same, and the dots of another row leave what is selected.
+    on(mut s, .PickRow { row: 0, how: .Alone })
+    on(mut s, .OpenMenu { about: .Row(1), x: 400.0, y: 300.0, above: 300.0, by_key: false, from: ui.Id.none() })
+    choose_from(mut s, "Add to queue")
+    assert s.picked_rows() == [0]
+    on(mut s, .OpenMenu { about: .Pick(0), x: 400.0, y: 300.0, above: 300.0, by_key: false, from: ui.Id.none() })
+    choose_from(mut s, "Add to queue")
+    assert s.picks.count == 0
+}
+
+priv fn names_new(mut s: App) {
+    picks_coming(mut s, 0, .Alone)
+    picks_coming(mut s, 1, .To)
+    coming_menu(mut s, 0)
+    choose_from(mut s, "New playlist", true)
+}
+
+test "a new playlist ends the selection once it is made" {
+    let s = coming_up(["a", "b", "c"])
+    names_new(mut s)
+    on(mut s, .ByKey(.ClearSearch))
+    assert s.naming is .None && s.picks.count == 2
+    names_new(mut s)
+    on(mut s, .Naming("Trip"))
+    on(mut s, .CreatePlaylist)
+    assert s.picks.count == 2
+    s.created("new")
+    assert s.picks.count == 0
+    // What was selected meanwhile is another selection.
+    names_new(mut s)
+    on(mut s, .Naming("Trip"))
+    on(mut s, .CreatePlaylist)
+    picks_coming(mut s, 2, .Alone)
+    s.created("new")
+    assert s.picked_coming() == [2]
+}
+
+test "the keys walk the queue, select and remove, and the last one has the dots" {
+    let s = coming_up(["a", "b", "c", "d"])
+    let w = shows(s)
+    let words = rect(w, row_part(s, 0).child("song").child("words"))
+    press(mut w, mut s, words.x + 60.0, words.y + 10.0)
+    assert s.picked_coming() == [0]
+    w.input_with(mut s, .Key { key: .Down, mods: ui.Mods { shift: true } }, show, update_into)
+    draws(mut w, s)
+    assert s.picked_coming() == [0, 1] && w.focused() == s.queue_row_id(1)
+    assert (w.rect_of(dots_at(s, 1)) is .Some(_)) && (w.rect_of(dots_at(s, 0)) is .None)
+    w.input_with(mut s, .Key { key: .Delete }, show, update_into)
+    draws(mut w, s)
+    assert left(s) == "2 3" && w.focused() == s.queue_row_id(0) && !(s.queue_glide.going.len() > 0)
+    w.input_with(mut s, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, show, update_into)
+    assert s.picked_coming() == [0, 1]
+    // A double click plays.
+    s.asks = []
+    let second = rect(w, row_part(s, 1).child("song").child("words"))
+    press(mut w, mut s, second.x + 60.0, second.y + 10.0)
+    press(mut w, mut s, second.x + 60.0, second.y + 10.0)
+    assert s.asks == [sanguine.player.Ask.SkipTo(2)]
+}
+
+test "after songs were added to a playlist, the same menu still takes them out of the queue" {
+    let s = coming_up(["a", "b", "c"])
+    s.set_playlists([sanguine.library.Playlist { name: "Mine", id: "mine", state: .Waiting, mine: true }])
+    picks_coming(mut s, 0, .Alone)
+    picks_coming(mut s, 1, .Flip)
+    coming_menu(mut s, 1)
+    choose_from(mut s, "Mine", true)
+    assert s.menu.open && s.picks.count == 2
+    choose_from(mut s, "Remove 2 from queue")
+    assert left(s) == "2" && s.picks.count == 0
+}

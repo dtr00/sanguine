@@ -1,0 +1,171 @@
+/// A song coming up that starts: it goes up into Now playing, and the ones before it go. The engine tells of the song and
+/// of what comes after it apart, in either order, so the window goes ahead with whichever it hears first. Songs coming
+/// up are put in another order here, too.
+namespace sanguine
+
+/// A song that started before the engine said so: which one played `before`, and `until` when it is believed, in ms.
+struct Landing { song: sanguine.library.Song, before: str, until: u64 }
+
+/// A song shown in Now playing while it is on its way there from `dy` below, or fades since `leaves`.
+struct Flight { song: sanguine.library.Song, dy: f32, from: u64, span: u64, leaves: Option<u64> = .None }
+
+/// How long the engine gets to play what was asked for, where it also has to be moved first, and to confirm what only its list of songs says.
+const PLAYS_IN: u64 = 5_000
+const MOVES_IN: u64 = 12_000
+const CONFIRMS_IN: u64 = 1_000
+
+/// How far down its row a cover is, less how far down Now playing it is.
+const ROW_DOWN: f32 = (QUEUE_ROW - SIDE_GAP - QUEUE_NOW) / 2.0;
+
+/// From the top of Now playing to the first song coming up.
+const NOW_DOWN: f32 = QUEUE_NOW + NEXT_OVER + QUEUE_TAG_H + 2.0 * PANEL_GAP;
+
+/// The song the strip shows as playing.
+fn App.now_song(s: App) -> sanguine.library.Song { if s.lands is .Some(l) && s.now_ms < l.until { l.song.clone() } else { s.player.track.clone() } }
+
+/// Takes song `n` and all before it off what is coming up, as it starts, and sends it on its way. The engine has `wait` ms
+/// to say that it plays, and it is shown to where nothing else said so. `hand` is how far down the list it was let go of.
+fn App.set_off(mut s: App, n: u64, wait: u64, hand: Option<f32>) {
+    let (were, sight, marked) = (s.up_next.clone(), s.sight(.Queue, QUEUE_ROW), s.menu_song())
+    let (song, old) = (s.up_next[n].song.clone(), s.now_song())
+    let y = (hand ?? n.to_f32() * QUEUE_ROW + s.queue_glide.off(n, s.clock)) - sight.at
+    // One that was out of sight, or partly, is just there.
+    let flies = s.glides() && s.panel is .Queue && (hand is .Some(_) || y >= 0.0 && y + QUEUE_ROW - SIDE_GAP <= sight.high)
+    s.passed = [(were[i].song.uri.clone(), were[i].uid.clone()) for i in 0..n + 1]
+    s.lands = .Some(Landing { song: song.clone(), before: s.player.track.uri.clone(), until: s.now_ms + wait })
+    for _ in 0..n + 1 { s.drop_coming(0) }
+    if wait >= PLAYS_IN {
+        // Shown at once; the engine's report follows.
+        s.player.track = song.clone()
+        s.player.status = .Loading
+        s.player.error = ""
+        s.player.pin(0, s.now_ms)
+        s.pending = song.uri.clone()
+    }
+    s.follow_queue(were, sight, if flies { n } else { NO_ROW })
+    s.mark_menu(marked)
+    if !flies { s.flights = []; return }
+    let going = s.flights.len()
+    if going == 0 || s.flights[going - 1].song.uri != old.uri { s.flights = [] }
+    let now = s.clock
+    s.flights.retain { f => if f.leaves is .Some(at) { at + FADE_NS > now } else { true } }
+    if s.flights.len() == 0 { s.flights.push(Flight { song: move old, dy: 0.0, from: s.clock, span: 0 }) }
+    for f in mut s.flights { if f.leaves is .None { f.leaves = .Some(s.clock) } }
+    // It lands as the rows below close up, which wait for those before it to fade.
+    s.flights.push(Flight { song: move song, dy: NOW_DOWN + y + ROW_DOWN, from: s.clock, span: TRAVEL_NS + (if n > 0 { HOLD_NS } else { 0 }) })
+}
+
+/// The engine says that `uri` is the song now, `failed` when it couldn't play.
+fn App.song_told(mut s: App, uri: str, failed: bool) {
+    if uri == "" { s.lands = .None; s.passed = []; return }
+    if s.lands is .Some(l) {
+        if uri == l.song.uri { s.lands = .None; return }
+        if !failed && s.now_ms < l.until && (uri == l.before || has_song(s.passed, uri)) { return }
+    } else if uri == s.player.track.uri { return }
+    if s.now_ms >= s.back_until {
+        for i in 0..s.coming() { if s.up_next[i].song.uri == uri { s.set_off(i, 0, .None); s.lands = .None; return } }
+    }
+    s.passed = []
+    // What was to play didn't, so all is as it was.
+    if s.lands is .Some(_) { s.lands = .None; s.ask(.ShowQueue) }
+}
+
+fn has_song(songs: Vec<(str, str)>, uri: str) -> bool { for (one, _) in songs { if one == uri { return true } }; false }
+
+/// How many songs at the top of the list just told have started since it was made. The window `were` ahead of it.
+fn App.outrun(mut s: App, were: Vec<Coming>) -> u64 {
+    let same = std.num.min(were.len(), s.coming())
+    if s.passed.len() == 0 { return 0 }
+    // The engine has caught up, even where a list on repeat has the same songs again.
+    if same > 0 && s.coming_after(were, 0) { s.passed = []; return 0 }
+    for from in 0..s.passed.len() {
+        let left = s.passed.len() - from
+        let there = left <= s.coming()
+        for i in 0..left { if there && !(s.up_next[i].song.uri == s.passed[from + i].0 && s.up_next[i].uid == s.passed[from + i].1) { there = false } }
+        if there { return left }
+    }
+    s.passed = []
+    0
+}
+
+/// Whether what is coming up is what `were` without its first `n`, as far as both go.
+fn App.coming_after(s: App, were: Vec<Coming>, n: u64) -> bool {
+    for i in 0..std.num.min(were.len() - n, s.coming()) { if were[n + i].song.uri != s.up_next[i].song.uri { return false } }
+    true
+}
+
+/// How many songs of those that `were` coming up have started, going by the list just told alone.
+fn App.left_first(s: App, were: Vec<Coming>) -> u64 {
+    if s.lands is .Some(_) || s.pending != "" || s.now_ms < s.back_until || !s.player.busy() || s.coming() == 0 || s.coming_after(were, 0) { return 0 }
+    for n in 1..were.len() {
+        if were.len() - n <= s.coming() && s.coming_after(were, n) { return if were[n - 1].song.uri == s.player.track.uri { 0 } else { n } }
+    }
+    0
+}
+
+/// The song asked for with `play_now` doesn't play.
+pub fn App.not_played(mut s: App) {
+    s.pending = ""
+    s.lands = .None
+    s.passed = []
+    s.flights = []
+}
+
+/// Whether the song in hand is over Now playing, where letting go plays it.
+fn App.over_now(s: App) -> bool { s.queue_drag is .Some(d) && d.moved && d.y < 0.0 - PANEL_GAP - QUEUE_TAG_H }
+
+/// How far down the list the song in hand is. It can go up into Now playing.
+fn App.coming_hand(s: App, d: Drag) -> f32 { d.hand(s.sight(.Queue, QUEUE_ROW), s.coming(), NOW_DOWN + ROW_DOWN) }
+
+fn App.queue_drift(s: App) -> f32 {
+    let .Some(d) = s.queue_drag else { return 0.0 }
+    let r = s.room(.Queue, s.view_w, s.view_h)
+    if !d.moved || s.over_now() { 0.0 } else { edge_drift(d.y, d.began, r.high, QUEUE_ROW, r.at, r.most()) }
+}
+
+fn App.drag_coming(mut s: App, row: u64, dy: f32, y: f32, stage: ui.DragKind, mut cmds: ui.Cmds<Msg>) {
+    if row >= s.coming() && stage is .Start { return }
+    let stage = stage
+    let (over, sight, count) = (s.over_now(), s.sight(.Queue, QUEUE_ROW), s.coming())
+    if over && stage is .End && s.queue_drag is .Some(d) {
+        if s.barred(s.up_next[d.from].song) { s.say_barred(); stage = .Cancel } else {
+            s.queue_drag = .None
+            s.play_now(d, s.coming_hand(d))
+            return
+        }
+    }
+    let done = s.queue_glide.follow_hand(mut s.queue_drag, stage, row, dy, sight, count, NOW_DOWN + ROW_DOWN, s.clock)
+    if s.queue_drag is .Some(d) { s.queue_drag = .Some(Drag { y, began: if stage is .Start { y } else { d.began }, ..d }) }
+    let .Some(d) = done else { return }
+    // A press that never moved is a click.
+    if !d.moved { cmds.send(.PickComing { n: d.from, how: .Alone }); return }
+    if d.to == d.from { return }
+    let asked = s.note_move(d.from, d.to)
+    s.ask(.MoveInQueue { n: d.from, uri: s.up_next[d.from].song.uri.clone(), uid: s.up_next[d.from].uid.clone(), to: d.to, asked })
+    s.move_coming(d.from, d.to)
+}
+
+/// Puts song `from` at place `to`, with what is selected.
+fn App.move_coming(mut s: App, from: u64, to: u64) {
+    s.put_at(from, to)
+    if s.picks.queue && s.picks.count > 0 { let old = std.mem.replace(mut s.picks, Picks {}); s.carry_picks(old, [after_move(i, from, to) for i in 0..s.coming()]) }
+}
+
+/// Plays the song let go of over Now playing, `y` down the list. All others stay coming up.
+fn App.play_now(mut s: App, d: Drag, y: f32) {
+    let asked = s.note_move(d.from, 0)
+    s.ask(.PlayFromQueue { n: d.from, uri: s.up_next[d.from].song.uri.clone(), uid: s.up_next[d.from].uid.clone(), asked })
+    s.queue_glide.part(d.to, 0, QUEUE_ROW, 0, s.coming(), s.clock)
+    s.move_coming(d.from, 0)
+    s.set_off(0, MOVES_IN, .Some(y))
+}
+
+/// Keeps the drag of a song that is elsewhere in the list now, as `m` says, under the hand. One that is gone is let go of.
+fn App.keep_drag(mut s: App, m: Match) {
+    let .Some(d) = s.queue_drag else { return }
+    s.queue_glide.stop()
+    let now = if d.from < m.now.len() && m.kept { m.now[d.from] } else { NO_ROW }
+    if now == NO_ROW { s.queue_drag = .None; return }
+    let moved = Drag { from: now, ..d }
+    s.queue_drag = .Some(moved.pulled(d.dy + (d.from.to_f32() - now.to_f32()) * QUEUE_ROW, s.sight(.Queue, QUEUE_ROW).at, QUEUE_ROW, s.coming()))
+}

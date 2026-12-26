@@ -1,0 +1,464 @@
+namespace sanguine
+
+/// A window that time passes in.
+pub struct Wall { s: App, w: ui.Scene<Msg>, sh: ui.FakeShell = ui.FakeShell {} }
+
+/// The windows everything is measured in: the usual one, the least, and a large one in each of the widths a page can have.
+pub const WALLS: [(f32, f32, Width); 5] = [(OPEN_W, OPEN_H, Width.Loose), (LEAST_W, LEAST_H, .Loose), (2560.0, 1440.0, .Compact), (2560.0, 1440.0, .Loose), (2560.0, 1440.0, .Full)];
+
+pub fn walled(move s: App, width: f32, height: f32, wide: Width, dark: bool) -> Wall {
+    s.view_w = width
+    s.view_h = height
+    s.width = wide
+    s.dark = dark
+    if s.now_ms == 0 { s.now_ms = 1_000_000 }
+    let b = Wall { s: move s, w: ui.Scene.open<Msg>(1024, width, height) }
+    b.after(1)
+    b
+}
+
+/// Lets `ms` pass, and draws.
+pub fn Wall.after(mut b: Wall, ms: u64) {
+    b.s.now_ms += ms
+    b.w.input_with(mut b.s, .Tick { now_ns: b.w.now_ns + ms * 1_000_000 }, show, update_into)
+    b.s.clock = b.w.now_ns
+    b.w.invalidate()
+    let _ = b.w.step_with(b.s, mut b.sh, ui.OutlineText {}, show)
+}
+
+pub fn Wall.rect(b: Wall, id: ui.Id) -> ui.Rect { b.w.rect_of(id) ?? ui.Rect.zero() }
+
+pub fn Wall.has(b: Wall, id: ui.Id) -> bool { b.w.rect_of(id) is .Some(_) }
+
+/// Whether nothing moves or pulses any more.
+pub fn Wall.rests(b: Wall) -> bool { !b.w.wants_frame() }
+
+pub fn under_at(place: ui.Id) -> ui.Id { place.child("bones").child("in") }
+
+/// Whether the words of `line`, a shape's or real, begin where those of `real` do, and their lines are the same.
+pub fn Wall.same_line(b: Wall, line: ui.Rect, real: ui.Id) -> bool { let r = b.rect(real); r.h > 0.0 && line.x == r.x && line.y == r.y && line.h == r.h }
+
+priv fn a_thing(kind: str, i: u64) -> Thing { Thing { id: "spotify:$kind:n$i", name: "$kind $i", by: "Ann", cover: "$kind $i" } }
+
+priv fn some(from: u64, n: u64) -> Vec<sanguine.library.Song> { [sanguine.library.Song { cover: "song cover $i", ..song("spotify:track:${from + i}") } for i in 0..n] }
+
+/// 10 of each kind and an artist as the best match.
+priv fn plenty() -> Hits { Hits { top: .Some(Top { thing: a_thing("artist", 90) }), artists: [a_thing("artist", i) for i in 0..10u64], albums: [a_thing("album", i) for i in 0..10u64], playlists: [a_thing("playlist", i) for i in 0..10u64] } }
+
+priv fn rows_at_found() -> ui.Id { found_id().child("middle").child("songs").child("rows") }
+priv fn tiles_at_found(r: u64) -> ui.Id { found_id().child("tiles").index(r).child("row") }
+
+/// The shapes of a search: of the card, of the songs from `had` on, and of the tiles of each kind from its own `had` on.
+priv fn Wall.found_shapes(b: Wall, songs: u64, tiles: [u64; 3]) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = [b.rect(under_at(found_card_id()).child("art").child("shape"))]
+    for i in songs..FOUND_SONGS {
+        let row = under_at(rows_at_found()).index(i).child("what")
+        out.push(b.rect(row.child("art").child("shape")))
+        for line in ["title", "artist"] { let r = b.rect(row.child("words").child("song").child(line)); out.push(ui.Rect { w: 0.0, ..r }) }
+    }
+    let (first, end) = b.s.found_rows(b.s.view_w, b.s.view_h)
+    for r in first..end { for i in tiles[r]..tiles_across(b.s.page_width(b.s.view_w)) {
+        let shape = b.rect(under_at(tiles_at_found(r)).child("tiles").index(i).child("art").child("shape"))
+        // Spotify is only asked for ten at first. A wider row has shapes for all it has room for.
+        if i < 10 { out.push(shape) } else { assert shape.h > 0.0 }
+    } }
+    out
+}
+
+/// The same of what took over.
+priv fn Wall.found_real(b: Wall, songs: u64, tiles: [u64; 3]) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = [b.rect(found_card_id().child("cover").child("art"))]
+    for i in songs..FOUND_SONGS {
+        let row = rows_at_found().index(i).child("cells").child("what")
+        out.push(b.rect(row.child("cover").child("art")))
+        for line in ["title", "artist"] { let r = b.rect(row.child("song").child(line)); out.push(ui.Rect { w: 0.0, ..r }) }
+    }
+    let (first, end) = b.s.found_rows(b.s.view_w, b.s.view_h)
+    for r in first..end { for i in tiles[r]..std.num.min(tiles_across(b.s.page_width(b.s.view_w)), 10) { out.push(b.rect(tiles_at_found(r).index(i).child("cover").child("art"))) } }
+    out
+}
+
+test "no place of a search is ever empty, and what comes lands exactly on its shape" {
+    for (width, height, wide) in WALLS {
+        for dark in [true, false] {
+            for words in ["zebra", "song"] {
+                let b = walled(real(), width, height, wide, dark)
+                on(mut b.s, .Search(words.clone()))
+                b.after(0)
+                // In the first frame each place has what is known, or a shape.
+                let (songs, tiles) = (b.s.hits.songs.len(), [b.s.hits.artists.len(), b.s.hits.albums.len(), b.s.hits.playlists.len()])
+                assert songs == (if words == "song" { 2 } else { 0 })
+                let shapes = b.found_shapes(songs, tiles)
+                for r in shapes { assert r.h > 0.0 }
+                let known = [b.rect(rows_at_found().index(i)) for i in 0..songs]
+                b.after(700)
+                b.s.take_found_songs(words, some(10, 20), false)
+                b.after(30)
+                // The songs don't come before the best match.
+                assert b.found_shapes(songs, tiles) == shapes && b.s.hits.songs.len() == songs
+                b.s.take_found(words, plenty(), some(10, 5))
+                for ms in [0u64, 40, 90, 170, 200] {
+                    b.after(ms)
+                    let real = b.found_real(songs, tiles)
+                    for i in 0..real.len() { assert real[i] == shapes[i] }
+                    assert [b.rect(rows_at_found().index(i)) for i in 0..songs] == known
+                }
+                b.after(500)
+                // A row with room for more than ten waits for those too.
+                assert b.has(under_at(tiles_at_found(0))) == (tiles_across(b.s.page_width(width)) > 10)
+                b.s.take_more_things(words, Hits { artists: [a_thing("artist", i) for i in 10..40u64], albums: [a_thing("album", i) for i in 10..40u64], playlists: [a_thing("playlist", i) for i in 10..40u64] }, true)
+                b.after(20)
+                b.after(500)
+                assert !b.has(under_at(found_card_id())) && !b.has(under_at(rows_at_found())) && !b.has(under_at(tiles_at_found(0)))
+            }
+        }
+    }
+}
+
+test "all of a search has taken over in 300 ms, from its top on" {
+    let b = walled(real(), OPEN_W, OPEN_H, .Loose, true)
+    on(mut b.s, .Search("zebra"))
+    b.after(700)
+    assert !b.rests()
+    b.s.take_found("zebra", plenty(), some(10, 5))
+    b.s.take_found_songs("zebra", some(10, 20), false)
+    let covers = b.s.found_covers()
+    for url in covers { b.s.art.insert(url.clone(), ui.ImageId { raw: 1 }) }
+    let l = [b.s.landed(x) for x in [Slot.Top, .Found, .Artists, .Albums, .Playlists]]
+    for one in l { assert one.at == b.s.clock && one.had == 0 }
+    b.after(LANDS_NS / 1_000_000 - 1)
+    assert b.has(under_at(found_card_id()))
+    b.after(1)
+    assert !b.has(under_at(found_card_id())) && !b.has(under_at(tiles_at_found(0))) && b.rests()
+    assert LANDS_NS <= 300_000_000 && STEP_NS * STEPS_MOST <= 150_000_000
+}
+
+test "the shape of a picture stays until that is here, and not for long" {
+    let b = walled(real(), OPEN_W, OPEN_H, .Loose, true)
+    on(mut b.s, .Search("zebra"))
+    b.after(700)
+    b.s.take_found("zebra", plenty(), some(10, 5))
+    b.after(100)
+    let art = found_card_id().child("cover").child("art")
+    assert b.s.awaits_picture(.Top, 0, "artist 90", b.w.now_ns) && !b.has(art.child("img")) && b.has(under_at(found_card_id()).child("art"))
+    b.s.art.insert("artist 90", ui.ImageId { raw: 1 })
+    b.after(1)
+    assert !b.s.awaits_picture(.Top, 0, "artist 90", b.w.now_ns) && b.has(art.child("img"))
+    b.after(PICTURE_NS / 1_000_000)
+    assert !b.s.awaits_picture(.Artists, 0, "artist 0", b.w.now_ns)
+}
+
+test "fewer than there were shapes for leave the rest to go, and a kind without any gives up its row" {
+    let b = walled(real(), OPEN_W, OPEN_H, .Loose, true)
+    on(mut b.s, .Search("zebra"))
+    b.after(700)
+    let (card, first) = (b.rect(found_card_id()), b.rect(tiles_at_found(0)))
+    b.s.take_found("zebra", Hits { artists: [a_thing("artist", 0)], playlists: [a_thing("playlist", 0)], ..plenty() }, some(10, 5))
+    b.after(60)
+    assert b.rect(tiles_at_found(0)).y == first.y && b.has(under_at(tiles_at_found(0)).child("tiles").index(3))
+    b.after(500)
+    assert !b.has(under_at(tiles_at_found(0))) && b.rect(tiles_at_found(0)).y == first.y
+    let c = walled(real(), OPEN_W, OPEN_H, .Loose, true)
+    on(mut c.s, .Search("zebra"))
+    c.after(700)
+    c.s.take_found("zebra", Hits { albums: [], ..plenty() }, some(10, 5))
+    c.after(500)
+    assert c.rect(found_card_id()) == card && c.rect(tiles_at_found(0)).y == first.y && c.s.found_kinds() == [Chip.Artists, .Playlists]
+}
+
+test "typing on leaves what is there, and only empty places have shapes" {
+    let b = walled(real(), OPEN_W, OPEN_H, .Loose, true)
+    on(mut b.s, .Search("zebra"))
+    b.after(700)
+    b.s.take_found("zebra", plenty(), some(10, 5))
+    b.after(500)
+    let tile = b.rect(tiles_at_found(0).index(2))
+    on(mut b.s, .Search("zebras"))
+    b.after(0)
+    assert b.has(under_at(found_card_id())) && !b.has(under_at(rows_at_found())) && !b.has(under_at(tiles_at_found(0))) && b.rect(tiles_at_found(0).index(2)) == tile
+    // Known words need no shapes at all, and nothing comes in part by part.
+    on(mut b.s, .Search("zebra"))
+    b.after(0)
+    assert !b.has(under_at(found_card_id())) && b.s.landed(.Top).at == 0 && b.rests()
+}
+
+test "a box that pulses goes to half its strength and back in two seconds, ten times a second" {
+    assert ui.canvas.pulse(0) == 1.0 && std.f32.abs(ui.canvas.pulse(1_000_000_000) - 0.5) < 0.001 && ui.canvas.pulse(2_000_000_000) == 1.0
+    let steps: u64 = 0
+    for ms in 1..1_001u64 { if ui.canvas.pulse(ms * 1_000_000) != ui.canvas.pulse((ms - 1) * 1_000_000) { steps += 1 } }
+    assert steps == 10
+}
+
+priv fn page_part(path: Vec<str>) -> ui.Id {
+    let id = ui.key("root").child("body").child("page")
+    for name in path { id = id.child(name) }
+    id
+}
+
+priv fn no_width(r: ui.Rect) -> ui.Rect { ui.Rect { w: 0.0, ..r } }
+
+/// The shapes of a list of songs in a window: of its first rows, of the count and of who made it.
+priv fn Wall.list_shapes(b: Wall, covers: bool, rows: u64) -> Vec<ui.Rect> {
+    let words = page_part(["header", "words"])
+    let out: Vec<ui.Rect> = [no_width(b.rect(under_at(words.child("count")).child("line").child("t"))), b.rect(under_at(words.child("by")).child("line").child("face").child("shape"))]
+    for i in 0..rows {
+        let cells = page_part(["songs_area", "bones"]).index(i).child("cells")
+        if covers { out.push(b.rect(cells.child("what").child("art").child("shape"))) }
+        for line in ["title", "artist"] { out.push(no_width(b.rect(cells.child("what").child("words").child("song").child(line)))) }
+        out.push(b.rect(cells.child("end").child("time")))
+    }
+    out
+}
+
+priv fn Wall.list_real(b: Wall, covers: bool, rows: u64) -> Vec<ui.Rect> {
+    let words = page_part(["header", "words"])
+    let out: Vec<ui.Rect> = [no_width(b.rect(words.child("count").child("t"))), b.rect(words.child("by").child("artist").child("face"))]
+    for i in 0..rows {
+        let cells = page_part(["songs_area", "songs"]).index(i).child("cells")
+        if covers { out.push(b.rect(cells.child("what").child("art"))) }
+        for line in ["title", "artist"] { out.push(no_width(b.rect(cells.child("what").child("song").child(line)))) }
+        out.push(b.rect(cells.child("time")))
+    }
+    out
+}
+
+test "the shapes of a playlist, an album and a radio are where their songs, count and maker come" {
+    for (width, height, wide) in WALLS {
+        for dark in [true, false] {
+            for id in ["spotify:playlist:x", "spotify:album:x", "radio:spotify:track:a"] {
+                let b = walled(real(), width, height, wide, dark)
+                on(mut b.s, .Visit { id: id.clone(), name: "X", cover: if id.starts_with(RADIO) { "" } else { "c" } })
+                b.after(BONES_AFTER)
+                let covers = b.s.has_row_covers(width)
+                let rows = std.num.min((b.s.list_height(width, height) / ROW_H).to_u64(), 6)
+                let before = b.list_shapes(covers, rows)
+                for r in before { assert r.h > 0.0 }
+                let art = page_part(["header", "cover"])
+                b.after(700)
+                if id.starts_with(RADIO) {
+                    assert b.rect(art.child("art").child("shape").child("art")).h > 0.0
+                    b.s.radio_found("spotify:track:a", sanguine.library.Playlist { id: "spotify:playlist:r", name: "R", cover: "r", state: .Waiting })
+                    b.after(20)
+                    assert b.rect(art.child("art").child("photo").child("art")) == b.rect(art.child("art").child("shape").child("art"))
+                    b.after(600)
+                    assert !b.has(art.child("art").child("shape")) && b.list_shapes(covers, rows) == before
+                }
+                b.s.set_maker(b.s.open_id(), "Ann", "spotify:artist:ann", 2020, "album", if id == "spotify:playlist:x" { .Some(true) } else { .None })
+                b.s.add_songs(b.s.open_id(), "", some(20, 40), true, true)
+                for ms in [0u64, 60, 100, 200] {
+                    b.after(ms)
+                    let real = b.list_real(covers, rows)
+                    for i in 0..real.len() { assert real[i] == before[i] }
+                }
+                b.after(500)
+                assert !b.has(page_part(["songs_area", "bones"])) && !b.has(under_at(page_part(["header", "words", "by"]))) && !b.has(under_at(page_part(["header", "words", "count"])))
+            }
+        }
+    }
+}
+
+test "a page that was saved, or opened with the keyboard, is there in one frame" {
+    let b = walled(real(), OPEN_W, OPEN_H, .Loose, true)
+    on(mut b.s, .Visit { id: "spotify:playlist:x", name: "X", cover: "c" })
+    b.after(16)
+    assert !b.has(page_part(["songs_area", "bones"]))
+    b.s.add_songs("spotify:playlist:x", "", some(20, 40), true, true)
+    b.after(0)
+    assert b.s.landed(.Songs).at == 0 && !b.has(page_part(["songs_area", "bones"])) && b.has(page_part(["songs_area", "songs"]))
+    let k = walled(real(), OPEN_W, OPEN_H, .Loose, true)
+    on(mut k.s, .Visit { id: "spotify:playlist:x", name: "X", cover: "c" })
+    k.s.by_key = true
+    k.after(BONES_AFTER)
+    k.s.by_key = true
+    assert k.has(page_part(["songs_area", "bones"]))
+    k.s.add_songs("spotify:playlist:x", "", some(20, 40), true, true)
+    k.after(0)
+    assert k.s.landed(.Songs).at == 0 && !k.has(page_part(["songs_area", "bones"]))
+}
+
+test "who made a page isn't waited for once nobody is known, or for ever" {
+    for late in [true, false] {
+        let b = walled(real(), OPEN_W, OPEN_H, .Loose, true)
+        on(mut b.s, .Visit { id: "spotify:playlist:x", name: "X", cover: "c" })
+        b.after(BONES_AFTER)
+        b.s.add_songs("spotify:playlist:x", "", some(20, 40), true, true)
+        b.after(600)
+        assert b.s.lines_due() && b.has(under_at(page_part(["header", "words", "by"])))
+        if late { on(mut b.s, .LinesLate) } else { b.s.set_maker("spotify:playlist:x", "", "", 0, "") }
+        b.after(0)
+        assert !b.s.lines_due() && !b.has(under_at(page_part(["header", "words", "by"]))) && b.rests()
+    }
+}
+
+priv fn artist_part(path: Vec<str>) -> ui.Id {
+    let id = artist_id()
+    for name in path { id = id.child(name) }
+    id
+}
+
+test "the shapes of an artist's page are where their photo, songs and releases come" {
+    for (width, height, wide) in WALLS {
+        for dark in [true, false] {
+            for songs_first in [true, false] {
+                let b = walled(real(), width, height, wide, dark)
+                on(mut b.s, .Visit { id: "spotify:artist:x", name: "X", cover: "c" })
+                b.after(BONES_AFTER)
+                let (songs, latest, tile, line) = (artist_part(["middle", "popular", "songs"]), artist_part(["middle", "cards", "latest", "card"]), artist_part(["tiles"]).index(0), artist_part(["header", "words", "line"]))
+                let across = tiles_across(b.s.page_width(width))
+                let shapes = [artist_part(["header", "face", "shape", "art"]), latest, latest.child("lead").child("shape").child("art")]
+                let real = [artist_part(["header", "face", "photo", "art"]), latest, latest.child("lead").child("photo").child("art")]
+                let shapes: Vec<ui.Id> = [x for x in shapes]
+                let real: Vec<ui.Id> = [x for x in real]
+                for i in 0..POPULAR { shapes.push(under_at(songs).index(i).child("song").child("art").child("shape")); real.push(songs.index(i).child("cells").child("song").child("art")) }
+                for word in ["All", "Albums"] { shapes.push(artist_part(["bones", "in", "kinds"]).child(word)); real.push(artist_part(["kinds", "chips"]).child(word)) }
+                let shows = b.s.artist_page(width, height).release_rows(height, 0.0).1 > 0
+                if shows { for i in 0..across { shapes.push(under_at(tile).child("tiles").index(i).child("art").child("shape")); real.push(tile.index(i).child("cover").child("art")) } }
+                let before = [b.rect(x) for x in shapes]
+                for r in before { assert r.h > 0.0 }
+                let (words, title, tall) = (b.rect(under_at(line).child("line").child("t")), b.rect(under_at(songs).index(2).child("song").child("words").child("title")), b.s.artist_page(width, height).tall())
+                b.after(700)
+                b.s.set_listeners("spotify:artist:x", 1_234_567)
+                for step in 0..2u64 {
+                    if (step == 0) == songs_first { b.s.add_songs("spotify:artist:x", "", some(20, 10), true, true) } else { b.s.set_albums("spotify:artist:x", "photo", [sanguine.library.Album { id: "spotify:album:$i", name: "Album $i", cover: "cover $i", year: 2020, songs: 9, kind: if i % 3 == 0 { "single" } else { "album" } } for i in 0..30u64]) }
+                    for ms in [0u64, 60, 100, 200, 500] {
+                        b.after(ms)
+                        assert b.s.artist_page(width, height).tall() == tall && b.same_line(words, line.child("t"))
+                        if step == 1 { for i in 0..real.len() { if b.has(real[i]) || i < 6 { assert b.rect(real[i]) == before[i] } } }
+                    }
+                }
+                assert b.rect(songs.index(2).child("cells").child("song").child("title")).y == title.y && b.rects_end([under_at(songs), under_at(tile), under_at(line), shapes[0], shapes[2]])
+            }
+        }
+    }
+}
+
+/// Whether none of `shapes` is there any more.
+priv fn Wall.rects_end(b: Wall, shapes: Vec<ui.Id>) -> bool { for x in shapes { if b.has(x) { return false } }; true }
+
+test "the shapes of a profile are where the picture and the playlists come" {
+    for (width, height, wide) in WALLS {
+        for dark in [true, false] {
+            let b = walled(real(), width, height, wide, dark)
+            on(mut b.s, .Visit { id: "spotify:user:x", name: "X", cover: "" })
+            b.after(0)
+            let (area, across) = (page_part(["home_area"]), tiles_across(b.s.page_width(width)))
+            let (top, line) = (area.child("home").index(0).child("person"), area.child("home").index(0).child("person").child("words").child("lists"))
+            let shapes: Vec<ui.Id> = [top.child("face").child("shape").child("art")]
+            let real: Vec<ui.Id> = [top.child("face").child("photo").child("art")]
+            for i in 0..across { shapes.push(area.child("bones").index(0).child("tiles").index(i).child("art").child("shape")); real.push(area.child("home").index(1).child("tiles").index(i).child("cover").child("art")) }
+            let before = [b.rect(x) for x in shapes]
+            for r in before { assert r.h > 0.0 }
+            let words = b.rect(under_at(line).child("line").child("t"))
+            b.after(700)
+            b.s.set_person("spotify:user:x", "X", "face", [a_thing("playlist", i) for i in 0..60u64], 60)
+            for ms in [0u64, 60, 100, 200, 500] {
+                b.after(ms)
+                for i in 0..real.len() { assert b.rect(real[i]) == before[i] }
+                assert b.same_line(words, line.child("t"))
+            }
+            assert b.rects_end([area.child("bones"), shapes[0], under_at(line)])
+            // Seen again it is just there, and one that never comes isn't waited for.
+            on(mut b.s, .Open(0))
+            on(mut b.s, .Visit { id: "spotify:user:x", name: "X", cover: "" })
+            b.after(0)
+            assert !b.has(area.child("bones")) && b.has(real[1])
+            on(mut b.s, .Visit { id: "spotify:user:y", name: "Y", cover: "" })
+            assert b.s.lists_due()
+            on(mut b.s, .LinesLate)
+            b.after(0)
+            assert !b.s.lists_due() && !b.has(area.child("bones"))
+        }
+    }
+}
+
+test "the lines of a song come where their shapes are" {
+    for (width, height, wide) in WALLS {
+        for dark in [true, false] {
+            let b = walled(real(), width, height, wide, dark)
+            b.s.heard(playing("spotify:track:0", .Paused))
+            on(mut b.s, .ToggleLyrics)
+            let _ = b.s.sing()
+            b.after(0)
+            b.s.want_lyrics()
+            let page = page_part([])
+            let before = [b.rect(page.child("bones").index(i)) for i in 0..5u64]
+            for r in before { assert r.h > 0.0 }
+            b.after(700)
+            b.s.take_words(Words { uri: "spotify:track:0", state: .Here, timed: false, lines: [Line { at: i, words: "la la" } for i in 0..60u64] })
+            let _ = b.s.lay_lyrics() { text => text.len().to_f32() * 8.0 }
+            for ms in [0u64, 60, 100, 200, 500] {
+                b.after(ms)
+                for i in 0..5u64 {
+                    let r = b.rect(page.child("lyrics_area").child("lines").index(i))
+                    assert r.y == before[i].y && r.h == before[i].h && r.x + LINE_PAD == before[i].x
+                }
+            }
+            assert !b.has(page.child("lyrics_area").child("bones")) && b.rests()
+        }
+    }
+}
+
+test "the settings Spotify keeps have their rows before it has said what they are" {
+    for (width, height, wide) in [WALLS[0], WALLS[1], WALLS[3]] {
+        for dark in [true, false] {
+            for page in [SettingsPage.Playback, .Sound] {
+                let s = full()
+                s.quality = .None
+                s.tuned = Tuned {}
+                let b = walled(move s, width, height, wide, dark)
+                on(mut b.s, .OpenSettings)
+                on(mut b.s, .ShowSettings(page))
+                // The dialog has slid in.
+                b.after(0)
+                b.after(500)
+                b.after(0)
+                let rows: Vec<ui.Id> = [settings_all_id().child(one.section).child("card").child(one.name) for one in b.s.settings_on(page)]
+                let before = [b.rect(r) for r in rows]
+                for r in before { assert r.h > 0.0 }
+                assert names(b.s, page).contains(if page == .Sound { "Streaming quality" } else { "Gapless playback" })
+                b.after(700)
+                b.s.hear_quality(0)
+                b.s.hear_tuned(.Crossfade(false), false)
+                b.s.hear_tuned(.Gapless(true), false)
+                for ms in [0u64, 60, 100, 200, 500] { b.after(ms); assert [b.rect(r) for r in rows] == before }
+                assert !b.s.sound_due()
+                // What never comes goes again.
+                b.s.quality = .None
+                on(mut b.s, .LinesLate)
+                assert !b.s.sound_due() && !names(b.s, .Sound).contains("Streaming quality")
+            }
+        }
+    }
+}
+
+test "a heart that is filled pops within 300 ms, and not when it is emptied or with the keyboard" {
+    assert pop_size(0) == 1.0 && std.f32.abs(pop_size(70_000_000) - 0.88) < 0.001 && std.f32.abs(pop_size(170_000_000) - 1.18) < 0.001 && std.f32.abs(pop_size(POP_NS) - 1.0) < 0.001
+    let s = real()
+    on(mut s, .Open(1))
+    let b = walled(move s, OPEN_W, OPEN_H, .Loose, true)
+    b.after(500)
+    let uri = b.s.library.uri(b.s.rows[0])
+    if b.s.library.is_liked(uri) { on(mut b.s, .Like(uri.clone())); b.after(500); b.after(500) }
+    assert b.rests()
+    on(mut b.s, .Like(uri.clone()))
+    b.after(1)
+    assert !b.rests()
+    b.after(290)
+    assert !b.rests()
+    b.after(10)
+    b.after(1)
+    assert b.rests()
+    // Emptied it only fades.
+    on(mut b.s, .Like(uri.clone()))
+    b.after(1)
+    b.after(300)
+    b.after(1)
+    assert b.rests()
+    b.s.focus = row_id(0)
+    on(mut b.s, .Like(uri.clone()))
+    b.after(1)
+    b.after(1)
+    assert b.s.hearted.by_key
+    b.after(100)
+    assert b.rests()
+}

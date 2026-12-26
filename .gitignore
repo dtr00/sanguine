@@ -1,0 +1,5 @@
+# Everything that is built
+/build/
+/engine/target/
+.blood/
+*.o

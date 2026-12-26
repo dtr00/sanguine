@@ -1,0 +1,285 @@
+/// The window's styles, made once for each drawing of it. Most words are 14 points, lines are thin,
+/// and corners are 7, 9, 11 or 15 points as a part gets larger.
+namespace sanguine
+
+/// The gap between an icon and the words beside it, in a row, a button or a field.
+const ICON_GAP: f32 = 9.0
+
+/// The room at both sides of a button's word.
+const BUTTON_PAD: f32 = 11.0
+
+/// The height of a usual button, which is as wide where it is only an icon, and of one with more room around it. Both are
+/// odd, as icons, capitals and rows are, so that all of them have the middle of a pixel in the middle.
+const BUTTON: f32 = 31.0
+const BUTTON_TALL: f32 = 35.0
+
+/// How far in the glass of a search field is, and the words after it. The key at its end is as far from the edge as from
+/// the top and the bottom.
+const FIELD_ICON: f32 = 9.0
+const FIELD_WORDS: f32 = FIELD_ICON + ICON + ICON_GAP;
+const FIELD_KEY: f32 = 6.0
+
+/// The room around what is in a card with only words at its top or bottom. Their line is taller than their letters, so it
+/// starts closer to the edge for the letters to be as far from it as from the sides. A heading's line has a little more over its letters.
+const CARD_PAD: f32 = 13.0
+const WORDS_TOP: f32 = 3.0
+const WORDS_END: f32 = 4.0
+const HEADING_TOP: f32 = 5.0
+
+/// The line of a page's name, and how far its letters are below the top of that.
+const NAME_LINE: f32 = 32.0
+const NAME_IN: f32 = 8.0
+
+/// The line of a heading.
+const HEADING_LINE: f32 = 23.0
+
+/// A line of words by itself, in a row or under a name.
+const ONE_LINE: f32 = 19.0
+
+/// How much is left of a song that is passed over.
+const BARRED: f32 = 0.45
+
+/// How the words and cover of a song look, `barred` or not.
+fn Look.faded_if(k: Look, barred: bool) -> ui.StyleId { if barred { k.barred } else { ui.StyleId.none() } }
+
+@derive(Copy)
+struct Look {
+    c: sanguine.theme.Colors
+
+    // Words, largest first.
+    page_name: ui.StyleId
+    heading: ui.StyleId
+    strong: ui.StyleId
+    strong_right: ui.StyleId
+    strong_on: ui.StyleId
+    quiet: ui.StyleId
+    quiet_strong: ui.StyleId
+    on_primary: ui.StyleId
+    /// Headings of a table or a group, and the words on a key.
+    tag: ui.StyleId
+    hint: ui.StyleId
+    hint_right: ui.StyleId
+    /// What went wrong, beside what it went wrong with.
+    wrong: ui.StyleId
+
+    // Areas and rows.
+    page: ui.StyleId
+    card: ui.StyleId
+    /// One that is pressed as a whole.
+    card_press: ui.StyleId
+    band: ui.StyleId
+    line: ui.StyleId
+    key_cap: ui.StyleId
+    key_name: ui.StyleId
+    /// A question over the middle of the window.
+    dialog: ui.StyleId
+    /// The settings, and their left side.
+    sheet: ui.StyleId
+    sheet_side: ui.StyleId
+    /// The card around some settings.
+    group: ui.StyleId
+    /// The name that shows beside an icon.
+    name_tag: ui.StyleId
+    menu: ui.StyleId
+    menu_row: ui.StyleId
+    menu_row_on: ui.StyleId
+    row: ui.StyleId
+    row_on: ui.StyleId
+    /// The words and cover of a song that is passed over.
+    barred: ui.StyleId
+    table_row: ui.StyleId
+    table_row_carried: ui.StyleId
+    /// One whose menu is open.
+    table_row_open: ui.StyleId
+    /// A song without a table around it.
+    loose_row: ui.StyleId
+
+    // Things to press or type in.
+    primary: ui.StyleId
+    /// A page's Play, the one thing on it to be found at once, and its word.
+    pill: ui.StyleId
+    on_pill: ui.StyleId
+    outline: ui.StyleId
+    waiting: ui.StyleId
+    ghost: ui.StyleId
+    /// The quiet green word at the end of a toast.
+    toast_button: ui.StyleId
+    destructive: ui.StyleId
+    link: ui.StyleId
+    /// A maker's name in the line under a page's name.
+    link_name: ui.StyleId
+    icon: ui.StyleId
+    /// One that has no ground of its own, even under the pointer.
+    icon_bare: ui.StyleId
+    icon_primary: ui.StyleId
+    /// What shows the chosen one of a list, and opens it.
+    picker: ui.StyleId
+    /// The round buttons of the title bar, and the three dots that open a menu.
+    icon_round: ui.StyleId
+    field: ui.StyleId
+    field_empty: ui.StyleId
+    search: ui.StyleId
+    search_empty: ui.StyleId
+    /// The same without a key at the end.
+    search_small: ui.StyleId
+    search_small_empty: ui.StyleId
+
+    /// Two parts in one place in a row: the one that shows at rest, and the one under the pointer.
+    until_hover: ui.StyleId
+    on_hover: ui.StyleId
+
+    /// Something new, fading in. What it replaces, if anything, is gone at once.
+    arrive: ui.StyleId
+}
+
+/// The window's own letters, or the computer's when those are missing.
+struct Faces { regular: u8, medium: u8, semibold: u8 }
+
+fn look(mut v: ui.View<Msg>, dark: bool, inter: bool) -> Look {
+    let c = sanguine.theme.colors(dark)
+    let none = ui.Color.clear()
+    let f = if inter {
+        Faces { regular: INTER, medium: INTER + 1, semibold: INTER + 2 }
+    } else {
+        Faces { regular: ui.FACE_REGULAR, medium: ui.FACE_MEDIUM, semibold: ui.FACE_SEMIBOLD }
+    }
+    let raised = ui.Style { shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: if dark { 0.4 } else { 0.05 } }
+    let row = ui.Style { bg: .Some(none), hover_bg: .Some(c.hover), pressed_bg: .Some(c.pressed), radius: 9.0, pad: ui.Insets.xy(ROW_PAD, 4.0) }
+    // What it is at follows the pointer and the arrow keys alike, so there is no hover of its own.
+    let menu_row = ui.Style { bg: .Some(none), pressed_bg: .Some(c.pressed), radius: 7.0, pad: ui.Insets.xy(MENU_IN, 0.0) }
+    let table_row = ui.Style { radius: 9.0, bg: .Some(none), hover_bg: .Some(c.hover), pressed_bg: .Some(c.pressed), inherit_hover: true, pad: ui.Insets.xy(PAGE_PAD, 0.0) }
+    // A word in more room than 2.2 times its size is taken for a paragraph and starts at the top.
+    let button = ui.Style { radius: 9.0, font: ui.Font.sized(TEXT, f.medium), text_align: .Some(.Center), pad: ui.Insets.xy(BUTTON_PAD, 5.0) }
+    let ghost = ui.Style { bg: .Some(none), hover_bg: .Some(c.hover), pressed_bg: .Some(c.pressed), color: .Some(c.muted_foreground), hover_color: .Some(c.foreground), ..button }
+    let outline = ui.Style {
+        bg: .Some(c.field), hover_bg: .Some(c.hover), pressed_bg: .Some(c.pressed), color: .Some(c.foreground),
+        border_w: 1.0, border: .Some(c.input), ..button
+    }
+    let dialog = ui.Style {
+        bg: .Some(c.card), border_w: 1.0, border: .Some(c.input), radius: 15.0, pad: ui.Insets { left: DIALOG_PAD, top: DIALOG_PAD - HEADING_TOP, right: DIALOG_PAD, bottom: DIALOG_PAD },
+        shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: if dark { 0.5 } else { 0.18 },
+    }
+    let field = ui.Style {
+        bg: .Some(c.field), color: .Some(c.foreground), radius: 9.0, border_w: 1.0, border: .Some(c.input), pressed_border: .Some(c.primary),
+        pad: ui.Insets.xy(11.0, 6.0), font: ui.Font.sized(TEXT, f.regular), shadow_blur: raised.shadow_blur, shadow_dy: raised.shadow_dy, shadow_alpha: raised.shadow_alpha,
+    }
+    let search = ui.Style { pad: ui.Insets { left: FIELD_WORDS, top: 4.0, right: 53.0, bottom: 4.0 }, ..field }
+    let search_small = ui.Style { pad: ui.Insets { left: FIELD_WORDS, top: 4.0, right: 9.0, bottom: 4.0 }, ..field }
+    let link = ui.Style {
+        radius: 4.0, bg: .Some(none), hover_bg: .Some(none), pressed_bg: .Some(none), pressed_opacity: .Some(0.7), text_align: .Some(.Left), pad: ui.Insets.zero(),
+        color: .Some(c.muted_foreground), hover_color: .Some(c.foreground), font: ui.Font.sized(TEXT, f.regular),
+    }
+    let icon = ui.Style { bg: .Some(none), hover_bg: .Some(c.hover), pressed_bg: .Some(c.pressed), radius: 9.0 }
+    Look {
+        c,
+        page_name: label(mut v, TITLE, f.semibold, c.foreground),
+        heading: label(mut v, HEADING, f.semibold, c.foreground),
+        strong: label(mut v, TEXT, f.medium, c.foreground),
+        strong_right: v.style(ui.Style { color: .Some(c.foreground), font: ui.Font.sized(TEXT, f.medium), text_align: .Some(.Right) }),
+        strong_on: label(mut v, TEXT, f.medium, c.primary_text),
+        quiet: label(mut v, TEXT, f.regular, c.muted_foreground),
+        quiet_strong: label(mut v, TEXT, f.medium, c.muted_foreground),
+        on_primary: label(mut v, TEXT, f.medium, c.primary_foreground),
+        tag: label(mut v, TEXT, f.medium, c.muted_foreground),
+        key_name: label(mut v, KEY, f.medium, c.muted_foreground),
+        hint: label(mut v, TEXT, f.regular, c.muted_foreground),
+        hint_right: v.style(ui.Style { color: .Some(c.muted_foreground), font: ui.Font.sized(TEXT, f.regular), text_align: .Some(.Right) }),
+        wrong: label(mut v, TEXT, f.regular, c.destructive),
+        page: v.style(ui.Style { bg: .Some(c.background), border_w: 1.0, border: .Some(c.border), radius: 15.0, clip_children: true }),
+        card: v.style(ui.Style { bg: .Some(c.card), border_w: 1.0, border: .Some(c.border), radius: 11.0, pad: ui.Insets { left: CARD_PAD, top: CARD_PAD - WORDS_TOP, right: CARD_PAD, bottom: CARD_PAD } }),
+        card_press: v.style(ui.Style { bg: .Some(c.card), hover_bg: .Some(c.hover), pressed_bg: .Some(c.pressed), border_w: 1.0, border: .Some(c.border), radius: 11.0, pad: ui.Insets.all(COVER_CARD) }),
+        band: v.style(ui.Style { bg: .Some(c.band) }),
+        line: v.style(ui.Style { bg: .Some(c.border) }),
+        key_cap: v.style(ui.Style { bg: .Some(c.muted), radius: 5.0, pad: ui.Insets.xy(6.0, 1.0) }),
+        dialog: v.style(dialog),
+        sheet: v.style(ui.Style { bg: .Some(c.background), pad: ui.Insets.zero(), clip_children: true, ..dialog }),
+        sheet_side: v.style(ui.Style { bg: .Some(c.sidebar) }),
+        group: v.style(ui.Style { bg: .Some(c.card), border_w: 1.0, border: .Some(c.border), radius: 11.0, pad: ui.Insets.xy(GROUP_PAD, 0.0) }),
+        name_tag: v.style(ui.Style {
+            bg: .Some(c.card), border_w: 1.0, border: .Some(c.input), radius: 9.0, pad: ui.Insets.xy(9.0, 5.0), overlay: true, blocks_input: false,
+            shadow_blur: 9.0, shadow_dy: 2.0, shadow_alpha: if dark { 0.4 } else { 0.12 },
+        }),
+        menu: v.style(ui.Style {
+            bg: .Some(c.card), border_w: 1.0, border: .Some(c.input), radius: 11.0, pad: ui.Insets.all(MENU_PAD),
+            shadow_blur: 15.0, shadow_dy: 4.0, shadow_alpha: if dark { 0.5 } else { 0.14 },
+        }),
+        menu_row: v.style(menu_row),
+        menu_row_on: v.style(ui.Style { bg: .Some(c.muted), ..menu_row }),
+        row: v.style(row),
+        row_on: v.style(ui.Style { bg: .Some(c.muted), hover_bg: .Some(c.muted), ..row }),
+        table_row: v.style(table_row),
+        barred: v.style(ui.Style { opacity: BARRED }),
+        table_row_open: v.style(ui.Style { bg: table_row.hover_bg, ..table_row }),
+        table_row_carried: v.style(ui.Style { bg: .Some(c.muted), hover_bg: .Some(c.muted), pressed_bg: .Some(c.muted), shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: if dark { 0.4 } else { 0.12 }, ..table_row }),
+        loose_row: v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: LOOSE_PAD, bottom: 0.0 }, ..table_row }),
+        primary: v.style(ui.Style {
+            bg: .Some(c.primary), hover_bg: .Some(c.primary_hover), pressed_opacity: .Some(0.85), color: .Some(c.primary_foreground), hover_color: .Some(c.primary_foreground), ..button
+        }),
+        pill: v.style(ui.Style {
+            bg: .Some(c.primary), hover_bg: .Some(c.primary_hover), pressed_opacity: .Some(0.85), corners: .Capsule, pad: ui.Insets { left: 17.0, top: 0.0, right: 19.0, bottom: 0.0 },
+        }),
+        on_pill: label(mut v, TEXT, f.semibold, c.primary_foreground),
+        outline: v.style(outline),
+        waiting: v.style(ui.Style { bg: .Some(c.muted), hover_bg: .Some(c.muted), color: .Some(c.muted_foreground), hover_color: .Some(c.muted_foreground), ..button }),
+        ghost: v.style(ghost),
+        toast_button: v.style(ui.Style { corners: .Capsule, pad: ui.Insets.xy(TOAST_WORD, 4.0), color: .Some(c.primary_text), hover_color: .Some(c.primary_text), ..ghost }),
+        destructive: v.style(ui.Style {
+            bg: .Some(c.destructive_fill), hover_bg: .Some(c.destructive_hover), pressed_opacity: .Some(0.85), color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), hover_color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), ..button
+        }),
+        link: v.style(link),
+        link_name: v.style(ui.Style { color: .Some(c.foreground), hover_opacity: .Some(0.8), font: ui.Font.sized(TEXT, f.medium), ..link }),
+        icon: v.style(icon),
+        icon_bare: v.style(ui.Style { hover_bg: .Some(none), pressed_bg: .Some(none), pressed_opacity: .Some(0.7), ..icon }),
+        icon_primary: v.style(ui.Style { bg: .Some(c.primary), hover_bg: .Some(c.primary_hover), pressed_bg: .Some(c.primary_hover), pressed_opacity: .Some(0.85), corners: .Circle, ..icon }),
+        // The arrow has more empty room in it than the icon at the start.
+        picker: v.style(ui.Style { pad: ui.Insets { left: 11.0, top: 0.0, right: 9.0, bottom: 0.0 }, ..outline }),
+        icon_round: v.style(ui.Style { corners: .Circle, ..icon }),
+        field: v.style(field),
+        field_empty: v.style(ui.Style { color: .Some(c.muted_foreground), ..field }),
+        search: v.style(search),
+        search_empty: v.style(ui.Style { color: .Some(c.muted_foreground), ..search }),
+        search_small: v.style(search_small),
+        search_small_empty: v.style(ui.Style { color: .Some(c.muted_foreground), ..search_small }),
+        until_hover: v.style(ui.Style { hover_opacity: .Some(0.0), inherit_hover: true }),
+        on_hover: v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true }),
+        arrive: v.style(ui.Style { fade_enter: true, transition: .Curve(ui.motion.LEAD.enter) }),
+    }
+}
+
+/// The only sizes of letters in the window. What matters less is greyer, not smaller, but for the name of a key.
+const KEY: f32 = 11.0
+const TEXT: f32 = 14.0
+const HEADING: f32 = 18.0
+const TITLE: f32 = 24.0
+
+/// Where the window's own letters go: regular, medium and semibold, in that order.
+pub const INTER: u8 = ui.FACE_USER;
+
+fn label(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
+}
+
+/// How wide `words` are in `st`, as a whole number of points, so that what is around them and after them is sharp.
+fn snug(mut v: ui.View<Msg>, words: str, st: ui.StyleId) -> f32 { std.f32.ceil(v.measure_text(words, v.lookup_style(st).font)) }
+
+/// A button `high` tall and as wide as its words need.
+fn word_button(mut v: ui.View<Msg>, key: str, words: str, high: f32, st: ui.StyleId, move does: Msg) {
+    let pad = v.lookup_style(st).pad
+    let wide = snug(mut v, words, st) + pad.left + pad.right
+    v.button_box(key, words, .Fixed { pt: wide }, .Fixed { pt: high }, st, move does)
+}
+
+/// A thin line across, under a bar or a row.
+fn rule(mut v: ui.View<Msg>, k: Look) { v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line }) }
+
+/// Lands at once. For whatever was asked for with the keyboard, which nothing should slow down.
+const AT_ONCE: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.0, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.0, bounce: 0.0 } };
+
+/// The scroll bar fading in and out: gone from sight in under 200 ms.
+const BAR_PACE: ui.motion.Token = ui.motion.INSTANT;
+
+/// Where a spring between 0 and 1 is. It creeps over its last hundredth, so it is taken to have landed there.
+fn landed(slide: f32) -> f32 { ui.clamp01(slide * 1.02 - 0.01) }
+
+/// How something the person just asked for moves.
+fn App.pace(s: App, token: ui.motion.Token) -> ui.motion.Token { if s.by_key { AT_ONCE } else { token } }

@@ -1,0 +1,471 @@
+namespace sanguine
+
+const PAGE: str = "https://accounts.spotify.com/authorize?a=b"
+
+/// Without an account.
+priv fn outside() -> App {
+    let s = App.signed_out()
+    s.frame.drawn_by_app = true
+    s
+}
+
+priv fn login_seen(s: App, w: f32, h: f32) -> ui.Scene<Msg> {
+    let sh = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(256, w, h)
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, show)
+    scene
+}
+
+/// The part of the step on screen that is found along `path`.
+priv fn part(s: App, path: Vec<str>) -> ui.Id {
+    let id = ui.key("root").child("login").child("middle").child("step ${s.step()}")
+    for p in path { id = id.child(p) }
+    id
+}
+
+/// Presses what is along `path` with the mouse, or with Enter when it has the keyboard.
+priv fn choose(mut s: App, path: Vec<str>, by_key: bool) -> bool {
+    let w = login_seen(s, LEAST_W, LEAST_H)
+    let id = part(s, path)
+    let .Some(r) = w.rect_of(id) else { return false }
+    if by_key {
+        w.input_with(mut s, .Focus { id }, show, update_into)
+        w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    } else {
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        w.input_with(mut s, .Up { x, y }, show, update_into)
+    }
+    true
+}
+
+priv fn key(mut s: App, k: ui.KeyIn) {
+    let w = login_seen(s, LEAST_W, LEAST_H)
+    w.input_with(mut s, .Key { key: k }, show, update_into)
+}
+
+priv fn mixes() -> Vec<sanguine.library.Playlist> { [sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }] }
+
+/// The account's library arrives.
+priv fn filled(mut s: App) {
+    s.home_late = true
+    s.set_playlists(mixes())
+    s.come_in()
+    s.add_songs("liked", "", [song("a"), song("b")], true, true)
+    s.come_in()
+}
+
+test "without an account there is only the login screen, and no shortcut reaches the app" {
+    let s = outside()
+    let w = login_seen(s, OPEN_W, OPEN_H)
+    let root = ui.key("root")
+    assert s.step() == .Welcome && (w.rect_of(part(s, ["start", "go"])) is .Some(_))
+    for gone in ["body", "player"] { assert w.rect_of(root.child(gone)) is .None }
+    for gone in ["find", "profile", "side", "left"] { assert w.rect_of(root.child("title").child(gone)) is .None }
+    for there in ["grip", "minimize", "maximize", "close"] { assert w.rect_of(root.child("title").child(there)) is .Some(_) }
+    let keys: Vec<u32> = ['k', 'b', ',']
+    for ch in keys {
+        w.input_with(mut s, .Key { key: .Char { ch }, mods: ui.Mods { cmd: true } }, show, update_into)
+    }
+    w.input_with(mut s, .Key { key: .Space }, show, update_into)
+    assert !s.settings && !s.side_shut && s.asks.len() == 0
+}
+
+test "the whole way in, by mouse and by keyboard" {
+    for by_key in [false, true] {
+        let s = outside()
+        assert choose(mut s, ["start", "go"], by_key)
+        assert s.asks == [sanguine.player.Ask.Connect] && s.step() == .Browser && s.by_key == by_key
+        // Until the page is known there is nothing to open again.
+        on(mut s, .Connect)
+        assert s.asks.len() == 1 && !choose(mut s, ["ways", "again"], by_key)
+        s.set_account("asking", "", PAGE)
+        assert choose(mut s, ["ways", "again"], by_key)
+        assert s.asks == [sanguine.player.Ask.Connect, sanguine.player.Ask.Connect] && s.step() == .Browser
+        s.set_account("connecting", "", "")
+        assert s.step() == .Library
+        s.set_account("in", "", "")
+        s.come_in()
+        assert s.at_login()
+        filled(mut s)
+        assert !s.at_login() && s.on_home() && s.home.shortcuts.len() > 0 && s.trail.len() == 0
+    }
+}
+
+test "Enter does what the green button does, and Escape cancels" {
+    let s = outside()
+    key(mut s, .Enter)
+    assert s.asks == [sanguine.player.Ask.Connect] && s.by_key
+    key(mut s, .Escape)
+    assert s.asks == [sanguine.player.Ask.Connect, sanguine.player.Ask.SignOut] && s.step() == .Welcome
+}
+
+test "the app opens only once there are songs to show" {
+    let s = outside()
+    on(mut s, .Connect)
+    s.set_account("in", "", "")
+    s.home_late = true
+    s.add_songs("liked", "", [song("a")], true, false)
+    s.come_in()
+    assert s.at_login()
+    s.set_playlists(mixes())
+    s.come_in()
+    assert !s.at_login()
+    // Someone with no liked songs, or whose songs didn't come, isn't kept waiting.
+    for fails in [false, true] {
+        let s = outside()
+        s.home_late = true
+        s.set_account("in", "", "")
+        s.set_playlists(mixes())
+        s.come_in()
+        assert s.at_login()
+        if fails { s.songs_failed("liked", "no") } else { s.add_songs("liked", "", [], true, true) }
+        s.come_in()
+        assert !s.at_login()
+    }
+}
+
+test "Home is made of Spotify's own shelves from the start, and isn't waited for forever" {
+    for comes in [true, false] {
+        let s = outside()
+        s.set_account("in", "", "")
+        assert !s.waits_for_home()
+        s.set_playlists(mixes())
+        s.add_songs("liked", "", [song("a")], true, false)
+        s.come_in()
+        assert s.at_login() && s.waits_for_home()
+        if comes { s.set_theirs([Shelf { key: "s1", title: "For you", things: [Thing { id: "spotify:album:z", name: "Z" }] }]) } else { on(mut s, .HomeLate) }
+        s.come_in()
+        assert !s.at_login() && !s.waits_for_home()
+        if comes { assert s.home.shelves[0].key == "s1" }
+    }
+}
+
+test "someone who logged in before sees their library in the first frame" {
+    let s = App.signed_in()
+    let w = login_seen(s, OPEN_W, OPEN_H)
+    assert (w.rect_of(ui.key("root").child("body").child("page")) is .Some(_)) && (w.rect_of(ui.key("root").child("login")) is .None)
+}
+
+test "cancelling can be followed by a new login at once, and old news of the first is dropped" {
+    let s = outside()
+    on(mut s, .Connect)
+    s.set_account("asking", "", PAGE)
+    assert choose(mut s, ["ways", "cancel"], false)
+    on(mut s, .Connect)
+    assert s.asks == [sanguine.player.Ask.Connect, sanguine.player.Ask.SignOut, sanguine.player.Ask.Connect]
+    s.set_account("connecting", "", "")
+    assert s.step() == .Browser && s.login_link == ""
+    s.set_account("out", "", "")
+    assert s.step() == .Browser
+    s.set_account("asking", "", "https://new")
+    assert s.login_link == "https://new"
+}
+
+test "with no browser the link can be copied" {
+    for by_key in [false, true] {
+        let s = outside()
+        on(mut s, .Connect)
+        s.set_account("asking", "Your browser didn’t open", PAGE)
+        assert choose(mut s, ["ways", "copy"], by_key)
+        assert s.clip == PAGE && s.step() == .Browser
+    }
+}
+
+test "everything that goes wrong says so and offers a way on" {
+    for by_key in [false, true] {
+        for (state, why) in [
+            ("failed", "Sanguine didn’t get access. Log in again and allow it on Spotify’s page."), ("failed", "Can’t reach Spotify. Check your internet and try again."),
+            ("ended", "This account doesn’t have Premium. Log in with one that does."),
+        ] {
+            let s = outside()
+            on(mut s, .Connect)
+            s.set_account(state, why, "")
+            assert s.step() == .Wrong && s.account == .Failed(why.clone())
+            // An engine that starts again says nobody is logged in, and the reason stays.
+            s.set_account("out", "", "")
+            assert s.step() == .Wrong
+            s.asks = []
+            assert choose(mut s, ["ways", "go"], by_key)
+            assert s.asks == [sanguine.player.Ask.Connect] && s.step() == .Browser
+        }
+    }
+}
+
+test "when the playlists don't come, another account can be used" {
+    let s = outside()
+    on(mut s, .Connect)
+    s.set_account("in", "", "")
+    s.set_account("failed", "Spotify didn’t send your playlists. Try again.", "")
+    s.asks = []
+    assert choose(mut s, ["ways", "other"], false)
+    assert s.asks == [sanguine.player.Ask.SignOut] && s.step() == .Welcome
+}
+
+test "the key is asked for only when there is none, and saving needs one" {
+    for by_key in [false, true] {
+        let s = outside()
+        s.hear_sound(true, "")
+        assert s.step() == .Welcome
+        on(mut s, .Connect)
+        s.set_account("connecting", "", "")
+        assert s.step() == .Key
+        s.asks = []
+        assert choose(mut s, ["key", "get"], by_key) && s.asks == [sanguine.player.Ask.OpenKeyPage]
+        s.asks = []
+        for nothing in ["", "   "] {
+            on(mut s, .KeyText(nothing.clone()))
+            assert choose(mut s, ["key", "ends", "save"], false) && s.asks.len() == 0
+        }
+        // The library arrives behind it, and waits.
+        s.set_account("in", "", "")
+        filled(mut s)
+        assert s.step() == .Key && s.at_login()
+        on(mut s, .KeyText(" wrong "))
+        assert choose(mut s, ["key", "ends", "save"], by_key)
+        on(mut s, .SaveKey)
+        assert s.asks == [sanguine.player.Ask.SoloistKey("wrong")] && s.key_sent
+        // Said before that key was tried.
+        s.hear_sound(true, "")
+        assert s.key_sent
+        s.hear_sound(true, "That key didn’t work. Copy it again from Spotify’s page.")
+        assert !s.key_sent && s.key_text == " wrong " && (login_seen(s, LEAST_W, LEAST_H).rect_of(part(s, ["key", "why"])) is .Some(_))
+        on(mut s, .KeyText("right"))
+        assert s.key_why == ""
+        on(mut s, .SaveKey)
+        s.hear_sound(false, "")
+        s.come_in()
+        assert !s.at_login() && s.key_text == ""
+    }
+}
+
+test "the key can wait, and is given later from the library" {
+    for by_key in [false, true] {
+        let s = outside()
+        s.hear_sound(true, "")
+        s.set_account("in", "", "")
+        filled(mut s)
+        assert choose(mut s, ["key", "ends", "later"], by_key)
+        s.come_in()
+        assert !s.at_login() && s.asks_for_something()
+        on(mut s, .Open(1))
+        on(mut s, .OpenKey)
+        assert s.at_login() && s.step() == .Key
+        key(mut s, .Escape)
+        assert !s.at_login() && s.open == 1
+        on(mut s, .OpenKey)
+        s.hear_sound(false, "")
+        assert !s.at_login() && s.open == 1 && !s.asks_for_something()
+    }
+}
+
+test "the library's card opens the key, or tries again" {
+    for key in [true, false] {
+        let s = real()
+        if key { s.needs_key = true } else { s.set_account("failed", "Can’t reach Spotify. Check your internet and try again.", "") }
+        let w = login_seen(s, LEAST_W, LEAST_H)
+        let .Some(r) = w.rect_of(ui.key("root").child("body").child("side").child("ask").child("go")) else { assert false; return }
+        w.input_with(mut s, .Down { x: r.x + 5.0, y: r.y + 5.0 }, show, update_into)
+        w.input_with(mut s, .Up { x: r.x + 5.0, y: r.y + 5.0 }, show, update_into)
+        assert s.key_open == key && s.at_login() == key && s.asks.len() == if key { 0 } else { 1 }
+    }
+}
+
+test "after a login ran out the person is greeted, and comes back to the page they left" {
+    let s = real()
+    s.me_name = "Ann"
+    s.dark = false
+    on(mut s, .Visit { id: "spotify:artist:ann", name: "Bob", cover: "" })
+    on(mut s, .OpenSettings)
+    s.set_account("ended", "", "")
+    assert s.at_login() && s.step() == .Welcome && s.library.songs.len() == 0 && !s.dark
+    let .Some(left) = s.left else { assert false; return }
+    assert left.name == "Ann"
+    // Saying no in between loses nothing.
+    on(mut s, .Connect)
+    on(mut s, .CancelLogin)
+    s.set_account("out", "", "")
+    on(mut s, .Connect)
+    s.set_account("in", "", "")
+    s.me_name = "Ann"
+    filled(mut s)
+    assert !s.at_login() && s.library.playlists[s.open].id == "spotify:artist:ann" && s.library.playlists[s.open].name == "Bob" && s.settings
+    // Someone else starts at the beginning.
+    s.set_account("ended", "", "")
+    s.set_account("in", "", "")
+    s.me_name = "Cat"
+    filled(mut s)
+    assert s.on_home() && !s.settings && s.left is .None
+}
+
+test "logging out asks first, and shows the login screen at once" {
+    let s = real()
+    s.me_name = "Ann"
+    let ask = ui.key("root").child("sign_out").child("dim").child("middle").child("panel").child("buttons")
+    // Nothing logs out without the question.
+    on(mut s, .SignOut)
+    assert s.asks.len() == 0
+    for (button, by_key) in [("cancel", false), ("cancel", true), ("go", false), ("go", true)] {
+        let s = real()
+        on(mut s, .AskSignOut)
+        let w = login_seen(s, LEAST_W, LEAST_H)
+        let id = ask.child(button)
+        let .Some(r) = w.rect_of(id) else { assert false; return }
+        if by_key {
+            w.input_with(mut s, .Focus { id }, show, update_into)
+            w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+        } else {
+            w.input_with(mut s, .Down { x: r.x + 5.0, y: r.y + 5.0 }, show, update_into)
+            w.input_with(mut s, .Up { x: r.x + 5.0, y: r.y + 5.0 }, show, update_into)
+        }
+        assert !s.leaving_account && s.at_login() == (button == "go")
+        assert s.asks.len() == if button == "go" { 1 } else { 0 }
+    }
+    // Escape keeps the account, and leaving on purpose brings no greeting.
+    on(mut s, .AskSignOut)
+    on(mut s, .ByKey(.ClearSearch))
+    assert !s.leaving_account && !s.at_login()
+    on(mut s, .AskSignOut)
+    on(mut s, .SignOut)
+    assert s.left is .None && s.library.songs.len() == 0 && s.me_name == ""
+    // What was on its way for the old account changes nothing.
+    s.set_account("in", "", "")
+    assert s.account == .Out
+    s.set_account("out", "", "")
+    assert s.step() == .Welcome && s.outs_due == 0
+}
+
+test "an engine that stops during a login doesn't leave anyone waiting" {
+    let s = outside()
+    on(mut s, .Connect)
+    s.engine_down("The player stopped. It’s starting again.")
+    assert s.account == .Failed("The player stopped. It’s starting again.")
+    // One that was told to log out may not have heard.
+    let s = real()
+    on(mut s, .AskSignOut)
+    on(mut s, .SignOut)
+    s.asks = []
+    s.engine_down("The player stopped. It’s starting again.")
+    assert s.asks == [sanguine.player.Ask.SignOut] && s.step() == .Welcome
+}
+
+test "every step fits the smallest window, with the icon in one place" {
+    let y: f32 = 0.0
+    for n in 0..8u64 {
+        let s = outside()
+        if n == 1 { s.left = .Some(Left { name: "Wolfeschlegelsteinhausenbergerdorff the Younger", ..real().leaving_place() }) }
+        if n == 2 { s.account = .Asking; s.login_link = PAGE }
+        if n == 3 { s.set_account("asking", "none", PAGE); s.say("Link copied", "") }
+        if n == 4 || n == 5 { s.needs_key = true; s.account = .Connecting }
+        if n == 5 { s.key_text = "abc"; s.key_why = "Couldn’t download Spotify’s player. Check your internet, then save the key again." }
+        if n == 6 { s.account = .In }
+        if n == 7 { s.set_account("in", "", ""); s.set_account("failed", "Another login is still open. Close other copies of Sanguine, then try again.", "") }
+        let w = login_seen(s, LEAST_W, LEAST_H)
+        let .Some(icon) = w.rect_of(ui.key("root").child("login").child("middle").child("logo")) else { assert false; return }
+        let .Some(step) = w.rect_of(part(s, [])) else { assert false; return }
+        if n == 0 { y = icon.y }
+        assert icon.y == y && icon.y >= TITLE_H && step.y + step.h <= LEAST_H
+    }
+}
+
+test "logging out clears what the account brought, and keeps what was chosen for this computer" {
+    for ends in [false, true] {
+        let s = real()
+        s.me_name = "Ann"
+        s.kept = .Some(sanguine.player.Kept { level: .Loud, room: 500, full_volume: true })
+        s.computer.version = "1"
+        s.stored = .Some(5)
+        on(mut s, .SetTheme(.Light))
+        on(mut s, .SetZoom(110))
+        on(mut s, .ShowSettings(.Playback))
+        s.side_wide = 300.0
+        s.close_hides = true
+        on(mut s, .Compact(true))
+        s.set_maker("t", "Bob", "spotify:artist:bob", 0, "")
+        s.add_songs("liked", "", [by("1", "Ann", "a", 1), by("2", "Ann", "a", 1), by("3", "Ann", "a", 1)], true, true)
+        on(mut s, .ToggleMenu)
+        assert s.card.liked == .Some(3)
+        s.player.track = song("a")
+        s.player.volume = 35
+        let look = choices(s)
+        if ends { s.set_account("ended", "", "") } else { on(mut s, .AskSignOut); on(mut s, .SignOut) }
+        assert s.at_login() && !s.menu.open && !s.settings
+        assert s.card.playlists is .None && s.card.liked is .None && !s.lists_here
+        assert s.player.track.uri == "" && s.library.playlists.len() == 2
+        assert choices(s) == look && s.zoomed == 110 && s.kept is .Some(k) && k.level == .Loud && k.room == 500 && k.full_volume && s.compact
+        assert s.settings_page == .Playback && s.computer.version == "1" && s.stored == .Some(5) && s.player.volume == 35
+        // The next account starts with none of the last one's numbers.
+        if !ends { s.set_account("out", "", "") }
+        s.set_account("in", "", "")
+        filled(mut s)
+        on(mut s, .ToggleMenu)
+        assert s.card.playlists == .Some(1) && s.card.liked == .Some(2) && s.library.playlists[1].by == ""
+    }
+}
+
+test "the login screen zooms with the same keys" {
+    let s = outside()
+    s.fit_zoom(OPEN_W, OPEN_H)
+    let w = login_seen(s, OPEN_W, OPEN_H)
+    w.input_with(mut s, .Key { key: .Char { ch: '+' }, mods: ui.Mods { cmd: true } }, show, update_into)
+    assert s.zoom == 110 && s.at_login()
+}
+
+const MADE_UP_KEY: str = "spak_made-up.0123456789"
+
+test "a copied key is tried by itself, once, and only where one is asked for" {
+    let s = outside()
+    s.needs_key = true
+    s.account = .Connecting
+    // Its page wasn't opened, so nothing is looked for.
+    s.look_for_key()
+    s.found_copied(MADE_UP_KEY)
+    assert s.key_looks == 0 && s.asks.len() == 0
+    on(mut s, .OpenKeyPage)
+    s.asks = []
+    s.look_for_key()
+    assert s.key_looks > 0
+    on(mut s, .KeyLook)
+    assert s.key_look_due
+    for other in ["", "spak_", "spak_two words", "spak_two\nlines", "spak_é", "SPAK_0123456789", "my spak_0123456789", "Zz0123456789abcdefABCDEF0123456789", "https://developer.spotify.com/dashboard/soloist"] {
+        s.found_copied(other)
+        assert s.asks.len() == 0 && !s.key_sent
+    }
+    let long = "spak_"
+    while long.len() < 4096 { long.push("a") }
+    assert looks_like_key(long) && !looks_like_key("${long}a")
+    s.found_copied("  $MADE_UP_KEY\n")
+    assert s.asks == [sanguine.player.Ask.SoloistKey(MADE_UP_KEY)] && s.key_sent
+    // It isn't in the field, where it could be read.
+    assert s.key_text == ""
+    s.hear_sound(true, "That key didn’t work. Copy it again from Spotify’s page.")
+    s.asks = []
+    s.look_for_key()
+    s.found_copied(MADE_UP_KEY)
+    assert s.asks.len() == 0
+    // One being typed is left alone, and so is everything once the step is over.
+    on(mut s, .KeyText("a"))
+    s.found_copied("${MADE_UP_KEY}2")
+    assert s.asks.len() == 0
+    on(mut s, .KeyText(""))
+    on(mut s, .KeyLater)
+    s.found_copied("${MADE_UP_KEY}2")
+    assert s.asks.len() == 0 && s.key_taken == "" && s.key_looks == 0
+}
+
+test "the login screen's icon unpacks to the pixels the tool drew" {
+    let pixels = logo_large()
+    assert pixels.len() == LOGO_LARGE_SIDE * LOGO_LARGE_SIDE * 4 && std.hash.crc32(pixels) == LOGO_LARGE_SUM
+}
+
+test "the word on the tallest button is in the middle of it, and no paragraph" {
+    let s = App.signed_out()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let left = 0.0f32
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}) { _, mut v =>
+        let pad = v.lookup_style(look(mut v, true, false).primary).pad
+        left = LOGIN_BUTTON - pad.top - pad.bottom
+    }
+    assert left > 0.0 && left <= 2.2 * TEXT
+}

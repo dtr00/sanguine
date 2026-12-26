@@ -1,0 +1,14 @@
+#!/bin/sh
+# Builds everything into build/: the engine (Rust) and the window (Blood), side by side, which is
+# where the window looks for the engine.
+set -e
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+mkdir -p "$here/build"
+(cd "$here/engine" && cargo build --release)
+mkdir -p "$here/build/fonts"
+cp "$here"/packaging/fonts/* "$here/build/fonts/"
+"$here/scripts/licenses" "$here/build/licenses.txt"
+cp "$here/engine/target/release/sanguine-engine" "$here/build/sanguine-engine"
+# Small code, optimised as one piece. With Blood 0.0.23 `--opt z` is 340 KB smaller still, but takes a fifth more
+# instructions for a frame of scrolling.
+"$here/scripts/dev" build sanguine.main --opt s --lto full -o "$here/build/sanguine"

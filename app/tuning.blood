@@ -1,0 +1,90 @@
+/// What Spotify keeps about how songs follow each other: crossfade and gapless, and the slider that sets how long a
+/// crossfade is. `view/tuning.blood` draws that.
+namespace sanguine
+
+/// What Spotify last said of each. Nothing until it has, and then the setting isn't offered.
+@derive(Eq, Show)
+pub struct Tuned {
+    pub gapless: Option<bool> = .None
+    pub crossfade: Option<bool> = .None
+    /// In seconds.
+    pub crossfade_for: Option<u64> = .None
+    /// The kinds of which Spotify kept the old one when another was asked for.
+    pub refused: Vec<str> = []
+}
+
+/// The longest crossfade, in seconds.
+const LONGEST: f32 = 12.0
+
+/// How long the keys rest before what they set is sent, in ms.
+const SLIDE_REST_MS: i64 = 400
+
+/// Takes in what Spotify has now. A slider in hand, or just moved with the keys, is newer.
+pub fn App.hear_tuned(mut s: App, tune: sanguine.player.Tune, refused: bool) {
+    let kind = tune.word()
+    s.tuned.refused = [k.clone() for k in s.tuned.refused if k != kind]
+    if refused { s.tuned.refused.push(kind) }
+    if tune is .CrossfadeFor(_) && (s.slide_due || (s.slide is .Some(_))) { return }
+    // They come one right after another, each to its own row.
+    if (s.tuned.crossfade is .None || s.tuned.gapless is .None) && s.sound_due() { s.land(.Tunes, 0) }
+    s.set_tuned(tune)
+}
+
+fn App.set_tuned(mut s: App, tune: sanguine.player.Tune) {
+    match tune {
+        .Gapless(on) => s.tuned.gapless = .Some(on)
+        .Crossfade(on) => s.tuned.crossfade = .Some(on)
+        .CrossfadeFor(seconds) => s.tuned.crossfade_for = .Some(seconds)
+    }
+}
+
+/// Shows a change at once and asks Spotify for it.
+fn App.tune(mut s: App, tune: sanguine.player.Tune) {
+    let kind = tune.word()
+    s.tuned.refused = [k.clone() for k in s.tuned.refused if k != kind]
+    s.set_tuned(tune)
+    s.ask(.Tune(tune))
+}
+
+/// What a setting does, or that Spotify didn't take the last change of it.
+fn App.tuned_says(s: App, kind: str, does: str) -> str { if s.tuned.refused.contains(kind) { "Spotify kept the old setting. Try again later." } else { does.clone() } }
+
+/// Where the slider is, in seconds: in hand where the hand has it.
+fn App.slid(s: App) -> f32 { s.slide ?? (s.tuned.crossfade_for ?? 0).to_f32() }
+
+/// Puts the slider at the whole second nearest to `to`.
+fn App.put_slide(mut s: App, to: f32) { s.tuned.crossfade_for = .Some(std.f32.round(std.f32.clamp(to, 0.0, LONGEST)).to_u64()) }
+
+/// Asks Spotify for what the slider is at.
+fn App.send_slide(mut s: App) {
+    s.slide_due = false
+    if s.tuned.crossfade_for is .Some(seconds) { s.tune(.CrossfadeFor(seconds)) }
+}
+
+/// The hand lets go. A press that changed nothing is not sent.
+fn App.end_slide(mut s: App) {
+    let .Some(to) = s.slide else { return }
+    s.slide = .None
+    let before = s.tuned.crossfade_for
+    s.put_slide(to)
+    if s.tuned.crossfade_for != before { s.send_slide() }
+}
+
+/// One step with the keys, sent once they rest.
+fn App.step_slide(mut s: App, up: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.slide is .Some(_) { return }
+    s.put_slide(s.slid() + (if up { 1.0 } else { -1.0 }))
+    s.slide_due = true
+    s.slide_steps += 1
+    cmds.after(std.time.millis(SLIDE_REST_MS), .SlideRest(s.slide_steps))
+}
+
+fn App.slide_rest(mut s: App, n: u64) { if n == s.slide_steps && s.slide_due { s.send_slide() } }
+
+/// Takes in how well songs are streamed.
+pub fn App.hear_quality(mut s: App, value: u64) {
+    if s.quality_asked is .Some(asked) { s.quality_refused = asked != value }
+    s.quality_asked = .None
+    if s.quality is .None && s.sound_due() { s.land(.Quality, 0) }
+    s.quality = .Some(value)
+}

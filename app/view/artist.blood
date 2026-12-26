@@ -1,0 +1,230 @@
+/// The page of an artist: who it is, their songs, the newest release and the songs of theirs that are liked, and
+/// everything they released. All of it scrolls as one.
+namespace sanguine
+
+fn artist_page(mut v: ui.View<Msg>, s: App, k: Look) {
+    let (w, h) = (v.width(), v.height())
+    let d = s.artist_page(w, h)
+    let room = d.room(h, s.scroll)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("artist_area", ui.Box { h: .Fill }) { mut v =>
+        v.list("artist", ui.Box { h: .Fill, pad: s.page_sides(w), style: clip }, ui.ListAt { first: 0, end: 1, anchor: 0, top: 0.0 - s.on_pixel(room.at), sticky: .None, count: 1 }) { mut v =>
+            v.col_ix(0, ui.Box { h: .Fixed { pt: d.tall() } }) { mut v =>
+                page_light(mut v, s, COVER_TOP + d.photo + PAGE_PAD, d.photo)
+                artist_header(mut v, s, k, d)
+                if d.beside {
+                    v.row("middle", ui.Box { h: .Fixed { pt: d.middle } }) { mut v => artist_middle(mut v, s, k, d, room) }
+                } else {
+                    v.col("middle", ui.Box { h: .Fixed { pt: d.middle } }) { mut v => artist_middle(mut v, s, k, d, room) }
+                }
+                if d.rows > 0 { releases(mut v, s, k, d) }
+            }
+        }
+        scroll_bar(mut v, s, k, .Songs)
+    }
+    area_hears(mut v, s, .Songs)
+}
+
+fn artist_header(mut v: ui.View<Msg>, s: App, k: Look, d: ArtistPage) {
+    let p = s.library.playlists[s.open]
+    v.row("header", ui.Box { h: .Fixed { pt: d.top }, gap: COVER_GAP, align: .Center, pad: ui.Insets { left: PAGE_PAD, top: COVER_TOP, right: PAGE_PAD, bottom: 0.0 } }) { mut v =>
+        let rest = s.rest_part()
+        if rest == .Blank { v.spacer("face", .Fixed { pt: d.photo }, .Fixed { pt: d.photo }) } else { landing_art(mut v, "face", s, k, .Releases, 0, rest == .Bones, s.page_picture(), seed_of(p.id), d.photo, d.photo / 2.0) }
+        v.col("words", ui.Box {}) { mut v =>
+            v.text_box("name", p.name, .Fill, .Fixed { pt: ARTIST_H }, k.page_name)
+            v.row("line", ui.Box { h: .Fixed { pt: LINE_H }, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: LINE_H - ONE_LINE - 4.0 } }) { mut v =>
+                landing_line(mut v, s, s.lit_bones(k), .Listeners, 1, s.listeners_due() && s.shapes_show(), 158.0, if s.library.listeners.lookup(p.id) is .Some(n) { counted(n, "monthly listener", "monthly listeners") } else { "" })
+            }
+            v.row("buttons", ui.Box { h: .Fixed { pt: d.button }, gap: 9.0 }) { mut v =>
+                if s.rows.len() > 0 || s.waits() { play_all(mut v, s, k, d.button) }
+                more_button(mut v, s, k, d.button, .List(p.id.clone()), scrolls_songs)
+            }
+        }
+    }
+    offers(mut v, s, v.scope_id().child("header"), .List(p.id.clone())) { e => match lets_go(s, e) { .Pass => scrolls_songs(e), done => done } }
+    v.passed_by()
+}
+
+/// The heading of a part of the page, `wide` across, with what goes at its end.
+fn part_head(mut v: ui.View<Msg>, k: Look, words: str, wide: f32, end: |mut ui.View<Msg>| -> ()) {
+    v.row("head", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: PART_H }, align: .Center, pad: ui.Insets { left: 0.0, top: PART_OVER, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.text_box("t", words, .Fill, .Fixed { pt: HEADING_LINE }, k.heading)
+        end(mut v)
+    }
+}
+
+fn artist_middle(mut v: ui.View<Msg>, s: App, k: Look, d: ArtistPage, room: Room) {
+    let wide = d.songs_w
+    v.col("popular", ui.Box { w: .Fixed { pt: PAGE_PAD + wide }, pad: ui.Insets { left: PAGE_PAD, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        part_head(mut v, k, "Popular", wide) { mut v =>
+            if s.songs_part() == .Here && s.rows.len() > POPULAR { word_button(mut v, "all", if s.more.songs { "See less" } else { "See all ${s.rows.len()}" }, SEE_ALL_H, part_seen(mut v, k.ghost, s.comes(mut v, .Songs, 0, 1)), .MoreSongs) }
+        }
+        v.col("songs", ui.Box { w: .Fixed { pt: d.songs_w }, h: .Fixed { pt: d.songs_h } }) { mut v => popular_songs(mut v, s, k, d, room) }
+    }
+    if !d.latest && !d.likes { return }
+    let left = if d.beside { COLUMN_GAP } else { PAGE_PAD }
+    let box = ui.Box { gap: if d.paired { CARD_GAP } else { 0.0 }, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }
+    if d.paired { v.row("cards", box) { mut v => artist_cards(mut v, s, k, d) } } else { v.col("cards", box) { mut v => artist_cards(mut v, s, k, d) } }
+}
+
+fn popular_songs(mut v: ui.View<Msg>, s: App, k: Look, d: ArtistPage, room: Room) {
+    let part = s.songs_part()
+    if part == .Bones || s.lands(.Songs, v.now_ns) { under(mut v, d.songs_w) { mut v => popular_bones(mut v, s, k, part == .Bones) } }
+    if part != .Here { return }
+    if s.rows.len() == 0 {
+        let words = if s.library.playlists[s.open].state is .Failed(why) { why.clone() } else { "No songs" }
+        v.row("empty", ui.Box { h: .Fixed { pt: POPULAR_ROW }, align: .Center }) { mut v => v.text_box("t", words, .Fill, .Hug, k.quiet) }
+        return
+    }
+    let shown = s.popular_shown()
+    let (first, end) = room.parts(d.top + PART_H, POPULAR_ROW, shown)
+    // Room for an hour only where one is needed, and the same in every row.
+    let long = false
+    for i in 0..shown { if s.library.ms(s.rows[i]) >= 3_600_000 { long = true } }
+    if first > 0 { v.spacer("above", .Fill, .Fixed { pt: first.to_f32() * POPULAR_ROW }) }
+    for i in first..end { popular_row(mut v, s, k, i, if long { TIME_W } else { TIME_SHORT }) }
+}
+
+/// A song without its artist and album, `time_w` wide where its length is.
+fn popular_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, time_w: f32) {
+    let song = s.library.song(s.rows[i])
+    let on = s.plays_here(song.uri, s.open_id())
+    let barred = s.barred(song)
+    v.col_ix(i, ui.Box { h: .Fixed { pt: POPULAR_ROW } }) { mut v =>
+        v.row("cells", ui.Box { h: .Fill, gap: CELL_GAP, align: .Center, style: part_seen(mut v, loose_look(mut v, s, k, k.loose_row, i), s.comes(mut v, .Songs, i, 1 + i)) }) { mut v =>
+            number_cell(mut v, s, k, i, song.uri, on, barred, i)
+            v.row("song", ui.Box { gap: CELL_GAP, align: .Center, style: k.faded_if(barred) }) { mut v =>
+                landing_picture(mut v, "art", s, .Songs, i, song.cover, seed_of(song.album), ROW_ART, ROW_ART_R, false)
+                v.text_box("title", song.title, .Fill, .Fixed { pt: ONE_LINE }, if on { k.strong_on } else { k.strong })
+            }
+            v.row("tools", ui.Box { w: .Fixed { pt: TOOLS_W }, align: .Center }) { mut v => heart_button(mut v, k, s, "like", song.uri, BUTTON) }
+            v.row("time", ui.Box { w: .Fixed { pt: time_w }, style: k.faded_if(barred) }) { mut v => v.text_box("t", sanguine.player.clock_text(song.duration_ms), .Fill, .Fixed { pt: ONE_LINE }, k.hint_right) }
+            row_dots(mut v, s, k, i, s.menu.open && s.menu.about == .Some(.Row(i)))
+        }
+    }
+    row_hears(mut v, s, v.scope_id().index(i), i)
+}
+
+/// How row `row` of songs that lie on the page itself looks in style `st`: selected, with its menu open, or neither.
+fn loose_look(mut v: ui.View<Msg>, s: App, k: Look, st: ui.StyleId, row: u64) -> ui.StyleId {
+    if s.is_picked(row) {
+        let n = s.line_of(row) ?? 0
+        return picked_look(mut v, k, st, n > 0 && s.is_picked(s.row_at(n - 1)), n + 1 < s.lines() && s.is_picked(s.row_at(n + 1)))
+    }
+    if s.menu.open && s.menu.about == .Some(.Row(row)) { if s.marks_open() { return picked_look(mut v, k, st, false, false) }; let look = v.lookup_style(st); return v.style(ui.Style { bg: look.hover_bg, ..look }) }
+    st
+}
+
+fn artist_cards(mut v: ui.View<Msg>, s: App, k: Look, d: ArtistPage) {
+    if d.latest {
+        v.col("latest", ui.Box { w: .Fixed { pt: d.card_w }, h: .Fixed { pt: PART_H + LATEST_H } }) { mut v =>
+            part_head(mut v, k, "Latest release", d.card_w) { _ => () }
+            latest_card(mut v, s, k)
+        }
+    }
+    if d.likes {
+        v.col("likes", ui.Box { w: .Fixed { pt: d.card_w } }) { mut v =>
+            part_head(mut v, k, "You like", d.card_w) { _ => () }
+            likes_card(mut v, s, k)
+        }
+    }
+}
+
+fn latest_card(mut v: ui.View<Msg>, s: App, k: Look) {
+    let all = s.albums()
+    let part = s.rest_part()
+    let due = part == .Bones
+    if part == .Blank || part == .Here && all.len() == 0 { return }
+    let a = if due { sanguine.library.Album { id: "", name: "", cover: "" } } else { all[0].clone() }
+    let shaped = due || s.lands(.Releases, v.now_ns)
+    let (words, second) = (s.left(mut v, .Releases, 0, 3, due), s.comes(mut v, .Releases, 0, 3))
+    let on = Option<ui.Color>.Some(k.c.card)
+    v.row("card", ui.Box { h: .Fixed { pt: LATEST_H }, gap: CELL_GAP, align: .Center, style: if due { v.style(ui.Style { pad: ui.Insets.all(COVER_CARD), ..v.lookup_style(k.card) }) } else { k.card_press } }) { mut v =>
+        landing_art(mut v, "lead", s, k, .Releases, 2, due, a.cover, seed_of(a.id), LATEST_ART, ROW_ART_R, on)
+        v.col("words", ui.Box { pad: PAIR_PAD, h: if due { .Fixed { pt: PAIR_TOP + 3.0 * PAIR_H } } else { .Hug } }) { mut v =>
+            if shaped { under(mut v, 150.0) { mut v => v.col("lines", ui.Box { style: still(mut v, words) }) { mut v => for i in 0..(if due || a.songs > 0 { 3u64 } else { 2 }) { bone_words(mut v, k, "line $i", bone_length(i) * 0.8, PAIR_H, on) } } } }
+            if due { return }
+            v.text_box("name", a.name, .Fill, .Fixed { pt: PAIR_H }, part_seen(mut v, k.strong, second))
+            v.text_box("year", a.thing().by, .Fill, .Fixed { pt: PAIR_H }, part_seen(mut v, k.hint, second))
+            if a.songs > 0 { v.text_box("songs", plural(a.songs), .Fill, .Fixed { pt: PAIR_H }, part_seen(mut v, k.hint, second)) }
+        }
+    }
+    if due { return }
+    opens(mut v, s, v.scope_id().child("card"), a.thing())
+}
+
+/// How far each cover in the pile is from the one before it.
+const PILE_STEP: f32 = 24.0
+const PILE_EDGE: f32 = 2.0
+const PILE: f32 = ROW_ART + 2.0 * PILE_EDGE;
+
+fn likes_card(mut v: ui.View<Msg>, s: App, k: Look) {
+    let likes = s.likes
+    if !likes.known { v.rect("card", ui.Box { h: .Fixed { pt: LIKES_H }, style: k.card }); return }
+    let p = s.library.playlists[s.open]
+    // The covers' own edges can't be seen, so they are left out of the room around them.
+    let look = v.style(ui.Style { pad: ui.Insets { left: COVER_CARD - PILE_EDGE, top: 0.0, right: COVER_CARD, bottom: 0.0 }, ..v.lookup_style(k.card_press) })
+    v.row("card", ui.Box { h: .Fixed { pt: LIKES_H }, gap: CELL_GAP - PILE_EDGE, align: .Center, style: look }) { mut v =>
+        let n = likes.covers.len()
+        if n > 0 {
+            // Each has an edge of the card's colour, which parts it from the one it covers.
+            let edge = v.style(ui.Style { bg: .Some(k.c.card), radius: ROW_ART_R, pad: ui.Insets.all(PILE_EDGE) })
+            v.stack("pile", ui.Box { w: .Fixed { pt: PILE + (n - 1).to_f32() * PILE_STEP }, h: .Fixed { pt: PILE } }) { mut v =>
+                for i in 0..n {
+                    v.row_ix(i, ui.Box { pad: ui.Insets { left: i.to_f32() * PILE_STEP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        v.stack("edge", ui.Box { w: .Fixed { pt: PILE }, h: .Fixed { pt: PILE }, style: edge }) { mut v => picture(mut v, "art", s, likes.covers[i], seed_of(likes.covers[i]), ROW_ART, 5.0, true) }
+                    }
+                }
+            }
+        }
+        v.col("words", ui.Box { pad: PAIR_PAD }) { mut v =>
+            v.text_box("songs", plural(likes.songs), .Fill, .Fixed { pt: PAIR_H }, k.strong)
+            v.text_box("albums", if likes.albums == 1 { "From 1 album" } else { "Across ${likes.albums} albums" }, .Fill, .Fixed { pt: PAIR_H }, k.hint)
+        }
+    }
+    v.on_click(.Visit { id: "${LIKES}${p.id}", name: "Songs you like by ${p.name}", cover: if likes.covers.len() > 0 { likes.covers[0].clone() } else { "" } })
+    v.on_input { move e => match scrolls_songs(e) { .Pass => shuts_menu(s, e), done => done } }
+}
+
+/// Everything they released, one row of it or all, with the kinds to choose from.
+fn releases(mut v: ui.View<Msg>, s: App, k: Look, d: ArtistPage) {
+    let shown = s.releases(s.more.kinds)
+    let part = s.rest_part()
+    let due = part != .Here
+    let lands = s.lands(.Releases, v.now_ns)
+    let heads = s.comes(mut v, .Releases, 0, 4)
+    let words: Vec<str> = [c.word() for c in [Kinds.All, .Albums, .Singles]]
+    if part == .Bones || lands {
+        // All the kinds there can be.
+        let fit = chip_fit(mut v, k, words, d.inner - SEE_ALL_W)
+        under(mut v, PAGE_PAD + d.inner) { mut v =>
+            v.row("kinds", ui.Box { h: .Fixed { pt: TILES_HEAD_H }, gap: fit.gap, align: .Center, pad: ui.Insets { left: PAGE_PAD, top: PART_OVER, right: 0.0, bottom: TILES_HEAD_H - PART_OVER - CHIP_H }, style: still(mut v, s.left(mut v, .Releases, 0, 4, due)) }) { mut v =>
+                for word in words { bone(mut v, k, word, chip_wide(mut v, k, fit, word), CHIP_H, CHIP_H / 2.0) }
+            }
+        }
+    }
+    v.row("kinds", ui.Box { h: .Fixed { pt: TILES_HEAD_H }, align: .Center, pad: ui.Insets { left: PAGE_PAD, top: PART_OVER, right: PAGE_PAD - BUTTON_PAD, bottom: TILES_HEAD_H - PART_OVER - CHIP_H } }) { mut v =>
+        if !due {
+            let kinds = s.release_kinds()
+            // One kind is only named.
+            if kinds.len() == 1 { v.text_box("t", kinds[0].word(), .Hug, .Fixed { pt: HEADING_LINE }, part_seen(mut v, k.heading, heads)) } else {
+                let fit = chip_fit(mut v, k, [c.word() for c in kinds], d.inner - SEE_ALL_W)
+                v.row("chips", ui.Box { w: .Hug, gap: fit.gap, style: still(mut v, heads) }) { mut v => for kind in kinds { chip(mut v, k, fit, kind.word(), kind == s.more.kinds, .ShowKinds(kind)) } }
+            }
+            v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+            if shown.len() > d.tiles.across { word_button(mut v, "all", if s.more.albums { "See less" } else { "See all ${shown.len()}" }, SEE_ALL_H, part_seen(mut v, k.ghost, heads), .ToggleAlbums) }
+        }
+    }
+    let (first, end) = d.release_rows(v.height(), s.scroll)
+    let across = d.tiles.across
+    v.col("tiles", ui.Box { h: .Fixed { pt: d.rows.to_f32() * d.tiles_h() }, pad: TILES_PAD }) { mut v =>
+        if first > 0 { v.spacer("above", .Fill, .Fixed { pt: first.to_f32() * d.tiles_h() }) }
+        for r in first..end {
+            v.row_ix(r, ui.Box { h: .Fixed { pt: d.tiles_h() } }) { mut v =>
+                let things = if due { [] } else { [shown[i].thing() for i in r * across..std.num.min((r + 1) * across, shown.len())] }
+                if part == .Bones || lands { under(mut v, s.page_width(v.width())) { mut v => tile_bones(mut v, s, k, d.tiles, .Releases, due, 0, 5, false, r * across, [t.cover.clone() for t in things]) } }
+                tile_row(mut v, s, k, d.tiles, r * across, things, .Some(Lands { x: .Releases, from: r * across, turn: 5 }))
+            }
+        }
+    }
+}

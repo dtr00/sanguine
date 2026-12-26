@@ -1,0 +1,32 @@
+/// Draws the top of the profile menu.
+namespace sanguine
+
+/// How wide the menu with the card in it is, and how tall the card.
+const CARD_W: f32 = 304.0
+const CARD_H: f32 = 57.0
+
+/// Only to be read: what it counts is in the library beside it.
+fn card(mut v: ui.View<Msg>, s: App, k: Look) {
+    v.row("card", ui.Box { h: .Fixed { pt: CARD_H }, gap: 11.0, align: .Center, pad: ui.Insets.xy(MENU_PAD + MENU_IN, 0.0) }) { mut v =>
+        face(mut v, s, k, SIDE_ICON)
+        v.col("words", ui.Box {}) { mut v =>
+            if s.me_name != "" { v.text_box("name", s.me_name, .Fill, .Fixed { pt: ONE_LINE }, k.strong) }
+            v.text_box("counts", s.card.words(), .Fill, .Fixed { pt: ONE_LINE }, k.quiet)
+        }
+    }
+}
+
+/// The account's picture, or the first letter of its name, or nobody's.
+fn face(mut v: ui.View<Msg>, s: App, k: Look, size: f32) {
+    if s.has_cover(s.me_cover) { picture(mut v, "face", s, s.me_cover, 0, size, size / 2.0, false); return }
+    let letter = first_letter(s.me_name)
+    let disc = v.style(ui.Style { bg: .Some(if letter == "" { k.c.muted } else { k.c.primary }), corners: .Circle })
+    v.row("face", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: disc }) { mut v =>
+        if letter == "" {
+            icon(mut v, "nobody", .Person, ICON, k.c.muted_foreground)
+        } else {
+            let look = v.style(ui.Style { color: .Some(k.c.primary_foreground), ..v.lookup_style(k.heading) })
+            v.text("letter", letter, look)
+        }
+    }
+}

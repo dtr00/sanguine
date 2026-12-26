@@ -1,0 +1,109 @@
+/// Keeps a zoomed window sharp on an ordinary screen: at 110% a line drawn on whole points falls between
+/// two pixels. The last step of an encoding puts every edge back on a whole pixel. At a whole zoom it
+/// changes nothing. `zoom` is pixels per point; a dense screen's own scale is whole and doesn't matter.
+namespace ui.engine
+
+/// Up to this size, in points, a part keeps one thickness wherever it lands, rounded down so that the gaps
+/// between such parts stay open.
+priv const THIN_PT: f32 = 2.0
+
+/// Where the span of `size` from `at` starts and how long it is, in whole pixels but counted in points.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn whole_span(at: f32, size: f32, zoom: f32) -> (f32, f32) {
+    let from = std.f32.round(at * zoom)
+    let px = if size <= THIN_PT { std.f32.max(std.f32.floor(size * zoom + 0.01), 1.0) } else { std.f32.round((at + size) * zoom) - from }
+    (from / zoom, px / zoom)
+}
+
+/// `r` with its edges on whole pixels. A square stays one, or a round button would be an oval.
+@budget(max_heap_allocs: 0)
+fn whole_rect(r: simd<f32, 4>, zoom: f32) -> simd<f32, 4> {
+    let a = std.simd.f32x4.to_array(r)
+    let (w, h) = (a[2u64], a[3u64])
+    if w * zoom < 0.05 || h * zoom < 0.05 { return r }
+    if std.f32.abs(w - h) < 0.01 && w > THIN_PT {
+        let px = std.f32.round(w * zoom)
+        return std.simd.f32x4.from_array([
+            std.f32.round((a[0u64] + w / 2.0) * zoom - px / 2.0) / zoom, std.f32.round((a[1u64] + h / 2.0) * zoom - px / 2.0) / zoom, px / zoom, px / zoom,
+        ])
+    }
+    let (x, wide) = whole_span(a[0u64], w, zoom)
+    let (y, tall) = whole_span(a[1u64], h, zoom)
+    std.simd.f32x4.from_array([x, y, wide, tall])
+}
+
+/// Puts the edges of every box, picture and clip of an encoded frame on whole pixels.
+@budget(max_heap_allocs: 0)
+fn FrameBuffers.fit_pixels(mut fb: ui.engine.FrameBuffers) {
+    let zoom = fb.zoom
+    if zoom == std.f32.round(zoom) { return }
+    for q in mut fb.quads {
+        q.rect = whole_rect(q.rect, zoom)
+        q.clip = whole_rect(q.clip, zoom)
+        if q.kind == ui.engine.QUAD_RECT {
+            let b = std.simd.f16x4.to_array(q.border)
+            let width = b[0u64].to_f32()
+            if width > 0.01 { q.border = std.simd.f16x4.from_array([(std.f32.max(std.f32.round(width * zoom), 1.0) / zoom).to_f16(), b[1u64], b[2u64], b[3u64]]) }
+        }
+    }
+    for m in mut fb.images {
+        m.rect = whole_rect(m.rect, zoom)
+        m.clip = whole_rect(m.clip, zoom)
+    }
+    for c in mut fb.clips { c.rect = whole_rect(c.rect, zoom) }
+}
+
+/// Moves what a canvas draws onto the pixels of a zoomed window, as letters are fitted to theirs. Drawings
+/// are made for 100%, where a line through the middle of a point fills one pixel. Here each such middle goes
+/// to the middle of the nearest pixel, counted from the middle of the canvas so that both sides stay alike,
+/// and what is between them is moved along with them.
+@derive(Copy)
+struct PixelFit { zoom: f32, x: f32, y: f32, mid_x: f32, mid_y: f32 }
+
+@budget(max_heap_allocs: 0)
+fn PixelFit.of(at: ui.Rect, zoom: f32) -> PixelFit { PixelFit { zoom, x: at.x, y: at.y, mid_x: std.f32.floor(at.w / 2.0), mid_y: std.f32.floor(at.h / 2.0) } }
+
+/// The pixel, counted from the middle, for a line `half` points away: 0.5, 1.5 and so on.
+@inline
+priv fn line_px(half: f32, zoom: f32) -> f32 { if half < 0.0 { -0.5 } else { std.f32.floor(half * zoom) + 0.5 } }
+
+@budget(max_heap_allocs: 0)
+priv fn fit_line(v: f32, at: f32, mid: f32, zoom: f32) -> f32 {
+    let away = v - mid
+    let far = std.f32.abs(away)
+    let low = std.f32.floor(far + 0.5) - 0.5
+    let from = line_px(low, zoom)
+    let px = from + (far - low) * (line_px(low + 1.0, zoom) - from)
+    (std.f32.round((at + mid) * zoom) + (if away < 0.0 { -px } else { px })) / zoom
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn PixelFit.point(f: PixelFit, x: f32, y: f32) -> (f32, f32) { (fit_line(x, f.x, f.mid_x, f.zoom), fit_line(y, f.y, f.mid_y, f.zoom)) }
+
+/// `st`, drawn in the canvas, where it goes in the window.
+@budget(max_heap_allocs: 0)
+fn PixelFit.stroke(f: PixelFit, st: ui.engine.StrokeInst) -> ui.engine.StrokeInst {
+    if f.zoom == std.f32.round(f.zoom) { return ui.canvas.shifted(st, f.x, f.y) }
+    let c = std.simd.f32x4.to_array(st.ctrl)
+    let e = std.simd.f32x4.to_array(st.end_w)
+    let (x0, y0) = f.point(c[0u64], c[1u64])
+    if ui.canvas.stroke_kind(st) == ui.engine.STROKE_ARC { return ui.canvas.shifted(st, x0 - c[0u64], y0 - c[1u64]) }
+    let (x1, y1) = f.point(c[2u64], c[3u64])
+    let (x2, y2) = f.point(e[0u64], e[1u64])
+    // A line one pixel wide at 100% stays one. Any wider and it would spill faintly onto the pixels beside it.
+    let half = if e[2u64] <= 0.75 { std.f32.min(e[2u64], 0.625 / f.zoom) } else { e[2u64] }
+    ui.engine.StrokeInst { ctrl: std.simd.f32x4.from_array([x0, y0, x1, y1]), end_w: std.simd.f32x4.from_array([x2, y2, half, e[3u64]]), ..st }
+}
+
+/// `t`, drawn in the canvas, where it goes in the window.
+@budget(max_heap_allocs: 0)
+fn PixelFit.tri(f: PixelFit, t: ui.engine.TriInst) -> ui.engine.TriInst {
+    if f.zoom == std.f32.round(f.zoom) { return ui.canvas.tri_shifted(t, f.x, f.y) }
+    let (a, b, c) = (std.simd.f32x2.to_array(t.a), std.simd.f32x2.to_array(t.b), std.simd.f32x2.to_array(t.c))
+    let (ax, ay) = f.point(a[0u64], a[1u64])
+    let (bx, by) = f.point(b[0u64], b[1u64])
+    let (cx, cy) = f.point(c[0u64], c[1u64])
+    ui.engine.TriInst { a: std.simd.f32x2.from_array([ax, ay]), b: std.simd.f32x2.from_array([bx, by]), c: std.simd.f32x2.from_array([cx, cy]), ..t }
+}

@@ -1,0 +1,562 @@
+/// Starts the background tasks and runs the window.
+namespace sanguine
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.WaylandHost, ui.MemoryHost } {
+        let .Some(data) = sanguine.platform.data_home() else {
+            std.sys.Stdio.eprintln("sanguine: can't find your home folder")
+            return 1
+        }
+        // Background tasks ring `bell` and the window listens on `ear`. Where the window can't
+        // listen to a socket, or one can't be made, there is neither and it looks for news on a timer.
+        let (bell, ear): (Option<std.os.Fd>, Option<std.os.Fd>) = if sanguine.platform.wakes_on_socket() {
+            try {
+                let (b, e) = std.sys.Unix.pair_nonblocking()?
+                (.Some(move b), .Some(move e))
+            } catch { std.sys.IoError { .. } => (.None, .None) }
+        } else {
+            (.None, .None)
+        }
+        let _ = std.sys.Fs.make_dir_all(data) ?? ()
+        // The engine sits beside the app. SANGUINE_ENGINE names another, such as scripts/fake-engine.
+        let bin = std.sys.Env.var("SANGUINE_ENGINE") ?? sanguine.platform.beside(std.path.host_flavor(), std.sys.Process.self_path() ?? "", sanguine.platform.engine_name())
+        let log = std.path.join(data, "engine.log")
+        let asks = std.sync.Channel.unbounded<sanguine.player.Ask>()
+        let covers = std.sync.Channel.unbounded<sanguine.bridge.CoverJob>()
+        let events = std.sync.Channel.unbounded<sanguine.bridge.Event>()
+        let status: u8 = scope {
+            let engine = fork { sanguine.bridge.supervise(bin, log, asks, events, bell) }
+            let art = fork { sanguine.bridge.load_covers(covers, events, bell) }
+            // Someone who logged in before gets their saved library in the first frame. Where none was saved yet,
+            // they wait for it on the login screen.
+            let kept = std.path.join(data, "engine")
+            let known = std.sys.Fs.exists(std.path.join(kept, "credentials.json")) ?? false
+            let saved = std.sys.Fs.exists(std.path.join(std.path.join(kept, "library"), "playlists.json")) ?? false
+            let code = window(asks, covers, events, ear, known, saved, std.os.args().contains("--minimized"), std.path.join(data, "look.txt"))
+            asks.close()
+            // The engine's task may be asleep on the socket.
+            if ear is .Some(fd) { sanguine.bridge.ring(fd) }
+            covers.close()
+            std.tasks.Task.join_ok(move engine)
+            std.tasks.Task.join_ok(move art)
+            code
+        }
+        std.sync.Channel.release(move asks)
+        std.sync.Channel.release(move covers)
+        std.sync.Channel.release(move events)
+        if move bell is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+        if move ear is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+        status
+    }
+}
+
+/// What the window keeps from one turn to the next.
+pub struct Live {
+    r: ui.app.Runner<ui.app.Main, Msg>
+    s: App
+    /// The choices last written to disk.
+    kept: str
+    look_file: str
+    /// Whether the window had the keyboard.
+    front: bool = false
+    pics: sanguine.Pictures = sanguine.Pictures {}
+    /// What `pics.wanted` was worked out from.
+    stamp: Option<sanguine.CoverStamp> = .None
+    /// The parts of the window under the pointer and held down.
+    under: ui.Id = ui.Id.none()
+    down: ui.Id = ui.Id.none()
+    /// The way the pointer comes.
+    trail: sanguine.Trail = sanguine.Trail {}
+}
+
+fn window(
+    asks: std.sync.Channel<sanguine.player.Ask>,
+    covers: std.sync.Channel<sanguine.bridge.CoverJob>,
+    events: std.sync.Channel<sanguine.bridge.Event>,
+    ear: Option<std.os.Fd>,
+    known: bool,
+    saved: bool,
+    minimized: bool,
+    look_file: str,
+) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    let s = if known && saved { App.signed_in() } else { App.signed_out() }
+    if known { s.account = .Connecting }
+    let kept = std.sys.Fs.read_text(look_file) ?? ""
+    let words = kept.trim().split(" ")
+    s.dark = words[0] != "light"
+    s.theme = if words.contains("system") { .System } else if s.dark { .Dark } else { .Light }
+    s.side_shut = words.contains("shut")
+    s.close_hides = words.contains("hides")
+    s.compact = words.contains("compact")
+    s.width = if words.contains("tight") { .Compact } else if words.contains("full") { .Full } else { .Loose }
+    // As it was asked to open when the person logs in.
+    if minimized { s.frame_acts.push(.Minimize) }
+    let licenses = sanguine.platform.beside(std.path.host_flavor(), std.sys.Process.self_path() ?? "", "licenses.txt")
+    if std.sys.Fs.exists(licenses) ?? false { s.licenses = licenses }
+    s.zoom = kept_zoom(kept)
+    s.fit_zoom(OPEN_W, OPEN_H)
+    s.side_wide = wide_in(kept)
+    // The letters sit beside the app too.
+    let fonts = sanguine.platform.beside(std.path.host_flavor(), std.sys.Process.self_path() ?? "", "fonts")
+    s.inter = true
+    for i in 0..FONTS.len() {
+        let file = std.path.join(fonts, FONTS[i])
+        if std.sys.Fs.exists(file) ?? false { r.font(sanguine.INTER + i.to_u8(), file) } else { s.inter = false }
+    }
+    let l = Live { kept: choices(s), look_file: look_file.clone(), r: move r, s: move s }
+    if known && saved { await_saved(mut l, asks, covers, events, ear) }
+    while turn(mut l, asks, covers, events, ear) {}
+    let code: u8 = if l.r.has_open_error(ui.app.MAIN) { 2 } else { 0 }
+    l.r.close()
+    code
+}
+
+/// Draws the window, waits for something to happen and deals with it. Answers whether the window is
+/// still open. `scripts/live` swaps this for newer code while the app runs, so everything that
+/// lasts from one turn to the next is in `Live`.
+@inline(never)
+pub fn turn(
+    mut l: Live,
+    asks: std.sync.Channel<sanguine.player.Ask>,
+    covers: std.sync.Channel<sanguine.bridge.CoverJob>,
+    events: std.sync.Channel<sanguine.bridge.Event>,
+    ear: Option<std.os.Fd>,
+) -> bool needs { ui.WindowHost, ui.WaylandHost, std.sys.Net, std.sys.Clock, std.sys.Fs } {
+    let ear_fd: Option<i32> = match ear { .Some(fd) => .Some(fd.borrow().raw_fd()), .None => .None }
+    l.s.now_ms = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    if l.s.sing() { l.r.invalidate(ui.app.MAIN) }
+    lay_lyrics(mut l)
+    // The host's clock and not the time of day, as the runner counts on that one.
+    let singing: Option<u64> = if l.s.next_line_in() is .Some(ms) { .Some(ui.WindowHost.now_ns() + ms * 1_000_000) } else { .None }
+    // What is out of sight isn't drawn, so its clock has nothing to count there. A song still gets noted as heard.
+    let ticking = (l.s.player.status is .Playing) && !l.s.frame.unseen
+    let hearing = if l.s.frame.unseen && l.s.unheard() { Option<str>.Some("heard ${l.s.player.track.uri}") } else { Option<str>.None }
+    let toasts = l.s.toasts_due()
+    let drifting = l.s.drift() != 0.0 || l.s.queue_drift() != 0.0
+    let moving = l.s.moving
+    let waiting = l.s.cover_waits()
+    let resting: Option<u64> = if l.s.shapes_in() is .Some(ms) { .Some(ui.WindowHost.now_ns() + ms * 1_000_000) } else { .None }
+    let lacking = if l.s.lines_due() { Option<str>.Some("lines ${l.s.open} ${l.s.settings}") } else { Option<str>.None }
+    let holding = l.s.songs_held()
+    let pressed: Option<u64> = if l.s.presses_left() is .Some(ms) { .Some(ui.WindowHost.now_ns() + ms * 1_000_000) } else { .None }
+    let homing = l.s.waits_for_home()
+    let words = if l.s.page_waits() && !l.s.late { Option<str>.Some("words ${l.s.open} ${l.s.query} ${l.s.lyrics.song}") } else { Option<str>.None }
+    let patience = l.s.patience()
+    let searched = if l.s.searching() { Option<str>.Some(l.s.query.clone()) } else { Option<str>.None }
+    let aimed = l.s.aimed()
+    let tipping = if l.s.tip_waits() { Option<str>.Some("tip ${l.s.name_waits}") } else { Option<str>.None }
+    let easing = l.pics.rest_due(ui.WindowHost.now_ns())
+    let seeking = l.s.key_looks > 0 && l.s.seeks_key()
+    let more = l.r.next(
+        mut l.s,
+        { s, mut sh =>
+            let theme = if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+            sh.window_with(ui.app.MAIN, "Sanguine", ui.app.WindowSpec { theme, zoom_milli: s.zoomed * 10, read_cut: !s.frame.unseen, capacity: SCENE_ROOM, kind: .Standard { initial_size: ui.app.Size { w: OPEN_W, h: OPEN_H }, min: .Some(ui.app.Size { w: LEAST_W, h: LEAST_H }) } })
+            if ear_fd is .Some(fd) { sh.fd(fd, .Wake) } else { sh.every("news", std.time.millis(sanguine.platform.LOOK_MS), .Wake) }
+            if toasts is .Some(due) { sh.at("toasts", due, .ToastsDue) }
+            if drifting { sh.every("drift", std.time.millis(DRIFT_MS), .Drift) }
+            if moving { sh.every("pace", std.time.millis(sanguine.LOOK_EVERY), .Pace) }
+            if words is .Some(name) { sh.every(name, std.time.millis(patience), .WordsDue) }
+            // Named after the words, so that each search is waited for as long.
+            if searched is .Some(text) { sh.every("answer $text", std.time.millis(sanguine.ANSWERS_IN), .SearchLate(text.clone())) }
+            if lacking is .Some(name) { sh.every(name, std.time.millis(sanguine.LINES_IN), .LinesLate) }
+            if holding { sh.every("held", std.time.millis(sanguine.SONGS_WAIT), .SongsWaited) }
+            if resting is .Some(due) { sh.at("bones", due, .Wake) }
+            if pressed is .Some(due) { sh.at("pressed", due, .Wake) }
+            if homing { sh.every("home", std.time.millis(sanguine.HOME_WAIT_MS), .HomeLate) }
+            // Named after the link, so that each one is rested on anew.
+            if aimed is .Some(id) { sh.every("aim $id", std.time.millis(sanguine.REST_MS), .PointerRests) }
+            if tipping is .Some(name) { sh.every(name, std.time.millis(sanguine.TIP_WAIT_MS), .NameDue(s.name_waits)) }
+            if seeking { sh.every("key", std.time.millis(sanguine.KEY_LOOK_MS), .KeyLook) }
+            if waiting { sh.every("cover", std.time.millis(1_000), .CoverLate) }
+            // The clock shows whole seconds.
+            if ticking { sh.every("clock", std.time.millis(1_000), .Tick) }
+            // Named after the song, so that each one is waited for anew.
+            if hearing is .Some(name) { sh.every(name, std.time.millis(sanguine.HEARD_MS.to_i64()), .Wake) }
+            if singing is .Some(due) { sh.at("line", due, .Wake) }
+            if easing is .Some(due) { sh.at("covers", due, .Wake) }
+        },
+        draw,
+        { mut s, move msg, mut cmds =>
+            s.clock = ui.WindowHost.now_ns()
+            // It was last looked at before the window waited for this, which may be long ago.
+            if s.clock_ahead > 0 { s.now_ms = (s.clock + s.clock_ahead) / 1_000_000 }
+            update(mut s, move msg, mut cmds)
+        },
+    )
+    if !more { return false }
+    // It may have waited a long time.
+    let wall = std.sys.Clock.wall().ns.to_u64()
+    l.s.now_ms = wall / 1_000_000
+    l.s.clock = ui.WindowHost.now_ns()
+    l.s.clock_ahead = wall.saturating_sub(l.s.clock)
+    if !l.s.art.contains(LOGO_KEY) { show_logo(mut l, LOGO_KEY, LOGO, LOGO_SIDE) }
+    let large = l.s.art.lookup(LOGO_LARGE_KEY)
+    if l.s.at_login() {
+        if large is .None { show_logo(mut l, LOGO_LARGE_KEY, logo_large(), LOGO_LARGE_SIDE) }
+    } else if large is .Some(id) {
+        release_picture(mut l, id)
+        let _ = l.s.art.remove(LOGO_LARGE_KEY)
+    }
+    follow_pointer(mut l)
+    let extent = l.r.extent(ui.app.MAIN)
+    if extent is .Some((w, h, _)) && h > 0.0 {
+        // What was asked for since it was drawn doesn't count yet.
+        let part = window_scale(l)
+        l.s.fit_zoom(std.f32.round(w * part), std.f32.round(h * part))
+    }
+    let front = extent is .Some((_, _, focused)) && focused
+    // A menu is not left open in a window that something else came in front of.
+    if l.front && !front && l.s.menu.open { l.s.menu.open = false; l.s.end_picks(); l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    // Nor is the library's edge left in hand.
+    if l.front && !front && !(l.s.side_drag is .None) { l.s.let_go_side(); l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    if front && !l.front && l.s.seeks_key() { l.s.look_for_key(); l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    if front != l.front { l.s.come_back(!front) }
+    l.front = front
+    if std.mem.replace(mut l.s.key_look_due, false) && front && l.s.seeks_key() {
+        let copied = Option<str>.None
+        let _ = l.r.with_window(ui.app.MAIN) { mut win => copied = win.clipboard_read() }
+        if move copied is .Some(text) { l.s.found_copied(text) }
+        if l.s.key_sent { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    }
+    let clip = std.mem.take(mut l.s.clip)
+    if clip != "" {
+        let links = clip.split("\n").len()
+        if copy_text(l, clip) { l.s.say(if links == 1 { "Link copied" } else { "$links links copied" }, "") } else { l.s.say_failed(if links == 1 { "Couldn’t copy the link" } else { "Couldn’t copy the links" }, "Try again", .Some(.CopyLink(clip.clone()))) }
+        l.r.invalidate(ui.app.MAIN)
+        l.r.wake_now()
+    }
+    let window = l.r.window_handle(ui.app.MAIN)
+    for act in std.mem.take(mut l.s.frame_acts) { ui.frame_act(window, act) }
+    let frame = ui.frame_state(window)
+    if frame != l.s.frame { l.s.frame = frame; l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    if l.s.tend_toasts() { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    if (l.s.side_drag is .None) && choices(l.s) != l.kept {
+        l.kept = choices(l.s)
+        let _ = std.sys.write_text(l.look_file, l.kept) ?? ()
+    }
+    if ear is .Some(fd) { sanguine.bridge.hush(fd) }
+    let changed = false
+    while events.try_recv() is .Ok(event) { if hear(mut l, covers, move event) { changed = true } }
+    if std.mem.replace(mut l.s.refocus, .None) is .Some(id) { let _ = l.r.send(mut l.s, ui.app.MAIN, .TakeKeys(id), update) }
+    let news = follow_up(mut l, asks, covers, changed)
+    if tend_light(mut l) || news { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    // The engine's task sleeps until it hears of what was asked.
+    if asks.len() > 0 && ear is .Some(fd) { sanguine.bridge.ring(fd) }
+    true
+}
+
+/// Takes in one piece of news. Answers whether anything that shows may be different.
+@inline(never)
+fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move event: sanguine.bridge.Event) -> bool needs { ui.WindowHost } {
+    // Only most of the songs of a long list change nothing that shows.
+    let changed = !(event is .Songs { .. })
+    match move event {
+        .Account { state, why, link } => {
+            l.s.set_account(state, why, link)
+            // Logging out stops the pictures on their way.
+            if state == "out" || state == "ended" { l.pics.give_up() }
+        }
+        .Playlists(list) => l.s.set_playlists(list)
+        .Created(id) => l.s.created(id)
+        .NotCreated { name, why } => say_not_made(mut l, move name, move why)
+        .Holders { uri, list } => l.s.take_holders(uri, list)
+        .Among { asked, list } => l.s.take_among(asked, list)
+        .ManyOver { asked, made, left, offline } => l.s.many_over(asked, made, left, offline)
+        .PutOver { id, uri } => l.s.put_over(id, uri)
+        .Moved(id) => l.s.moved(id)
+        .Settled { id, renamed } => l.s.settled(id, renamed)
+        .Queue { songs, removed } => l.s.set_queue(move songs, removed)
+        .Albums { id, photo, albums } => l.s.set_albums(id, photo, move albums)
+        .Person { id, name, cover, lists, total } => l.s.set_person(id, name, cover, move lists, total)
+        .Listeners { id, count } => l.s.set_listeners(id, count)
+        .Lyrics(words) => l.s.take_words(words)
+        .AlbumsFailed(id) => l.s.albums_failed(id)
+        .Guessed { id, done } => l.s.guess_over(id, done)
+        .Sound { needs_key, why } => l.s.hear_sound(needs_key, why)
+        .Songs { id, name, songs, first, done, soon } => { if l.s.take_songs(id, name, songs, first, done, soon) { return true } }
+        .SongsFailed { id, why } => l.s.songs_failed(id, why)
+        .Found { words, hits, songs } => l.s.take_found(words, move hits, songs)
+        .FoundMore { words, hits, whole } => l.s.take_more_things(words, hits, whole)
+        .SearchFailed { words, part, why } => l.s.search_failed(words, part, why)
+        .Radio { of, list } => l.s.radio_found(of, list)
+        .NoRadio { of, why, fix } => l.s.no_radio(of, why, fix)
+        .Player(p) => l.s.heard(move p)
+        .NotPlayed => l.s.not_played()
+        .Liked { uri, on } => l.s.like_told(uri, on)
+        .Notice { why, fix, of } => l.s.went_wrong(why, fix, of)
+        .Photos(of) => l.s.library.photos = move of
+        .Face { id, photo } => l.s.library.photos.insert(id, photo)
+        .Me { name, cover, premium } => { l.s.set_me(name, cover); l.s.premium = premium }
+        .Maker { id, by, by_uri, year, kind, public } => l.s.set_maker(id, by, by_uri, year, kind, public)
+        .Settings { kept, waiting, applying, volume_fixed } => { l.s.kept = .Some(kept); l.s.waiting = waiting; l.s.applying = applying; l.s.volume_fixed = volume_fixed }
+        .Plays(list) => l.s.set_plays(move list)
+        .Theirs(shelves) => l.s.set_theirs(shelves)
+        .Computer { computer, look } => l.s.on_computer(computer, look)
+        .Devices(list) => l.s.devices = move list
+        .Others(others) => l.s.take_others(move others)
+        .Quality(value) => l.s.hear_quality(value)
+        .Tuned { tune, refused } => l.s.hear_tuned(tune, refused)
+        .Storage { songs, pictures } => l.s.stored = .Some(songs + pictures)
+        .Down(why) => {
+            l.s.engine_down(why)
+            for made in l.s.making.clone() { say_not_made(mut l, made.name.clone(), "Couldn’t create the playlist. Check your library, then try again.") }
+            // Pictures on their way are lost too, so they are asked for again.
+            l.pics.give_up()
+        }
+        // The engine has the file; reading and shrinking it happens off to the side.
+        .CoverAt { key, path } => { if l.pics.told(key) { let _ = covers.try_send(sanguine.bridge.CoverJob { key, path }) }; return false }
+        .CoverAway(key) => { l.pics.none_here(key); let _ = l.s.far.insert(sanguine.address(key)) }
+        .Cover { url, path, w, h, rgba, tones } => {
+            if !take_picture(mut l, url, rgba, w, h) { l.pics.miss(url); return changed }
+            l.pics.put(url, path, sanguine.platform.picture_bytes(w * h, url.starts_with(sanguine.SMALL)) + sanguine.TONES_BYTES)
+            // The small and the large copy have the same.
+            if !l.s.tones.contains(sanguine.address(url)) { l.s.tones.insert(sanguine.address(url), tones) }
+        }
+        .CoverLost(key) => { l.pics.miss(key); let _ = l.s.far.insert(sanguine.address(key)); let _ = l.s.gone.insert(sanguine.address(key)) }
+    }
+    changed
+}
+
+/// Does what follows from the news: asks the engine for what the window needs now, and lets go of pictures it no longer
+/// does. `changed` says whether there was any. Answers whether to draw again.
+@inline(never)
+fn follow_up(mut l: Live, asks: std.sync.Channel<sanguine.player.Ask>, covers: std.sync.Channel<sanguine.bridge.CoverJob>, changed: bool) -> bool needs { ui.WindowHost } {
+    let was = l.s.inside
+    l.s.come_in()
+    let changed = changed || l.s.inside != was
+    l.s.settle_cover()
+    l.s.end_wait()
+    l.s.end_presses()
+    l.s.want_lyrics()
+    l.s.want_face()
+    l.s.wish(l.front)
+    l.s.note_heard()
+    l.s.watch_others()
+    for a in move std.mem.take(mut l.s.asks) { let _ = asks.try_send(move a) }
+    let now = Option<sanguine.CoverStamp>.Some(l.s.cover_stamp())
+    let fresh = now != l.stamp
+    if fresh {
+        l.stamp = move now
+        l.pics.want(l.s.wanted_covers(), l.s.clock)
+    }
+    for f in l.pics.next() { fetch(asks, covers, f) }
+    // Every song played, artist opened and row passed brings pictures. Past a point, those seen longest ago are let go.
+    for key in l.pics.excess(l.pics.room(l.s.clock, l.s.frame.unseen), sanguine.platform.pictures()) { forget_picture(mut l, key) }
+    changed
+}
+
+/// How long the window may wait for the saved library before it opens without it, in ms.
+const SAVED_WAIT: u64 = 400
+
+/// Takes in the saved library before the window opens, so that it opens with everything in its place rather than empty.
+/// The engine tells of all that is saved at once when it starts, with Liked Songs last.
+fn await_saved(mut l: Live, asks: std.sync.Channel<sanguine.player.Ask>, covers: std.sync.Channel<sanguine.bridge.CoverJob>, events: std.sync.Channel<sanguine.bridge.Event>, ear: Option<std.os.Fd>)
+    needs { ui.WindowHost, std.sys.Net, std.sys.Clock } {
+    let until = std.sys.Clock.now() + SAVED_WAIT * 1_000_000
+    while l.s.inside && !l.s.library_here() {
+        let now = std.sys.Clock.now()
+        if now >= until { break }
+        match events.recv_timeout(until - now) {
+            .Ok(event) => {
+                // Without an engine there is nothing to wait for.
+                let gone = event is .Down(_)
+                let _ = hear(mut l, covers, move event)
+                if gone { break }
+            }
+            .Err(_) => break
+        }
+    }
+    l.s.now_ms = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
+    if l.s.on_home() { l.s.fill_home() }
+    // The covers can be on their way while the window opens.
+    let _ = follow_up(mut l, asks, covers, true)
+    if asks.len() > 0 && ear is .Some(fd) { sanguine.bridge.ring(fd) }
+}
+
+// The runner's `with_window` moves all it keeps for the window, 15 KB, out of its list and back, three
+// times. These reach the window where it is.
+
+fn upload_picture(mut l: Live, rgba: [u8], w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost } {
+    l.r.upload_image(ui.app.MAIN, rgba, w, h)
+}
+
+fn release_picture(mut l: Live, id: ui.ImageId) needs { ui.WindowHost } {
+    l.r.release_image(ui.app.MAIN, id)
+}
+
+/// Has the open page lit by its cover, and lets go of lights that can't be seen any more. Answers whether to draw again.
+@inline(never)
+fn tend_light(mut l: Live) -> bool needs { ui.WindowHost } {
+    for id in l.s.spent_lights(l.s.clock) { drop_light(mut l, id) }
+    match l.s.light_step() {
+        .Stay => false
+        .Out => { put_lights_out(mut l); false }
+        .Fit(of, shape) => {
+            let n = l.s.lights.len() - 1
+            let (old, at) = (l.s.lights[n].id, l.s.lights[n].at)
+            l.s.lights[n] = make_light(mut l, of, shape, at)
+            drop_light(mut l, old)
+            true
+        }
+        .Turn(lamp, at) => {
+            if at == 0 { put_lights_out(mut l) }
+            let light = if lamp is .Some((of, shape)) { make_light(mut l, of, shape, at) } else { sanguine.Light { shape: sanguine.LightShape { wide: 0.0, tall: 0.0, art: 0.0, dark: l.s.dark }, at, under: ui.Color.from_rgb(0, 1.0) } }
+            l.s.lights.push(move light)
+            true
+        }
+    }
+}
+
+fn make_light(mut l: Live, of: str, shape: sanguine.LightShape, at: u64) -> sanguine.Light needs { ui.WindowHost } {
+    let pixels = sanguine.light_pixels(l.s.tones_for(of), shape, sanguine.platform.fine_light())
+    let (w, h) = shape.pixels()
+    sanguine.Light { id: upload_picture(mut l, pixels, w, h), of: of.clone(), shape, at, under: sanguine.light_under(pixels, shape) }
+}
+
+fn put_lights_out(mut l: Live) needs { ui.WindowHost } {
+    for light in std.mem.take(mut l.s.lights) { drop_light(mut l, light.id) }
+}
+
+fn drop_light(mut l: Live, id: ui.ImageId) needs { ui.WindowHost } { if !id.is_none() { release_picture(mut l, id) } }
+
+/// Hands the window the picture `key` and notes it in `art`.
+@inline(never)
+fn take_picture(mut l: Live, key: str, rgba: [u8], w: u64, h: u64) -> bool needs { ui.WindowHost } {
+    let id = upload_picture(mut l, rgba, w, h)
+    if id.is_none() { return false }
+    l.s.art.insert(key.clone(), id)
+    true
+}
+
+/// Lets go of the picture `key`.
+@inline(never)
+fn forget_picture(mut l: Live, key: str) needs { ui.WindowHost } {
+    if l.s.art.lookup(key) is .Some(id) { release_picture(mut l, id) }
+    let _ = l.s.art.remove(key)
+    if !l.s.has_cover(sanguine.address(key)) { let _ = l.s.tones.remove(sanguine.address(key)) }
+    let _ = l.s.far.remove(sanguine.address(key))
+}
+
+/// How many of the window's own points one point of the design takes.
+fn window_scale(l: Live) -> f32 needs { ui.WindowHost } {
+    let part: f32 = 1.0
+    let _ = l.r.read_window(ui.app.MAIN) { slot => part = slot.sh.ui_scale() }
+    part
+}
+
+/// Lays the lyrics out in the window's letters, where the song or the page's width is another one.
+@inline(never)
+fn lay_lyrics(mut l: Live) needs { ui.WindowHost } {
+    if !l.s.lyrics.open { return }
+    let font = l.s.lyrics_font()
+    let host = Option<ui.engine.HostText>.None
+    let _ = l.r.read_window(ui.app.MAIN) { slot => host = .Some(slot.sh.host_text()) }
+    let .Some(letters) = host else { return }
+    let laid = l.s.lay_lyrics() { text =>
+        let bytes = std.bytes.of_str(text)
+        letters.line(font, bytes, 0, bytes.len().to_u32()).w
+    }
+    if laid { l.r.invalidate(ui.app.MAIN) }
+}
+
+/// Answers whether `text` is on the clipboard now.
+fn copy_text(l: Live, text: str) -> bool needs { ui.WindowHost } {
+    let copied = false
+    let _ = l.r.read_window(ui.app.MAIN) { slot => copied = slot.sh.clipboard_write(text) }
+    copied
+}
+
+/// Tells the window that the playlist `name` wasn't made.
+@inline(never)
+fn say_not_made(mut l: Live, move name: str, move why: str) needs { ui.WindowHost } {
+    let _ = l.r.send(mut l.s, ui.app.MAIN, .NotMade { name, why }, update)
+}
+
+/// Hands the window the icon as the picture `key`.
+fn show_logo(mut l: Live, key: str, pixels: [u8], side: u64) needs { ui.WindowHost, ui.WaylandHost } {
+    let id = upload_picture(mut l, pixels, side, side)
+    if id.is_none() { return }
+    l.s.art.insert(key.clone(), id)
+    l.r.invalidate(ui.app.MAIN)
+    l.r.wake_now()
+}
+
+/// Shows the cursor for what the pointer is on, and notes which link that is and whether it is being
+/// pressed. The toolkit knows all three after each turn, so nothing is drawn for it and no part of the
+/// window has to listen.
+fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
+    let (under, down) = (l.under, l.down)
+    let place = Option<ui.Rect>.None
+    let said = ""
+    let grew = false
+    let searching = l.s.in_search
+    let shape = Option<ui.PointerCursor>.None
+    let ends = ui.Id.none()
+    let (now, moved) = (ui.WindowHost.now_ns() / 1_000_000, l.trail)
+    let _ = l.r.read_window(ui.app.MAIN) { slot =>
+        under = slot.session.scene.hovered()
+        down = slot.session.scene.pressed()
+        l.s.held = !down.is_none()
+        l.s.focus = if slot.session.scene.focus_visible() { slot.session.scene.focused() } else { ui.Id.none() }
+        if under != l.under || down != l.down || l.s.tip is .Some(_) { place = slot.session.scene.rect_of(under); said.push(slot.session.scene.described(under)) }
+        searching = slot.session.scene.focused() == search_id()
+        grew = l.s.settings && l.s.measure_settings(slot.session.scene)
+        shape = .Some(cursor(slot.session.scene))
+        let (x, y) = slot.session.scene.pointer_at()
+        if moved.follow(x, y, now) is .Some((to_x, to_y)) { ends = slot.session.scene.control_at(to_x, to_y) }
+    }
+    l.trail = moved
+    if ends != under && l.s.link_at(ends) is .Some(link) { l.s.guess(link) }
+    // What the keyboard is on is as good as pointed at, in a menu too.
+    if l.s.menu_link() is .Some(link) { l.s.guess(link) } else if !l.s.focus.is_none() && l.s.link_at(l.s.focus) is .Some(link) { l.s.guess(link) }
+    if shape is .Some(c) { let _ = l.r.set_cursor(ui.app.MAIN, c) }
+    // Which keys the window takes depends on it.
+    if searching != l.s.in_search { l.s.in_search = searching; grew = true }
+    if grew { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    // What a link's tip is beside can move under a pointer that stays still.
+    if under == l.under && down == l.down && !l.s.tip_astray(place) { return }
+    l.under = under
+    l.down = down
+    l.s.point_toasts(under)
+    let link = l.s.link_at(under)
+    let pressed = !down.is_none()
+    if l.s.point_tip(under, l.s.tip_of(under, said, place), place, pressed) { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    l.s.point_at(move link, pressed && down == under)
+    l.s.come_near(under, pressed && down == under)
+}
+
+/// The cursor for what the pointer is on or holds. The library's edge has its own.
+fn cursor(scene: ui.Scene<Msg>) -> ui.PointerCursor {
+    let held = scene.drag_id()
+    if (if held.is_none() { scene.hovered() } else { held }) == seam_id() { .ResizeEW } else { scene.cursor() }
+}
+
+/// How the window is to look the next time it opens.
+fn choices(s: App) -> str { "${if s.dark { "dark" } else { "light" }}${if s.side_shut { " shut" } else { "" }}${if s.theme == .System { " system" } else { "" }}${if s.close_hides { " hides" } else { "" }}${if s.compact { " compact" } else { "" }}${match s.width { .Compact => " tight", .Loose => "", .Full => " full" }}${if s.zoom == 100 { "" } else { " zoom${s.zoom}" }} side:${std.f32.round(s.side_wide).to_i64()}" }
+
+/// How many parts the window's scene has room for when it opens. Home at the opening size needs more
+/// than the toolkit's 256, and growing to 512 leaves a megabyte more written than starting there.
+const SCENE_ROOM: u64 = 512
+
+/// How wide the library was in the `kept` choices.
+fn wide_in(kept: str) -> f32 {
+    for word in kept.trim().split(" ") {
+        if word.starts_with("side:") { return std.f32.clamp((std.num.parse_u64(word["side:".len()..]) ?? SIDE.to_u64()).to_f32(), SIDE_LEAST, SIDE_MOST) }
+    }
+    SIDE
+}
+
+const FONTS: [str; 3] = ["Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf"];
+
+/// Has a picture read from its file, or asks the engine for it.
+fn fetch(asks: std.sync.Channel<sanguine.player.Ask>, covers: std.sync.Channel<sanguine.bridge.CoverJob>, f: sanguine.Need) {
+    let key = f.key.clone()
+    let url = sanguine.address(key)
+    match f.from {
+        .File(path) => { let _ = covers.try_send(sanguine.bridge.CoverJob { key, path: path.clone() }) }
+        .Engine => { let _ = asks.try_send(.Cover { key, url, download: false }) }
+        .Spotify => { let _ = asks.try_send(.Cover { key, url, download: true }) }
+    }
+}

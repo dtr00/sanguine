@@ -1,0 +1,359 @@
+namespace sanguine
+
+priv fn page_at(kind: str, id: str, name: str, by: str = "", cover: str = "c") -> Thing { Thing { id: "spotify:$kind:$id", name: name.clone(), by: by.clone(), cover: cover.clone() } }
+
+priv fn named(id: str, title: str, artist: str, album: str) -> sanguine.library.Song {
+    let one = sanguine.library.Song.new("spotify:track:$id", title, artist, album, 200_000)
+    one.artist_uri = "spotify:artist:${sanguine.library.plain(artist)}"
+    one.album_uri = "spotify:album:${sanguine.library.plain(album)}"
+    one.cover = "$album cover"
+    one
+}
+
+/// Someone who likes songs by Daft Punk and David Bowie, has two playlists and played an artist before.
+priv fn someone() -> App {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    s.set_playlists([sanguine.library.Playlist { name: "Rainy Day", id: "spotify:playlist:rain", cover: "r", state: .Waiting }, sanguine.library.Playlist { name: "Daft Mix", id: "spotify:playlist:daft", cover: "d", state: .Waiting }])
+    s.add_songs("liked", "", [named("1", "Aerodynamic", "Daft Punk", "Discovery"), named("2", "Sound and Vision", "David Bowie", "Low"), named("3", "Dafodil", "Jungle", "Loving"), named("4", "One More Time", "Daft Punk", "Discovery")], true, true)
+    s.library.photos.insert("spotify:artist:daft punk", "daft photo")
+    s.plays = [Play { thing: page_at("artist", "dave", "Dave", "Artist", "dave photo"), at: 1, times: 3, started: true }]
+    s.now_ms = 1_000_000
+    s.asks = []
+    s
+}
+
+priv fn called(things: Vec<Thing>) -> Vec<str> { [t.name.clone() for t in things] }
+
+priv fn closeness(name: str, typed: str) -> u64 { sanguine.library.likeness(sanguine.library.plain(name), sanguine.library.needles(typed)) }
+
+/// Types the letters of `text` `apart` ms from each other, with every wait for them that ends before the next.
+/// Answers what was asked for, and when.
+priv struct Typing { s: App, due: Vec<(u64, Msg)> = [], asked: Vec<(u64, sanguine.player.Ask)> = [] }
+
+priv fn Typing.act(mut t: Typing, move m: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut t.s, move m, mut cmds)
+    let now = t.s.now_ms
+    loop {
+        match cmds.pop() {
+            .Some(.After { delay_ns, msg }) => t.due.push((now + delay_ns / 1_000_000, msg.clone()))
+            .Some(_) => ()
+            .None => break
+        }
+    }
+    t.note()
+}
+
+priv fn Typing.note(mut t: Typing) { for a in std.mem.take(mut t.s.asks) { t.asked.push((t.s.now_ms, a.clone())) } }
+
+/// Lets the time pass until `at`.
+priv fn Typing.until(mut t: Typing, at: u64) {
+    loop {
+        let next = Option<u64>.None
+        for i in 0..t.due.len() { if t.due[i].0 <= at && (next is .None || next is .Some(n) && t.due[i].0 < t.due[n].0) { next = .Some(i) } }
+        let .Some(i) = next else { break }
+        let one = t.due.remove(i) ?? (0, Msg.Wake)
+        t.s.now_ms = one.0
+        t.act(one.1)
+    }
+    t.s.now_ms = at
+}
+
+priv fn Typing.letters(mut t: Typing, text: str, apart: u64) {
+    for i in 1..text.len() + 1 { t.act(.Search(text[0..i].clone())); if i < text.len() { t.until(t.s.now_ms + apart) } }
+}
+
+test "the first letter is asked for at once, and the last ones once the typing rests" {
+    let t = Typing { s: someone() }
+    let began = t.s.now_ms
+    t.letters("daft pun", 120)
+    assert t.asked == [(began, ask_for("d", .Songs)), (began, ask_for("d", .Rest))]
+    // Nothing is given up while the letters come, however long Spotify takes.
+    let last = t.s.now_ms
+    t.until(last + 179)
+    assert t.asked.len() == 2
+    t.until(last + 1_000)
+    assert t.asked[2..4] == [(last + 180, ask_for("daft pun", .Songs)), (last + 180, ask_for("daft pun", .Rest))] && t.asked.len() == 4
+}
+
+test "the newest words wait for the request under way, and only they" {
+    let t = Typing { s: someone() }
+    t.letters("daft", 120)
+    // The words of the last letter may not be asked for yet when it ends.
+    t.s.take_found_songs("d", [], false)
+    t.note()
+    assert t.asked.len() == 2
+    t.until(t.s.now_ms + 100)
+    assert t.asked[2].1 == ask_for("daft", .Songs) && t.asked.len() == 3
+    t.s.take_found("d", Hits {}, [])
+    t.note()
+    assert t.asked[3].1 == ask_for("daft", .Rest)
+    // Resting then asks for nothing again.
+    t.until(t.s.now_ms + 1_000)
+    assert t.asked.len() == 4
+    // What can't be had isn't asked for over and over.
+    t.s.search_failed("daft", .Songs, "no")
+    t.s.search_failed("daft", .Rest, "")
+    t.note()
+    t.until(t.s.now_ms + 1_000)
+    assert t.asked.len() == 4 && !t.s.searching()
+}
+
+test "what is known here shows with the letter, and an artist only as the best match when it is nearly certain" {
+    let s = someone()
+    on(mut s, .Search("d"))
+    assert called(s.hits.artists) == ["Dave", "Daft Punk", "David Bowie"] && called(s.hits.albums) == ["Discovery", "Low"] && called(s.hits.playlists) == ["Daft Mix", "Rainy Day"]
+    assert s.library.uri(s.hits.songs[0]) == "spotify:track:3" && s.hits.top is .None
+    // Without a photo the place of one is empty, rather than show a cover that goes a moment later.
+    assert s.hits.artists[2].cover == "" && s.hits.artists[1].cover == "daft photo"
+    for words in ["da", "daf", "daft", "daft "] { on(mut s, .Search(words.clone())); assert s.hits.top is .None }
+    on(mut s, .Search("daft p"))
+    assert s.hits.top is .Some(top) && top.thing.id == "spotify:artist:daft punk"
+    // It stays through the answer, picture and all.
+    let shown = s.hits.artists[1].clone()
+    s.take_found("daft p", Hits { top: .Some(Top { thing: page_at("artist", "daft punk", "Daft Punk", "Artist", "new photo") }), artists: [page_at("artist", "x", "Daft Pals"), page_at("artist", "daft punk", "Daft Punk", "Artist", "new photo")] }, [])
+    assert called(s.hits.artists) == ["Daft Pals", "Daft Punk"] && s.hits.artists[1] == shown
+    // One without a known photo isn't shown so early, and neither is one of two.
+    on(mut s, .Search("david bow"))
+    assert s.hits.top is .None
+    s.library.photos.insert("spotify:artist:david bowie", "p")
+    on(mut s, .Search("david bowi"))
+    assert s.hits.top is .Some(_)
+    s.plays.push(Play { thing: page_at("artist", "two", "David Bowie Tribute", "Artist", "p"), at: 1, times: 1, started: true })
+    on(mut s, .ClearSearch)
+    on(mut s, .Search("david bowie"))
+    assert s.hits.top is .None
+}
+
+test "what is right stays in its place when Spotify answers, and what isn't is replaced where it is" {
+    let shown = [page_at("artist", n, n) for n in ["a", "b", "c", "d"]]
+    let found = [page_at("artist", n, n) for n in ["x", "c", "y", "a", "z"]]
+    assert called(settled(shown, found, [])) == ["a", "x", "c", "y", "z"]
+    assert called(settled(shown, found, [shown[1].clone()])) == ["a", "b", "c", "x", "y", "z"]
+    assert called(settled(shown, [], [])).len() == 0
+    assert called(settled([], found, [])) == called(found)
+    // While typing, what no longer goes with the words stays until there is something that does.
+    let words = sanguine.library.needles("b")
+    assert called(settled_in(shown, [page_at("artist", "b2", "b2")], words)) == ["b2", "b", "c", "d"]
+    assert called(settled_in(shown, [], words)) == called(shown)
+}
+
+test "going back a letter or asking again needs nobody, and a longer word begins with what the shorter one found" {
+    let t = Typing { s: someone() }
+    t.act(.Search("daf"))
+    let found = Hits { top: .Some(Top { thing: page_at("artist", "daft punk", "Daft Punk") }), artists: [page_at("artist", "1", "Daft Pals"), page_at("artist", "2", "Dafina")], albums: [page_at("album", "1", "Dafne"), page_at("album", "2", "Homework", "Daft Punk")] }
+    t.s.take_found("daf", found, [named("9", "Dafne Sings", "Eve", "Dafne")])
+    t.s.add_songs("search", "daf", [named("8", "Daft Hands", "Austin", "Hands"), named("7", "Dafoe", "Eve", "Dafoe")], true, true)
+    assert !t.s.searching() && t.asked.len() == 2
+    t.act(.Search("daft"))
+    assert t.s.searching() && t.asked.len() == 2
+    assert t.s.hits.top is .Some(top) && top.thing.name == "Daft Punk"
+    let songs = [t.s.library.song(i).title.clone() for i in t.s.hits.songs]
+    assert songs.contains("Daft Hands")
+    for name in ["Daft Pals", "Daft Punk"] { assert [a.name.clone() for a in t.s.hits.artists].contains(name) }
+    // Back again, before the longer word is even asked for.
+    t.act(.Search("daf"))
+    assert !t.s.searching()
+    t.until(t.s.now_ms + 1_000)
+    assert t.asked.len() == 2 && t.s.hits.top is .Some(_)
+    t.act(.ClearSearch)
+    t.act(.Search("daf"))
+    t.until(t.s.now_ms + 1_000)
+    assert !t.s.searching() && t.asked.len() == 2
+}
+
+test "a song that is the best match of the beginning can be played until Spotify has answered, and then goes" {
+    let s = someone()
+    on(mut s, .Search("dafne"))
+    let song = named("9", "Dafne Sings", "Eve", "Dafne")
+    s.take_found("dafne", Hits { top: .Some(Top { thing: Thing { id: song.uri.clone(), name: song.title.clone() } }) }, [song.clone()])
+    s.take_found_songs("dafne", [song.clone()], false)
+    on(mut s, .Search("dafne s"))
+    let .Some(spot) = s.top_song() else { assert false; return }
+    // The songs for these words come first, and it isn't one of them.
+    s.take_found_songs("dafne s", [named("8", "Dafne Stays", "Eve", "Dafne")], false)
+    assert s.row_of(spot) != NO_ROW && !s.hits.songs.contains(spot)
+    s.take_found("dafne s", Hits { top: .Some(Top { thing: page_at("artist", "s", "Dafne S") }) }, [])
+    assert s.row_of(spot) == NO_ROW && s.rows.len() == 1 && s.hits.songs.len() == 1
+}
+
+test "only so many searches are remembered, those used last" {
+    let s = someone()
+    on(mut s, .Search("zz"))
+    for i in 0..MOST_ANSWERS { s.take_found_songs("w$i", [], false) }
+    s.take_found_songs("w0", [], false)
+    s.take_found("more", Hits {}, [])
+    assert s.asking.answers.len() == MOST_ANSWERS
+    let words = [a.words.clone() for a in s.asking.answers]
+    assert words.contains("w0") && !words.contains("w1") && words.contains("more")
+}
+
+test "the rest of a kind is asked for once, when all of it is looked at" {
+    let s = someone()
+    on(mut s, .Search("daft"))
+    s.asks = []
+    let ten = [page_at("album", "$i", "Daft $i") for i in 0..10u64]
+    // Chosen before Spotify has answered, it is asked for then.
+    on(mut s, .ShowChip(.Albums))
+    assert s.asks.len() == 0
+    s.take_found("daft", Hits { albums: ten.clone() }, [])
+    let more = sanguine.player.Ask.SearchMore { words: "daft", part: .Rest }
+    assert s.asks == [more.clone()] && s.hits.chip == .Albums
+    // It couldn't be had, so it is asked for when it is next looked at.
+    s.take_more_things("daft", Hits {}, false)
+    let had = s.hits.albums.clone()
+    on(mut s, .ShowChip(.All))
+    on(mut s, .ShowChip(.Albums))
+    assert s.asks == [more.clone(), more.clone()]
+    s.take_more_things("daft", Hits { albums: [page_at("album", "$i", "Daft $i") for i in 5..25u64] }, true)
+    assert s.hits.albums.len() == had.len() + 15 && s.hits.albums[0..had.len()] == had
+    on(mut s, .ShowChip(.All))
+    on(mut s, .ShowChip(.Playlists))
+    assert s.asks.len() == 2
+    // The songs go their own way, and playing one goes on through those that aren't here.
+    s.add_songs("search", "daft", [named("$i", "Daft $i", "A", "B") for i in 20..40u64], true, false)
+    on(mut s, .PlayRow(0))
+    assert s.asks[2] is .PlayList { found_by: "daft", .. }
+    on(mut s, .ShowChip(.Songs))
+    assert s.asks[3] == sanguine.player.Ask.SearchMore { words: "daft", part: .Songs }
+    let rows = s.rows.clone()
+    s.add_songs("search", "daft", [named("$i", "Daft $i", "A", "B") for i in 40..60u64], false, true)
+    assert s.rows.len() == rows.len() + 20 && s.rows[0..rows.len()] == rows
+    on(mut s, .PlayRow(0))
+    assert s.asks[4] is .PlayList { found_by: "", .. }
+    // All of it is remembered.
+    on(mut s, .Search("daf"))
+    on(mut s, .Search("daft"))
+    assert !s.searching() && s.hits.more_songs == .None && s.rows.len() == rows.len() + 20
+}
+
+test "the servers are made ready once a minute, by the shortcut or a pointer that rests on the field" {
+    let s = someone()
+    on(mut s, .FocusSearch)
+    on(mut s, .FocusSearch)
+    assert s.asks == [sanguine.player.Ask.WarmSearch]
+    s.now_ms += WARM_MS
+    s.come_near(search_id(), false)
+    assert s.asks.len() == 1 && s.aimed() == .Some("search")
+    on(mut s, .PointerRests)
+    assert s.asks.len() == 2 && s.aimed() is .None
+}
+
+test "a search has its shapes at once, and says so when it takes long" {
+    let s = someone()
+    on(mut s, .Search("zebra"))
+    assert s.patience() == SEARCH_SLOW && s.shapes_in() is .None
+    s.now_ms += SEARCH_SLOW.to_u64()
+    on(mut s, .WordsDue)
+    s.take_found_songs("zebra", [named("z", "Zebra", "A", "B")], false)
+    // They come with the best match, unless that takes much longer.
+    assert s.hits.songs.len() == 0 && s.songs_held()
+    on(mut s, .SongsWaited)
+    assert s.hits.songs.len() == 1 && !s.songs_held()
+    s.take_found("zebra", Hits {}, [])
+    s.end_wait()
+    assert !s.late
+}
+
+test "names are matched where a word begins, and anywhere in a script without spaces" {
+    assert closeness("Daft Punk", "daft pu") == 3 && closeness("The Daft Punk", "daft p") == 2 && closeness("Punk by Daft", "daft pu") == 1
+    assert closeness("Daft Punk", "aft") == 0 && closeness("Don't Stop", "t") == 0 && closeness("AC/DC", "dc") == 2 && closeness("x", " ") == 0
+    assert closeness("夜に駆ける", "駆け") == 2 && closeness("Beyoncé", "beyoncé") == 3
+}
+
+/// What the page of a search for `words` has when songs came and the rest is still waited for.
+priv fn half_answered(words: str) -> Typing {
+    let t = Typing { s: someone() }
+    t.act(.Search(words.clone()))
+    t.s.take_found_songs(words, [named("z", "Zebra", "A", "B")], false)
+    t
+}
+
+priv fn has_card(mut s: App) -> bool { found_scene(mut s, OPEN_W, OPEN_H).rect_of(found_id().child("middle").child("top")) is .Some(_) }
+
+test "a best match that never comes gives up its place, and can be asked for again" {
+    let t = half_answered("zebra")
+    assert t.s.searching() && has_card(mut t.s)
+    // The engine says nothing at all: a request that broke, or an answer that couldn't be read.
+    t.act(.SearchLate("other"))
+    assert t.s.searching()
+    t.act(.SearchLate("zebra"))
+    assert !t.s.searching() && !has_card(mut t.s) && t.s.rows.len() == 1 && t.asked.len() == 2
+    t.act(.Search("zebr"))
+    t.act(.Search("zebra"))
+    t.until(t.s.now_ms + 1_000)
+    assert t.asked.len() == 3 && t.asked[2].1 == ask_for("zebra", .Rest)
+    // With nothing at all to show it says so.
+    let none = Typing { s: someone() }
+    none.act(.Search("zebra"))
+    none.act(.SearchLate("zebra"))
+    assert none.s.found_nothing() && none.s.search_why != ""
+}
+
+test "an answer that comes after that is still shown" {
+    let t = half_answered("zebra")
+    t.act(.SearchLate("zebra"))
+    t.s.take_found("zebra", Hits { top: .Some(Top { thing: page_at("artist", "z", "Zebra") }) }, [])
+    assert t.s.hits.top is .Some(_) && !t.s.hits.lost && has_card(mut t.s)
+    // The songs too, and those for other words change nothing.
+    let u = Typing { s: someone() }
+    u.act(.Search("zebra"))
+    u.act(.SearchLate("zebra"))
+    u.s.take_found_songs("zeb", [named("y", "Zebra", "A", "B")], false)
+    assert u.s.rows.len() == 0
+    u.s.take_found_songs("zebra", [named("z", "Zebra", "A", "B")], false)
+    assert u.s.rows.len() == 1 && u.s.search_why == ""
+}
+
+test "what couldn't be had while there was no connection is asked for when it is back" {
+    let t = half_answered("zebra")
+    t.s.search_failed("zebra", .Rest, "")
+    t.s.set_account("in", "", "")
+    t.note()
+    assert t.asked.len() == 3 && t.asked[2].1 == ask_for("zebra", .Rest)
+    // Nothing on the page moves for the asking, and once is enough.
+    assert !t.s.searching()
+    t.s.set_account("in", "", "")
+    t.note()
+    assert t.asked.len() == 3
+    t.s.take_found("zebra", Hits { top: .Some(Top { thing: page_at("artist", "z", "Zebra") }) }, [])
+    assert t.s.hits.top is .Some(_)
+    t.s.set_account("in", "", "")
+    t.note()
+    assert t.asked.len() == 3
+}
+
+test "a best match Spotify has none of gives up its place, now and from memory" {
+    let t = half_answered("zebra")
+    // All it had was podcasts and people, which the engine leaves out.
+    t.s.take_found("zebra", Hits { artists: [page_at("artist", "z", "Zebra")] }, [])
+    assert !t.s.searching() && t.s.hits.top is .None && !has_card(mut t.s)
+    t.act(.ClearSearch)
+    t.act(.Search("zebra"))
+    assert !t.s.searching() && !has_card(mut t.s) && t.asked.len() == 2
+}
+
+test "words that were overtaken and typed again get their best match" {
+    let t = Typing { s: someone() }
+    t.letters("zebra", 60)
+    t.until(t.s.now_ms + 1_000)
+    t.act(.Search("zebr"))
+    t.until(t.s.now_ms + 1_000)
+    t.act(.Search("zebra"))
+    t.until(t.s.now_ms + 1_000)
+    // The engine carries on with the newest only.
+    let rest = [a.1.clone() for a in t.asked if a.1 is .Search { part: .Rest, .. }]
+    assert rest[rest.len() - 1] == ask_for("zebra", .Rest)
+    t.s.take_found("zebra", Hits { top: .Some(Top { thing: page_at("artist", "z", "Zebra") }) }, [])
+    assert t.s.hits.top is .Some(_) && !t.s.hits.due
+}
+
+test "a search goes on when the engine is started again" {
+    let t = half_answered("zebra")
+    t.s.engine_down("The player stopped. It’s starting again.")
+    t.note()
+    assert t.s.hits.due && t.asked.len() == 3 && t.asked[2].1 == ask_for("zebra", .Rest)
+    t.s.take_found("zebra", Hits { top: .Some(Top { thing: page_at("artist", "z", "Zebra") }) }, [])
+    assert t.s.hits.top is .Some(_) && !t.s.searching()
+}

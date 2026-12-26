@@ -1,0 +1,52 @@
+/// The slider of the settings: the length of a crossfade.
+namespace sanguine
+
+/// How far the slider goes from end to end, the room past each end for its knob, and the knob.
+const SLIDE_LONG: f32 = 132.0
+const SLIDE_PAST: f32 = 9.0
+const KNOB: f32 = 15.0
+
+/// How high the part of it that can be taken hold of is, and the track in the middle of that.
+const SLIDE_HIGH: f32 = BUTTON
+const TRACK: f32 = 5.0
+
+/// How long a crossfade is, with the seconds beside the slider.
+fn length_slider(mut v: ui.View<Msg>, s: App, k: Look) {
+    let at = s.slid()
+    let words = "${std.f32.round(at).to_u64()} sec"
+    v.row("length", ui.Box { w: .Hug, gap: 9.0, align: .Center }) { mut v =>
+        slider(mut v, k, at, words)
+        v.text_box("t", words, .Fixed { pt: 46.0 }, .Fixed { pt: ONE_LINE }, k.strong_right)
+    }
+}
+
+/// The slider, filled up to where it is `at`. `says` is what a screen reader is told.
+fn slider(mut v: ui.View<Msg>, k: Look, at: f32, says: str) {
+    let far = std.f32.round(SLIDE_LONG * at / LONGEST)
+    let track = v.style(ui.Style { bg: .Some(k.c.input), corners: .Capsule })
+    let fill = v.style(ui.Style { bg: .Some(k.c.primary), corners: .Capsule })
+    let knob = v.style(ui.Style { bg: .Some(k.c.primary), corners: .Circle })
+    let whole = v.style(ui.Style { radius: 9.0 })
+    v.stack("slide", ui.Box { w: .Fixed { pt: SLIDE_LONG + 2.0 * SLIDE_PAST }, h: .Fixed { pt: SLIDE_HIGH }, style: whole }) { mut v =>
+        slid_part(mut v, "track", SLIDE_PAST, SLIDE_LONG, TRACK, track)
+        if far > 0.0 { slid_part(mut v, "fill", SLIDE_PAST, far, TRACK, fill) }
+        slid_part(mut v, "knob", SLIDE_PAST + far - std.f32.floor(KNOB / 2.0), KNOB, KNOB, knob)
+    }
+    // Pressing does nothing by itself. This lets Tab stop at it.
+    v.on_click(.Wake)
+    v.on_drag { ev =>
+        match ev.kind {
+            .End => .Some(.SlideEnd)
+            .Cancel => .Some(.SlideCancel)
+            _ => .Some(.SlideTo(LONGEST * ui.clamp01((ev.x - ev.rect.x - SLIDE_PAST) / SLIDE_LONG)))
+        }
+    }
+    let keys: [(ui.KeyIn, bool); 4] = [(ui.KeyIn.Up, true), (ui.KeyIn.Right, true), (ui.KeyIn.Down, false), (ui.KeyIn.Left, false)]
+    for (what, up) in keys { v.on_key(what, ui.Mods {}, .SlideStep(up)) }
+    v.describe(0, says)
+}
+
+/// A part of the slider, `wide` from `left` and `high` around its middle.
+fn slid_part(mut v: ui.View<Msg>, key: str, left: f32, wide: f32, high: f32, style: ui.StyleId) {
+    v.row("at_$key", ui.Box { pad: ui.Insets { left, top: (SLIDE_HIGH - high) / 2.0, right: 0.0, bottom: 0.0 } }) { mut v => v.rect(key, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style }) }
+}

@@ -1,0 +1,86 @@
+namespace sanguine
+
+priv fn by(uri: str, artist: str, id: str, ms: u64) -> sanguine.library.Song {
+    let s = sanguine.library.Song.new(uri, "Song $uri", artist, "Album", ms)
+    s.artist_uri = id.clone()
+    s
+}
+
+/// Signed in, with `songs` liked and the profile menu open.
+priv fn liking(songs: Vec<sanguine.library.Song>) -> App {
+    let s = real()
+    s.add_songs("liked", "", songs, true, true)
+    on(mut s, .ToggleMenu)
+    s
+}
+
+priv fn card_id() -> ui.Id { ui.key("root").child("menu").child("window").child("sheet_place").child("sheet").child("card") }
+
+priv fn seen(s: App, width: f32, height: f32) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(256, width, height)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w
+}
+
+test "the card counts the library" {
+    let s = liking([by("1", "Ann", "a", 60_000)])
+    assert s.menu.account && s.card.words() == "2 playlists  ·  1 liked song"
+    assert Card { playlists: .Some(1), liked: .Some(9_999) }.words() == "1 playlist  ·  9999 liked songs"
+    assert Card { playlists: .Some(0), liked: .Some(123_045) }.words() == "0 playlists  ·  123,045 liked songs"
+    assert Card { playlists: .Some(3) }.words() == "3 playlists" && Card {}.words() == ""
+}
+
+priv fn top(songs: Vec<sanguine.library.Song>) -> Option<TopArtist> {
+    let s = liking(songs)
+    let found = s.top_artists(s.library.playlists[0].songs, 1)
+    if found.len() > 0 { .Some(found[0].clone()) } else { .None }
+}
+
+test "the top artist has the most liked songs, and of two with as many the one liked last" {
+    let (a, b) = ("spotify:artist:a", "spotify:artist:b")
+    let six: Vec<sanguine.library.Song> = [by("1", "Ann", a, 1), by("2", "Ben", b, 1), by("3", "Ben, Ann", b, 1), by("4", "Ann, Ben", a, 1), by("5", "Ben", b, 1), by("6", "Ann", a, 1)]
+    assert top(six) is .Some(t) && t.id == a && t.name == "Ann" && t.songs == 3
+    // Two songs say nothing, and neither do songs without an artist's page.
+    assert top([by("1", "Ann", a, 1), by("2", "Ann", a, 1), by("3", "X", "", 1), by("4", "X", "", 1), by("5", "X", "", 1)]) is .None
+    // A comma parts names, and is in some.
+    assert top([by("1", "Tyler, The Creator, Ann", a, 1), by("2", "Tyler, The Creator", a, 1), by("3", "Tyler, The Creator, Ben", a, 1)]) is .Some(c) && c.name == "Tyler, The Creator"
+    assert shared_names("Ann, Ben", "Ann, Cy") == "Ann" && shared_names("Ann, Ben", "Ann") == "Ann"
+}
+
+test "nothing in the card moves when the library comes, and the old numbers stay up while it comes again" {
+    let s = App.signed_in()
+    s.me_name = "Ann"
+    on(mut s, .ToggleMenu)
+    assert s.card.words() == ""
+    let before = seen(s, OPEN_W, OPEN_H)
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }])
+    s.add_songs("liked", "", [by("1", "Ann", "a", 1)], true, false)
+    assert s.card.words() == "1 playlist"
+    s.add_songs("liked", "", [by("2", "Ann", "a", 1)], false, true)
+    assert s.card.words() == "1 playlist  ·  2 liked songs"
+    let after = seen(s, OPEN_W, OPEN_H)
+    for id in [card_id().child("words").child("name"), choices_id(false).index(1)] { assert before.rect_of(id) is .Some(r) && after.rect_of(id) == .Some(r) }
+    s.add_songs("liked", "", [by("1", "Ann", "a", 1)], true, false)
+    assert s.card.liked == .Some(2)
+}
+
+test "the arrow keys go through the choices only, and a press on the card does nothing" {
+    let s = liking([by("1", "Ann", "a", 1)])
+    on(mut s, .CloseMenu)
+    on(mut s, .ByKey(.ToggleMenu))
+    assert s.menu.at == .Some(0)
+    for at in [1u64, 2, 0] { on(mut s, .ByKey(.MenuDown)); assert s.menu.at == .Some(at) }
+    for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+        s.view_w = width
+        s.view_h = height
+        let w = seen(s, width, height)
+        let .Some(r) = w.rect_of(card_id()) else { assert false; return }
+        assert r.x >= 0.0 && r.x + r.w <= width
+        w.input_with(mut s, .Move { x: r.x + 60.0, y: r.y + 20.0 }, show, update_into)
+        assert s.menu.at is .None
+        press(mut w, mut s, r.x + 60.0, r.y + 20.0)
+        assert s.menu.open
+        s.menu.at = .Some(0)
+    }
+}

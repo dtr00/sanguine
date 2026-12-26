@@ -1,0 +1,304 @@
+namespace sanguine
+
+/// Presses and lets go at `x`, `y`.
+fn press_at(mut w: ui.Scene<Msg>, mut s: App, x: f32, y: f32) {
+    w.input_with(mut s, .Down { x, y }, show, update_into)
+    w.input_with(mut s, .Up { x, y }, show, update_into)
+}
+
+/// Song `i` by the first or second of two artists, in turns, on one album each.
+priv fn by_turns(i: u64) -> sanguine.library.Song {
+    let s = song("spotify:track:$i")
+    s.artist_uri = "spotify:artist:${i % 2}"
+    s.album_uri = "spotify:album:${i % 2}"
+    s
+}
+
+/// The account's own playlist "m" open, with the songs `is` in it, and an empty one "e".
+priv fn listed(is: Vec<u64>) -> App {
+    let s = real()
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }, sanguine.library.Playlist { name: "Empty", id: "e", state: .Waiting, mine: true }])
+    s.add_songs("liked", "", [], true, true)
+    s.add_songs("m", "", [by_turns(i) for i in is], true, true)
+    s.add_songs("e", "", [], true, true)
+    on(mut s, .Open(1))
+    s.view_h = OPEN_H
+    s.asks = []
+    s
+}
+
+priv fn picks(mut s: App, row: u64, how: Pick) { on(mut s, .PickRow { row, how }) }
+
+priv fn menu_at(mut s: App, row: u64) { on(mut s, .OpenMenu { about: .Pick(row), x: 400.0, y: 300.0, above: 300.0, by_key: false, from: row_id(row) }) }
+
+priv fn choices_of(s: App) -> str { std.text.join([c.words.clone() for c in s.menu.items], ", ") }
+
+/// Does the choice of the menu, or of its submenu, that starts with `words`.
+priv fn takes(mut s: App, words: str, more: bool = false) {
+    let items = if more { s.menu.more } else { s.menu.items }
+    for i in 0..items.len() { if items[i].words.starts_with(words) { on(mut s, .TakeChoice { more, at: i }); return } }
+    assert false
+}
+
+priv fn order_of(s: App) -> Vec<u64> { [std.num.parse_u64(s.library.uri(i)["spotify:track:".len()..]) ?? 999 for i in s.rows] }
+
+test "a click selects one, Ctrl adds and takes away, Shift reaches, and the dots are on the last" {
+    let s = listed([i for i in 0..9u64])
+    picks(mut s, 2, .Alone)
+    assert s.picked_rows() == [2] && s.picks.last == 2 && wants(s).len() == 0
+    picks(mut s, 5, .Flip)
+    picks(mut s, 0, .Flip)
+    assert s.picked_rows() == [0, 2, 5] && s.picks.last == 0
+    picks(mut s, 0, .Flip)
+    assert s.picked_rows() == [2, 5] && s.picks.last == 2
+    // From the one pressed last, whether it was put in or taken out.
+    picks(mut s, 3, .To)
+    assert s.picked_rows() == [0, 1, 2, 3] && s.picks.last == 3
+    picks(mut s, 1, .To)
+    assert s.picked_rows() == [0, 1]
+    picks(mut s, 7, .Flip)
+    picks(mut s, 8, .More)
+    assert s.picked_rows() == [0, 1, 7, 8]
+    on(mut s, .ByKey(.PickAll))
+    assert s.picks.count == 9 && s.picks.last == 8 && s.count_text().ends_with("9 selected")
+    on(mut s, .ByKey(.ClearSearch))
+    assert s.picks.count == 0 && s.open == 1
+    // Another page has nothing selected, nor has this one after that.
+    picks(mut s, 2, .Alone)
+    on(mut s, .Open(0))
+    on(mut s, .Back)
+    assert s.picks.count == 0
+    // Only the last of a selection taken away leaves none.
+    picks(mut s, 2, .Alone)
+    picks(mut s, 2, .Flip)
+    assert s.picks.count == 0
+}
+
+test "what is selected follows its songs, and those that go leave it" {
+    let s = listed([0, 1, 2, 1, 4])
+    picks(mut s, 3, .Alone)
+    picks(mut s, 4, .Flip)
+    // One came first and one went, on another device.
+    s.add_songs("m", "", [by_turns(7), by_turns(1), by_turns(2), by_turns(1), by_turns(4)], true, true)
+    assert s.picked_rows() == [3, 4]
+    s.add_songs("m", "", [by_turns(1), by_turns(2), by_turns(1)], true, true)
+    assert s.picked_rows() == [2] && s.picks.last == 2
+    // Quite another order: the second copy is still the one.
+    s.add_songs("m", "", [by_turns(2), by_turns(1), by_turns(9), by_turns(1)], true, true)
+    assert s.picked_rows() == [3]
+    on(mut s, .DragRow { row: 3, dy: 0.0, stage: .Start })
+    on(mut s, .DragRow { row: 3, dy: 0.0 - 3.0 * ROW_H, stage: .Move })
+    on(mut s, .DragRow { row: 3, dy: 0.0 - 3.0 * ROW_H, stage: .End })
+    assert order_of(s) == [1, 2, 1, 9] && s.picked_rows() == [0] && s.picks.last == 0
+    s.add_songs("m", "", [by_turns(5)], true, true)
+    assert s.picks.count == 0
+}
+
+test "the menu has only what is true for all" {
+    let s = listed([0, 2, 4, 1, 0])
+    menu_at(mut s, 0)
+    assert s.picks.count == 0 && choices_of(s) == "Add to Liked Songs, Add to playlist, Remove from this playlist, Add to queue, Go to song radio, Go to artist, Go to album, Copy link"
+    picks(mut s, 0, .Alone)
+    picks(mut s, 2, .To)
+    menu_at(mut s, 1)
+    assert s.picks.count == 3 && choices_of(s) == "Add 3 to Liked Songs, Add to playlist, Remove 3 from playlist, Add 3 to queue, Go to artist radio, Go to artist, Go to album, Copy 3 links"
+    picks(mut s, 3, .Flip)
+    menu_at(mut s, 3)
+    assert choices_of(s) == "Add 4 to Liked Songs, Add to playlist, Remove 4 from playlist, Add 4 to queue, Copy 4 links"
+    // A song that is there twice is two rows and one song.
+    picks(mut s, 0, .Alone)
+    picks(mut s, 4, .Flip)
+    menu_at(mut s, 4)
+    assert choices_of(s) == "Add 1 to Liked Songs, Add to playlist, Remove 2 from playlist, Add 2 to queue, Go to song radio, Go to artist, Go to album, Copy link"
+    // The dots of another row are about that one, and leave what is selected.
+    on(mut s, .OpenMenu { about: .Row(3), x: 1.0, y: 1.0, above: 1.0, by_key: false, from: ui.Id.none() })
+    assert s.picks.count == 2 && s.menu.about == .Some(About.Row(3))
+    menu_at(mut s, 3)
+    assert s.picks.count == 0
+}
+
+test "songs that are passed over aren't queued, and the rest go in the order of the list" {
+    let s = listed([0, 1, 2])
+    s.kept = .Some(sanguine.player.Kept { explicit: false })
+    s.library.put(s.rows[1], sanguine.library.Song { explicit: true, ..s.library.song(s.rows[1]) })
+    picks(mut s, 2, .Alone)
+    picks(mut s, 0, .To)
+    menu_at(mut s, 0)
+    takes(mut s, "Add 2 to queue")
+    assert s.asks[s.asks.len() - 1] == sanguine.player.Ask.QueueAll { uris: ["spotify:track:0", "spotify:track:2"], asked: s.last_many } && said(s) == "2 songs added to queue"
+    s.many_over(s.last_many, 0, 2, false)
+    assert said(s) == "Couldn’t add the songs [Try again]" && s.toasts.list.len() == 1
+}
+
+test "songs taken out of a playlist come back to their places, from Undo and from a refusal" {
+    for n in [1u64, 2, 50, 2_000] {
+        let s = listed([i for i in 0..n * 2])
+        for row in 0..n { picks(mut s, row * 2, .Flip) }
+        menu_at(mut s, 0)
+        if n == 1 { continue }
+        let was = s.rows.clone()
+        takes(mut s, "Remove $n from playlist")
+        assert s.rows.len() == n && s.picks.count == 0 && said(s) == "$n songs removed from Mix [Undo]"
+        assert s.asks[s.asks.len() - 1] is .RemoveRows { rows, .. } && rows.len() == n && rows[1] == ("spotify:track:2", 0)
+        let asked = s.last_many
+        on(mut s, .TakeToast(s.toasts.list[0].id))
+        assert s.rows == was && s.asks[s.asks.len() - 1] == sanguine.player.Ask.Restore { id: "m", asked }
+        // Of a change that was taken back nothing is said any more.
+        s.many_over(asked, 0, n, false)
+        assert s.toasts.list.len() == 0
+    }
+}
+
+test "songs go into a playlist where they lack, and all in it are taken out" {
+    let s = listed([0, 1, 2, 3])
+    s.add_songs("e", "", [by_turns(1)], true, true)
+    picks(mut s, 0, .Alone)
+    picks(mut s, 2, .To)
+    menu_at(mut s, 0)
+    assert s.asks == [sanguine.player.Ask.HoldersOf { uris: ["spotify:track:0", "spotify:track:1", "spotify:track:2"], asked: 1 }]
+    assert s.share("m") == .Some(.All) && s.share("e") == .Some(.Some)
+    takes(mut s, "Empty", true)
+    assert s.menu.open && s.share("e") == .Some(.All) && said(s) == "2 songs added to Empty [Undo]" && s.library.playlists[2].songs.len() == 3
+    // A list from before it doesn't take it back.
+    s.add_songs("e", "", [by_turns(1)], true, true)
+    assert s.library.playlists[2].songs.len() == 3 && s.share("e") == .Some(.All)
+    let asked = s.last_many
+    on(mut s, .Undo(.Many { asked, id: "e", out: [], added: [s.rows[0], s.rows[2]] }))
+    assert s.library.playlists[2].songs.len() == 1 && s.share("e") == .Some(.Some)
+    // Only a part of it could be done: the engine sends the list as it is, and one toast says how much.
+    on(mut s, .PutMany("e"))
+    s.add_songs("e", "", [by_turns(1), by_turns(0)], true, true)
+    s.many_over(s.last_many, 1, 1, false)
+    assert said(s) == "Only 1 of 2 added [Try again]"
+}
+
+test "a playlist that isn't here says what the engine knows, and the toast follows what was done" {
+    let s = listed([0, 1, 2])
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }, sanguine.library.Playlist { name: "Far", id: "f", state: .Waiting, mine: true }])
+    on(mut s, .ByKey(.PickAll))
+    menu_at(mut s, 0)
+    assert s.share("f") is .None
+    s.take_among(s.among.asked, [("f", Holding { songs: 9, has: .Some(0) }), ("m", Holding { songs: 3, has: .Some(0) })])
+    assert s.share("f") == .Some(Share.None) && s.share("m") == .Some(.All)
+    on(mut s, .PutMany("f"))
+    assert s.share("f") == .Some(.All) && said(s) == "3 songs added to Far [Undo]"
+    s.many_over(s.last_many, 2, 0, false)
+    assert said(s) == "2 songs added to Far [Undo]" && s.many.len() == 0
+}
+
+test "hearts of many fill and empty at once, and go back where they were" {
+    for n in [2u64, 50, 2_000] {
+        let s = listed([])
+        s.add_songs("liked", "", [by_turns(i) for i in 0..n + 3], true, true)
+        on(mut s, .Open(0))
+        let was = s.rows.clone()
+        picks(mut s, 1, .Alone)
+        picks(mut s, n, .To)
+        menu_at(mut s, 1)
+        takes(mut s, "Remove $n from Liked Songs")
+        assert s.rows == [was[0], was[n + 1], was[n + 2]] && !s.library.is_liked("spotify:track:1") && said(s) == "$n songs removed from Liked Songs [Undo]"
+        on(mut s, .TakeToast(s.toasts.list[0].id))
+        assert s.rows == was && s.library.is_liked("spotify:track:1")
+        // The last one of them couldn't be done.
+        on(mut s, .LikeAgain { spots: [was[1], was[2]], on: false })
+        s.many_over(s.last_many, 1, 1, false)
+        assert s.rows.len() == n + 2 && s.rows[1] == was[2] && said(s) == "Only 1 of 2 removed [Try again]"
+        s.engine_down("The player stopped. It’s starting again.")
+        assert s.many.len() == 0
+    }
+}
+
+test "a real Ctrl click, Shift click, right click and press on empty room" {
+    let s = listed([i for i in 0..5u64])
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let first = w.rect_of(row_id(1)) ?? ui.Rect.zero()
+    let (x, y) = (first.x + first.w / 2.0, first.y + 8.0)
+    press_at(mut w, mut s, x, y)
+    assert s.picked_rows() == [1] && w.focused() == row_id(1)
+    // With the keys from there.
+    w.input_with(mut s, .Key { key: .Down, mods: ui.Mods { shift: true } }, show, update_into)
+    assert s.picked_rows() == [1, 2] && w.focused() == row_id(2)
+    w.input_with(mut s, .Key { key: .Down }, show, update_into)
+    w.input_with(mut s, .Key { key: .Down }, show, update_into)
+    w.input_with(mut s, .Key { key: .Space, mods: ui.Mods { cmd: true } }, show, update_into)
+    assert s.picked_rows() == [1, 2, 4] && w.focused() == row_id(4) && s.picks.last == 4
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    // Only the last one has the dots.
+    assert (w.rect_of(row_id(4).child("cells").child("dots").child("more")) is .Some(_)) && (w.rect_of(row_id(1).child("cells").child("dots").child("more")) is .None)
+    w.input_with(mut s, .Key { key: .Enter }, show, update_into)
+    assert wants(s) == [sanguine.player.Ask.PlayFrom { context: "m", uri: "spotify:track:4", copy: 0 }] && s.picks.count == 3
+    s.asks = []
+    let r = w.rect_of(row_id(0)) ?? ui.Rect.zero()
+    press_at(mut w, mut s, r.x + r.w / 2.0, r.y - HEAD_H / 2.0)
+    assert s.picks.count == 0 && wants(s).len() == 0
+    w.input_with(mut s, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, show, update_into)
+    assert s.picks.count == 5
+}
+
+test "a long list costs no more while songs in it are selected" {
+    let s = listed([i for i in 0..2_000u64])
+    let parts = [0u64, 0]
+    for n in 0..2u64 {
+        let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        parts[n] = w.slab.v.node_count()
+        on(mut s, .ByKey(.PickAll))
+        assert s.picks.count == 2_000
+    }
+    assert parts[1] <= parts[0]
+}
+
+test "a row has round corners only where the list has room beside it, selected or not" {
+    let s = real()
+    for (width, round) in [(OPEN_W, false), (2200.0f32, true)] {
+        let v = ui.View.new<Msg>(64, width, OPEN_H)
+        let look = look(mut v, true, true)
+        for st in [look.table_row, picked_look(mut v, look, look.table_row, false, false)] {
+            let shape = v.lookup_style(s.row_shape(mut v, st))
+            assert (shape.radius > 0.0) == round && (round || shape.radii is .None)
+        }
+    }
+}
+
+test "a row that was only right-clicked is no longer marked once its menu shuts, and one that was clicked is" {
+    let s = listed([0, 1, 2, 3])
+    menu_at(mut s, 1)
+    // It is marked for as long.
+    assert s.menu.open && s.menu.about == .Some(.Row(1)) && s.marks_open() && s.picks.count == 0
+    on(mut s, .CloseMenu)
+    assert s.picks.count == 0
+    picks(mut s, 2, .Alone)
+    menu_at(mut s, 2)
+    on(mut s, .CloseMenu)
+    assert s.picked_rows() == [2]
+    picks(mut s, 3, .Flip)
+    menu_at(mut s, 3)
+    on(mut s, .CloseMenu)
+    assert s.picked_rows() == [2, 3]
+    // Another row's menu is for that one alone, so the others are let go.
+    menu_at(mut s, 0)
+    assert s.picks.count == 0 && s.menu.about == .Some(.Row(0))
+    // The same in the queue.
+    s.set_queue(lined_up([song("x"), song("y")], ["queue", "queue"]))
+    s.open_menu(.PickComing(1), 10.0, 10.0, 10.0)
+    assert s.menu.open && s.menu.about == .Some(.Coming(1)) && s.picks.count == 0
+    on(mut s, .CloseMenu)
+    s.pick_alone(1, true)
+    s.open_menu(.PickComing(1), 10.0, 10.0, 10.0)
+    on(mut s, .CloseMenu)
+    assert s.picked_coming() == [1]
+}
+
+test "after songs were added to a playlist, the same menu still removes them" {
+    let s = listed([0, 1, 2, 3])
+    picks(mut s, 0, .Alone)
+    picks(mut s, 1, .To)
+    menu_at(mut s, 1)
+    takes(mut s, "Empty", true)
+    assert s.menu.open && s.picks.count == 2
+    takes(mut s, "Remove 2 from playlist")
+    assert s.rows.len() == 2 && s.picks.count == 0
+}

@@ -1,0 +1,4 @@
+# Some tests change the environment to say where the stand-in player lives. That is only allowed
+# while no other test reads it, so they run one at a time.
+[env]
+RUST_TEST_THREADS = "1"

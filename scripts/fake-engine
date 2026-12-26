@@ -1,0 +1,489 @@
+#!/usr/bin/env node
+// Stand-in for the engine, for trying the window without an account or sound:
+//   SANGUINE_ENGINE=scripts/fake-engine build/sanguine
+// FAKE_COVER=file gives songs and playlists the picture in that file, FAKE_COVERS=folder gives them the pictures in that
+// folder in turn, two songs to each, or one with FAKE_OWN_COVER=1. FAKE_COVER_MS=n or a range such as 80-400 is how many ms downloading one takes, and
+// FAKE_COVER_DISK the same for one that was downloaded before, as all were with FAKE_COVERS_KEPT=1. FAKE_SONGS=n is how many songs are liked (450). FAKE_LOG=file records what the window asks.
+// FAKE_WAIT=n is how many ms each request the real engine would make of Spotify takes; FAKE_LOG lists them as "request".
+// FAKE_SAVED=1 has a saved copy of every page and of the sound's settings, as if each was opened in an earlier run, and FAKE_DISK=n is how
+// many ms reading one takes.
+// A new playlist called "No" is refused. FAKE_NO_RADIO=1 has no radio for anything, and FAKE_NO_KEEPS=1 puts nothing in the library.
+// FAKE_TOP=song (or album, playlist, none) is the best match of a search, which is an artist without it. FAKE_NO_FIND=1 finds only songs.
+// FAKE_CATALOG=1 finds only what goes with the words, among some hundred made-up artists, albums, playlists and songs, and has those be what is liked too.
+// FAKE_SONGS_MS=n is how long a search's songs take, and FAKE_FIND_MS=n or a range such as 620-900 how long the rest does.
+// FAKE_NO_AHEAD=1 reads nothing ahead of time, as when Spotify wants fewer requests.
+// FAKE_READ=1 has read ahead before all that is on screen, as on any day but the first.
+// FAKE_NO_MAKERS=1 can't say who made a playlist or an album.
+// FAKE_LYRICS is what a song's lyrics are: none, fail, untimed, long, japanese or rtl, and plain ones with their times without it. A list such as
+// fail,yes takes one for each request. FAKE_LYRICS_MS=n is how long they take (60).
+// FAKE_NO_QUALITY=1 refuses another streaming quality. FAKE_NO_TUNING=1 never says what crossfade and gapless are, and
+// FAKE_KEEP_TUNING=1 refuses to change them.
+// FAKE_PHOTO=file is the photo of every artist, who has none without it. FAKE_LIKED_OF=n makes only n of the liked songs theirs.
+// FAKE_NO_UNDO=1 brings nothing back that was removed. FAKE_NOTICES=n has n things go wrong, one after another, two seconds after the start.
+// FAKE_NO_UNQUEUE=1 keeps songs that are removed from the queue, and FAKE_UNQUEUE_MS=n is how long that takes to say (400).
+// FAKE_CRASH_MS=n stops n ms after each start. FAKE_LISTS=n gives n more playlists. FAKE_NO_MOVES=1 refuses to move them.
+// FAKE_MINE=1 has those be the account's own, with some liked songs in each. FAKE_NO_PUTS=1 refuses to put songs in them or take any out, and
+// FAKE_PUT_MS=n is how long that takes (400). FAKE_PART=n makes only the first n of a change of several songs, and
+// FAKE_UNREAD=n knows nothing of the last n but how many songs each has, for a second.
+// FAKE_PLAYS=n has n things played before (24), and FAKE_HOME_MS=n sends Spotify's own home after n ms, and with FAKE_SAVED another one at once, with FAKE_SHELVES=n more shelves (1).
+// FAKE_OUT=1 starts without an account, and FAKE_KEY=1 without a key for the sound; the key "wrong" is refused.
+// FAKE_LOGIN is how logging in goes: no (refused in the browser), premium, offline, nobrowser, or yes, after FAKE_LOGIN_MS=n (1500).
+// A list such as no,yes takes one for each try. FAKE_ENDS_MS=n has the login run out after n ms.
+// FAKE_ELSEWHERE=list has things changed on another device: "ms what" and what it is about, parted by commas, such as
+// "3000 rename 0 Dawn,4000 unlist 0 2,5000 like 7". What: rename, delete, picture, public or private with a playlist's number, list or
+// unlist with a playlist's number and a row, like or unlike with a liked song's number, and me with a name.
+// FAKE_NO_CHANGES=1 refuses to rename or delete playlists and to like songs. FAKE_CHANGE_MS=n is how long these take (400).
+// The account has a speaker, a phone, a TV that is off and a laptop, or none with FAKE_DEVICES=none, known after FAKE_DEVICES_MS=n (300). Moving the music
+// takes FAKE_MOVE_MS=n (700), or is refused with FAKE_STAYS=1. A tablet comes FAKE_COMES_MS=n after the list was opened first, the speaker goes after
+// FAKE_GOES_MS=n, and the phone takes the music after FAKE_TAKES_MS=n. FAKE_CANNOT=shuffle,volume is what they don't let anyone do.
+const fs = require("fs"), one = process.env.FAKE_COVER || "", folder = process.env.FAKE_COVERS;
+const pictures = folder ? fs.readdirSync(folder).sort().map((f) => `${folder}/${f}`) : [one], cover = (n) => pictures[(process.env.FAKE_OWN_COVER ? n : n >> 1) % pictures.length];
+const say = (o) => process.stdout.write(JSON.stringify(o) + "\n"), log = (s) => process.env.FAKE_LOG && fs.appendFileSync(process.env.FAKE_LOG, s + "\n");
+const song = (n, where = "Song") => ({ uri: `spotify:track:${where}${n}`, title: `${where} ${n}`, artist: "Ann Lee, Bob", artist_uri: "spotify:artist:ann", album: "Test Album", album_uri: "spotify:album:one", cover: cover(n), ms: 180000 + n * 1000, explicit: n % 5 === 3 });
+const lists = {}, p = { status: "idle", track: { ...song(0), uri: "", title: "" }, position_ms: 0, at_ms: Date.now(), volume: 60, shuffle: false, repeat: "off", error: "" };
+let queue = [], at = 0, places = 0, removed = 0;
+const wait = +process.env.FAKE_WAIT || 0, fetched = {};
+let asking = 0;
+const request = (what) => (log(`request ${what} ${Date.now()}`), new Promise((done) => (wait ? setTimeout(done, wait) : done())));
+const spotify = (what) => { asking += 1; return request(what).then(() => { asking -= 1; next_ahead(); }); };
+// What may be asked ahead of time, as the real engine's `budget`: 120 at first, one more every 10 seconds, and 60 in 30 seconds.
+let left = 120, filled = Date.now(), lately = [];
+const may = (pointed) => {
+  const now = Date.now(); left = Math.min(120, left + (now - filled) / 10000); filled = now; lately = lately.filter((t) => t > now - 30000);
+  return (seen && !!process.env.FAKE_READ) || seen && !asking && left >= (pointed ? 1 : 15) && lately.length < (pointed ? 75 : 60);
+};
+const ahead = (what) => { if (process.env.FAKE_READ) return Promise.resolve(); left -= 1; lately.push(Date.now()); return request(`ahead ${what}`); };
+const albums = Array.from({ length: 14 }, (_, i) => ({ id: "spotify:album:" + i, name: `Album ${i + 1}`, cover: cover(i * 2 + 40), year: 2026 - i, kind: ["single", "single", "album", "ep", "album"][i % 5], songs: [2, 1, 12, 5, 10][i % 5] }));
+const name_of = (id) => (id.includes("artist") ? "Hit" : id.includes("album") ? "Side" : "Tune");
+// Pages that were read, ahead of time or not, until when they are taken as they are, and what is saved of anything else.
+const good = {}, words_of = {}, radio_of = {}, profiles = {}, listened = new Set();
+const is_saved = (id) => process.env.FAKE_SAVED || good[id];
+const tellPage = (id) => { if (id.includes("artist")) tellAlbums(id); send(id, name_of(id), +process.env.FAKE_ROWS || 12); };
+// As many requests, one after another, as the real engine needs for a page.
+const ask_page = (id, ask) => Promise.all([
+  (async () => { await ask(`list ${id}`); if (!is_saved(id)) await ask(`songs ${id}`); })(),
+  id.includes("artist") && (async () => { for (const part of ["artist", "albums"]) await ask(`${part} ${id}`); })(),
+]);
+const load = async (id) => {
+  const saved = is_saved(id), artist = id.includes("artist");
+  if (pointed === id && !out.has(id)) { pointed = ""; say({ t: "guessed", id, done: false }); }
+  if (out.has(id)) await reading[id];
+  if (good[id] > Date.now()) return disk(() => tellPage(id));
+  if (saved) await disk(() => tellPage(id));
+  const more = artist && (async () => { for (const part of ["artist", "albums"]) await spotify(`${part} ${id}`); tellAlbums(id); })();
+  await spotify(`list ${id}`);
+  if (!saved) { await spotify(`songs ${id}`); send(id, name_of(id), +process.env.FAKE_ROWS || 12); }
+  await more; good[id] = Date.now() + 600000;
+};
+// The link under the pointer, what is on screen, and what is being read of these.
+let pointed = "", wished = [], seen = false; const out = new Set(), reading = {};
+const guess = async (id) => {
+  if (is_saved(id)) { toldMaker(id); await disk(() => tellPage(id)); }
+  if (good[id] > Date.now()) return say({ t: "guessed", id, done: true });
+  if (pointed && !out.has(pointed)) say({ t: "guessed", id: pointed, done: false });
+  pointed = id; next_ahead();
+};
+const read_ahead = async (id) => {
+  const [what, of] = id.includes(" ") ? id.split(" ") : ["", id];
+  if (what === "lyrics") { await ahead(id); words_of[of] = lyrics_for(of); good[id] = Infinity; return; }
+  if (what === "radio") { await ahead(id); await ahead(`about ${id}`); radio_of[of] = made_radio(of); good[id] = Infinity; return read_ahead(radio_of[of].id); }
+  if (id === "own") { await ahead(id); good[id] = Date.now() + 900000; return; }
+  if (id.includes("user")) { await ahead(`person ${id}`); profiles[id] = true; good[id] = Date.now() + 86400000; return; }
+  if (good[id] > Date.now()) return;
+  const artist = id.includes("artist");
+  await Promise.all([ask_page(id, ahead), !artist && know_maker(id, ahead), artist && ahead(`listeners ${id}`)]);
+  if (artist) listened.add(id);
+  good[id] = Date.now() + 600000;
+  read_covers(id, artist);
+};
+// Nothing waits for these.
+const read_covers = async (id, artist) => {
+  for (const url of new Set([...(artist ? albums.slice(0, 7) : []), ...(id.includes("album") ? [] : Array.from({ length: artist ? 5 : 14 }, (_, i) => ({ cover: cover(i + apart(id)) })))].map((t) => t.cover))) if (url && process.env.FAKE_READ) fetched[url] = true; else if (url && !fetched[url]) { left -= 0.2; await (fetched[url] = picture(url)); fetched[url] = true; }
+};
+const next_ahead = () => {
+  const start = (id, show) => { out.add(id); reading[id] = read_ahead(id).then(() => { out.delete(id); if (show) { toldMaker(id); if (listened.has(id)) say({ t: "listeners", id, count: 1234567 }); tellPage(id); say({ t: "guessed", id, done: true }); if (pointed === id) pointed = ""; } next_ahead(); }); };
+  if (pointed && !out.has(pointed)) { if (may(true)) start(pointed, true); else if (!asking) { const id = pointed; pointed = ""; say({ t: "guessed", id, done: false }); } }
+  for (const id of wished) { if (out.size >= 2 || !may(false)) break; if (!out.has(id) && !(good[id] > Date.now())) start(id, false); }
+};
+setInterval(next_ahead, 1000).unref();
+const tellAlbums = (id) => say({ t: "albums", id, photo: process.env.FAKE_PHOTO || "", albums });
+const disk = (then) => new Promise((done) => setTimeout(() => { then(); done(); }, +process.env.FAKE_DISK || 0));
+// Ten pictures at once, as the real engine downloads them.
+let slots = 10; const queued = [];
+const picture = async (url) => {
+  if (slots > 0) slots -= 1; else await new Promise((go) => queued.push(go));
+  await request(`cover ${url}`);
+  await after(process.env.FAKE_COVER_MS || 0, url);
+  const next = queued.shift(); if (next) next(); else slots += 1;
+};
+const tellCover = async ({ key, url, download }) => {
+  const kept = process.env.FAKE_SAVED || process.env.FAKE_COVERS_KEPT || fetched[url] === true;
+  if (!kept && !download) return say({ t: "cover_away", key });
+  if (!kept) { await (fetched[url] ??= picture(url)); fetched[url] = true; } else if (process.env.FAKE_COVER_DISK) await after(process.env.FAKE_COVER_DISK, url);
+  say({ t: "cover", key, path: url });
+};
+const known = {}, keep = (s) => (known[s.uri] = s);
+const tell = () => say({ t: "player", player: p });
+const tellQueue = () => say({ t: "queue", songs: queue.slice(at + 1, at + 51).map((s) => ({ from: "context", ...s })), removed });
+const placed = (s) => ({ ...s, uid: "p" + ++places });
+const coming = (a) => { const far = (i) => Math.abs(i - at - 1 - a.n); return queue.map((s, i) => (i > at && s.uri === a.uri && s.uid === a.uid ? i : -1)).filter((i) => i >= 0).sort((x, y) => far(x) - far(y))[0]; };
+const unqueue = (a) => {
+  const i = coming(a);
+  removed = a.asked;
+  const kept = i === undefined ? [] : queue.splice(i, 1);
+  if (kept.length) taken[a.asked] = { song: kept[0], before: queue[i], at: i - at };
+  tellQueue();
+  if (process.env.FAKE_NO_UNQUEUE) setTimeout(() => { queue.splice(i, 0, ...kept); tellQueue(); say({ t: "notice", why: "Couldn’t remove the song", fix: "Try again", of: a }); }, +process.env.FAKE_UNQUEUE_MS || 400);
+};
+const taken = {};
+// Several at once, numbered from "asked" on. FAKE_NO_UNQUEUE and FAKE_NO_UNDO count for these too.
+const unqueue_all = (a) => {
+  const old = [...queue];
+  a.songs.forEach(([n, uri, uid], k) => { const i = coming({ n, uri, uid }); if (i !== undefined) { const [song] = queue.splice(i, 1); taken[a.asked + k] = { song, before: queue[i], at: i - at }; } });
+  removed = a.asked + a.songs.length - 1; tellQueue();
+  if (process.env.FAKE_NO_UNQUEUE) setTimeout(() => { queue = old; tellQueue(); say({ t: "notice", why: "Couldn’t remove the songs", fix: "Try again", of: a }); }, +process.env.FAKE_UNQUEUE_MS || 400);
+};
+const put_all_back = (a) => {
+  if (process.env.FAKE_NO_UNDO) say({ t: "notice", why: "Couldn’t put the songs back", fix: "Queue them again" });
+  else for (const n of a.removed) { const was = taken[n], i = was ? queue.indexOf(was.before, at + 1) : 0; if (was) queue.splice(i < 0 ? Math.min(at + was.at, queue.length) : i, 0, was.song); }
+  removed = a.asked + a.removed.length - 1; tellQueue();
+};
+const putBack = (a) => {
+  const was = process.env.FAKE_NO_UNDO ? undefined : taken[a.removed];
+  removed = a.asked;
+  if (was) { const i = queue.indexOf(was.before, at + 1); queue.splice(i < 0 ? Math.min(at + was.at, queue.length) : i, 0, was.song); } else say({ t: "notice", why: "Couldn’t put the song back", fix: "Queue it again" });
+  tellQueue();
+};
+// FAKE_APART=n is how many ms apart the song and the list after it are told, the list last, or first with FAKE_LIST_FIRST=1.
+const apartly = (song) => { const ms = +process.env.FAKE_APART || 0, first = process.env.FAKE_LIST_FIRST; if (first) tellQueue(); if (ms) setTimeout(first ? song : tellQueue, ms); else if (!first) setTimeout(tellQueue); if (!first || !ms) song(); };
+// FAKE_NO_UNQUEUE and FAKE_UNQUEUE_MS count for moves too.
+const moveComing = (a) => {
+  const i = coming(a), old = [...queue], plays = a.do === "play_from_queue", ms = +process.env.FAKE_UNQUEUE_MS || 400;
+  removed = a.asked;
+  if (i !== undefined) { const [s] = queue.splice(i, 1), to = at + 1 + (a.to || 0); queue.splice(to, 0, queue.slice(to).some((q) => q.from === "queue") ? { ...s, from: "queue" } : s); }
+  tellQueue();
+  if (process.env.FAKE_NO_UNQUEUE) setTimeout(() => { queue = old; if (plays) { say({ t: "not_played" }); tell(); } tellQueue(); say({ t: "notice", why: plays ? "Couldn’t play this song" : "Couldn’t move the song", fix: "Try again" }); }, ms);
+  else if (plays) setTimeout(() => { at += 1; start(); }, ms);
+};
+const start = () => { if ("FAKE_APART" in process.env) return apartly(play); tellQueue(); play(); };
+const play = () => { p.track = queue[at]; Object.assign(p, { status: "loading", position_ms: 0, at_ms: Date.now() }); tell(); setTimeout(() => { p.status = "playing"; p.at_ms = Date.now(); tell(); }, 60); };
+const here = () => p.status === "playing" ? p.position_ms + Date.now() - p.at_ms : p.position_ms;
+// Each list has pictures of its own.
+const first = {}, apart = (id) => (first[id] ??= Object.keys(first).length * 60);
+const ours = +process.env.FAKE_LIKED_OF, theirs = (i) => (!process.env.FAKE_LIKED_OF ? {} : i < ours ? { album_uri: `spotify:album:${i % 5}` } : { artist: "Bob", artist_uri: "spotify:artist:bob" });
+// The account's own playlists that songs were put in, with what is in them.
+const own = {};
+const send = (id, name, n) => { lists[id] = own[id] ? own[id] : process.env.FAKE_CATALOG && id === "liked" ? Array.from({ length: Math.min(n, 640) }, (_, i) => known_as(catalog[i * 3 % 640])) : Array.from({ length: n }, (_, i) => keep({ ...song(i, name), uri: `spotify:track:${id === "liked" ? "" : id}${name}${i}`, cover: cover(i + apart(id)), ...(id === "liked" ? theirs(i) : {}) })); for (let i = 0; !i || i < (own[id]?.length ?? n); i += 200) say({ t: "songs", id, name, songs: lists[id].slice(i, i + 200), first: i === 0, done: i + 200 >= (own[id]?.length ?? n) }); };
+// As the real one does: the player is empty again, and what is set stays.
+const forget = () => { queue = []; Object.assign(p, { status: "idle", track: { ...song(0), uri: "", title: "", cover: "" }, position_ms: 0 }); tell(); };
+const page = "https://accounts.spotify.com/authorize?made=up", account = (state, why = "", link) => say({ t: "account", state, why, link });
+const ways = (process.env.FAKE_LOGIN || "yes").split(","), pace = +process.env.FAKE_LOGIN_MS || 1500;
+let trying = null, steps = [], keyless = !!process.env.FAKE_KEY;
+const later = (ms, what) => steps.push(setTimeout(what, ms)), stop = () => { steps.forEach(clearTimeout); steps = []; trying = null; };
+const enter = (ms) => {
+  account("in"); tellPlays(); say({ t: "me", name: "Ann Lee", cover: process.env.FAKE_FACE || "", premium: true });
+  later(ms, tellLibrary); later(ms * 2, () => send("liked", "Liked", +(process.env.FAKE_SONGS ?? 450)));
+};
+const connect = () => {
+  if (trying) return account("asking", trying === "nobrowser" ? "Your browser didn’t open" : "", page);
+  trying = ways.length > 1 ? ways.shift() : ways[0]; account("asking", "", page);
+  const fail = (state, why) => { stop(); account(state, why); };
+  if (trying === "nobrowser") return later(300, () => account("asking", "Your browser didn’t open", page));
+  later(pace, () => {
+    if (trying === "no") return fail("failed", "Sanguine didn’t get access. Log in again and allow it on Spotify’s page.");
+    account("connecting");
+    later(pace / 2, () => {
+      if (trying === "offline") return fail("failed", "Can’t reach Spotify. Check your internet and try again.");
+      if (trying === "premium") return fail("ended", "This account doesn’t have Premium. Log in with one that does.");
+      trying = null; enter(pace / 2);
+    });
+  });
+};
+log("start"); tell();
+// The home network has a TV, two speakers and one that takes no login; nothing with FAKE_NEAR=none, and it can't be searched with FAKE_NEAR=failed.
+// They answer one after another from FAKE_NEAR_MS=n (900) on, FAKE_NEAR_APART=n (350) apart. FAKE_NEAR_GOES_MS=n has one leave after that long, and the rest a second later. With FAKE_NEAR_NO=1 none lets itself be logged in, and with FAKE_NEAR_GONE=1 none is there any more. FAKE_NEAR_KNOWN=1 has them found before.
+const near = [], around = [["cast:tv", "Living room TV", "tv", "cast", false], ["connect:hall", "Hall speaker", "speaker", "connect", true], ["cast:bed", "Bedroom", "speaker", "cast", false], ["connect:old", "Garage radio", "speaker", "connect", false, "closed"]].map(([id, name, kind, via, login, why = ""]) => ({ id: "near:" + id, name, kind, via, login, why }));
+let near_looking, near_before, searches = [];
+if (process.env.FAKE_NEAR_KNOWN) { near.push(...around.slice(0, 3)); near_looking = "done"; }
+const leave_near = () => { searches.forEach(clearTimeout); searches = []; if (near_looking === "now") near_looking = near_before; };
+const search_near = () => {
+  leave_near(); near_before = near_looking;
+  near_looking = process.env.FAKE_NEAR === "failed" ? "failed" : "now"; tellOthers(); log("search the network");
+  const pace = +(process.env.FAKE_NEAR_MS ?? 900);
+  if (!process.env.FAKE_NEAR) around.filter((d) => !near.includes(d)).forEach((d, i) => searches.push(setTimeout(() => { near.push(d); tellOthers(); }, pace + i * +(process.env.FAKE_NEAR_APART ?? 350))));
+  const goes = +process.env.FAKE_NEAR_GOES_MS;
+  if (goes) [[1, 0], [9, 1000]].forEach(([n, wait]) => searches.push(setTimeout(() => { near.splice(0, n); tellOthers(); }, goes + wait)));
+  if (near_looking === "now") searches.push(setTimeout(() => { near_looking = "done"; tellOthers(); }, pace + 2200));
+};
+const join_near = (a) => {
+  const d = near.find((d) => d.id === a.id), id = a.id.split(":").pop(); moving = a.id; tellOthers();
+  setTimeout(() => {
+    if (moving !== a.id) return;
+    if (process.env.FAKE_NEAR_GONE) { near.splice(near.indexOf(d), 1); moving = undefined; tellOthers(); return say({ t: "notice", why: "Couldn’t find that device", fix: "Search again" }); }
+    if (process.env.FAKE_NEAR_NO || !d) { moving = undefined; tellOthers(); return say({ t: "notice", why: "Couldn’t connect to the device", fix: "Try again", of: a }); }
+    near.splice(near.indexOf(d), 1); others.push({ id, name: d.name, kind: d.kind, why: "" }); move_to({ do: "move_to", id });
+  }, 1200);
+};
+const others = process.env.FAKE_DEVICES === "none" ? [] : [["w", "Work laptop", "computer"], ["k", "Kitchen", "speaker"], ["p", "Ann’s phone", "phone"], ["t", "Living room TV", "tv", "offline"]].map(([id, name, kind, why = ""]) => ({ id, name, kind, why }));
+let on = "", moving, looking = "now", loud = { "": 60, k: 35, p: 80, w: 50, a: 45 };
+const tellOthers = () => say({ t: "others", looking, list: [...others].sort((a, b) => a.name.localeCompare(b.name)), on, moving, cannot: on ? (process.env.FAKE_CANNOT || "").split(",").filter(Boolean) : [], near: { looking: near_looking, list: [...near].sort((a, b) => a.name.localeCompare(b.name)) } });
+const goes_to = (id) => { loud[on] = p.volume; on = id; p.volume = loud[on] ?? 50; p.position_ms = here(); p.at_ms = Date.now(); tellOthers(); tell(); };
+const lost = (id) => { const i = others.findIndex((d) => d.id === id); if (i >= 0) others.splice(i, 1); if (on === id) { goes_to(""); p.status = "paused"; tell(); } else tellOthers(); };
+let watched = false;
+const watch_others = () => {
+  setTimeout(() => { looking = "done"; tellOthers(); }, looking === "done" ? 0 : +(process.env.FAKE_DEVICES_MS ?? 300));
+  if (watched) return; watched = true;
+  if (process.env.FAKE_COMES_MS) setTimeout(() => { others.push({ id: "a", name: "Ann’s tablet", kind: "tablet", why: "" }); tellOthers(); }, +process.env.FAKE_COMES_MS);
+  if (process.env.FAKE_GOES_MS) setTimeout(lost, +process.env.FAKE_GOES_MS, "k");
+};
+const move_to = (a) => {
+  moving = a.id; tellOthers();
+  setTimeout(() => {
+    if (moving !== a.id) return;
+    moving = undefined;
+    if (process.env.FAKE_STAYS || (a.id && !others.some((d) => d.id === a.id))) { tellOthers(); return say({ t: "notice", why: "Couldn’t move the music", fix: "Try again", of: a }); }
+    goes_to(a.id);
+  }, +(process.env.FAKE_MOVE_MS ?? 700));
+};
+if (process.env.FAKE_TAKES_MS) setTimeout(() => { looking = "done"; goes_to("p"); }, +process.env.FAKE_TAKES_MS);
+// What is known without Spotify: where the sound can go and how much room is taken. The real one looks once after its start, too.
+const tellHere = () => { say({ t: "devices", list: [["a", "Desk speakers"], ["b", "Living room amplifier with a very long name"], ["c", "Headphones"]].map(([id, name]) => ({ id, name })) }); say({ t: "storage", songs: stored, pictures: 0 }); };
+setTimeout(() => tellHere(), 5000);
+const tuned = { gapless: true, crossfade: false, crossfade_for: 5 }, tellTuned = (what, refused = false) => process.env.FAKE_NO_TUNING || say({ t: "tuned", what, to: tuned[what], refused });
+let quality = 0, set = { normalize: true, level: "normal", device: "", device_name: "", exclusive: false, full_volume: false, cache_mb: 1024, notify: false, autoplay: true, explicit: true, publish: false }, fixed = false, heard = "", login = "no", stored = 1234567890;
+const sound = () => JSON.stringify([set.normalize && set.level, set.device, set.exclusive, set.full_volume, set.cache_mb]), settings = (applying = false) => say({ t: "settings", settings: set, waiting: !applying && p.status === "playing" && sound() !== heard, applying, volume_fixed: p.status === "playing" ? fixed : set.full_volume });
+const computer = () => say({ t: "computer", version: "0.1.0", look: process.env.FAKE_LOOK || "dark", offset: -new Date().getTimezoneOffset(), at_login: login, notifies: true });
+heard = sound(); settings(); computer();
+const more = ["Late Night Drive", "Focus", "Gym", "Sunday Morning", "Road Trip", "Rainy Day", "Dinner With Friends", "Throwbacks", "New Finds", "Sleep"];
+let library = ["Morning", "Someone Else's Mix", "Discover Weekly", ...Array.from({ length: +process.env.FAKE_LISTS || 0 }, (_, i) => more[i % 10] + (i < 10 ? "" : " " + (i / 10 + 1 | 0)))].map((name, i) => ({ id: "spotify:playlist:" + i, name, cover: cover(i * 2), shown: i > 0, mine: i === 0 || (!!process.env.FAKE_MINE && i > 2), for_you: i === 2, owner: i === 0 || (process.env.FAKE_MINE && i > 2) ? "me" : i === 2 ? "spotify" : "x81k" })).map((l, i) => (l.mine ? { ...l, public: i % 2 === 1 } : l));
+// Whether someone else's playlist is public: yes, no, and not to be had, in turn. Of the account's own the library says it, and of Spotify's nobody.
+const open_to_all = (id, owner) => (owner === "spotify" ? undefined : [undefined, true, false][(id.match(/\d+$/) ?? 1) % 3]), openness = {};
+const people = { spotify: "Spotify", x81k: "Bartholomew Fitzgerald" }, makers = {};
+// Each person and album is asked about once, as the real engine does.
+const owner_of = (id) => (radios[id] || library.find((l) => l.id === id))?.owner;
+const know_maker = (id, ask) => { const owner = owner_of(id); return Promise.all([(makers[owner || id] ??= ask(`maker ${owner || id}`)), owner && owner !== "spotify" && (openness[id] ??= ask(`public ${id}`))]); };
+const maker = async (id) => { await know_maker(id, spotify); sayMaker(id, owner_of(id)); };
+const toldMaker = (id) => id.includes("artist") || makers[owner_of(id) || id] && sayMaker(id, owner_of(id));
+const sayMaker = (id, owner) => {
+  const known = process.env.FAKE_NO_MAKERS ? {} : owner ? { by: people[owner], by_uri: `spotify:user:${owner}`, public: open_to_all(id, owner) } : { by: "Ann Lee, Bob", by_uri: "spotify:artist:ann", year: 2026, kind: albums.find((l) => l.id === id)?.kind || "album" };
+  say({ t: "maker", id, by: "", by_uri: "", year: 0, kind: "", ...known });
+};
+// As the real one does: the playlist for it first, then what that is called.
+const radios = {}, titles = { track: (u) => known[u]?.title, artist: () => "Ann Lee", album: (u) => albums.find((l) => l.id === u)?.name || "Test Album", playlist: (u) => library.find((l) => l.id === u)?.name };
+const verses = {
+  yes: ["The teaspoons marched at half past nine", "A herring wore my Sunday hat", "I posted all my socks to you", "♪", "The staircase hums a tune in green", "So row me past the biscuit tin", "And park the moon beside the bins", "We'll toast the fog with lemonade", "The clock forgot its other hand", "And no one told the wallpaper"],
+  long: ["The teaspoons marched at half past nine", "And every kettle in the street began to whistle all at once, so the postman danced with the ironing board from the bakery to the bus stop and back again", "♪"],
+  japanese: ["紙の舟を窓から流す", "台所の月はまだ眠い", "♪", "きみの傘に魚が三匹", "雨の音を数えて歩く、だれもいない駅の時計は十時のまま、ぼくらは切符をなくして朝まで笑っていた", "青いやかんが歌いだす"],
+  rtl: ["قارب من ورق في المطبخ", "والقمر ينام على الرف", "♪", "ثلاث سمكات تحت المظلة", "نعدّ قطرات المطر ونمشي في محطة فارغة، والساعة واقفة عند العاشرة، ونضحك حتى الصباح بلا تذاكر"],
+}, kinds = (process.env.FAKE_LYRICS || "yes").split(",");
+const lyrics = async (uri) => {
+  if (words_of[uri]) return say(words_of[uri]);
+  await spotify(`lyrics ${uri}`); await new Promise((done) => setTimeout(done, +(process.env.FAKE_LYRICS_MS ?? 60)));
+  say(lyrics_for(uri));
+};
+const lyrics_for = (uri) => {
+  const kind = kinds.length > 1 ? kinds.shift() : kinds[0];
+  if (kind === "fail") return { t: "lyrics_failed", uri };
+  const words = verses[kind] || verses.yes, from = [...uri].reduce((n, c) => n + c.charCodeAt(0), 0);
+  return { t: "lyrics", uri, timed: kind !== "untimed", rtl: kind === "rtl", by: kind === "none" ? "" : "Musixmatch", lines: kind === "none" ? [] : Array.from({ length: 50 }, (_, i) => [2000 + i * 3500, words[(i + from) % words.length]]) };
+};
+const made_radio = (of) => { const id = "spotify:playlist:radio" + of.replace(/\W/g, ""); return (radios[id] = { id, name: `${titles[of.split(":")[1]](of) || "Song"} Radio`, cover: cover(apart(id) + 6), mine: false, owner: "spotify" }); };
+const radio = async (of) => {
+  if (radio_of[of]) return say({ t: "radio", of, list: radio_of[of] });
+  await spotify(`radio ${of}`);
+  if (process.env.FAKE_NO_RADIO) return say({ t: "no_radio", of, why: "No radio for this", fix: "Try another one" });
+  await spotify(`about ${of}`);
+  say({ t: "radio", of, list: made_radio(of) });
+};
+const keep_list = (a) => {
+  if (process.env.FAKE_NO_KEEPS) say({ t: "notice", why: a.on ? "Couldn’t add the playlist" : "Couldn’t remove the playlist", fix: "Try again", of: a });
+  else { if (!a.on) apart_from(a.id); library = library.filter((l) => l.id !== a.id); if (a.on) library = [radios[a.id] || { id: a.id, name: "Playlist", cover: "", mine: false, owner: "x81k" }, ...library]; }
+  if (!a.on) say({ t: "settled", id: a.id, renamed: false });
+  tellLibrary();
+};
+// Playlists that were taken out, to be brought back.
+const outs = {}, apart_from = (id) => { outs[id] = library.find((l) => l.id === id); library = library.filter((l) => l.id !== id); };
+const shown_there = () => library.filter((l) => (l.mine ? l.public : l.shown));
+const bring_back = (a) => {
+  if (process.env.FAKE_NO_UNDO || !outs[a.id]) say({ t: "notice", why: "Couldn’t put the playlist back", fix: "Try again", of: a });
+  else { const i = library.findIndex((l) => l.id === a.before); library.splice(i < 0 ? library.length : i, 0, outs[a.id]); }
+  say({ t: "moved", id: a.id }); tellLibrary();
+};
+const pace_of = +(process.env.FAKE_CHANGE_MS ?? 400), stubborn = !!process.env.FAKE_NO_CHANGES;
+const rename = (a) => { if (stubborn) say({ t: "notice", why: "Couldn’t rename the playlist", fix: "Try again", of: a }); else library = library.map((l) => (l.id === a.id ? { ...l, name: a.name } : l)); say({ t: "settled", id: a.id, renamed: true }); tellLibrary(); };
+const remove_list = (a) => { if (stubborn) say({ t: "notice", why: "Couldn’t delete the playlist", fix: "Try again", of: a }); else apart_from(a.id); say({ t: "settled", id: a.id, renamed: false }); tellLibrary(); };
+const like = (a) => { if (stubborn) { say({ t: "liked", uri: a.uri, on: !a.on }); return say({ t: "notice", why: a.on ? "Couldn’t add to Liked Songs" : "Couldn’t remove from Liked Songs", fix: "Try again", of: a }); } heart(a.uri, a.on); say({ t: "liked", uri: a.uri, on: a.on }); };
+const heart = (uri, on) => { own.liked = (lists.liked || []).filter((s) => s.uri !== uri); if (on) own.liked = [known[uri] || p.track, ...own.liked]; lists.liked = own.liked; };
+const elsewhere = ([what, n, ...rest]) => {
+  const id = "spotify:playlist:" + n;
+  // What shows is what changes.
+  if (what.endsWith("list") && lists[id]) own[id] ??= [...lists[id]];
+  const set_of = (more) => { library = library.map((l) => (l.id === id ? { ...l, ...more } : l)); tellLibrary(); };
+  if (what === "rename") set_of({ name: rest.join(" ") }); else if (what === "picture") set_of({ cover: cover(+rest[0]) }); else if (what === "public" || what === "private") set_of({ public: what === "public" });
+  else if (what === "delete") { apart_from(id); tellLibrary(); }
+  else if (what === "list") { holds(id).splice(+rest[0], 0, keep({ ...song(9000 + +rest[0], "Phone"), cover: cover(+rest[0] + 31) })); send(id, "Tune", 0); }
+  else if (what === "unlist") { holds(id).splice(+rest[0], 1); send(id, "Tune", 0); }
+  else if (what === "like" || what === "unlike") { heart(`spotify:track:Liked${n}`, what === "like"); send("liked", "Liked", 0); }
+  else if (what === "me") say({ t: "me", name: [n, ...rest].join(" "), cover: process.env.FAKE_FACE || "", premium: true });
+};
+for (const one of (process.env.FAKE_ELSEWHERE || "").split(",").filter(Boolean)) { const [ms, ...what] = one.trim().split(" "); setTimeout(() => { log(`elsewhere ${what.join(" ")}`); elsewhere(what); }, +ms); }
+const tellLibrary = () => say({ t: "playlists", list: library });
+const move = (a) => {
+  const rest = library.filter((l) => l.id !== a.id), at = a.before ? rest.findIndex((l) => l.id === a.before) : rest.length;
+  if (process.env.FAKE_NO_MOVES) say({ t: "notice", why: "Couldn’t move the playlist", fix: "Try again" }); else library = [...rest.slice(0, at), library.find((l) => l.id === a.id), ...rest.slice(at)];
+  say({ t: "moved", id: a.id }); tellLibrary();
+};
+const holds = (id) => {
+  const at = library.findIndex((l) => l.id === id), n = +process.env.FAKE_ROWS || 12, tune = (i) => keep({ ...song(i, "Tune"), uri: `spotify:track:${id}Tune${i}`, cover: cover(i + apart(id)) });
+  const liked = process.env.FAKE_MINE && at > 2 ? (lists.liked || []).slice(0, 12).filter((_, i) => (at + i) % 3 === 0) : [];
+  return (own[id] ??= [...liked, ...(at < 0 || id.includes("new") ? [] : Array.from({ length: at > 2 ? n + at * 37 % 180 : n }, (_, i) => tune(i)))]);
+};
+const holder = (id, uri) => ({ id, songs: holds(id).length, has: holds(id).filter((s) => s.uri === uri).length });
+const holders = (uri) => {
+  const mine = library.filter((l) => l.mine), known = mine.length - (unread || 0), told = (l) => holder(l.id, uri);
+  say({ t: "holders", uri, lists: mine.map((l, i) => (i < known ? told(l) : { ...told(l), has: undefined })) });
+  if (unread) setTimeout(() => say({ t: "holders", uri, lists: mine.slice(known).map(told) }), 1000);
+  unread = 0;
+};
+let unread = +process.env.FAKE_UNREAD || 0, putting = Promise.resolve();
+// One after another, as the real engine makes them.
+const put = (a) => (putting = putting.then(() => new Promise((done) => setTimeout(done, +(process.env.FAKE_PUT_MS ?? 400)))).then(() => {
+  const no = !!process.env.FAKE_NO_PUTS, there = holds(a.id).some((s) => s.uri === a.uri);
+  if (!no && there !== a.on) own[a.id] = a.on ? [...own[a.id], known[a.uri] || p.track] : own[a.id].filter((s) => s.uri !== a.uri);
+  say({ t: "holders", uri: a.uri, lists: [holder(a.id, a.uri)] }); say({ t: "put", id: a.id, uri: a.uri });
+  if (no) say({ t: "notice", why: a.on ? "Couldn’t add the song" : "Couldn’t remove the song", fix: "Try again", of: a });
+  send(a.id, "Tune", 0);
+}));
+// Several songs at once: what was done is kept by its number, for "restore".
+const made_of = {}, several = (a) => (putting = putting.then(() => new Promise((done) => setTimeout(done, +(process.env.FAKE_PUT_MS ?? 400)))).then(() => {
+  const id = a.id || "liked", rows = id === "liked" ? (own.liked ??= [...(lists.liked || [])]) : a.do === "queue_all" ? [] : holds(id), before = [...rows], name = id === "liked" ? "Liked" : "Tune";
+  const part = (all) => all.slice(0, +(process.env.FAKE_PART ?? all.length)), over = (all, done) => say({ t: "many", asked: a.asked, made: done.length, left: all.length - done.length, offline: false });
+  if (a.do === "restore") {
+    // Only that change is taken back: what was done since stays.
+    const { was = [], is = [] } = made_of[a.asked] || {}, now = rows.filter((s) => was.includes(s) || !is.includes(s));
+    was.forEach((s, i) => { if (!is.includes(s)) { const there = (b) => now.includes(b), before = was.slice(0, i).findLast(there), after = was.slice(i + 1).find(there); now.splice(before ? now.indexOf(before) + 1 : after ? now.indexOf(after) : now.length, 0, s); } });
+    delete made_of[a.asked]; own[id] = now; return send(id, name, 0);
+  }
+  if (a.do === "remove_rows") {
+    const seen = {}, wanted = new Set(part(a.rows).map((r) => r.join(" ")));
+    own[id] = rows.filter((s) => !wanted.has(`${s.uri} ${(seen[s.uri] = (seen[s.uri] ?? -1) + 1)}`)); made_of[a.asked] = { was: before, is: [...own[id]] }; send(id, name, 0); return over(a.rows, part(a.rows));
+  }
+  const all = a.do === "put_all" && a.on ? a.uris.filter((u) => !rows.some((s) => s.uri === u)) : a.uris, done = part(all), song_of = (u) => known[u] || p.track;
+  own[id] = a.on ? (id === "liked" ? [...done.map(song_of), ...rows] : [...rows, ...done.map(song_of)]) : rows.filter((s) => !done.includes(s.uri));
+  made_of[a.asked] = { was: before, is: [...own[id]] }; if (id !== "liked") send(id, name, 0); else lists.liked = own.liked; over(all, done);
+}));
+const among = (a) => say({ t: "among", asked: a.asked, lists: library.filter((l) => l.mine).map((l) => ({ id: l.id, songs: holds(l.id).length, has: new Set(holds(l.id).map((s) => s.uri).filter((u) => a.uris.includes(u))).size })) });
+const queue_song = (uri) => { const last = queue.findLastIndex((s, i) => i > at && s.from === "queue"); queue.splice((last < 0 ? at : last) + 1, 0, { ...placed(known[uri]), from: "queue" }); };
+const names = ["Small Hours", "Everything After", "Blue Room", "Postcards", "Low Light", "Field Notes", "Second Summer", "Paper Lanterns"], artists = ["Mara Vale", "The Low Tides", "Juno Park", "Cassette Club", "Oren & Finch", "Night Bakery"];
+const thing = (i) => i % 3 === 1 ? { id: "spotify:artist:made" + i, name: artists[(i / 3 | 0) % 6], by: "Artist" } : i % 3 ? { id: "spotify:playlist:made" + i, name: more[i % 10], by: "Playlist" } : { id: "spotify:album:made" + i, name: names[(i / 3 | 0) % 8], by: artists[i % 6], by_uri: `spotify:artist:${artists[i % 6].replace(/ /g, "")}` };
+let plays = Array.from({ length: +(process.env.FAKE_PLAYS ?? 24) }, (_, i) => ({ ...thing(i), cover: cover(i * 2 + 100), at: Date.now() - i * 3600000, times: 2 + i * 7 % 9, started: i % 2 === 0 }));
+const tellPlays = () => say({ t: "plays", list: plays });
+const played = ({ started, id, name, by, cover }) => { const old = plays.find((p) => p.id === id && p.started === started); plays = [{ id, name, by, cover, at: Date.now(), times: (old?.times || 0) + 1, started }, ...plays.filter((p) => p !== old)]; tellPlays(); };
+const mixes = Array.from({ length: 9 }, (_, i) => ({ id: "spotify:playlist:mix" + i, name: i < 6 ? "Daily Mix " + (i + 1) : ["Discover Weekly", "Release Radar", "On Repeat"][i - 6], by: i < 6 ? `${artists[i]}, ${artists[(i + 2) % 6]} and more` : "Spotify", cover: cover(i * 2 + 200) }));
+const some = (kind, q, n, at) => Array.from({ length: n }, (_, i) => ({ id: `spotify:${kind}:${q}${i}`.replace(/ /g, ""), name: kind === "artist" ? artists[i % 6] : kind === "album" ? names[i % 8] : more[i % 10], by: kind === "artist" ? "Artist" : kind === "album" ? artists[i % 6] : i % 2 ? "Bob" : "Spotify", by_uri: kind === "album" ? `spotify:artist:${artists[i % 6].replace(/ /g, "")}` : "", cover: cover(i * 2 + at + apart(`search ${q}`)) }));
+// Names in the order Spotify would have them, the best known first.
+const parts = ["Mara", "Marble", "Night", "Paper", "Summer", "Mango", "Market", "Low", "Golden", "Marigold", "River", "Maple", "Silver", "March", "Juno", "Midnight"], ends = ["Vale", "Kites", "Tides", "Park", "Bakery", "Club", "Lanterns", "Orchard", "Season", "Parade"];
+const catalog = Array.from({ length: 640 }, (_, i) => { const by = `${parts[i * 7 % 16]} ${ends[(i * 3 + (i / 16 | 0)) % 10]}`; return { name: `${parts[(i * 5 + (i / 10 | 0)) % 16]} ${ends[i * 7 % 10]}${i < 160 ? "" : " " + (i / 160 | 0)}`, by, i }; });
+const hits = (q, kind) => { const words = q.toLowerCase().split(/\s+/), seen = new Set(); return catalog.filter((c) => { const own = kind === "artist" ? c.by : c.name, all = (kind === "playlist" ? own : `${own} ${c.by}`).toLowerCase().split(" "); return words.every((w) => all.some((a) => a.startsWith(w))) && !seen.has(own) && seen.add(own); }); };
+const known_as = (c) => keep({ uri: `spotify:track:made${c.i}`, title: c.name, artist: c.by, artist_uri: `spotify:artist:${c.by.replace(/ /g, "")}`, album: `${c.name} EP`, album_uri: `spotify:album:made${c.i}`, cover: cover(c.i * 2), ms: 150000 + c.i * 300, explicit: false });
+const listed = (q, kind, from, n) => hits(q, kind).slice(from, from + n).map((c) => kind === "artist" ? { id: `spotify:artist:${c.by.replace(/ /g, "")}`, name: c.by, by: "Artist", cover: cover(c.i * 2 + 1) } : kind === "album" ? { id: `spotify:album:made${c.i}`, name: `${c.name} EP`, by: c.by, cover: cover(c.i * 2) } : { id: `spotify:playlist:made${c.i}`, name: `${c.name} Mix`, by: c.i % 2 ? "Bob" : "Spotify", cover: cover(c.i * 2 + 7) });
+const made = !!process.env.FAKE_CATALOG, FIRST = 10, MORE = 30, FIRST_SONGS = 20;
+// As the real engine does: a newer search gives up the older one of its part.
+const turns = { songs: 0, rest: 0 };
+const took = {}, after = (ms, q) => { const [least, most] = String(ms).split("-").map(Number); return new Promise((done) => setTimeout(done, most ? least + (took[q] ??= [...q].reduce((n, c) => n * 31 + c.charCodeAt(0), 7) % (most - least)) : least)); };
+const asked_of = async (part, q) => { if (process.env[part === "songs" ? "FAKE_SONGS_MS" : "FAKE_FIND_MS"]) { log(`request ${part === "songs" ? "search" : "find"} ${q} ${Date.now()}`); await after(process.env[part === "songs" ? "FAKE_SONGS_MS" : "FAKE_FIND_MS"], q); } else if (part === "songs") { await spotify(`search ${q}`); await spotify(`songs ${q}`); } else await spotify(`find ${q}`); };
+const all_songs = (q) => made ? hits(q, "song").slice(0, 200).map(known_as) : [1, 2, 3, 4].map((i) => keep(song(i, "Found")));
+const search = async (q) => {
+  const mine = ++turns.songs;
+  await asked_of("songs", q);
+  if (mine !== turns.songs) return;
+  const songs = all_songs(q);
+  say({ t: "songs", id: "search", name: q, songs: songs.slice(0, FIRST_SONGS), first: true, done: songs.length <= FIRST_SONGS });
+};
+const search_more = async (q, part) => {
+  await asked_of(part, q);
+  if (part === "songs") return say({ t: "songs", id: "search", name: q, songs: all_songs(q).slice(FIRST_SONGS), first: false, done: true });
+  const more = (kind, at) => made ? listed(q, kind, FIRST, MORE) : some(kind, q, 20, at).slice(FIRST);
+  say({ t: "found_more", q, artists: more("artist", 300), albums: more("album", 340), playlists: more("playlist", 380), done: true });
+};
+const find = async (q) => {
+  const mine = ++turns.rest;
+  await asked_of("rest", q);
+  if (mine !== turns.rest) return;
+  if (process.env.FAKE_NO_FIND) return say({ t: "search_failed", q, part: "rest", why: "" });
+  const first_of = (kind, at) => made ? listed(q, kind, 0, FIRST) : some(kind, q, FIRST, at);
+  const songs = made ? hits(q, "song").slice(0, FIRST).map(known_as) : [1, 3, 6, 7, 8].map((i) => keep(song(i, "Found"))), lists = { artists: first_of("artist", 300), albums: first_of("album", 340), playlists: first_of("playlist", 380) };
+  if (made && !lists.artists.length && !songs.length) return say({ t: "found", q, top: { id: "", name: "", by: "", cover: "", year: 0, kind: "" }, songs, ...lists });
+  const first = songs[2], kind = process.env.FAKE_TOP || "artist", none = { id: "", name: "", by: "", cover: "" };
+  const top = made ? lists.artists[0] || { id: first?.uri, name: first?.title, by: first?.artist, cover: first?.cover } : kind === "none" ? none : kind === "song" ? { id: first.uri, name: first.title, by: first.artist, cover: first.cover } : lists[kind + "s"][0];
+  say({ t: "found", q, top: { ...top, year: kind === "album" ? 2026 : 0, kind: kind === "album" ? "album" : "" }, songs, ...lists });
+};
+const tellHome = (fresh) => say({ t: "home", shelves: [{ key: "made", title: "Made for you", things: fresh ? [...mixes.slice(3), ...mixes.slice(0, 3)] : mixes }, ...Array.from({ length: +process.env.FAKE_SHELVES || 1 }, (_, n) => ({ key: "s" + n, title: "Popular with listeners like you", things: Array.from({ length: 20 }, (_, i) => ({ ...thing(i + 60 + n * 30), cover: cover(i * 2 + 240 + n * 40) })) }))] });
+if (process.env.FAKE_SAVED && process.env.FAKE_HOME_MS) tellHome();
+if (process.env.FAKE_HOME_MS) setTimeout(tellHome, +process.env.FAKE_HOME_MS, true);
+const tellSound = () => { spotify("quality").then(() => say({ t: "quality", value: quality })); spotify("tuning").then(() => Object.keys(tuned).forEach((k) => tellTuned(k))); };
+if (process.env.FAKE_SAVED) { say({ t: "quality", value: quality }); Object.keys(tuned).forEach((k) => tellTuned(k)); } else tellSound();
+if (keyless) say({ t: "sound", needs_key: true, why: "" });
+if (process.env.FAKE_OUT) account("out"); else { account("in"); tellPlays(); say({ t: "me", name: "Ann Lee", cover: process.env.FAKE_FACE || "", premium: true }); tellLibrary(); send("liked", "Liked", +(process.env.FAKE_SONGS ?? 450)); }
+if (process.env.FAKE_ENDS_MS) setTimeout(() => { forget(); account("ended"); }, +process.env.FAKE_ENDS_MS);
+require("readline").createInterface({ input: process.stdin }).on("line", (l) => {
+  log(l); const a = JSON.parse(l);
+  if (a.do === "load") load(a.id);
+  else if (a.do === "guess") guess(a.id);
+  else if (a.do === "warm") { wished = a.ids; seen = a.seen && !process.env.FAKE_NO_AHEAD; next_ahead(); }
+  else if (a.do === "holders") holders(a.uri);
+  else if (a.do === "put") put(a);
+  else if (a.do === "add_to") for (const uri of a.uris) put({ id: a.id, uri, on: true });
+  else if (a.do === "remove_from") { const n = holds(a.id).findIndex((s, i) => s.uri === a.uri && own[a.id].slice(0, i).filter((o) => o.uri === a.uri).length === a.copy); if (n >= 0) own[a.id].splice(n, 1); }
+  else if (a.do === "insert_in") { const rows = holds(a.id), n = rows.findIndex((s, i) => s.uri === a.before && rows.slice(0, i).filter((o) => o.uri === a.before).length === a.before_copy); if (process.env.FAKE_NO_UNDO) say({ t: "notice", why: "Couldn’t put the song back", fix: "Try again", of: a }); else rows.splice(n < 0 ? rows.length : n, 0, known[a.uri]); send(a.id, "Tune", 0); }
+  else if (a.do === "bring_back") setTimeout(bring_back, 400, a);
+  else if (a.do === "delete_playlist") setTimeout(remove_list, pace_of, a);
+  else if (a.do === "rename") setTimeout(rename, pace_of, a);
+  else if (a.do === "like") setTimeout(like, pace_of, a);
+  else if (a.do === "put_back") putBack(a);
+  else if (a.do === "maker") maker(a.id);
+  else if (a.do === "person") (profiles[a.id] ? Promise.resolve() : spotify(`person ${a.id}`)).then(() => say({ t: "person", id: a.id, name: "Ann Lee", cover: "", lists: shown_there().map((l) => ({ id: l.id, name: l.name, by: "Playlist", cover: l.cover || "" })), total: shown_there().length }));
+  else if (a.do === "face") spotify(`face ${a.id}`).then(() => say({ t: "face", id: a.id, photo: process.env.FAKE_NO_FACES ? "" : cover(a.id.length) }));
+  else if (a.do === "listeners") (process.env.FAKE_SAVED || listened.has(a.id) ? Promise.resolve() : spotify(`listeners ${a.id}`)).then(() => process.env.FAKE_NO_LISTENERS || say({ t: "listeners", id: a.id, count: 1234567 }));
+  else if (a.do === "radio") radio(a.of);
+  else if (a.do === "lyrics") lyrics(a.uri);
+  else if (a.do === "show_queue") tellQueue();
+  else if (a.do === "keep") setTimeout(keep_list, 400, a);
+  else if (a.do === "search") a.part === "songs" ? search(a.q) : find(a.q);
+  else if (a.do === "search_more") search_more(a.q, a.part);
+  else if (a.do === "play") { p.context = a.context || ""; queue = a.uris ? a.uris.map((u) => known[u]) : lists[a.context]; at = a.uris ? a.at : queue.findIndex((s) => s.uri === a.uri); queue = queue.map(placed); start(); }
+  else if (a.do === "queue") { queue_song(a.uri); tellQueue(); }
+  else if (a.do === "queue_all") { a.uris.forEach(queue_song); tellQueue(); say({ t: "many", asked: a.asked, made: a.uris.length, left: 0, offline: false }); }
+  else if (a.do === "holders_of") among(a);
+  else if (["put_all", "remove_rows", "like_all", "restore"].includes(a.do)) several(a);
+  else if (a.do === "watch_others") { if (a.on) watch_others(); else leave_near(); }
+  else if (a.do === "find_nearby") search_near();
+  else if (a.do === "move_to" && a.id.startsWith("near:")) join_near(a);
+  else if (a.do === "move_to") move_to(a);
+  else if (a.do === "remove_from_queue") unqueue(a);
+  else if (a.do === "remove_all_from_queue") unqueue_all(a);
+  else if (a.do === "put_all_back") put_all_back(a);
+  else if (a.do === "move_in_queue" || a.do === "play_from_queue") moveComing(a);
+  else if (a.do === "skip_to") { at += a.n; start(); }
+  else if (a.do === "next" || a.do === "previous") { at = (at + (a.do === "next" ? 1 : queue.length - 1)) % queue.length; start(); }
+  else if (a.do === "pause" || a.do === "resume") { p.position_ms = here(); p.at_ms = Date.now(); p.status = a.do === "pause" ? "paused" : "playing"; tell(); }
+  else if (a.do === "seek") { p.position_ms = a.ms; p.at_ms = Date.now(); tell(); }
+  else if (a.do === "volume") { p.volume = a.percent; tell(); } else if (a.do === "shuffle") { const n = (s) => (a.on ? +s.uid.slice(1) * 7919 % 1009 : +s.uid.slice(1)); p.shuffle = a.on; tell(); queue.push(...queue.splice(at + 1).sort((x, y) => n(x) - n(y))); tellQueue(); } else if (a.do === "repeat") { p.repeat = "off"; tell(); setTimeout(() => { p.repeat = a.mode; tell(); }, 70); }
+  else if (a.do === "sign_out") { stop(); forget(); account("out"); } else if (a.do === "connect") connect();
+  else if (a.do === "soloist_key") setTimeout(() => { keyless = a.key === "wrong"; say({ t: "sound", needs_key: keyless, why: keyless ? "That key didn’t work. Copy it again from Spotify’s page." : "" }); }, 700);
+  else if (a.do === "set") { set = a.settings; settings(); }
+  else if (a.do === "quality") setTimeout(() => { if (process.env.FAKE_NO_QUALITY) say({ t: "notice", why: "Couldn’t change the quality", fix: "Try again later", of: a }); else quality = a.value; say({ t: "quality", value: quality }); }, 500);
+  else if (a.do === "tune") setTimeout(() => { const no = !!process.env.FAKE_KEEP_TUNING; if (no) say({ t: "notice", why: "Couldn’t change the setting", fix: "Try again later", of: a }); else tuned[a.what] = a.to; tellTuned(a.what, no); }, 500);
+  else if (a.do === "apply_now") { settings(true); const at = here(); Object.assign(p, { status: "loading", position_ms: at }); tell(); setTimeout(() => { heard = sound(); fixed = set.full_volume; Object.assign(p, { status: "playing", at_ms: Date.now() }); tell(); settings(); }, +process.env.FAKE_BREAK_MS || 1500); }
+  else if (a.do === "look_around") { tellHere(); tellSound(); }
+  else if (a.do === "clear_cache") { stored = 0; plays = []; tellPlays(); say({ t: "storage", songs: 0, pictures: 0 }); }
+  else if (a.do === "played") played(a);
+  else if (a.do === "at_login") { login = a.how; computer(); }
+  else if (a.do === "move_playlist") setTimeout(move, 400, a);
+  else if (a.do === "cover") tellCover(a);
+  else if (a.do === "new_playlist" && a.name === "No") setTimeout(() => say({ t: "not_created", name: a.name, why: "Couldn’t create the playlist. Check your library, then try again." }), 400);
+  else if (a.do === "new_playlist") { const id = "spotify:playlist:new" + library.length; library = [{ id, name: a.name, cover: "", mine: true, public: set.publish }, ...library]; tellLibrary(); say({ t: "created", id }); }
+}).on("close", () => { log("closed"); process.exit(0); });
+const wrongs = [{ why: "Couldn’t move the playlist", fix: "Try again" }, { why: "Explicit songs are off", fix: "" }, { why: "Couldn’t open the profile", fix: "Try again", of: { do: "person", id: "spotify:user:me" } }, { why: "Sanguine is open twice", fix: "Close the other copy" }, { why: "Couldn’t change the quality", fix: "Try again later", of: { do: "quality", value: 0 } }];
+for (let i = 0; i < +process.env.FAKE_NOTICES; i++) setTimeout(() => say({ t: "notice", ...wrongs[i % 5] }), 2000 + i * 400);
+if (process.env.FAKE_CRASH_MS) setTimeout(() => { log("crash"); process.exit(1); }, +process.env.FAKE_CRASH_MS);

@@ -1,0 +1,168 @@
+/// The login screen: the whole window for someone without an account. The icon and what is under it keep
+/// their places from step to step, and only the words and buttons change.
+namespace sanguine
+
+const LOGIN_W: f32 = 316.0
+
+/// The room for the words above the buttons. The toolkit centres only words that fit on one line.
+const LOGIN_WORDS_W: f32 = 484.0
+
+/// The height of a usual step, which is in the middle of the window. A taller one goes on below, and the icon
+/// stays where it is.
+const LOGIN_H: f32 = 286.0
+
+/// The size of the icon.
+const LOGIN_LOGO: f32 = 66.0
+
+const LOGIN_BUTTON: f32 = BUTTON_MAIN
+
+/// The login screen's icon as rows of red, green, blue and opacity. The program keeps it packed, a third of that size,
+/// because someone who is logged in never sees it. Each pixel has one byte in `LOGO_LARGE_PACKED`, two bits for each of
+/// its four values, saying how far the value is from left + above - above left: 0, 1 and 2 are no step, one up and one
+/// down, and 3 is a step that follows the last pixel's byte. `scripts/logo` packs it.
+pub fn logo_large() -> Vec<u8> {
+    let (side, row) = (LOGO_LARGE_SIDE, LOGO_LARGE_SIDE * 4)
+    let out: Vec<u8> = Vec.with_capacity<u8>(side * row)
+    let next = side * side
+    for at in 0..side * side {
+        let (first, top) = (at % side == 0, at < side)
+        for c in 0..4u8 {
+            let i = at * 4 + c.to_u64()
+            let left: u8 = if first { 0 } else { out[i - 4] }
+            let above: u8 = if top { 0 } else { out[i - row] }
+            let corner: u8 = if first || top { 0 } else { out[i - row - 4] }
+            let step: u8 = match (LOGO_LARGE_PACKED[at] >> (c * 2)) & 3 {
+                0 => 0,
+                1 => 1,
+                2 => 255,
+                _ => { next += 1; LOGO_LARGE_PACKED[next - 1] },
+            }
+            out.push(left.wrapping_add(above).wrapping_sub(corner).wrapping_add(step))
+        }
+    }
+    out
+}
+
+/// The styles of the login screen's words, which are centred.
+@derive(Copy)
+struct LoginLook { title: ui.StyleId, words: ui.StyleId, hint: ui.StyleId }
+
+fn login_screen(mut v: ui.View<Msg>, s: App, k: Look) {
+    let step = s.step()
+    let mid = LoginLook { title: centred(mut v, k.page_name), words: centred(mut v, k.quiet), hint: centred(mut v, k.hint) }
+    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+    zoom_keys(mut v)
+    toasts(mut v, s, k)
+    match step {
+        .Welcome | .Wrong => v.key(.Enter, ui.Mods {}, .ByKey(.Connect))
+        .Browser => v.key(.Escape, ui.Mods {}, .ByKey(.CancelLogin))
+        .Key => {
+            v.key(.Enter, ui.Mods {}, .ByKey(if s.key_text.trim() == "" { .OpenKeyPage } else { .SaveKey }))
+            v.key(.Escape, ui.Mods {}, .ByKey(.KeyLater))
+        }
+        .Library => ()
+    }
+    v.row("title", ui.Box { h: .Fixed { pt: TITLE_H }, gap: 4.0, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: TITLE_EDGE, bottom: 0.0 } }) { mut v =>
+        v.row("grip", ui.Box { h: .Fill }) { _ => }
+        grip(mut v)
+        if s.frame.drawn_by_app { window_controls(mut v, s, k, false) }
+    }
+    let top = std.f32.clamp(std.f32.round((v.height() - LOGIN_H) / 2.0) - TITLE_H, 0.0, v.height())
+    v.col("login", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("middle", ui.Box { w: .Fixed { pt: LOGIN_WORDS_W }, gap: 18.0, align: .Center }) { mut v =>
+            logo(mut v, s, LOGO_LARGE_KEY, LOGIN_LOGO)
+            // Named after the step, so that a new one's words fade in. For a key they are simply there.
+            let fade = if s.by_key || step == .Welcome { ui.StyleId.none() } else { k.arrive }
+            v.col("step $step", ui.Box { gap: 22.0, align: .Center, style: fade }) { mut v =>
+                match step {
+                    .Welcome => welcome(mut v, s, k, mid)
+                    .Browser => in_browser(mut v, s, k, mid)
+                    .Key => sound_key(mut v, s, k, mid)
+                    .Library => fetching(mut v, s, k, mid)
+                    .Wrong => went_wrong(mut v, s, k, mid)
+                }
+            }
+        }
+    }
+}
+
+fn centred(mut v: ui.View<Msg>, st: ui.StyleId) -> ui.StyleId { v.style(ui.Style { text_align: .Some(.Center), ..v.lookup_style(st) }) }
+
+fn login_words(mut v: ui.View<Msg>, mid: LoginLook, title: str, words: str, waits: bool = false) {
+    v.col("words", ui.Box { gap: 7.0 }) { mut v =>
+        v.text_box("title", title, .Fill, .Fixed { pt: NAME_LINE }, mid.title)
+        if waits { v.row("waits", ui.Box { justify: .Center }) { mut v => awaited(mut v, "about", words, LOGIN_W, mid.words) } } else { v.text_box("about", words, .Fill, .Hug, mid.words) }
+    }
+}
+
+/// A button as wide as the step. Pressed with the keyboard, nothing fades.
+fn login_button(mut v: ui.View<Msg>, key: str, words: str, st: ui.StyleId, does: Shortcut) {
+    v.button_box(key, words, .Fill, .Fixed { pt: LOGIN_BUTTON }, st, does.msg())
+    pressed_by_key(mut v, does)
+}
+
+fn welcome(mut v: ui.View<Msg>, s: App, k: Look, mid: LoginLook) {
+    match s.left {
+        .Some(left) => login_words(mut v, mid, if left.name == "" { "Welcome back" } else { "Welcome back, ${left.name}" }, "Your login expired.")
+        .None => login_words(mut v, mid, "Sanguine", "A small, fast player for your Spotify library.")
+    }
+    v.col("start", ui.Box { w: .Fixed { pt: LOGIN_W }, gap: 13.0 }) { mut v =>
+        login_button(mut v, "go", "Log in with Spotify", k.primary, .Connect)
+        v.col("small", ui.Box { gap: 2.0 }) { mut v =>
+            v.text_box("where", "You log in on Spotify’s own page.", .Fill, .Hug, mid.hint)
+            v.text_box("needs", "You need Spotify Premium.", .Fill, .Hug, mid.hint)
+        }
+    }
+}
+
+fn in_browser(mut v: ui.View<Msg>, s: App, k: Look, mid: LoginLook) {
+    if s.no_browser {
+        login_words(mut v, mid, "Your browser didn’t open", "Copy the link and open it in a browser on this computer.")
+    } else if s.login_link == "" {
+        login_words(mut v, mid, "Opening your browser", "Spotify’s login page is on its way.")
+    } else {
+        login_words(mut v, mid, "Finish in your browser", "Log in on Spotify’s page to continue in Sanguine.")
+    }
+    v.col("ways", ui.Box { w: .Fixed { pt: LOGIN_W }, gap: 9.0 }) { mut v =>
+        if s.no_browser { login_button(mut v, "copy", "Copy link", k.primary, .CopyLogin) }
+        if s.login_link != "" { login_button(mut v, "again", "Open page again", k.outline, .Connect) }
+        login_button(mut v, "cancel", "Cancel", k.ghost, .CancelLogin)
+    }
+}
+
+/// The one step a new computer needs before it can make sound. The library comes in behind it.
+fn sound_key(mut v: ui.View<Msg>, s: App, k: Look, mid: LoginLook) {
+    let typed = s.key_text.trim() != ""
+    login_words(mut v, mid, "Turn on sound", if s.key_by_itself { "Trying the key you copied" } else if s.key_sought && s.key_why == "" { "Copy your key on Spotify’s page, then paste it here." } else { "Spotify’s player needs a free key to make sound." }, s.key_by_itself)
+    v.col("key", ui.Box { w: .Fixed { pt: LOGIN_W }, gap: 9.0 }) { mut v =>
+        // The green one is what to do next.
+        login_button(mut v, "get", "Get your key", if typed || s.key_sent { k.outline } else { k.primary }, .OpenKeyPage)
+        v.field("key_text", "Paste your key", s.key_text, ui.FieldSpec { h: .Fixed { pt: LOGIN_BUTTON }, style: if s.key_text == "" { k.field_empty } else { k.field } }) { move text => .KeyText(text) }
+        if s.key_why != "" { v.text_box("why", s.key_why, .Fill, .Hug, k.wrong) }
+        v.row("ends", ui.Box { gap: 9.0 }) { mut v =>
+            login_button(mut v, "later", "Not now", k.ghost, .KeyLater)
+            if s.key_sent {
+                v.row("saving", ui.Box { h: .Fixed { pt: LOGIN_BUTTON }, align: .Center, justify: .Center, style: k.waiting }) { mut v => awaited(mut v, "t", "Checking key", LOGIN_W, k.quiet_strong) }
+            } else {
+                login_button(mut v, "save", "Save key", if typed { k.primary } else { k.waiting }, .SaveKey)
+                if !typed { v.describe(ui.DISABLED, "") }
+            }
+        }
+    }
+}
+
+fn fetching(mut v: ui.View<Msg>, s: App, k: Look, mid: LoginLook) {
+    login_words(mut v, mid, "Getting your library", if !(s.account is .In) { "Connecting to Spotify" } else if !s.lists_here { "Getting your playlists" } else { "Getting your songs" }, true)
+    v.col("ways", ui.Box { w: .Fixed { pt: LOGIN_W } }) { mut v => login_button(mut v, "cancel", "Cancel", k.ghost, .CancelLogin) }
+}
+
+/// What happened, then what to do about it, as `Account.Failed` says both.
+fn went_wrong(mut v: ui.View<Msg>, s: App, k: Look, mid: LoginLook) {
+    let why = if s.account is .Failed(why) { why.clone() } else { "" }
+    let (what, fix) = two_sentences(why) ?? ("Couldn’t log in", "Try again")
+    login_words(mut v, mid, what, "$fix.")
+    v.col("ways", ui.Box { w: .Fixed { pt: LOGIN_W }, gap: 9.0 }) { mut v =>
+        login_button(mut v, "go", if s.connected { "Try again" } else { "Log in with Spotify" }, k.primary, .Connect)
+        if s.connected { login_button(mut v, "other", "Use another account", k.ghost, .CancelLogin) }
+    }
+}

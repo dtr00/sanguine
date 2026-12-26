@@ -1,0 +1,237 @@
+/// What can be set: the pages of the settings, what is on each, and what is offered for each.
+/// `view/settings.blood` draws them. Names follow Spotify's own where they mean the same.
+///
+/// To add a setting, add it to `App.settings_on`. One that can't do anything here is left out.
+namespace sanguine
+
+@derive(Copy, Eq, Show)
+pub enum SettingsPage { General, Appearance, Playback, Sound, Storage, Account, About }
+
+/// Every page, in the order they are listed.
+const PAGES: [SettingsPage; 7] = [SettingsPage.General, .Appearance, .Playback, .Sound, .Storage, .Account, .About];
+
+fn SettingsPage.place(p: SettingsPage) -> u64 {
+    for i in 0..PAGES.len() { if PAGES[i] == p { return i } }
+    0
+}
+
+/// The heading it is listed under.
+fn SettingsPage.group(p: SettingsPage) -> str { match p { .General | .Appearance => "App", .Playback | .Sound | .Storage => "Music", .Account | .About => "Sanguine" } }
+
+fn SettingsPage.name(p: SettingsPage) -> str {
+    match p { .General => "General", .Appearance => "Appearance", .Playback => "Playback", .Sound => "Sound", .Storage => "Storage", .Account => "Account", .About => "About" }
+}
+
+fn SettingsPage.about(p: SettingsPage) -> str {
+    match p {
+        .General => "Change how Sanguine behaves on this computer."
+        .Appearance => "Change how Sanguine looks."
+        .Playback => "Change how songs follow each other."
+        .Sound => "Change how your music sounds."
+        .Storage => "Change what Sanguine saves on this computer."
+        .Account => "Change your Spotify account."
+        .About => "See what Sanguine is made of."
+    }
+}
+
+fn SettingsPage.glyph(p: SettingsPage) -> Glyph { match p { .General => .Settings, .Appearance => .Sun, .Playback => .Play, .Sound => .Speaker, .Storage => .Drive, .Account => .Person, .About => .Info } }
+
+/// A setting with a list to choose from.
+@derive(Copy, Eq, Show)
+pub enum Picker { Theme, Zoom, Width, Quality, Level, Device, Room }
+
+@derive(Eq, Show)
+enum Control {
+    Pick { from: Picker }
+    Switch { on: bool, does: Msg }
+    Press { words: str, does: Msg }
+    /// The slider for a crossfade's length.
+    Length
+    /// What Spotify has yet to say, in the room for a switch or for a list.
+    Coming { list: bool }
+    /// Only something to read.
+    Nothing
+}
+
+/// One setting: the heading it is under, its name, and what it does.
+@derive(Eq, Show)
+struct Setting { section: str, name: str, does: str, control: Control }
+
+/// What is on page `p`. The page isn't there when this is empty.
+fn App.settings_on(s: App, p: SettingsPage) -> Vec<Setting> {
+    let all: Vec<Setting> = []
+    match p {
+        .General => {
+            if s.computer.at_login is .Some(how) {
+                let on = how != .No
+                all.push(Setting { section: "Window", name: "Open on startup", does: "Open Sanguine when you log in to this computer.", control: .Switch { on, does: .SetAtLogin(if on { .No } else { .Yes }) } })
+                if on { all.push(Setting { section: "Window", name: "Open minimized", does: "Keep the window minimized when Sanguine opens on startup.", control: .Switch { on: how == .Minimized, does: .SetAtLogin(if how == .Minimized { .Yes } else { .Minimized }) } }) }
+            }
+            // Where the desktop draws the title bar, its close button isn't ours.
+            if s.frame.drawn_by_app { all.push(Setting { section: "Window", name: "Minimize when closed", does: "Keep the music playing when you press the close button.", control: .Switch { on: s.close_hides, does: .CloseHides(!s.close_hides) } }) }
+            if s.computer.notifies && s.kept is .Some(k) { all.push(Setting { section: "Notifications", name: "Song changes", does: "Show a notification when the song changes.", control: .Switch { on: k.notify, does: .Notify(!k.notify) } }) }
+        }
+        .Appearance => {
+            all.push(Setting { section: "Colors", name: "Theme", does: "Choose light or dark colors.", control: .Pick(.Theme) })
+            all.push(Setting { section: "Size", name: "Zoom level", does: "Adjust the size of text and everything else.", control: .Pick(.Zoom) })
+            all.push(Setting { section: "Size", name: "Page width", does: "Choose how much of a wide window pages fill.", control: .Pick(.Width) })
+            all.push(Setting { section: "Library", name: "Compact library", does: "Show more playlists at once, without their covers.", control: .Switch { on: s.compact, does: .Compact(!s.compact) } })
+        }
+        .Playback => {
+            let .Some(k) = s.kept else { return [] }
+            all.push(Setting { section: "Songs", name: "Autoplay", does: "Play similar songs when your music ends.", control: .Switch { on: k.autoplay, does: .Autoplay(!k.autoplay) } })
+            all.push(Setting { section: "Songs", name: "Allow explicit content", does: "Play songs marked as explicit.", control: .Switch { on: k.explicit, does: .AllowExplicit(!k.explicit) } })
+            // The account keeps these three, for every device.
+            let t = s.tuned
+            if t.crossfade is .None && s.sound_due() { all.push(Setting { section: "Between songs", name: "Crossfade songs", does: "Fade from song to song on all your devices.", control: .Coming { list: false } }) }
+            if t.crossfade is .Some(on) { all.push(Setting { section: "Between songs", name: "Crossfade songs", does: s.tuned_says("crossfade", "Fade from song to song on all your devices."), control: .Switch { on, does: .Tune(.Crossfade(!on)) } }) }
+            if t.crossfade == .Some(true) && t.crossfade_for is .Some(_) { all.push(Setting { section: "Between songs", name: "Crossfade length", does: s.tuned_says("crossfade_for", "Choose how long songs overlap on all your devices."), control: .Length }) }
+            if t.gapless is .None && s.sound_due() { all.push(Setting { section: "Between songs", name: "Gapless playback", does: "Leave out the pauses between songs on all your devices.", control: .Coming { list: false } }) }
+            if t.gapless is .Some(on) { all.push(Setting { section: "Between songs", name: "Gapless playback", does: s.tuned_says("gapless", "Leave out the pauses between songs on all your devices."), control: .Switch { on, does: .Tune(.Gapless(!on)) } }) }
+        }
+        .Sound => {
+            let .Some(k) = s.kept else { return [] }
+            if s.quality is .None && s.sound_due() { all.push(Setting { section: "Quality", name: "Streaming quality", does: "Choose how good your music sounds.", control: .Coming { list: true } }) }
+            if s.quality is .Some(_) { all.push(Setting { section: "Quality", name: "Streaming quality", does: if s.quality_refused { "Spotify kept the old quality. Try again later." } else { "Choose how good your music sounds." }, control: .Pick(.Quality) }) }
+            all.push(Setting { section: "Volume", name: "Normalize volume", does: "Set the same volume level for all songs.", control: .Switch { on: k.normalize, does: .Normalize(!k.normalize) } })
+            if k.normalize { all.push(Setting { section: "Volume", name: "Volume level", does: "Adjust the volume for your environment.", control: .Pick(.Level) }) }
+            // The player can only be told where to play where the system lists that.
+            if s.devices.len() > 0 {
+                all.push(Setting { section: "Output", name: "Output device", does: if s.device_gone(k) { "Not connected, so the system’s default plays." } else { "Choose where your music plays." }, control: .Pick(.Device) })
+                all.push(Setting { section: "Output", name: "Exclusive mode", does: "Keep other apps from playing sound on that device.", control: .Switch { on: k.exclusive, does: .Exclusive(!k.exclusive) } })
+            }
+            all.push(Setting { section: "Output", name: "Force volume", does: "Play at full volume to control it on your device.", control: .Switch { on: k.full_volume, does: .FullVolume(!k.full_volume) } })
+        }
+        .Storage => {
+            if s.kept is .None { return [] }
+            all.push(Setting { section: "Cache", name: "Space for saved songs", does: "Choose how much space saved songs may take.", control: .Pick(.Room) })
+            if s.stored is .Some(n) { all.push(Setting { section: "Cache", name: "Saved now", does: "Songs and pictures take ${size_text(n)}.", control: .Press { words: "Clear cache", does: .AskClear } }) }
+        }
+        .Account => {
+            if !s.inside { return [] }
+            all.push(Setting { section: "Login", name: "Logged in as", does: s.who(), control: .Press { words: "Log out", does: .AskSignOut } })
+            if s.kept is .Some(k) { all.push(Setting { section: "Profile", name: "New playlists on profile", does: "Show playlists you make in Sanguine on your profile.", control: .Switch { on: k.publish, does: .Publish(!k.publish) } }) }
+            let pages: [(str, str, str, sanguine.player.AccountPage); 4] = [
+                ("Your account", "Change your plan, payment and personal details.", "Manage account", .Overview),
+                ("Login methods", "Change how you log in to Spotify.", "Edit login methods", .LoginMethods),
+                ("Connected apps", "Manage apps that use your Spotify account.", "Manage apps", .Apps),
+                ("Privacy options", "Choose who sees your listening activity and profile.", "Edit privacy", .Privacy),
+            ]
+            for (name, does, words, page) in pages { all.push(Setting { section: "On Spotify’s website", name: name.clone(), does: does.clone(), control: .Press { words: words.clone(), does: .OpenAccountPage(page) } }) }
+        }
+        .About => {
+            if s.computer.version != "" { all.push(Setting { section: "Sanguine", name: "Version", does: s.computer.version.clone(), control: .Nothing }) }
+            if s.licenses != "" { all.push(Setting { section: "Sanguine", name: "Licenses", does: "Read the licenses of everything in Sanguine.", control: .Press { words: "Read licenses", does: .ShowLicenses } }) }
+        }
+    }
+    all
+}
+
+/// Whether Spotify has yet to say how the account wants its sound, while the settings are open. What never comes isn't offered.
+fn App.sound_due(s: App) -> bool { s.settings && s.inside && !s.sound_late && (s.quality is .None || s.tuned.crossfade is .None || s.tuned.gapless is .None) }
+
+/// The account's name and plan, or what is known of that.
+fn App.who(s: App) -> str {
+    let name = if s.me_name == "" { "Your Spotify account" } else { s.me_name.clone() }
+    if s.premium { "$name  ·  Premium" } else { name }
+}
+
+/// Whether the device chosen isn't there now.
+fn App.device_gone(s: App, k: sanguine.player.Kept) -> bool {
+    if k.device == "" { return false }
+    for d in s.devices { if d.id == k.device { return false } }
+    true
+}
+
+/// As people say it: `850 MB`, `1.2 GB`.
+fn size_text(bytes: u64) -> str {
+    let mb = bytes / 1_000_000
+    if mb < 1 { return if bytes == 0 { "no space" } else { "less than 1 MB" } }
+    if mb < 1000 { return "$mb MB" }
+    let tenths = (mb + 50) / 100
+    if tenths % 10 == 0 { "${tenths / 10} GB" } else { "${tenths / 10}.${tenths % 10} GB" }
+}
+
+/// The pages with something on them.
+fn App.settings_pages(s: App) -> Vec<SettingsPage> {
+    let there: Vec<SettingsPage> = []
+    for p in PAGES { if s.settings_on(p).len() > 0 { there.push(p) } }
+    there
+}
+
+/// The page that shows: the last one, or the first there is if that one is gone.
+fn App.shown_settings(s: App) -> SettingsPage { if s.settings_on(s.settings_page).len() > 0 { s.settings_page } else { s.settings_pages()[0] } }
+
+/// All that is written about a setting, so that it is found by any of it.
+fn Setting.words(one: Setting) -> str { "${one.name} ${one.section} ${one.does}${if one.control is .Press { words, .. } { " $words" } else { "" }}" }
+
+/// `text` with the apostrophe that keyboards have, for what is typed to match what is written.
+fn plain_marks(text: str) -> str { std.text.replace(text, "’", "'") }
+
+/// The settings with the words looked for in what is written about them or their page, each with its page.
+fn App.found_settings(s: App) -> Vec<(SettingsPage, str)> {
+    let words = plain_marks(std.text.lower(s.settings_query.trim()))
+    let found: Vec<(SettingsPage, str)> = []
+    for p in s.settings_pages() {
+        for one in s.settings_on(p) { if plain_marks(std.text.lower("${p.name()} ${one.words()}")).contains(words) { found.push((p, one.name.clone())) } }
+    }
+    found
+}
+
+/// How much room saved songs may take, in MB. 0 is no limit.
+const ROOMS: [(u64, str); 6] = [(500, "500 MB"), (1024, "1 GB"), (2048, "2 GB"), (5120, "5 GB"), (10240, "10 GB"), (0, "No limit")];
+
+/// What `from` offers, with the one chosen now.
+fn App.picks(s: App, from: Picker) -> Vec<Choice> {
+    let k = s.kept ?? sanguine.player.Kept {}
+    match from {
+        .Theme => {
+            let all: Vec<Choice> = []
+            // Only where the desktop says which it has.
+            if s.desktop_dark is .Some(_) || s.theme == .System { all.push(Choice { glyph: .Monitor, words: "System", does: .SetTheme(.System), on: s.theme == .System }) }
+            all.push(Choice { glyph: .Sun, words: "Light", does: .SetTheme(.Light), on: s.theme == .Light })
+            all.push(Choice { glyph: .Moon, words: "Dark", does: .SetTheme(.Dark), on: s.theme == .Dark })
+            all
+        }
+        .Zoom => {
+            let all: Vec<Choice> = []
+            for z in ZOOMS { all.push(Choice { glyph: .Magnify, words: "$z%", does: .SetZoom(z), on: z == s.zoom }) }
+            all
+        }
+        .Width => [
+            Choice { glyph: .WidthCompact, words: "Compact", does: .SetWidth(.Compact), on: s.width == .Compact },
+            Choice { glyph: .WidthLoose, words: "Loose", does: .SetWidth(.Loose), on: s.width == .Loose },
+            Choice { glyph: .WidthFull, words: "Full", does: .SetWidth(.Full), on: s.width == .Full },
+        ]
+        .Quality => {
+            let all: Vec<Choice> = []
+            for i in 0..sanguine.player.QUALITIES.len() { all.push(Choice { glyph: .Waves, words: sanguine.player.QUALITIES[i].clone(), does: .SetQuality(i), on: s.quality == .Some(i) }) }
+            all
+        }
+        .Level => [
+            Choice { glyph: .SpeakerLow, words: "Quiet", does: .SetLevel(.Quiet), on: k.level == .Quiet },
+            Choice { glyph: .SpeakerMid, words: "Normal", does: .SetLevel(.Normal), on: k.level == .Normal },
+            Choice { glyph: .Speaker, words: "Loud", does: .SetLevel(.Loud), on: k.level == .Loud },
+        ]
+        .Device => {
+            let all = [Choice { glyph: .Monitor, words: "System default", does: .SetDevice { id: "", name: "" }, on: k.device == "" }]
+            for d in s.devices { all.push(Choice { glyph: .Loudspeaker, words: d.name.clone(), does: .SetDevice { id: d.id.clone(), name: d.name.clone() }, on: d.id == k.device }) }
+            // Still shown as the one chosen.
+            if s.device_gone(k) { all.push(Choice { glyph: .Loudspeaker, words: k.device_name.clone(), does: .SetDevice { id: k.device.clone(), name: k.device_name.clone() }, on: true }) }
+            all
+        }
+        .Room => {
+            let all: Vec<Choice> = []
+            for (mb, words) in ROOMS { all.push(Choice { glyph: .Drive, words: words.clone(), does: .SetRoom(mb), on: mb == k.room }) }
+            all
+        }
+    }
+}
+
+/// Whether something on page `p` waits for the player to start again.
+fn App.waits_on(s: App, p: SettingsPage) -> bool { (s.waiting || s.applying) && (p is .Sound | .Storage) }
+
+/// What to know while it does.
+fn App.waits_text(s: App) -> str {
+    if s.applying { "Applying. Your music comes back by itself." } else { "Applies when you pause, or now with a short break in the music." }
+}

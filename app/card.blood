@@ -1,0 +1,33 @@
+/// The top of the profile menu: whose library it is and how much is in it. `view/card.blood` draws it.
+namespace sanguine
+
+/// Worked out when the menu opens and when the library changes under it, not for each frame.
+pub struct Card {
+    /// How many playlists there are, and liked songs. Nothing until the library is here.
+    pub playlists: Option<u64> = .None
+    pub liked: Option<u64> = .None
+}
+
+/// Fills in what the library says now. While Liked Songs are on their way, what was known of them stays.
+fn App.read_card(mut s: App) {
+    s.card.playlists = if s.lists_here { .Some(s.own_lists().len().saturating_sub(1)) } else { .None }
+    let .Some(at) = s.library.find(sanguine.library.LIKED) else { return }
+    if s.library.playlists[at].state is .Done { s.card.liked = .Some(s.library.playlists[at].songs.len()) }
+}
+
+/// The library changed. Worth reading only while someone looks.
+fn App.card_changed(mut s: App) { if s.menu.open && s.menu.account { s.read_card() } }
+
+/// `11 playlists  ·  19 liked songs`, or what is known of that.
+fn Card.words(c: Card) -> str {
+    let out: Vec<str> = []
+    if c.playlists is .Some(n) { out.push(counted(n, "playlist", "playlists")) }
+    if c.liked is .Some(n) { out.push(counted(n, "liked song", "liked songs")) }
+    if out.len() == 2 { "${out[0]}  ·  ${out[1]}" } else if out.len() == 1 { out[0].clone() } else { "" }
+}
+
+fn counted(n: u64, one: str, many: str) -> str { "${if n >= 10_000 { with_commas(n) } else { "$n" }} ${if n == 1 { one.clone() } else { many.clone() }}" }
+
+fn with_commas(n: u64) -> str { if n < 1000 { "$n" } else { "${with_commas(n / 1000)},${three_digits(n % 1000)}" } }
+
+fn three_digits(n: u64) -> str { if n < 10 { "00$n" } else if n < 100 { "0$n" } else { "$n" } }

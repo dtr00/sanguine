@@ -1,0 +1,243 @@
+/// Putting the library's playlists in another order: dragging one, or moving the open one with the
+/// keyboard. A move is kept by the playlists' addresses, since their places change under it.
+namespace sanguine
+
+/// A playlist picked up in the library.
+@derive(Eq, Show)
+pub struct Carry {
+    pub id: str
+    /// The pointer, down from the top of the list, now and when it was pressed.
+    pub y: f32
+    pub began: f32
+    /// How far down the row it was picked up.
+    pub grab: f32
+    pub stage: CarryStage
+}
+
+@derive(Copy, Eq, Show)
+pub enum CarryStage {
+    /// It has not left its place. Let go now, the press is a click.
+    Pressed
+    InHand
+    /// Let go, and gliding to its place.
+    Settling
+}
+
+/// A playlist moved to just before another, or to the end when `before` is "".
+@derive(Eq, Show)
+pub struct ListMove {
+    pub id: str
+    pub before: str
+    /// Whether the engine has been asked. It has not answered yet.
+    pub sent: bool
+}
+
+/// Where a carried playlist is: its place among the library's own, how far down the list it shows,
+/// and the place it would take.
+@derive(Copy, Eq, Show)
+struct Spot { from: u64, top: f32, to: u64 }
+
+/// The place of playlist `id` among the library's own.
+fn App.own_place(s: App, id: str) -> Option<u64> {
+    let own = s.own_lists()
+    for n in 0..own.len() { if s.library.playlists[own[n]].id == id { return .Some(n) } }
+    .None
+}
+
+/// The playlist at place `n` of the library's own, or "" past the last.
+fn App.own_id(s: App, n: u64) -> str {
+    let own = s.own_lists()
+    if n < own.len() { s.library.playlists[own[n]].id.clone() } else { "" }
+}
+
+/// Whether a playlist is pressed or in hand.
+fn App.holds_list(s: App) -> bool { s.carry is .Some(c) && !(c.stage is .Settling) }
+
+fn App.carried(s: App) -> Option<Spot> {
+    let .Some(c) = s.carry else { return .None }
+    let .Some(from) = s.own_place(c.id) else { return .None }
+    if from == 0 { return .None }
+    let step = s.side_row()
+    if !(c.stage is .InHand) { return .Some(Spot { from, top: from.to_f32() * step, to: from }) }
+    let scroll = std.f32.clamp(s.side_scroll, 0.0, s.lists_end())
+    // Liked Songs keeps the first place.
+    let last = s.own_lists().len() - 1
+    let low = last.to_f32() * step
+    let free = c.y - c.grab + scroll
+    let near = if free < step { step - give(step - free) } else if free > low { low + give(free - low) } else { free }
+    let top = std.f32.clamp(near, scroll, std.f32.max(scroll + s.lists_height(s.view_h) - s.side_part(), scroll))
+    let to = std.num.min(std.num.max((top / step + 0.5).to_u64(), 1), last)
+    .Some(Spot { from, top, to })
+}
+
+/// How far a row pulled `over` points past the end of the list still follows, less and less.
+fn give(over: f32) -> f32 { over * 13.0 / (over + 26.0) }
+
+/// How far the list scrolls by itself in one step, while a playlist is held near its top or bottom.
+fn App.drift(s: App) -> f32 {
+    let .Some(c) = s.carry else { return 0.0 }
+    if !(c.stage is .InHand) { return 0.0 }
+    edge_drift(c.y, c.began, s.lists_height(s.view_h), s.side_part(), s.side_scroll, s.lists_end())
+}
+
+/// The same for any list `high` of which show, with parts `tall` each, that is scrolled `at` of the `most` it can be. The
+/// pointer is `y` down it and was pressed at `began`.
+fn edge_drift(y: f32, began: f32, high: f32, tall: f32, at: f32, most: f32) -> f32 {
+    let low = high - tall
+    if y < tall && y < began && at > 0.0 { return -DRIFT * ui.clamp01((tall - y) / tall) }
+    if y > low && y > began && at < most { return DRIFT * ui.clamp01((y - low) / tall) }
+    0.0
+}
+
+/// The most the list scrolls in one step, and the time between two.
+const DRIFT: f32 = 11.0
+const DRIFT_MS: i64 = 16
+
+fn App.carry_list(mut s: App, id: str, y: f32, grab: f32, flying: bool, stage: ui.DragKind, mut cmds: ui.Cmds<Msg>) {
+    match stage {
+        .Start => s.carry = .Some(Carry { id: id.clone(), y, began: y, grab, stage: if flying { .InHand } else { .Pressed } })
+        .Move => {
+            let .Some(c) = s.carry.clone() else { return }
+            if c.stage is .Settling { return }
+            c.y = y
+            if std.f32.abs(y - c.began) > 5.0 { c.stage = .InHand }
+            // No names beside the icons while something is in hand.
+            if c.stage is .InHand { s.leave_side() }
+            s.carry = .Some(move c)
+        }
+        .End => {
+            let .Some(c) = s.carry.clone() else { return }
+            let before = s.carried_before()
+            s.put_down()
+            match c.stage {
+                .Pressed => { if s.library.find(c.id) is .Some(i) { cmds.send(.Open(i)) } }
+                .InHand => { if before is .Some(next) { s.move_list(c.id, next); s.send_moves() } }
+                .Settling => ()
+            }
+        }
+        .Cancel => s.put_down()
+    }
+}
+
+/// The playlist the carried one would land in front of, or nothing when it would stay in its place.
+fn App.carried_before(s: App) -> Option<str> {
+    let at = s.carried()?
+    if at.to == at.from { return .None }
+    .Some(s.own_id(if at.to < at.from { at.to } else { at.to + 1 }))
+}
+
+/// Lets go of the carried playlist, and takes in the list that arrived meanwhile.
+fn App.put_down(mut s: App) {
+    let .Some(c) = s.carry.clone() else { return }
+    if c.stage is .Settling { return }
+    s.carry = if c.stage is .InHand { .Some(Carry { stage: .Settling, ..c }) } else { .None }
+    if std.mem.replace(mut s.late_lists, .None) is .Some(list) { s.set_playlists(list) }
+}
+
+/// Moves a playlist on screen and notes it for the engine.
+fn App.move_list(mut s: App, id: str, before: str) {
+    let .Some((from, to)) = s.library.move_list(id, before) else {
+        s.say_failed("Couldn’t move the playlist", "Try again", .None)
+        return
+    }
+    s.open = after_move(s.open, from, to)
+    // Steps of one playlist in a row are one move.
+    let last = s.moves.len()
+    if last > 0 && !s.moves[last - 1].sent && s.moves[last - 1].id == id {
+        s.moves[last - 1].before = before.clone()
+        return
+    }
+    s.send_moves()
+    s.moves.push(ListMove { id: id.clone(), before: before.clone(), sent: false })
+}
+
+fn App.send_moves(mut s: App) {
+    for m in mut s.moves {
+        if m.sent { continue }
+        m.sent = true
+        s.asks.push(.MovePlaylist { id: m.id.clone(), before: m.before.clone() })
+    }
+}
+
+/// The engine made a move, or couldn't. The list it sends next has it, or doesn't.
+pub fn App.moved(mut s: App, id: str) {
+    for b in s.bringing.clone() { if b.list.id == id { s.bringing.retain { b => b.list.id != id }; return } }
+    for n in 0..s.moves.len() {
+        if s.moves[n].sent && s.moves[n].id == id {
+            let _ = s.moves.remove(n) ?? ListMove { id: "", before: "", sent: true }
+            return
+        }
+    }
+}
+
+/// Which row shows at place `i` while one is dragged: the others close up behind it and make room where it would land.
+fn shown_in(drag: Option<Drag>, i: u64) -> u64 {
+    let .Some(d) = drag else { return i }
+    if i == d.to { return d.from }
+    if d.from < d.to && i >= d.from && i < d.to { return i + 1 }
+    if d.from > d.to && i > d.to && i <= d.from { return i - 1 }
+    i
+}
+
+/// The row pulled `dy` from its place, in a list of `count` that is scrolled `at` by now.
+fn Drag.pulled(d: Drag, dy: f32, at: f32, step: f32, count: u64) -> Drag {
+    let middle = (d.from.to_f32() + 0.5) * step + dy + at - d.at
+    let to = if middle <= 0.0 { 0 } else { std.num.min((middle / step).to_u64(), count - 1) }
+    Drag { to, moved: d.moved || std.f32.abs(dy) > 5.0, dy, ..d }
+}
+
+/// How far down the list the row in hand is: with the hand, but never past the first or last place or out of sight, but for
+/// `over` it.
+fn Drag.hand(d: Drag, sight: Sight, count: u64, over: f32) -> f32 {
+    let low = std.f32.min((count - 1).to_f32() * sight.step, sight.at + sight.high - sight.step)
+    let top = sight.at - over
+    std.f32.clamp(d.from.to_f32() * sight.step + d.dy + sight.at - d.at, top, std.f32.max(low, top))
+}
+
+/// Follows a drag of row `row` in a list of `count`. Answers the drag once the row is let go of, on its way to its place.
+fn Glide.follow_hand<T>(mut g: Glide<T>, mut drag: Option<Drag>, stage: ui.DragKind, row: u64, dy: f32, sight: Sight, count: u64, over: f32, now: u64) -> Option<Drag> {
+    if stage is .Start { drag = .Some(Drag { from: row, to: row, at: sight.at }); return .None }
+    let .Some(d) = drag else { return .None }
+    let first = (std.f32.max(sight.at, 0.0) / sight.step).to_u64()
+    let end = std.num.min(first + (sight.high / sight.step).to_u64() + 2, count)
+    let off = d.hand(sight, count, over)
+    match stage {
+        .Move => {
+            let next = d.pulled(dy, sight.at, sight.step, count)
+            g.part(d.to, next.to, sight.step, first, end, now)
+            drag = .Some(next)
+            return .None
+        }
+        .End => {
+            drag = .None
+            if d.moved { g.land(d.to, off - d.to.to_f32() * sight.step, now) }
+            return .Some(d)
+        }
+        _ => {
+            drag = .None
+            g.part(d.to, d.from, sight.step, first, end, now)
+            if d.moved { g.land(d.from, off - d.from.to_f32() * sight.step, now) }
+            return .None
+        }
+    }
+}
+
+/// Where entry `i` is once the one at `from` has gone to `to`.
+fn after_move(i: u64, from: u64, to: u64) -> u64 {
+    if i == from { to } else if from < i && i <= to { i - 1 } else if to <= i && i < from { i + 1 } else { i }
+}
+
+/// Moves the open playlist one place up or down. It is sent once the keys rest.
+fn App.step_list(mut s: App, up: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.query != "" || s.holds_list() { return }
+    let id = s.library.playlists[s.open].id.clone()
+    let .Some(at) = s.own_place(id) else { return }
+    if at == 0 || (up && at == 1) || (!up && at + 1 == s.own_lists().len()) { return }
+    s.carry = .None
+    s.move_list(id, s.own_id(if up { at - 1 } else { at + 2 }))
+    let top = (if up { at - 1 } else { at + 1 }).to_f32() * s.side_row()
+    s.side_scroll = std.f32.clamp(s.side_scroll, std.f32.max(top + s.side_part() - s.lists_height(s.view_h), 0.0), top)
+    s.side_over = .None
+    s.steps += 1
+    cmds.after(std.time.millis(300), .StepsRest(s.steps))
+}

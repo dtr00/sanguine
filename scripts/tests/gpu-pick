@@ -1,0 +1,8 @@
+#!/bin/sh
+# Builds and runs the check of which graphics driver Sanguine chooses to load.
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+cc -Wall -Wextra -O1 -o "$out" "$here/gpu_pick_test.c"
+"$out"

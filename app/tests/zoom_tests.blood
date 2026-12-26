@@ -1,0 +1,127 @@
+namespace sanguine
+
+fn zoom_app(w: f32, h: f32) -> App {
+    let s = sanguine.dev.made_up.app()
+    s.fit_zoom(w, h)
+    s
+}
+
+fn zoom_by(mut s: App, what: Shortcut) { on(mut s, .ByKey(what)) }
+
+test "zoom goes by steps, stops at the ends, and resets" {
+    let s = zoom_app(OPEN_W, OPEN_H)
+    zoom_by(mut s, .ZoomIn)
+    assert s.zoomed == 110 && said(s) == "Zoom 110%"
+    for _ in 0..5u64 { zoom_by(mut s, .ZoomIn) }
+    assert s.zoomed == 130 && said(s) == "Zoom 130%"
+    zoom_by(mut s, .ZoomReset)
+    assert s.zoomed == 100 && said(s) == "Zoom 100%"
+    for _ in 0..5u64 { zoom_by(mut s, .ZoomOut) }
+    assert s.zoomed == 70 && s.zoom == 70
+}
+
+test "the window keeps its size, and has fewer points the larger they are" {
+    let s = zoom_app(OPEN_W + 1.0, OPEN_H + 3.0)
+    for z in ZOOMS {
+        on(mut s, .SetZoom(z))
+        assert s.window_size() == (OPEN_W + 1.0, OPEN_H + 3.0)
+        assert std.f32.abs(s.view_w - (OPEN_W + 1.0) * 100.0 / z.to_f32()) < 0.01
+    }
+}
+
+test "zooming in stops where something would be cut off" {
+    let s = zoom_app(LEAST_W, LEAST_H)
+    zoom_by(mut s, .ZoomIn)
+    assert s.zoomed == 100 && s.zoom == 100 && said(s) == "Can’t zoom in. Make the window larger."
+    s.fit_zoom(LEAST_W * 1.2, LEAST_H * 1.2)
+    on(mut s, .SetZoom(130))
+    assert s.zoomed == 120 && std.f32.round(s.view_w) >= LEAST_W && std.f32.round(s.view_h) >= LEAST_H
+}
+
+test "a window made too small shows less zoom until there is room again" {
+    let s = zoom_app(OPEN_W, OPEN_H)
+    on(mut s, .SetZoom(130))
+    s.fit_zoom(LEAST_W * 1.1 + 1.0, OPEN_H)
+    assert s.zoomed == 110 && s.zoom == 130
+    s.fit_zoom(OPEN_W, OPEN_H)
+    assert s.zoomed == 130
+}
+
+test "the zoom is kept between runs and when the account changes" {
+    let s = zoom_app(OPEN_W, OPEN_H)
+    assert kept_zoom(choices(s)) == 100
+    for z in ZOOMS { on(mut s, .SetZoom(z)); assert kept_zoom(choices(s)) == z }
+    s.set_account("in", "", "")
+    s.set_playlists([])
+    assert s.zoom == 130 && s.zoomed == 130
+    assert kept_zoom("dark shut") == 100 && kept_zoom("light zoom999") == 100
+}
+
+test "a list scrolled to its end stays within it when more fits" {
+    let s = zoom_app(OPEN_W, OPEN_H)
+    on(mut s, .SetZoom(130))
+    s.roll_to(.Songs, 1_000_000.0)
+    on(mut s, .SetZoom(70))
+    assert s.scroll == s.max_scroll()
+}
+
+/// Ctrl with each zoom key in turn, and the zoom that shows after it.
+priv fn zoom_presses() -> Vec<(u32, bool, u64)> { [('+', true, 110), ('=', false, 120), ('-', false, 110), ('-', true, 100), ('-', false, 90), ('0', false, 100)] }
+
+priv fn zoom_drawn(mut w: ui.Scene<Msg>, s: App) {
+    let sh = ui.FakeShell {}
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+}
+
+priv fn zoom_key(mut w: ui.Scene<Msg>, mut s: App, ch: u32, shift: bool) {
+    w.input_with(mut s, .Key { key: .Char { ch }, mods: ui.Mods { cmd: true, shift } }, show, update_into)
+    zoom_drawn(mut w, s)
+}
+
+test "the zoom keys work in a dialog, which stays open and takes none of them as typing" {
+    let s = real()
+    s.fit_zoom(OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w.input_with(mut s, .Activate { id: new_id() }, show, update_into)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert s.naming == .Some("") && w.focused() == naming_id()
+    for (ch, shift, want) in zoom_presses() {
+        zoom_key(mut w, mut s, ch, shift)
+        assert s.zoomed == want && s.zoom == want && said(s) == "Zoom $want%"
+        assert s.naming == .Some("") && w.focused() == naming_id() && s.asks.len() == 0
+    }
+}
+
+test "the zoom keys work in a menu, which shuts as the window changes under it" {
+    // Over a list, and over the settings, where the menu is the zoom's own.
+    for in_settings in [false, true] {
+        for (ch, shift, want) in zoom_presses() {
+            let s = real()
+            s.fit_zoom(OPEN_W, OPEN_H)
+            on(mut s, .SetZoom(if want == 100 { 110 } else { 100 }))
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+            if in_settings {
+                on(mut s, .OpenSettings)
+                zoom_drawn(mut w, s)
+                w.input_with(mut s, .Focus { id: settings_nav_id(s.shown_settings()) }, show, update_into)
+                on(mut s, .OpenMenu { about: .Setting(.Zoom), x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
+            } else {
+                let r = w.rect_of(row_id(0)) ?? ui.Rect.zero()
+                right_click(mut w, mut s, r.x + r.w / 2.0, r.y + r.h / 2.0)
+            }
+            zoom_drawn(mut w, s)
+            assert s.menu.open
+            // Opening the settings asks how much is saved.
+            s.asks = []
+            let before = s.zoomed
+            zoom_key(mut w, mut s, ch, shift)
+            assert s.zoomed != before && s.zoomed == (if ch == '0' { 100 } else if ch == '-' { before - 10 } else { before + 10 })
+            assert !s.menu.open && s.asks.len() == 0 && s.open == 0 && s.settings == in_settings
+        }
+    }
+}

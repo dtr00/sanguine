@@ -1,0 +1,513 @@
+namespace sanguine
+
+priv fn play(id: str, at: u64, times: u64, started: bool) -> Play { Play { thing: Thing { id: id.clone(), name: "Name $id", by: "By", cover: "cover $id" }, at, times, started } }
+
+priv fn liked(uri: str, artist: str, album: str) -> sanguine.library.Song {
+    let one = sanguine.library.Song.new(uri, "Song $uri", "Artist $artist", "Album $album", 200_000)
+    one.artist_uri = "spotify:artist:$artist"
+    one.album_uri = "spotify:album:$album"
+    one.cover = "cover $album"
+    one
+}
+
+/// Someone at Home with playlists, liked songs, and things played here.
+priv fn full_home() -> App {
+    let s = App.signed_in()
+    s.now_ms = 1_800_000_000_000
+    s.set_account("in", "", "")
+    let plays: Vec<Play> = []
+    for i in 0..20u64 { plays.push(play("spotify:playlist:x$i", s.now_ms - i * 1_000_000, 20 - i, true)); plays.push(play("spotify:album:h$i", s.now_ms - i * 1_000_000, 2 + i, false)) }
+    s.set_plays(move plays)
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "m", mine: true }, sanguine.library.Playlist { name: "Daily Mix 1", id: "d", for_you: true }])
+    let songs: Vec<sanguine.library.Song> = []
+    for i in 0..60u64 { songs.push(liked("u$i", "a${i % 12}", "b${i % 20}")) }
+    s.add_songs("liked", "", songs, true, true)
+    s.asks = []
+    s
+}
+
+priv fn shelf_keys(s: App) -> Vec<str> { [shelf.key.clone() for shelf in s.home.shelves] }
+
+priv fn home_scene(s: App, w: f32, h: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.open<Msg>(1024, w, h)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, show)
+    scene
+}
+
+priv fn home_list() -> ui.Id { ui.key("root").child("body").child("page").child("home_area").child("home") }
+
+test "Home is the first page, and has only the shelves with something in them" {
+    let s = App.signed_in()
+    assert s.on_home() && s.trail.len() == 0 && !s.home_empty()
+    s = full_home()
+    assert shelf_keys(s) == ["again", "recent", "made", "artists", "albums"]
+    assert s.home.shortcuts.len() == 8 && s.home.shortcuts[0].id == "spotify:playlist:x0"
+    assert s.home.shelves[2].things[0].name == "Daily Mix 1" && s.home.shelves[2].things.len() == 1
+    let bare = real()
+    bare.go_home()
+    // Two liked songs by one artist are too few to call them a favorite.
+    assert shelf_keys(bare) == ["albums"] && [t.id.clone() for t in bare.home.shortcuts] == ["liked", "m", "t"]
+}
+
+test "an empty account sees a first step once the library is here, and not before" {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    s.set_playlists([])
+    assert !s.home_empty()
+    s.add_songs("liked", "", [], true, true)
+    assert s.home_empty()
+    let w = home_scene(s, LEAST_W, LEAST_H)
+    let .Some(r) = w.rect_of(ui.key("root").child("body").child("page").child("first").child("find")) else { assert false; return }
+    w.input_with(mut s, .Down { x: r.x + 5.0, y: r.y + 5.0 }, show, update_into)
+    w.input_with(mut s, .Up { x: r.x + 5.0, y: r.y + 5.0 }, show, update_into)
+    assert w.focused() == search_id()
+}
+
+test "Home is a step in the history, comes back where it was scrolled to, and both keys go there" {
+    for mods in [ui.Mods { cmd: true }, ui.Mods { opt: true, shift: true }] {
+        let s = full_home()
+        on(mut s, .Scroll(300.0))
+        assert s.scroll == 300.0
+        on(mut s, .Open(0))
+        assert s.showing() == .Songs && s.scroll == 0.0
+        on(mut s, .Back)
+        assert s.on_home() && s.scroll == 300.0
+        on(mut s, .Open(0))
+        let w = home_scene(s, OPEN_W, OPEN_H)
+        w.input_with(mut s, .Key { key: .Char { ch: 'h' }, mods }, show, update_into)
+        assert s.on_home() && s.scroll == 0.0 && s.trail.len() == 2
+        on(mut s, .Search("so"))
+        assert s.showing() == .Found
+        on(mut s, .ClearSearch)
+        assert s.on_home()
+    }
+}
+
+test "while someone looks, what comes goes under what is there and moves nothing" {
+    let s = full_home()
+    let before = s.home.shelves.clone()
+    let shortcuts = s.home.shortcuts.clone()
+    s.set_plays([play("spotify:playlist:new", s.now_ms, 90, true)])
+    assert s.home.shelves == before && s.home.shortcuts == shortcuts
+    let theirs: Vec<Shelf> = [Shelf { key: "recent", title: "Recently played", things: [Thing { id: "spotify:album:z", name: "Z" }] }, Shelf { key: "s1", title: "More like this", things: [Thing { id: "spotify:album:y", name: "Y" }] }]
+    s.over = .Some(.Songs)
+    s.set_theirs(theirs)
+    assert shelf_keys(s) == ["again", "recent", "made", "artists", "albums", "s1"] && s.home.shelves[1] == before[1]
+    // The next time, each is in its place.
+    on(mut s, .Open(0))
+    on(mut s, .GoHome)
+    assert shelf_keys(s) == ["recent", "s1", "made", "artists", "albums"] && s.home.shelves[0].things[0].id == "spotify:album:z"
+    assert s.home.shortcuts[0].id == "spotify:playlist:new"
+}
+
+priv fn one(id: str) -> Thing { Thing { id: id.clone(), name: "N $id" } }
+
+test "Spotify's shelves come first in its order, with its shortcuts and without its DJ" {
+    let s = full_home()
+    let theirs: Vec<Shelf> = [Shelf { key: "shortcuts", title: "", things: [one("liked"), one("m"), one("spotify:album:q")] }, Shelf { key: "made", title: "Made for Ann", things: [one("spotify:playlist:q"), one(sanguine.library.DJ)] }, Shelf { key: "dj", title: "DJ", things: [one(sanguine.library.DJ)] }]
+    s.set_theirs(theirs)
+    // Nobody was touching the page, so it is there at once. A playlist of the library has the name it has there.
+    assert s.home.shortcuts.len() == 8 && s.home.shortcuts[0].id == "spotify:playlist:x0"
+    assert shelf_keys(s) == ["made", "again", "recent", "artists", "albums"] && s.home.shelves[0].title == "Made for Ann" && s.home.shelves[0].things.len() == 1
+    // Another answer waits until the page is opened again, or nobody sees it.
+    let other: Vec<Shelf> = [Shelf { key: "made", title: "Made for Ann", things: [one("spotify:playlist:r")] }]
+    let before = s.home.shelves.clone()
+    s.set_theirs(other)
+    assert s.home.shelves == before
+    s.frame.unseen = true
+    s.set_theirs(other)
+    assert s.home.shelves[0].things[0].id == "spotify:playlist:r"
+    let busy = full_home()
+    on(mut busy, .Scroll(40.0))
+    busy.set_theirs(theirs)
+    assert shelf_keys(busy) == ["again", "recent", "made", "artists", "albums"]
+}
+
+test "a tile opens its page, its button plays it, and another press pauses" {
+    let s = full_home()
+    let w = home_scene(s, OPEN_W, OPEN_H)
+    let tile = home_list().index(2).child("tiles").index(1)
+    let .Some(r) = w.rect_of(tile) else { assert false; return }
+    let .Some(p) = w.rect_of(tile.child("cover").child("corner").child("play")) else { assert false; return }
+    let id = s.home.shelves[1].things[1].id.clone()
+    for want in 0..2u64 {
+        w.input_with(mut s, .Move { x: p.x + 10.0, y: p.y + 10.0 }, show, update_into)
+        assert w.cursor() is .Pointer
+        w.input_with(mut s, .Down { x: p.x + 10.0, y: p.y + 10.0 }, show, update_into)
+        w.input_with(mut s, .Up { x: p.x + 10.0, y: p.y + 10.0 }, show, update_into)
+        assert s.on_home()
+        if want == 0 {
+            assert wants(s) == [sanguine.player.Ask.Load(id.clone())]
+            s.add_songs(id, "", [song("q")], true, true)
+            assert s.plays_now(id)
+        } else {
+            assert s.player.status == .Paused && !s.plays_now(id)
+        }
+        w.invalidate()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    }
+    w.input_with(mut s, .Down { x: r.x + 10.0, y: r.y + 20.0 }, show, update_into)
+    w.input_with(mut s, .Up { x: r.x + 10.0, y: r.y + 20.0 }, show, update_into)
+    assert s.library.playlists[s.open].id == id
+}
+
+test "every tile and shortcut is a link to load ahead" {
+    let s = full_home()
+    let w = home_scene(s, OPEN_W, OPEN_H)
+    for (id, thing) in [(home_list().index(0).child("shortcuts").index(1).index(5), s.home.shortcuts[5].id.clone()), (home_list().index(1).child("tiles").index(3), s.home.shelves[0].things[3].id.clone())] {
+        assert w.rect_of(id) is .Some(_)
+        assert s.link_at(id) is .Some(l) && l.id == thing
+    }
+    on(mut s, .Visit { id: "home:recent", name: "Recently played", cover: "" })
+    let across = tiles_across(s.page_width(OPEN_W))
+    let _ = home_scene(s, OPEN_W, OPEN_H)
+    assert s.link_at(home_list().index(2).child("tiles").index(0)) is .Some(l) && l.id == s.home.shelves[1].things[across].id
+}
+
+test "a row shows whole tiles only, and See all opens the rest as a page" {
+    for (width, height) in [(LEAST_W, LEAST_H), (820.0, 600.0), (OPEN_W, OPEN_H), (2560.0, 1440.0)] {
+        for (shut, queue) in [(false, false), (true, false), (false, true)] {
+            let s = full_home()
+            s.view_w = width
+            s.view_h = height
+            s.side_shut = shut
+            if queue { s.panel = .Queue }
+            on(mut s, .Scroll(s.shelves_top(width)))
+            let w = home_scene(s, width, height)
+            let .Some(page) = w.rect_of(ui.key("root").child("body").child("page")) else { assert false; return }
+            let across = tiles_across(s.page_width(width))
+            let n = std.num.min(across, s.home.shelves[0].things.len())
+            let tiles = home_list().index(1).child("tiles")
+            let .Some(last) = w.rect_of(tiles.index(n - 1)) else { assert false; return }
+            assert last.x + last.w <= page.x + page.w && w.rect_of(tiles.index(n)) is .None
+            assert (w.rect_of(home_list().index(1).child("head").child("all")) is .Some(_)) == (s.home.shelves[0].things.len() > across)
+        }
+    }
+    let s = full_home()
+    on(mut s, .Visit { id: "home:recent", name: "Recently played", cover: "" })
+    assert s.showing() == .Home && !s.on_home() && s.whole_shelf() is .Some(shelf) && shelf.things.len() == 20
+    on(mut s, .Back)
+    assert s.on_home()
+}
+
+test "Home scrolls to the foot of its last shelf in every window" {
+    for (width, height) in [(LEAST_W, LEAST_H), (OPEN_W, OPEN_H), (2560.0, 1440.0)] {
+        for whole in [false, true] {
+            let s = full_home()
+            s.view_w = width
+            s.view_h = height
+            if whole { on(mut s, .Visit { id: "home:recent", name: "Recently played", cover: "" }) }
+            on(mut s, .Scroll(90_000.0))
+            assert s.scroll == s.max_scroll()
+            let w = home_scene(s, width, height)
+            let .Some(area) = w.rect_of(ui.key("root").child("body").child("page").child("home_area")) else { assert false; return }
+            assert std.f32.abs(area.h - s.home_room(width, height).high) <= 0.5
+            let .Some(last) = w.rect_of(home_list().index(s.home_grid(width).0)) else { assert false; return }
+            if s.max_scroll() > 0.0 { assert std.f32.abs(area.y + area.h - last.y - last.h - LIST_END) <= 1.0 } else { assert last.y + last.h <= area.y + area.h }
+        }
+    }
+}
+
+test "a song is noted once, after 30 seconds, with its album and its artist" {
+    let s = real()
+    s.library.listeners.insert(s.library.song(0).artist_uri.clone(), 1)
+    assert !s.unheard()
+    s.heard(playing("a", .Playing))
+    s.note_heard()
+    // A window out of sight wakes for this alone.
+    assert s.asks.len() == 0 && s.unheard()
+    s.now_ms += 31_000
+    s.note_heard()
+    s.note_heard()
+    assert !s.unheard()
+    assert s.asks.len() == 2 && s.asks[0] is .Played { thing, started: false } && thing.id == "spotify:album:x"
+    assert s.asks[1] is .Played { thing, .. } && thing.id == "spotify:artist:ann" && thing.name == "Ann"
+    s.asks = []
+    on(mut s, .Open(1))
+    on(mut s, .PlayRow(0))
+    assert s.asks[s.asks.len() - 1] is .Played { thing, started: true } && thing == Thing { id: "m", name: "Mix", by: "Playlist" }
+}
+
+test "a song heard again after another was skipped counts again" {
+    let s = real()
+    let noted: u64 = 0
+    for (uri, ms) in [("a", 31_000u64), ("b", 5_000), ("a", 31_000)] {
+        s.heard(sanguine.player.Player { at_ms: s.now_ms, ..playing(uri, .Playing) })
+        s.note_heard()
+        s.now_ms += ms
+        s.note_heard()
+        for a in s.asks { if a is .Played { .. } { noted += 1 } }
+        s.asks = []
+    }
+    // Its album and its artist, twice.
+    assert noted == 4
+}
+
+test "a song still reported after a log out is not noted" {
+    let s = real()
+    s.heard(playing("a", .Playing))
+    on(mut s, .AskSignOut)
+    on(mut s, .SignOut)
+    s.heard(playing("a", .Playing))
+    s.now_ms += 60_000
+    s.note_heard()
+    assert wants(s) == s.asks && s.asks[s.asks.len() - 1] == sanguine.player.Ask.SignOut
+}
+
+test "a deleted playlist leaves Home at once" {
+    let s = full_home()
+    s.set_plays([play("m", s.now_ms, 5, true)])
+    on(mut s, .Open(0))
+    on(mut s, .GoHome)
+    assert s.home.shortcuts[0].id == "m" && s.home.shortcuts[0].name == "Mix"
+    on(mut s, .AskDelete("m"))
+    on(mut s, .DeletePlaylist)
+    assert s.on_home()
+    for t in s.home.shortcuts { assert t.id != "m" }
+    assert !shelf_keys(s).contains("recent")
+}
+
+test "a deleted playlist doesn't come back with Spotify's own shelves" {
+    let s = full_home()
+    s.set_plays([])
+    s.set_theirs([Shelf { key: "shortcuts", title: "", things: [one("m"), one("spotify:album:q")] }, Shelf { key: "again", title: "Jump back in", things: [one("m")] }])
+    assert s.home.shortcuts.len() == 2 && shelf_keys(s)[0] == "again" && s.home.shelves[0].things[0].id == "m"
+    on(mut s, .AskDelete("m"))
+    on(mut s, .DeletePlaylist)
+    on(mut s, .Open(0))
+    on(mut s, .GoHome)
+    assert [t.id.clone() for t in s.home.shortcuts] == ["spotify:album:q"] && s.home.shelves[0].things[0].id != "m"
+}
+
+test "what comes during a search is on Home after it" {
+    let s = full_home()
+    on(mut s, .Search("so"))
+    s.set_theirs([Shelf { key: "s1", title: "More like this", things: [one("spotify:album:y")] }])
+    on(mut s, .ClearSearch)
+    assert s.on_home() && shelf_keys(s)[0] == "s1"
+}
+
+test "a wider window asks for the covers of the tiles it brings" {
+    let s = full_home()
+    let before = s.cover_stamp()
+    s.view_w = 1400.0
+    assert s.cover_stamp() != before && s.wanted_covers().contains(s.home.shelves[1].things[tiles_across(s.page_width(1400.0)) - 1].cover)
+}
+
+test "the liked songs of an artist are never loaded ahead" {
+    let s = full_home()
+    assert !s.worth_guessing("${LIKES}spotify:artist:a1") && s.worth_guessing("spotify:artist:a1")
+}
+
+test "Home asks for the covers on screen and the next shelf's, small ones for the shortcuts" {
+    let s = full_home()
+    s.view_h = 770.0
+    let wanted = s.wanted_covers()
+    assert wanted.contains("${SMALL}cover spotify:playlist:x0") && wanted.contains(s.home.shelves[0].things[0].cover) && !wanted.contains(s.home.shelves[4].things[0].cover)
+    let before = s.cover_stamp()
+    on(mut s, .Scroll(700.0))
+    assert s.cover_stamp() != before && s.wanted_covers().contains(s.home.shelves[4].things[0].cover)
+}
+
+test "the greeting follows the clock where the computer is" {
+    let s = App.signed_in()
+    s.now_ms = 1_800_000_000_000 / 86_400_000 * 86_400_000
+    for (hour, words) in [(4i64, "Good evening"), (5, "Good morning"), (11, "Good morning"), (12, "Good afternoon"), (18, "Good evening")] {
+        s.computer.offset = hour * 60
+        assert s.greeting() == words
+    }
+    s.computer.offset = -60
+    assert s.greeting() == "Good evening"
+}
+
+test "with nothing playing, play at Home starts the liked songs" {
+    let s = full_home()
+    on(mut s, .Toggle)
+    assert wants(s) == [sanguine.player.Ask.PlayFrom { context: "liked", uri: "u0", copy: 0 }]
+}
+
+test "artists at Home have their own photo where one has come, and nothing is asked for it" {
+    let s = full_home()
+    s.library.photos.insert("spotify:artist:a0", "photo a0")
+    s.set_theirs([Shelf { key: "theirs", title: "For you", things: [Thing { id: "spotify:artist:a1", name: "One", by: "Artist", cover: "photo a1" }] }])
+    s.set_plays([play("spotify:artist:a0", s.now_ms, 5, true), play("spotify:artist:a2", s.now_ms, 5, true)])
+    s.fill_home()
+    let seen: Vec<(str, str)> = []
+    for shelf in s.home.shelves { for t in shelf.things { if is_artist(t.id) { seen.push((t.id.clone(), t.cover.clone())) } } }
+    for (id, cover) in seen {
+        if id == "spotify:artist:a0" { assert cover == "photo a0" }
+        if id == "spotify:artist:a1" { assert cover == "photo a1" }
+        // Without a photo it is a song's cover.
+        if id == "spotify:artist:a2" { assert cover.starts_with("cover ") }
+    }
+    assert seen.len() > 12 && s.home.shortcuts[0].cover == "photo a0" && s.asks.len() == 0
+    // The songs of one that are heard note the photo too.
+    s.library.listeners.insert("spotify:artist:a0", 1)
+    s.heard(sanguine.player.Player { status: .Playing, track: liked("u0", "a0", "b0"), position_ms: 31_000, at_ms: s.now_ms })
+    s.note_heard()
+    assert s.asks.len() == 2 && s.asks[1] == sanguine.player.Ask.Played { thing: Thing { id: "spotify:artist:a0", name: "Artist a0", by: "Artist", cover: "photo a0" }, started: false }
+}
+
+test "Back goes from an artist to Home and from an album to the artist where each was scrolled" {
+    let s = full_home()
+    s.view_h = OPEN_H
+    on(mut s, .Scroll(230.0))
+    on(mut s, .Visit { id: "spotify:artist:a0", name: "A", cover: "" })
+    s.set_albums("spotify:artist:a0", "p", [sanguine.library.Album { id: "spotify:album:$i", name: "N", cover: "" } for i in 0..60u64])
+    s.add_songs("spotify:artist:a0", "", [song("c")], true, true)
+    on(mut s, .ToggleAlbums)
+    on(mut s, .Scroll(900.0))
+    on(mut s, .Visit { id: "spotify:album:3", name: "N", cover: "" })
+    on(mut s, .Back)
+    assert s.on_artist() && s.more.albums && s.scroll == 900.0
+    on(mut s, .Back)
+    assert s.on_home() && s.scroll == 230.0
+    on(mut s, .Visit { id: "home:again", name: "Jump back in", cover: "" })
+    on(mut s, .Scroll(50.0))
+    on(mut s, .Visit { id: "spotify:artist:a0", name: "A", cover: "" })
+    on(mut s, .Back)
+    assert s.showing() == .Home && !s.on_home() && s.scroll == 50.0
+}
+
+test "the button on a tile of an artist's page plays that album" {
+    let s = full_home()
+    on(mut s, .Visit { id: "spotify:artist:a0", name: "A", cover: "" })
+    s.set_albums("spotify:artist:a0", "p", [sanguine.library.Album { id: "spotify:album:$i", name: "N", cover: "" } for i in 0..3u64])
+    s.add_songs("spotify:artist:a0", "", [song("c")], true, true)
+    s.asks = []
+    let w = home_scene(s, OPEN_W, OPEN_H)
+    let tile = artist_id().child("tiles").index(0).index(1)
+    let (x, y) = middle(w, tile.child("cover").child("corner").child("play").child("press"))
+    w.input_with(mut s, .Move { x, y }, show, update_into)
+    w.input_with(mut s, .Down { x, y }, show, update_into)
+    w.input_with(mut s, .Up { x, y }, show, update_into)
+    assert s.asks == [sanguine.player.Ask.Load("spotify:album:1")] && s.on_artist() && s.play_next == "spotify:album:1"
+}
+
+test "one artist's liked songs can be played again from Home" {
+    let s = full_home()
+    let id = "likes:spotify:artist:a0"
+    on(mut s, .Visit { id: id.clone(), name: "Songs you like by A", cover: "c" })
+    on(mut s, .PlayRow(0))
+    assert s.asks[1] == sanguine.player.Ask.Played { thing: Thing { id: id.clone(), name: "Songs you like by A", by: "Liked Songs", cover: "c" }, started: true }
+    // The next time Sanguine runs, only what was noted is left of that page.
+    let s = full_home()
+    on(mut s, .PlayList { id: id.clone(), name: "Songs you like by A", cover: "c" })
+    let uris: Vec<str> = ["u0", "u12", "u24", "u36", "u48"]
+    assert s.asks[0] == sanguine.player.Ask.PlayList { uris, at: 0 }
+}
+
+test "a playlist's maker opens their profile, with their picture and public playlists" {
+    let s = full_home()
+    s.me_name = "Ann"
+    s.me_cover = "face"
+    on(mut s, .Open(s.library.find("m") ?? 0))
+    s.asks = []
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert s.link_at(maker_id()) is .Some(l) && l.words == "View profile" && !s.worth_guessing(l.id)
+    let .Some(r) = w.rect_of(maker_id()) else { assert false; return }
+    press(mut w, mut s, r.x + 4.0, r.y + 8.0)
+    assert s.open_id() == ME && s.showing() == .Home && !s.on_home() && s.page_picture() == "face"
+    assert s.asks == [sanguine.player.Ask.Person(ME)]
+    // What Spotify's own profile says of the playlists is older than the library.
+    s.set_person(ME, "Ann Lee", "newer", [one("spotify:playlist:old")], 9)
+    assert s.library.playlists[s.open].name == "Ann Lee" && s.page_picture() == "newer" && s.me_name == "Ann Lee" && s.me_cover == "newer" && s.home_row(0, 6).len() == 0
+    let lists = [sanguine.library.Playlist { name: "P$i", id: "p$i", mine: true, public: .Some(true) } for i in 0..9u64]
+    lists.push(sanguine.library.Playlist { name: "Mix", id: "m", mine: true, public: .Some(false) })
+    s.set_playlists(lists)
+    assert s.home_row(0, 6).len() == 6 && s.home_row(1, 6).len() == 3 && s.public_lists() == .Some(9)
+    on(mut s, .Back)
+    assert s.library.playlists[s.open].id == "m"
+    // Someone else's is known once their playlist's maker is.
+    on(mut s, .Visit { id: "spotify:playlist:theirs", name: "Theirs", cover: "" })
+    assert s.maker() == ""
+    s.set_maker("spotify:playlist:theirs", "Ben", "spotify:user:ben", 0, "")
+    assert s.maker() == "spotify:user:ben"
+}
+
+test "a row of covers ends as far from the page's edge as it starts, on whole points, at every width" {
+    for w in 420..1263u64 {
+        let width = w.to_f32()
+        let t = tiles_in(width)
+        let end = PAGE_PAD + t.across.to_f32() * t.size + (t.across - 1).to_f32() * TILE_GAP + t.over.to_f32()
+        assert end == width - PAGE_PAD && t.size >= TILE && t.over < t.across
+    }
+    let s = full_home()
+    for width in [LEAST_W, OPEN_W + 1.0, 2560.0] {
+        s.view_w = width
+        let w = home_scene(s, width, OPEN_H)
+        let page = w.rect_of(ui.key("root").child("body").child("page")) ?? ui.Rect.zero()
+        let sides = s.page_sides(width)
+        let first = w.rect_of(home_list().index(0).child("shortcuts").index(0).index(0)) ?? ui.Rect.zero()
+        let last = w.rect_of(home_list().index(0).child("shortcuts").index(0).index(shortcuts_across(s.page_width(width)) - 1)) ?? ui.Rect.zero()
+        assert first.x == page.x + sides.left + PAGE_PAD && last.x + last.w == page.x + page.w - sides.right - PAGE_PAD
+        let tiles = home_list().index(1).child("tiles")
+        let cover = w.rect_of(tiles.index(tiles_across(s.page_width(width)) - 1).child("cover")) ?? ui.Rect.zero()
+        assert cover.x + cover.w == last.x + last.w
+    }
+}
+
+test "what plays has the level meter on its cover, and its name ends before that" {
+    let s = full_home()
+    let thing = s.home.shortcuts[1].clone()
+    let at = home_list().index(0).child("shortcuts").index(0).index(1)
+    let (bars, name) = (at.child("corner").child("play").child("face").child("plays"), at.child("says").child("name"))
+    let still = home_scene(s, OPEN_W, OPEN_H)
+    assert still.rect_of(bars) is .None
+    s.player = sanguine.player.Player { status: .Playing, track: liked("x", "a", "b") }
+    s.playing_from = thing.id.clone()
+    let w = home_scene(s, OPEN_W, OPEN_H)
+    let (disc, words, whole) = (w.rect_of(bars) ?? ui.Rect.zero(), w.rect_of(name) ?? ui.Rect.zero(), still.rect_of(name) ?? ui.Rect.zero())
+    assert disc.w == SHORTCUT_PLAY && words.x + words.w <= disc.x && whole.w > words.w
+    // No other has it, and none once it is paused.
+    assert w.rect_of(home_list().index(0).child("shortcuts").index(0).index(0).child("corner").child("play").child("face").child("plays")) is .None
+    s.player.status = .Paused
+    assert home_scene(s, OPEN_W, OPEN_H).rect_of(bars) is .None
+}
+
+test "the artist under an album is a link of its own, and the rest of the tile opens the album" {
+    let s = full_home()
+    s.home.shelves[0].things[0] = Thing { id: "spotify:album:z", name: "An album", by: "Ann, Bob", by_uri: "spotify:artist:ann", cover: "c" }
+    s.home.shelves[0].things[1] = Thing { id: "spotify:playlist:z", name: "A list", by: "Playlist", cover: "c" }
+    let tiles = home_list().index(1).child("tiles")
+    let by = tiles.index(0).child("words").child("by")
+    for (part, want) in [(by, "spotify:artist:ann"), (tiles.index(0), "spotify:album:z"), (tiles.index(1).child("words").child("by"), "spotify:playlist:z")] {
+        let s = s.clone()
+        let w = home_scene(s, OPEN_W, OPEN_H)
+        let r = w.rect_of(part) ?? ui.Rect.zero()
+        press_at(mut w, mut s, r.x + 6.0, r.y + r.h / 2.0)
+        assert s.open_id() == want.clone()
+    }
+    assert s.link_at(by) is .Some(l) && l.id == "spotify:artist:ann" && l.words == "View artist"
+}
+
+test "the shortcuts begin with what was played last, here or elsewhere, and Spotify's choice fills them" {
+    let s = full_home()
+    s.set_plays([play("spotify:playlist:old", 1_000, 40, true), play("spotify:album:heard", 9_000, 9, false), play("spotify:playlist:m", 2_000, 1, true)])
+    s.now_ms = 5_000
+    s.set_theirs([Shelf { key: "shortcuts", title: "", things: [one("liked"), one("spotify:playlist:c"), one("m")] }, Shelf { key: "recent", title: "R", things: [one("spotify:playlist:phone"), one("spotify:playlist:old")] }])
+    s.fill_home()
+    assert [t.id.clone() for t in s.home.shortcuts] == ["spotify:playlist:phone", "spotify:playlist:old", "spotify:playlist:m", "liked", "spotify:playlist:c", "m"]
+    // What is started after Spotify was asked comes first, once the page is opened again.
+    s.set_plays([play("spotify:playlist:old", 6_000, 41, true), play("spotify:playlist:m", 2_000, 1, true)])
+    assert s.home.shortcuts[0].id == "spotify:playlist:phone"
+    s.fill_home()
+    assert [t.id.clone() for t in s.home.shortcuts][..2] == ["spotify:playlist:old", "spotify:playlist:phone"]
+}
+
+test "what plays from nowhere in particular no longer belongs to the page before, unless it was started here" {
+    let s = full_home()
+    s.heard_from("spotify:playlist:x1")
+    assert s.playing_from == "spotify:playlist:x1"
+    s.heard_from("")
+    assert s.playing_from == ""
+    // Liked Songs are handed over as songs, and the player names no page.
+    s.heard_from("spotify:playlist:x1")
+    s.playing_from = sanguine.library.LIKED
+    s.heard_from("")
+    assert s.playing_from == sanguine.library.LIKED
+}

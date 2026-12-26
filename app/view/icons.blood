@@ -1,0 +1,290 @@
+/// Icons, drawn as shapes so they stay sharp and need no icon font, and the buttons that carry them.
+/// The shapes are Lucide's, from `scripts/icons`.
+namespace sanguine
+
+@derive(Copy, Eq, Show)
+pub enum Glyph { Queue, QueueLess, Keep, Unkeep, Waves, Magnify, Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartOutline, Mic, Plus, List, ListPlus, ListMinus, ListEnd, Disc, Radio, Pencil, Trash, Settings, LogOut, Link, Person, Sun, Moon, Search, Speaker, SpeakerLow, SpeakerMid, Muted, Monitor, Phone, Tablet, Loudspeaker, Television, Gamepad, Car, Watch, Drive, WidthCompact, WidthLoose, WidthFull, Again, Info, Alert, Check, Down, Left, Right, Minimize, Maximize, Restore, Close, Sidebar, SidebarOpen, Home, More }
+
+/// A quiet square button with an icon, in the accent colour while what it stands for is on.
+fn glyph_button(mut v: ui.View<Msg>, k: Look, key: str, g: Glyph, size: f32, on: bool, move msg: Msg) {
+    inked_button(mut v, k, key, g, size, if on { k.c.primary_icon } else { k.c.muted_foreground }, move msg)
+}
+
+/// One of the buttons around the song playing, in full ink.
+fn media_button(mut v: ui.View<Msg>, k: Look, key: str, g: Glyph, size: f32, on: bool, move msg: Msg) {
+    inked_button(mut v, k, key, g, size, if on { k.c.primary_icon } else { k.c.foreground }, move msg)
+}
+
+fn inked_button(mut v: ui.View<Msg>, k: Look, key: str, g: Glyph, size: f32, ink: ui.Color, move msg: Msg) {
+    icon_button(mut v, key, k.icon, size, move msg) { mut c => paint(mut c, g, size, ink, 1.0) }
+}
+
+/// Two icons that take each other's place, named after the second.
+@derive(Copy, Eq, Show)
+enum Turn { Pause, SmallPause, RepeatOne, Muted, Restore, SideOpen, Checked }
+
+/// For how long after a press an icon turns. One that changes at any other time, as when the player says so, does it at once.
+const TURN_NS: u64 = 500_000_000
+
+/// Whether this is a press that can turn an icon into another.
+fn Msg.turns(m: Msg) -> bool { m is .Toggle | .NextRepeat | .Shuffle | .Mute | .Volume(_) | .PlayRow(_) | .PlayList { .. } | .SkipTo(_) | .Maximize | .DragBar { stage: .End, .. } | .ToggleSide | .DragSide { .. } | .ToggleQueue | .ClosePanel | .PutSong { .. } | .PutMany(_) | .PressMark(_) | .PressComing(_) }
+
+/// How far the icon `name` is on its way: 0 is the first of the two and 1 the second, which it is or will be while `on`.
+/// It turns back from where it is.
+fn turned(mut v: ui.View<Msg>, s: App, name: str, on: bool) -> f32 {
+    let rest: f32 = if on { 1.0 } else { 0.0 }
+    let by_hand = s.turned > 0 && v.now_ns < s.turned + TURN_NS
+    let way = v.spring(name, rest, if by_hand { ui.motion.LEAD } else { AT_ONCE })
+    // What is there at once doesn't wait for the spring, which lands a little later.
+    if by_hand { landed(way) } else { rest }
+}
+
+/// The ink of a button around the song playing that is on, off, or on its way. Its soft edges show much less in the main
+/// colour, so at once its outline would seem to jump.
+fn lit(mut v: ui.View<Msg>, s: App, k: Look, name: str, on: bool) -> ui.Color {
+    let at = turned(mut v, s, name, on)
+    let (a, b) = (k.c.foreground, k.c.primary_icon)
+    if at <= 0.0 { a } else if at >= 1.0 { b } else { ui.Color.mix_srgb(a, b, at) }
+}
+
+/// Says that something is awaited: an arc as thick as the icons, which turns.
+fn spinner(mut v: ui.View<Msg>, key: str, ink: ui.Color) {
+    v.canvas(key, ui.Size { w: ICON, h: ICON }) { mut c, _ =>
+        c.arc(ui.canvas.Pt.new(ICON / 2.0, ICON / 2.0), SPINNER_R, 0.0, ui.motion.TAU * 0.72, ui.canvas.StrokeStyle { width: 1.5, ink, caps: ui.CAP_ROUND, drift: .Spin { rad_per_s: ui.motion.TAU / 0.8 } })
+    }
+    v.decorative()
+}
+
+const SPINNER_R: f32 = 5.0
+
+/// `words` that say what is awaited, after a spinner, at most `room` wide.
+fn awaited(mut v: ui.View<Msg>, key: str, words: str, room: f32, st: ui.StyleId) {
+    let ink = v.lookup_style(st).color ?? ui.Color.clear()
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: ONE_LINE }, gap: SPINNER_GAP, align: .Center }) { mut v =>
+        spinner(mut v, "wait", ink)
+        v.text_box("t", words, .Fixed { pt: std.f32.min(snug(mut v, words, st) + 1.0, room - ICON - SPINNER_GAP) }, .Fixed { pt: ONE_LINE }, st)
+    }
+}
+
+const SPINNER_GAP: f32 = 7.0
+
+/// Draws `t` in the middle of a button `size` across, `at` of the way from its first icon to its second.
+fn paint_turn(mut c: ui.canvas.Ctx, t: Turn, at: f32, size: f32, ink: ui.Color) {
+    if at <= 0.0 || at >= 1.0 { paint_end(mut c, t, at >= 1.0, size, ink); return }
+    let o = std.f32.floor((size - ICON) / 2.0)
+    // Only the small triangle is thinner than the rest, and its bars are thicker.
+    let width = if t == .SmallPause { mix(1.25 * SMALL_PLAY, SMALL_BAR, at) } else { 1.25 }
+    let line = ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
+    if t == .SideOpen {
+        // The pane fills from its outer edge to the line beside it.
+        let (left, end) = (SIDEBAR_LINES[56], SIDEBAR_LINES[64])
+        let x = mix(left, end, at)
+        c.set_clip(ui.Rect.new(o, o, x, ICON))
+        fill_glyph(mut c, .SidebarOpen, o, 1.0, ink)
+        c.clear_clip()
+        stroke_glyph(mut c, .Sidebar, o, 1.0, line)
+        // Its own edge moves smoothly, and stays within the round corners.
+        let corner = std.f32.max(SIDEBAR_LINES[62] - x, 0.0)
+        c.line(pt(o, 1.0, x, SIDEBAR_LINES[65] + corner), pt(o, 1.0, x, SIDEBAR_LINES[71] - corner), line)
+        return
+    }
+    turn_glyph(mut c, t, at, o, line)
+}
+
+/// The first or the `second` icon of `t`, at rest.
+fn paint_end(mut c: ui.canvas.Ctx, t: Turn, second: bool, size: f32, ink: ui.Color) {
+    let (first, last): (Option<Glyph>, Glyph) = match t {
+        .Pause | .SmallPause => (.Some(.Play), .Pause)
+        .RepeatOne => (.Some(.Repeat), .RepeatOne)
+        .Muted => (.Some(.Speaker), .Muted)
+        .Restore => (.Some(.Maximize), .Restore)
+        .SideOpen => (.Some(.Sidebar), .SidebarOpen)
+        .Checked => (.None, .Check)
+    }
+    if second && t == .SmallPause { small_pause(mut c, size, ink); return }
+    let .Some(g) = (if second { Option<Glyph>.Some(last) } else { first }) else { return }
+    // A filled shape looks larger than the thin digits it takes the place of.
+    paint(mut c, g, size, ink, if t == .SmallPause { SMALL_PLAY } else { 1.0 })
+}
+
+/// How large the triangle beside a song is, and how thick the bars that take its place are.
+const SMALL_PLAY: f32 = 0.75
+const SMALL_BAR: f32 = 2.0
+
+/// The pause icon beside a song, its two bars on whole pixels.
+fn small_pause(mut c: ui.canvas.Ctx, size: f32, ink: ui.Color) {
+    let line = ui.canvas.StrokeStyle { width: SMALL_BAR, ink, caps: ui.CAP_ROUND }
+    let middle = size / 2.0
+    for x in [middle - 2.5, middle + 2.5] { c.line(ui.canvas.Pt.new(x, middle - 4.5), ui.canvas.Pt.new(x, middle + 4.5), line) }
+}
+
+fn turning_button(mut v: ui.View<Msg>, key: str, st: ui.StyleId, t: Turn, at: f32, size: f32, ink: ui.Color, move msg: Msg) {
+    icon_button(mut v, key, st, size, move msg) { mut c => paint_turn(mut c, t, at, size, ink) }
+}
+
+/// The heart for song `uri`. It fills with a small bounce when the song is liked.
+fn heart_button(mut v: ui.View<Msg>, k: Look, s: App, key: str, uri: str, size: f32) {
+    let liked = s.library.is_liked(uri)
+    let last = s.hearted.uri == uri
+    // One that was just filled is whole at once, and only its size moves.
+    let pops = liked && last && !s.hearted.by_key && s.hearted.at > 0 && v.until(s.hearted.at + POP_NS)
+    let (there, still) = (if liked { 1.0f32 } else { 0.0 }, last && s.hearted.by_key)
+    // What is there at once doesn't wait for the spring, which lands a little later.
+    let fades = v.spring("heart $uri", there, if pops || still { AT_ONCE } else { ui.motion.SWIFT })
+    let full = if still { there } else { fades }
+    let ink = if liked { k.c.primary_icon } else { k.c.muted_foreground }
+    let since = v.now_ns.saturating_sub(s.hearted.at)
+    icon_button(mut v, key, k.icon_bare, size, .Like(uri.clone())) { mut c =>
+        if pops { paint(mut c, .Heart, size, ink, pop_size(since)); sparks(mut c, since, size, ink); return }
+        if full < 1.0 { paint(mut c, .HeartOutline, size, ink, 1.0) }
+        paint_faded(mut c, .Heart, size, ink, full)
+    }
+    v.describe(0, if liked { "Remove from Liked Songs" } else { "Add to Liked Songs" })
+}
+
+/// How long a heart that is filled takes to be still again, and when it is at its smallest and its largest.
+const POP_NS: u64 = 300_000_000
+const POP_DOWN: f32 = 70.0
+const POP_UP: f32 = 170.0
+
+fn eased(p: f32) -> f32 { 0.5 - 0.5 * std.f32.cos(ui.clamp01(p) * std.f32.PI) }
+
+/// Its size `since` it was pressed, in ns: pressed in, out past its own size, and back.
+fn pop_size(since: u64) -> f32 {
+    let ms = since.to_f32() / 1_000_000.0
+    if ms < POP_DOWN { 1.0 - 0.12 * eased(ms / POP_DOWN) } else if ms < POP_UP { 0.88 + 0.3 * eased((ms - POP_DOWN) / (POP_UP - POP_DOWN)) } else { 1.18 - 0.18 * eased((ms - POP_UP) / (POP_NS.to_f32() / 1_000_000.0 - POP_UP)) }
+}
+
+/// How many sparks fly off a heart that is filled, and when, in ms.
+const SPARKS: u64 = 8
+const SPARKS_AT: f32 = 60.0
+
+/// Small dots that leave the heart `since` it was pressed, in ns: they slow down on their way and fade, within its button.
+fn sparks(mut c: ui.canvas.Ctx, since: u64, size: f32, ink: ui.Color) {
+    let way = (since.to_f32() / 1_000_000.0 - SPARKS_AT) / (POP_NS.to_f32() / 1_000_000.0 - SPARKS_AT)
+    if way <= 0.0 || way >= 1.0 { return }
+    let far = 8.0 + 5.5 * (1.0 - (1.0 - way) * (1.0 - way))
+    let mid = size / 2.0
+    c.set_alpha(1.0 - way)
+    for i in 0..SPARKS {
+        // Turned a little, so that none is straight over the heart's notch.
+        let turn = i.to_f32() * ui.motion.TAU / SPARKS.to_f32() + 0.3
+        let (x, y) = (std.f32.cos(turn), std.f32.sin(turn))
+        c.line(ui.canvas.Pt.new(mid + far * x, mid + far * y), ui.canvas.Pt.new(mid + (far + 0.8) * x, mid + (far + 0.8) * y), ui.canvas.StrokeStyle { width: 2.0, ink, caps: ui.CAP_ROUND })
+    }
+    c.set_alpha(1.0)
+}
+
+fn icon_button(mut v: ui.View<Msg>, key: str, st: ui.StyleId, size: f32, move msg: Msg, draw: |mut ui.canvas.Ctx| -> ()) {
+    v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: st }) { mut v =>
+        v.canvas("icon", ui.Size { w: size, h: size }) { mut c, _ => draw(mut c) }
+    }
+    v.on_click(move msg)
+}
+
+/// The round cross in the corner of what can be closed.
+fn close_button(mut v: ui.View<Msg>, k: Look, move does: Msg) {
+    icon_button(mut v, "close", k.icon_round, BUTTON, move does) { mut c => paint(mut c, .Close, BUTTON, k.c.muted_foreground, 1.0) }
+    v.describe(0, "Close")
+}
+
+/// An icon that is only looked at, in a box `size` across.
+fn icon(mut v: ui.View<Msg>, key: str, g: Glyph, size: f32, ink: ui.Color) {
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _ => paint(mut c, g, size, ink, 1.0) }
+}
+
+/// Draws `g` on its way in or out: `shown` runs from 0, nothing, to 1, and a bounce takes it a little past.
+fn paint_faded(mut c: ui.canvas.Ctx, g: Glyph, size: f32, ink: ui.Color, shown: f32) {
+    if shown <= 0.0 { return }
+    c.set_alpha(shown)
+    paint(mut c, g, size, ink, 0.9 + 0.1 * shown)
+    c.set_alpha(1.0)
+}
+
+/// How large icons are, whatever the button around them. Their lines are placed for this size.
+const ICON: f32 = 15.0
+
+/// Draws `g` in the middle of a button `size` across, `scale` times its usual size.
+fn paint(mut c: ui.canvas.Ctx, g: Glyph, size: f32, ink: ui.Color, scale: f32) {
+    // On a whole point, so the lines stay on their pixels.
+    let o = std.f32.floor((size - ICON) / 2.0) + ICON / 2.0 * (1.0 - scale)
+    if g is .More { dots(mut c, o, scale, ink); return }
+    // Lucide's own thickness, and one clean pixel on an ordinary screen.
+    let line = ui.canvas.StrokeStyle { width: 1.25 * scale, ink, caps: ui.CAP_ROUND }
+    fill_glyph(mut c, g, o, scale, ink)
+    stroke_glyph(mut c, g, o, scale, line)
+}
+
+/// The three dots of a menu: round, and as far apart on both sides of the middle one. Each lies on the middle of a pixel.
+const DOT: f32 = 2.75
+const DOTS_AT: [f32; 3] = [2.5f32, 7.5, 12.5];
+
+fn dots(mut c: ui.canvas.Ctx, o: f32, scale: f32, ink: ui.Color) {
+    let y = o + ICON / 2.0 * scale
+    for x in DOTS_AT { c.line(ui.canvas.Pt.new(o + x * scale - 0.01, y), ui.canvas.Pt.new(o + x * scale + 0.01, y), ui.canvas.StrokeStyle { width: DOT * scale, ink, caps: ui.CAP_ROUND }) }
+}
+
+fn triangles(mut c: ui.canvas.Ctx, o: f32, k: f32, at: [f32], ink: ui.Color) {
+    for i in 0..at.len() / 6 {
+        let n = i * 6
+        c.tri_solid(pt(o, k, at[n], at[n + 1]), pt(o, k, at[n + 2], at[n + 3]), pt(o, k, at[n + 4], at[n + 5]), ink, 0)
+    }
+}
+
+fn strokes(mut c: ui.canvas.Ctx, o: f32, k: f32, at: [f32], line: ui.canvas.StrokeStyle) {
+    for i in 0..at.len() / 8 {
+        let n = i * 8
+        let (from, to) = (pt(o, k, at[n], at[n + 1]), pt(o, k, at[n + 6], at[n + 7]))
+        let straight = at[n] == at[n + 2] && at[n + 1] == at[n + 3]
+        if straight { c.line(from, to, line) } else { c.cubic_bezier(from, pt(o, k, at[n + 2], at[n + 3]), pt(o, k, at[n + 4], at[n + 5]), to, line) }
+    }
+}
+
+/// The curves of `to`, each `at` of the way there from the one of `from` in its place, and `filled` within.
+fn between(mut c: ui.canvas.Ctx, o: f32, at: f32, from: [f32], to: [f32], line: ui.canvas.StrokeStyle, filled: bool) {
+    let n = from.len() / 8
+    let (x, y) = (0.0f32, 0.0f32)
+    for i in 0..n { let p = part_way(o, at, from, to, i * 8); x += p.x / n.to_f32(); y += p.y / n.to_f32() }
+    for i in 0..n {
+        let (a, b, d, e) = (part_way(o, at, from, to, i * 8), part_way(o, at, from, to, i * 8 + 2), part_way(o, at, from, to, i * 8 + 4), part_way(o, at, from, to, i * 8 + 6))
+        if a == b { c.line(a, e, line) } else { c.cubic_bezier(a, b, d, e, line) }
+        if !filled { continue }
+        let last = a
+        for step in 1..5u64 {
+            let t = step.to_f32() / 4.0
+            let (h, w) = (1.0 - t, 3.0 * t * (1.0 - t))
+            let next = ui.canvas.Pt.new(h * h * h * a.x + w * h * b.x + w * t * d.x + t * t * t * e.x, h * h * h * a.y + w * h * b.y + w * t * d.y + t * t * t * e.y)
+            c.tri_solid(ui.canvas.Pt.new(x, y), last, next, line.ink, 0)
+            last = next
+        }
+    }
+}
+
+/// The point whose numbers start at `i`, `at` of the way.
+fn part_way(o: f32, at: f32, from: [f32], to: [f32], i: u64) -> ui.canvas.Pt { pt(o, 1.0, mix(from[i], to[i], at), mix(from[i + 1], to[i + 1], at)) }
+
+/// How much of what happens between `from` and `to` has happened `at` this point. It goes backwards where `to` is first.
+fn share(at: f32, from: f32, to: f32) -> f32 { ui.clamp01((at - from) / (to - from)) }
+
+/// The part `shown` of a line of curves that follow each other. It grows from the place `first` on it, 0 its start and 1 its end.
+fn drawn_part(mut c: ui.canvas.Ctx, o: f32, at: [f32], shown: f32, first: f32, line: ui.canvas.StrokeStyle) {
+    if shown <= 0.0 { return }
+    let n = at.len() / 8
+    let long = [ui.canvas.Pt.dist(pt(0.0, 1.0, at[i * 8], at[i * 8 + 1]), pt(0.0, 1.0, at[i * 8 + 6], at[i * 8 + 7])) for i in 0..n]
+    let whole = 0.0f32
+    for l in long { whole += l }
+    let (from, to) = (first * (1.0 - shown) * whole, (first * (1.0 - shown) + shown) * whole)
+    // A dot as thick as the line would be there all at once.
+    c.set_alpha(std.f32.min(4.0 * shown, 1.0))
+    let done = 0.0f32
+    for i in 0..n {
+        let (s0, s1) = (ui.clamp01((from - done) / long[i]), ui.clamp01((to - done) / long[i]))
+        if s1 > s0 { strokes(mut c, o, 1.0, at[i * 8..i * 8 + 8], ui.canvas.StrokeStyle.sliced(line, s0, s1)) }
+        done += long[i]
+    }
+    c.set_alpha(1.0)
+}
+
+fn mix(a: f32, b: f32, at: f32) -> f32 { a + (b - a) * at }
+
+fn pt(o: f32, k: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(o + x * k, o + y * k) }

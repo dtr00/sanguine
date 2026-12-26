@@ -1,0 +1,267 @@
+/// The strip on the right: the songs coming up.
+namespace sanguine
+
+/// Slides open and shut, taking what it held with it. The page beside it changes its columns at once, and its width follows the slide.
+fn side_panel(mut v: ui.View<Msg>, s: App, k: Look) {
+    let shut = s.panel is .None
+    let rest: f32 = if shut { 0.0 } else { 1.0 }
+    let slide = v.spring("panel", rest, s.pace(ui.motion.LEAD))
+    // For a key it is there in the first frame, where the focus can go into it. Otherwise it slides.
+    let open = if s.by_key { rest } else { landed(slide) }
+    // The room beside the page slides with it, by whole points, so letters stay sharp and it stops cleanly.
+    let wide = std.f32.round((PANEL + EDGE) * open)
+    if shut && wide <= 0.0 { return }
+    let frame = v.style(ui.Style { clip_children: true })
+    v.row("panel", ui.Box { w: .Fixed { pt: wide }, h: .Fill, pad: ui.Insets { left: EDGE, top: 0.0, right: 0.0, bottom: 0.0 }, style: frame }) { mut v => panel_inside(mut v, s, k) }
+}
+
+fn panel_inside(mut v: ui.View<Msg>, s: App, k: Look) {
+    v.col("inside", ui.Box { w: .Fixed { pt: PANEL }, h: .Fill, style: k.page }) { mut v =>
+        // On its way out it can only be looked at.
+        if s.panel is .None { v.describe(ui.DISABLED, "") }
+        v.row("head", ui.Box { h: .Fixed { pt: PANEL_HEAD_H - 1.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: PANEL_PAD + QUEUE_PAD, top: 0.0, right: PANEL_PAD, bottom: 0.0 } }) { mut v =>
+            v.text("t", "Queue", k.strong)
+            close_button(mut v, k, .ClosePanel)
+        }
+        room_hears(mut v, s)
+        rule(mut v, k)
+        v.col("body", ui.Box { h: .Fill, gap: PANEL_GAP, pad: ui.Insets.all(PANEL_PAD) }) { mut v => queue_panel(mut v, s, k) }
+        flying(mut v, s, k)
+        held_over(mut v, s, k)
+    }
+}
+
+/// Whether songs are on their way into Now playing and out of it.
+fn App.flies(s: App, mut v: ui.View<Msg>) -> bool {
+    let n = s.flights.len()
+    n > 0 && s.flights[n - 1].song.uri == s.now_song().uri && v.until(s.flights[n - 1].from + s.flights[n - 1].span)
+}
+
+/// Those songs, over all else in the strip: counted from its foot, as what is drawn last lies on top.
+fn flying(mut v: ui.View<Msg>, s: App, k: Look) {
+    if !s.flies(mut v) { return }
+    let foot = PANEL_PAD + queue_height(v.height()) + NOW_DOWN
+    for i in 0..s.flights.len() {
+        let f = s.flights[i]
+        let left = 1.0 - way(v.now_ns, f.from, f.span)
+        let seen = if f.leaves is .Some(at) { 1.0 - way(v.now_ns, at, FADE_NS) } else { 1.0 }
+        if seen <= 0.0 { continue }
+        v.row("fly $i", ui.Box { h: .Fixed { pt: 0.0 }, align: .End, pad: ui.Insets.xy(PANEL_PAD, 0.0) }) { mut v =>
+            v.col("up", ui.Box { h: .Fixed { pt: foot - s.whole(f.dy * left) } }) { mut v =>
+                now_cells(mut v, s, k, f.song, f.song.cover, .None, v.style(ui.Style { bg: .Some(k.c.hover), radius: v.lookup_style(k.row).radius, opacity: seen }))
+            }
+        }
+    }
+}
+
+/// The song playing, on its way or in its place, where it is `live`: as a song coming up looks, but a click stops it or
+/// lets it go on. It is lit all the time, and a little more under the pointer.
+fn now_cells(mut v: ui.View<Msg>, s: App, k: Look, now: sanguine.library.Song, cover: str, live: Option<QueueLooks>, style: ui.StyleId) {
+    let at: u64 = if s.menu.open && s.menu.about == .Some(.Playing) { 1 } else { 0 }
+    let look = if live is .Some(_) && !s.over_now() { now_look(mut v, k, at == 1) } else { style }
+    v.row("now", ui.Box { h: .Fixed { pt: QUEUE_NOW }, gap: QUEUE_DOTS_GAP, align: .Center, pad: ui.Insets.xy(QUEUE_PAD, 0.0), style: look }) { mut v =>
+        v.row("song", ui.Box { gap: CELL_GAP, align: .Center }) { mut v =>
+            if now.title != "" {
+                v.stack("cover", ui.Box { w: .Fixed { pt: ROW_ART }, h: .Fixed { pt: ROW_ART } }) { mut v =>
+                    picture(mut v, "art", s, cover, seed_of(now.album), ROW_ART, ROW_ART_R, false)
+                    if live is .Some(l) {
+                        let going = turned(mut v, s, "going", s.player.busy())
+                        v.rect("shade", ui.Box { h: .Fixed { pt: ROW_ART }, style: l.shade[at] })
+                        v.canvas_styled("go", ui.Size { w: ROW_ART, h: ROW_ART }, l.seen[at]) { mut c, _ => paint_turn(mut c, .Pause, going, ROW_ART, k.c.on_shade) }
+                    }
+                }
+            }
+            two_lines(mut v, k, if now.title == "" { "Nothing playing" } else { now.title.clone() }, now.artist)
+        }
+        // Its room is kept on the way too, so that the words end where they will.
+        if live is .Some(l) {
+            v.stack("dots", ui.Box { w: .Fixed { pt: MORE_W }, h: .Fixed { pt: MORE_W }, style: l.seen[at] }) { mut v =>
+                more_button(mut v, s, k, MORE_W, .Playing, nothing_else)
+                v.decorative()
+            }
+        } else { v.spacer("dots", .Fixed { pt: MORE_W }, .Fixed { pt: 1.0 }) }
+    }
+}
+
+/// It takes the pointer itself, so it doesn't follow what is around it, which would be the whole strip.
+fn now_look(mut v: ui.View<Msg>, k: Look, open: bool) -> ui.StyleId {
+    let row = v.lookup_style(k.row)
+    v.style(ui.Style { bg: .Some(if open { k.c.muted } else { k.c.hover }), hover_bg: .Some(k.c.muted), ..row })
+}
+
+fn queue_panel(mut v: ui.View<Msg>, s: App, k: Look) {
+    v.row("now_head", ui.Box { h: .Fixed { pt: QUEUE_TAG_H }, pad: ui.Insets.xy(QUEUE_PAD, 0.0) }) { mut v => if s.over_now() { v.text("t", "Play now", k.strong_on) } else { v.text("t", "Now playing", k.tag) } }
+    let now = s.now_song()
+    if s.flies(mut v) { v.rect("now", ui.Box { h: .Fixed { pt: QUEUE_NOW }, style: now_look(mut v, k, false) }) } else {
+        let there = now.title != ""
+        now_cells(mut v, s, k, now, if now.uri == s.player.track.uri { s.player_cover() } else { now.cover }, if there { .Some(QueueLooks.new(mut v, k)) } else { .None }, if s.over_now() { v.style(ui.Style { bg: .Some(k.c.muted), radius: v.lookup_style(k.row).radius }) } else { ui.StyleId.none() })
+        if there {
+            v.on_click(.Toggle)
+            offers(mut v, s, v.scope_id().child("now"), .Playing, nothing_else)
+        }
+    }
+    v.row("next_head", ui.Box { h: .Fixed { pt: NEXT_OVER + QUEUE_TAG_H }, pad: ui.Insets { left: QUEUE_PAD, top: NEXT_OVER, right: QUEUE_PAD, bottom: 0.0 } }) { mut v => v.text("t", if s.picks.queue && s.picks.count > 1 { "Next up  ·  ${s.picks.count} selected" } else { "Next up" }, k.tag) }
+    room_hears(mut v, s)
+    let n = s.coming()
+    if n == 0 {
+        v.row("none", ui.Box { pad: ui.Insets.xy(QUEUE_PAD, 0.0) }) { mut v => v.text_box("t", "Songs that play next appear here.", .Fill, .Hug, k.quiet) }
+    }
+    let room = s.room(.Queue, v.width(), v.height())
+    let (first, end) = room.parts(0.0, QUEUE_ROW, n)
+    let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * QUEUE_ROW - s.on_pixel(room.at), sticky: .None, count: n }
+    let clip = v.style(ui.Style { clip_children: true })
+    let looks = QueueLooks.new(mut v, k)
+    let places = s.places(mut v, s.queue_glide, Sight { at: s.on_pixel(room.at), high: room.high, step: QUEUE_ROW }, n, if s.queue_drag is .Some(d) && d.moved { .Some((d.to, s.coming_hand(d))) } else { .None })
+    // It reaches the strip's edge, so that the scroll bar is beside the songs.
+    let wide = PANEL - PANEL_PAD
+    v.stack("next_area", ui.Box { w: .Fixed { pt: wide }, h: .Fill }) { mut v =>
+        v.list("next", ui.Box { w: .Fixed { pt: wide - PANEL_PAD }, h: .Fill, style: clip }, starts(places, at)) { mut v =>
+            rows_at(mut v, places, first, end, k.c.background, { mut v, i, style => queue_row(mut v, s, k, looks, shown_in(s.queue_drag, i), style) }) { mut v, n =>
+                queue_cells(mut v, s, k, looks, s.queue_glide.gone[n].what.song, s.queue_glide.gone[n].what.from, .None)
+            }
+        }
+        scroll_bar(mut v, s, k, .Queue)
+    }
+    area_hears(mut v, s, .Queue)
+}
+
+/// How a row looks, and what is in it only under the pointer or with the keys on it: first as that comes and goes, then
+/// while the row's menu is open.
+@derive(Copy)
+struct QueueLooks { row: [ui.StyleId; 2], held: ui.StyleId, seen: [ui.StyleId; 2], shade: [ui.StyleId; 2] }
+
+fn QueueLooks.new(mut v: ui.View<Msg>, k: Look) -> QueueLooks {
+    let row = ui.Style { inherit_hover: true, inherit_focus: true, ..v.lookup_style(k.row) }
+    let seen = ui.Style { inherit_focus: true, ..v.lookup_style(k.on_hover) }
+    let shade = ui.Style { bg: .Some(k.c.shade), radius: ROW_ART_R, ..seen }
+    QueueLooks {
+        row: [v.style(row), v.style(ui.Style { bg: row.hover_bg, ..row })]
+        held: v.style(ui.Style { shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: v.lookup_style(k.table_row_carried).shadow_alpha, bg: .Some(k.c.muted), hover_bg: .Some(k.c.muted), pressed_bg: .Some(k.c.muted), ..row })
+        seen: [v.style(seen), v.style(ui.Style { opacity: 1.0, ..seen })]
+        shade: [v.style(shade), v.style(ui.Style { opacity: 1.0, ..shade })]
+    }
+}
+
+/// A song coming up. A click selects it, and the icon over its cover or a double click plays it, as in the lists.
+fn queue_row(mut v: ui.View<Msg>, s: App, k: Look, looks: QueueLooks, i: u64, style: ui.StyleId) {
+    let key = s.queue_key(i)
+    v.col_ix(key, ui.Box { h: .Fixed { pt: QUEUE_ROW }, style }) { mut v => queue_cells(mut v, s, k, looks, s.up_next[i].song, s.up_next[i].from, .Some(i)) }
+    v.on_click(.PickComing { n: i, how: .Alone })
+    offers(mut v, s, v.scope_id().index(key), .PickComing(i)) { e =>
+        match row_does(s, e) {
+            .None => rolls(.Queue, e)
+            .Some(.Press) => .Pass
+            .Some(.Pick(how)) => .Send(.PickComing { n: i, how })
+            .Some(.Play) => .Send(.SkipTo(i + 1))
+            .Some(.Step { down, reach }) => .Send(.StepComing { n: i, down, reach })
+            .Some(.All) => .Send(.PickQueue)
+        }
+    }
+    let picked = s.is_picked_coming(i)
+    v.on_key(.Delete, ui.Mods {}, if picked && s.picks.count > 1 { .ByKey(.UnqueueMany) } else { .Unqueue { n: i, uri: s.up_next[i].song.uri.clone(), uid: s.up_next[i].uid.clone(), by_key: true } })
+    if picked { v.describe(ui.SELECTED, "") }
+    // Another device may have a queue that keeps its order.
+    if s.can_play() && !s.barred_there("reorder") { v.on_drag { ev => .Some(.DragComing { row: i, dy: ev.dy, y: ev.y - NEXT_TOP, stage: ev.kind }) } }
+}
+
+/// The song in hand once it is over the heading or Now playing, where its list doesn't reach.
+fn held_over(mut v: ui.View<Msg>, s: App, k: Look) {
+    let .Some(d) = s.queue_drag else { return }
+    let y = s.coming_hand(d) - s.sight(.Queue, QUEUE_ROW).at
+    if !d.moved || y >= 0.0 { return }
+    let looks = QueueLooks.new(mut v, k)
+    v.row("held", ui.Box { h: .Fixed { pt: 0.0 }, align: .End, pad: ui.Insets.xy(PANEL_PAD, 0.0) }) { mut v =>
+        v.col("up", ui.Box { h: .Fixed { pt: PANEL_PAD + queue_height(v.height()) - s.whole(y) } }) { mut v => queue_cells(mut v, s, k, looks, s.up_next[d.from].song, s.up_next[d.from].from, .Some(d.from)) }
+    }
+}
+
+/// What is in the row of a song that is at place `i`, or no longer coming up.
+fn queue_cells(mut v: ui.View<Msg>, s: App, k: Look, looks: QueueLooks, song: sanguine.library.Song, from: str, i: Option<u64>) {
+    let barred = s.barred(song)
+    let at: u64 = if s.menu.open && i is .Some(n) && s.menu.about == .Some(.Coming(n)) { 1 } else { 0 }
+    let n = i ?? NO_ROW
+    let picked = s.is_picked_coming(n)
+    let still = s.queue_drag is .None
+    let (over, below) = (picked && still && n > 0 && s.is_picked_coming(n - 1), picked && still && s.is_picked_coming(n + 1))
+    let held = s.queue_drag is .Some(d) && d.moved && i == .Some(d.from)
+    v.row("row", ui.Box { h: .Fixed { pt: QUEUE_ROW - SIDE_GAP }, gap: QUEUE_DOTS_GAP, align: .Center, style: if picked && !held { picked_look(mut v, k, looks.row[0], over, below) } else if at == 1 && !held && s.marks_open() { picked_look(mut v, k, looks.row[0], false, false) } else if i is .None { unlit(mut v, looks.row[0]) } else if held { looks.held } else { looks.row[at] } }) { mut v =>
+        v.row("song", ui.Box { gap: CELL_GAP, align: .Center, style: k.faded_if(barred) }) { mut v =>
+            v.stack("cover", ui.Box { w: .Fixed { pt: ROW_ART }, h: .Fixed { pt: ROW_ART } }) { mut v =>
+                picture(mut v, "art", s, song.cover, seed_of(song.album), ROW_ART, ROW_ART_R, false)
+                // One that is passed over has nothing to play, and one that is gone can't be pressed.
+                if !barred && i is .Some(_) {
+                    v.rect("shade", ui.Box { h: .Fixed { pt: ROW_ART }, style: looks.shade[at] })
+                    v.canvas_styled("go", ui.Size { w: ROW_ART, h: ROW_ART }, looks.seen[at]) { mut c, _ => paint(mut c, .Play, ROW_ART, k.c.on_shade, 1.0) }
+                    play_press(mut v, .PressComing(n), ROW_ART, false)
+                }
+            }
+            two_lines(mut v, k, song.title, by_line(song, from))
+        }
+        // Its room is kept, so that the words end before it and never move. Tab passes it by: the row has the same menu.
+        // Of several that are selected only the last one has them.
+        if picked && s.picks.last != n { v.spacer("dots", .Fixed { pt: MORE_W }, .Fixed { pt: 1.0 }); return }
+        v.stack("dots", ui.Box { w: .Fixed { pt: MORE_W }, h: .Fixed { pt: MORE_W }, style: looks.seen[if picked { 1 } else { at }] }) { mut v =>
+            if i is .Some(_) { more_button(mut v, s, k, MORE_W, if picked { .PickComing(n) } else { .Coming(n) }) { e => rolls(.Queue, e) } }
+            v.decorative()
+        }
+    }
+    // The gap to the next one, where both are selected.
+    if below { v.rect("join", ui.Box { h: .Fixed { pt: SIDE_GAP }, style: v.style(ui.Style { bg: .Some(k.c.selected) }) }) }
+}
+
+/// A song in the queue: its title over its artist.
+fn two_lines(mut v: ui.View<Msg>, k: Look, title: str, by: str) {
+    v.col("words", ui.Box { pad: PAIR_PAD }) { mut v =>
+        v.text_box("title", title, .Fill, .Fixed { pt: PAIR_H }, k.strong)
+        v.text_box("artist", by, .Fill, .Fixed { pt: PAIR_H }, k.hint)
+    }
+}
+
+/// The covers of the queue's songs on screen and a few below, while the strip is open.
+pub fn App.queue_covers(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.panel is .None { return out }
+    let (first, end) = s.room(.Queue, s.view_w, s.view_h).parts(0.0, QUEUE_ROW, s.coming())
+    for i in first..std.num.min(end + 6, s.coming()) {
+        if s.up_next[i].song.cover != "" { out.push("${SMALL}${s.up_next[i].song.cover}") }
+    }
+    out
+}
+
+/// The room around what the strip holds.
+const PANEL_PAD: f32 = 11.0
+
+/// Between its headings and what is under them.
+const PANEL_GAP: f32 = 9.0
+
+/// A song coming up, with the gap under it.
+const QUEUE_ROW: f32 = 51.0
+
+/// The song playing, as tall as what lights up of a song coming up.
+const QUEUE_NOW: f32 = QUEUE_ROW - SIDE_GAP;
+
+/// The room that keeps what comes next apart from it.
+const NEXT_OVER: f32 = 12.0
+
+/// The room at both ends of a row, inside what marks it. The strip's other parts start and end there too.
+const QUEUE_PAD: f32 = ROW_PAD
+
+/// The room at both ends of a row that lights up under the pointer.
+const ROW_PAD: f32 = 7.0
+
+/// How far down the window the songs coming up start.
+const NEXT_TOP: f32 = TITLE_H + PANEL_HEAD_H + PANEL_PAD + QUEUE_TAG_H + PANEL_GAP + NOW_DOWN;
+
+/// How round a cover in a row is.
+const ROW_ART_R: f32 = 7.0
+
+/// Between a song's words and the three dots.
+const QUEUE_DOTS_GAP: f32 = 4.0
+
+const QUEUE_TAG_H: f32 = 17.0
+
+/// The room for the songs coming up in a window `h` tall: under the strip's head, two headings, the
+/// song playing and the gaps between them.
+fn queue_height(h: f32) -> f32 {
+    std.f32.max(h - TITLE_H - PLAYER_H - PANEL_HEAD_H - 2.0 * PANEL_PAD - 2.0 * QUEUE_TAG_H - NEXT_OVER - QUEUE_NOW - 3.0 * PANEL_GAP, 1.0)
+}

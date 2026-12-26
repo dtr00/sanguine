@@ -1,0 +1,411 @@
+/// Short messages in a stack under the search: what was just done, with Undo where it can be taken back, and what went
+/// wrong. The newest is in front. `view/toasts.blood` draws them.
+namespace sanguine
+
+/// How long one stays, in ns, and how long one does that has a button or says what went wrong.
+const TOAST_NS: u64 = 4_000_000_000
+const TOAST_LONG_NS: u64 = 7_000_000_000
+
+/// How many there are at most, and how many of them show at rest.
+const TOASTS_MOST: u64 = 5
+const TOASTS_SEEN: u64 = 3
+
+const TOAST_H: f32 = BUTTON_TALL
+
+/// Between two that are spread, and how far each peeks out under the one before it at rest.
+const TOAST_GAP: f32 = 7.0
+const TOAST_PEEK: f32 = 7.0
+
+/// How far above its place one starts, and goes when it leaves, and how long the first and the last take.
+const TOAST_DROP: f32 = 8.0
+const TOAST_IN_NS: u64 = 200_000_000
+const TOAST_OUT_NS: u64 = 140_000_000
+
+@derive(Copy, Eq, Show)
+pub enum Tone {
+    Done
+    Failed
+    /// Neither: only something to know.
+    Told
+}
+
+/// One of the things a toast is about: the request the window showed as done, which may yet fail, and what the button does.
+/// It is about `songs` of them, and `many` is the number of a change of several.
+@derive(Eq, Show)
+pub struct Deed { pub of: Option<sanguine.player.Ask> = .None, pub does: Option<Msg> = .None, pub songs: u64 = 1, pub many: u64 = 0 }
+
+/// Where one is: how far below the front of the stack, whether it has its own width and words (1) or only peeks out under
+/// the front one (0), how far back it is, and how much of it is seen.
+@derive(Copy, Eq, Show)
+struct Pose { y: f32, own: f32, back: f32, seen: f32 }
+
+/// A change of place since `from`. Several add up, so that one that turns goes on from where it is.
+@derive(Copy, Eq, Show)
+struct Shift { by: Pose, from: u64, span: u64, quick: bool = false }
+
+@derive(Eq, Show)
+pub struct Toast {
+    pub id: u64
+    pub tone: Tone = .Done
+    pub words: str
+    /// What follows a number when it is said more than once: "songs added to queue". Without it the words stay.
+    pub many: str = ""
+    pub button: str = ""
+    pub deeds: Vec<Deed> = []
+    /// One at a time is there of those that are named alike.
+    pub kind: str = ""
+    /// When it goes, on the toasts' own clock.
+    until: u64 = 0
+    at: Pose = Pose { y: 0.0, own: 1.0, back: 0.0, seen: 1.0 }
+    shifts: Vec<Shift> = []
+}
+
+pub struct Toasts {
+    /// Oldest first.
+    pub list: Vec<Toast> = []
+    /// Those on their way out.
+    gone: Vec<Toast> = []
+    made: u64 = 0
+    /// Whether the pointer is on them, and whether they are spread.
+    pub over: bool = false
+    pub spread: bool = false
+    /// Since when their time stands still, and how long it did before, in ns.
+    held: Option<u64> = .None
+    paused: u64 = 0
+    /// When all are in their places.
+    ends: u64 = 0
+}
+
+/// What can be taken back.
+@derive(Eq, Show)
+pub enum Undo {
+    /// The song that removal `removed` took out of the queue, from place `n` before the song `before`.
+    Unqueued { removed: u64, n: u64, song: Coming, before: (str, str) }
+    /// Songs that were taken out of the queue together.
+    UnqueuedMany { back: Vec<Unqueued> }
+    /// The song that removal `removed` took out of playlist `id`, from before row `before`.
+    Unlisted { removed: u64, id: str, uri: str, before: str, before_copy: u64 }
+    /// Change `asked` of several songs of page `id`: those it took `out`, with their places, and those it `added`.
+    Many { asked: u64, id: str, out: Vec<(u64, u64)>, added: Vec<u64> }
+    /// A playlist taken out of the library, from before `before`.
+    Dropped { list: sanguine.library.Playlist, before: str }
+}
+
+fn Pose.plus(a: Pose, b: Pose, part: f32) -> Pose { Pose { y: a.y + b.y * part, own: a.own + b.own * part, back: a.back + b.back * part, seen: a.seen + b.seen * part } }
+
+/// How much is left of the way. What comes and goes starts fast; what changes places starts gently.
+fn Shift.left(m: Shift, now: u64) -> f32 {
+    if !m.quick { return 1.0 - way(now, m.from, m.span) }
+    if now <= m.from { return 1.0 }
+    if now - m.from >= m.span { return 0.0 }
+    let left = 1.0 - (now - m.from).to_f32() / m.span.to_f32()
+    left * left * left
+}
+
+fn Toast.pose(t: Toast, now: u64) -> Pose {
+    let p = t.at
+    for m in t.shifts { p = p.plus(m.by, m.left(now)) }
+    Pose { own: ui.clamp01(p.own), seen: ui.clamp01(p.seen), ..p }
+}
+
+/// Sends one to `to`.
+fn Toast.go(mut t: Toast, to: Pose, now: u64, span: u64, quick: bool) {
+    t.shifts.retain { m => m.from + m.span > now }
+    if t.at == to { return }
+    if span > 0 { t.shifts.push(Shift { by: t.at.plus(to, -1.0), from: now, span, quick }) } else { t.shifts = [] }
+    t.at = to
+}
+
+/// When it is in its place.
+fn Toast.rests(t: Toast) -> u64 {
+    let end: u64 = 0
+    for m in t.shifts { end = std.num.max(end, m.from + m.span) }
+    end
+}
+
+/// What it says.
+pub fn Toast.says(t: Toast) -> str {
+    let songs: u64 = 0
+    for d in t.deeds { songs += d.songs }
+    if t.many != "" && songs > 1 { "$songs ${t.many}" } else { t.words.clone() }
+}
+
+fn App.toast_clock(s: App) -> u64 { (s.toasts.held ?? s.clock) - s.toasts.paused }
+
+/// Where one that `behind` others are in front of goes.
+fn Toasts.place(all: Toasts, behind: u64) -> Pose {
+    if all.spread { return Pose { y: behind.to_f32() * (TOAST_H + TOAST_GAP), own: 1.0, back: 0.0, seen: 1.0 } }
+    let back = std.num.min(behind, TOASTS_SEEN - 1).to_f32()
+    Pose { y: back * TOAST_PEEK, own: if behind == 0 { 1.0 } else { 0.0 }, back, seen: if behind < TOASTS_SEEN { 1.0 } else { 0.0 } }
+}
+
+/// Sends each to its place, or with `still` puts it there.
+fn App.arrange(mut s: App, still: bool) {
+    let now = s.clock
+    let count = s.toasts.list.len()
+    for i in 0..count {
+        let to = s.toasts.place(count - 1 - i)
+        s.toasts.list[i].go(to, now, if still { 0 } else { TRAVEL_NS }, false)
+    }
+    s.toasts.gone.retain { t => t.rests() > now }
+    s.toasts.ends = 0
+    for t in s.toasts.list { s.toasts.ends = std.num.max(s.toasts.ends, t.rests()) }
+    for t in s.toasts.gone { s.toasts.ends = std.num.max(s.toasts.ends, t.rests()) }
+}
+
+/// Shows `t`. Said again while it is still there, it comes to the front, and its time starts over.
+fn App.toast(mut s: App, move t: Toast) {
+    let still = !s.glides()
+    let found = Option<u64>.None
+    for i in 0..s.toasts.list.len() { if (if t.kind != "" { s.toasts.list[i].kind == t.kind } else { s.toasts.list[i].words == t.words && s.toasts.list[i].tone == t.tone && s.toasts.list[i].button == t.button }) { found = .Some(i) } }
+    t.until = s.toast_clock() + (if t.button != "" || t.tone is .Failed { TOAST_LONG_NS } else { TOAST_NS })
+    if found is .Some(i) {
+        let old = (try s.toasts.list.remove(i)).ok() ?? t.clone()
+        if t.kind == "" { let deeds = old.deeds.clone(); for p in t.deeds { deeds.push(p.clone()) }; t.deeds = move deeds }
+        t.id = old.id
+        t.at = old.at
+        t.shifts = old.shifts.clone()
+    } else {
+        s.toasts.made += 1
+        t.id = s.toasts.made
+        if !still { t.shifts = [Shift { by: Pose { y: 0.0 - TOAST_DROP, own: 0.0, back: 0.0, seen: -1.0 }, from: s.clock, span: TOAST_IN_NS, quick: true }] }
+    }
+    s.toasts.list.push(move t)
+    if s.toasts.list.len() > TOASTS_MOST { s.dismiss(0, still) }
+    s.arrange(still)
+}
+
+fn App.say(mut s: App, words: str, many: str) { s.toast(Toast { id: 0, words: words.clone(), many: many.clone(), deeds: [Deed {}] }) }
+
+/// The same for something the engine was asked `of` and may yet refuse, with Undo when there is a way back.
+fn App.say_done(mut s: App, words: str, many: str, of: sanguine.player.Ask, undo: Option<Undo>) {
+    let does: Option<Msg> = if undo is .Some(what) { .Some(.Undo(what.clone())) } else { .None }
+    s.toast(Toast { id: 0, words: words.clone(), many: many.clone(), button: if does is .Some(_) { "Undo" } else { "" }, deeds: [Deed { of: .Some(of.clone()), does }] })
+}
+
+/// Says that something went wrong and what to do about it: `again` does it once more, where that is one clear thing.
+fn App.say_failed(mut s: App, why: str, fix: str, again: Option<Msg>) {
+    let words = if again is .Some(_) || fix == "" { why.clone() } else { "$why. $fix." }
+    s.toast(Toast { id: 0, tone: .Failed, words, button: if again is .Some(_) { "Try again" } else { "" }, deeds: [Deed { does: again.clone() }] })
+}
+
+/// The same for `words` that say both. `again` goes with a fix that only is to try again.
+fn App.say_words(mut s: App, words: str, again: Option<Msg>) {
+    let (why, fix) = two_sentences(words) ?? (words.clone(), "")
+    if why == UNREACHED { s.offline = true; return }
+    s.say_failed(why, fix, if fix.starts_with("Try again") { again } else { .None })
+}
+
+/// Takes toast `i` away.
+fn App.dismiss(mut s: App, i: u64, still: bool) {
+    let Ok(t) = try s.toasts.list.remove(i) else { return }
+    if still || t.at.seen == 0.0 { return }
+    let now = s.clock
+    t.go(Pose { y: t.at.y - TOAST_DROP, seen: 0.0, ..t.at }, now, TOAST_OUT_NS, true)
+    s.toasts.gone.push(move t)
+}
+
+/// Takes away the toasts that are about nothing any more, after `stays` said which of their deeds still count.
+fn App.keep_deeds(mut s: App, stays: Vec<Vec<bool>>) {
+    let some = false
+    let left: u64 = 0
+    for n in 0..stays.len() {
+        let kept: Vec<Deed> = []
+        for k in 0..stays[n].len() { if stays[n][k] { kept.push(s.toasts.list[left].deeds[k].clone()) } else { some = true } }
+        let none = kept.len() == 0
+        s.toasts.list[left].deeds = move kept
+        if none { s.dismiss(left, s.clock == 0) } else { left += 1 }
+    }
+    if some { s.arrange(s.clock == 0) }
+}
+
+/// The time of some is up.
+fn App.end_toasts(mut s: App) {
+    let now = s.toast_clock()
+    let i: u64 = 0
+    while i < s.toasts.list.len() { if s.toasts.list[i].until <= now { s.dismiss(i, s.clock == 0) } else { i += 1 } }
+    s.arrange(s.clock == 0)
+}
+
+/// When the next one goes, on the host's clock.
+pub fn App.toasts_due(s: App) -> Option<u64> {
+    if s.toasts.held is .Some(_) || s.toasts.list.len() == 0 { return .None }
+    let first = s.toasts.list[0].until
+    for t in s.toasts.list { first = std.num.min(first, t.until) }
+    .Some(first + s.toasts.paused)
+}
+
+/// Notes whether `under`, which the pointer is on, is a part of the stack.
+pub fn App.point_toasts(mut s: App, under: ui.Id) {
+    let on = under == toast_ground_id("ground")
+    for n in 0..s.toasts.list.len() { let id = s.toasts.list[n].id; on = on || under == toast_id(id) || under == toast_button_id(id) || under == toast_ground_id("gap $n") }
+    s.toasts.over = on && !under.is_none()
+}
+
+/// Stops their clock while someone is at them or nobody can see them, and spreads them for someone who is. Answers whether
+/// they look different now.
+pub fn App.tend_toasts(mut s: App) -> bool {
+    let at_them = s.toasts.list.len() > 0 && (s.toasts.over || s.toast_in_focus() is .Some(_))
+    let hold = at_them || s.frame.unseen || s.has_dialog()
+    if hold && s.toasts.held is .None { s.toasts.held = .Some(s.clock) }
+    if !hold && s.toasts.held is .Some(since) {
+        s.toasts.paused += s.clock.saturating_sub(since)
+        s.toasts.held = .None
+    }
+    if at_them == s.toasts.spread { return false }
+    s.toasts.spread = at_them
+    s.arrange(!s.glides())
+    true
+}
+
+/// The toast whose button has the keyboard.
+fn App.toast_in_focus(s: App) -> Option<u64> {
+    if s.focus.is_none() { return .None }
+    for i in 0..s.toasts.list.len() { if toast_button_id(s.toasts.list[i].id) == s.focus { return .Some(i) } }
+    .None
+}
+
+fn App.toast_at(s: App, id: u64) -> Option<u64> {
+    for i in 0..s.toasts.list.len() { if s.toasts.list[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// A press on toast `id` sends it away.
+fn App.drop_toast(mut s: App, id: u64) {
+    let .Some(i) = s.toast_at(id) else { return }
+    s.dismiss(i, !s.glides())
+    s.arrange(!s.glides())
+}
+
+/// Does what the button of toast `id` says, for all it is about, the last first.
+fn App.take_toast(mut s: App, id: u64, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.toast_at(id) else { return }
+    // With the keys on it, it was the keyboard.
+    if s.toast_in_focus() == .Some(i) { s.by_key = true }
+    let by_key = s.by_key
+    let deeds = s.toasts.list[i].deeds.clone()
+    s.drop_toast(id)
+    for n in 0..deeds.len() {
+        if deeds[deeds.len() - 1 - n].does.clone() is .Some(does) { act(mut s, does.clone(), mut cmds) }
+        s.by_key = by_key
+    }
+}
+
+/// Escape sends the front one away, or the one with the keys. Answers whether there was any.
+fn App.shut_toast(mut s: App) -> bool {
+    let count = s.toasts.list.len()
+    if count == 0 { return false }
+    s.drop_toast(s.toasts.list[s.toast_in_focus() ?? count - 1].id)
+    true
+}
+
+fn App.clear_toasts(mut s: App) { s.toasts.list = []; s.toasts.gone = []; s.toasts.over = false }
+
+const UNREACHED: str = "No connection"
+
+/// What the engine and the window say of a song that is passed over.
+const BARRED_WORDS: str = "Explicit songs are off"
+
+/// The engine couldn't do what it was asked `of`. What the window said of that wasn't true.
+pub fn App.went_wrong(mut s: App, why: str, fix: str, of: Option<sanguine.player.Ask>) {
+    if of is .Some(ask) { s.keep_deeds([[d.of != .Some(ask.clone()) for d in t.deeds] for t in s.toasts.list]) }
+    // Some of them may be over since, so it is known by its number.
+    if of is .Some(.RemoveAllFromQueue { asked, .. }) { s.keep_deeds([[!(d.of is .Some(.RemoveAllFromQueue { asked: other, .. }) && other == asked) for d in t.deeds] for t in s.toasts.list]) }
+    // The player bar says that for as long as it lasts.
+    if why == UNREACHED { s.offline = true; return }
+    if why == BARRED_WORDS { s.say_barred(); return }
+    // The settings say it beside the one that was kept.
+    if s.settings && (of is .Some(.Quality(_) | .Tune(_))) { return }
+    // It may have been put back though no answer came, and would be there twice.
+    if of is .Some(.InsertIn { .. }) { s.say_failed(why, "Check the playlist", .None); return }
+    s.say_failed(why, fix, if fix == "Try again" && of is .Some(ask) { s.again(ask) } else { .None })
+}
+
+/// What does the refused request `ask` again.
+fn App.again(s: App, ask: sanguine.player.Ask) -> Option<Msg> {
+    match ask {
+        .BringBack { id, .. } => { for b in s.bringing { if b.list.id == id { return .Some(.Undo(.Dropped { list: b.list.clone(), before: b.before.clone() })) } }; .None }
+        .Like { .. } | .Put { .. } | .RemoveFrom { .. } | .Rename { .. } | .Keep { .. } | .DeletePlaylist(_) | .Queue(_) | .RemoveFromQueue { .. } | .RemoveAllFromQueue { .. } | .Person(_) | .OpenAccountPage(_) | .MoveTo(_) => .Some(.Again(ask.clone()))
+        _ => .None
+    }
+}
+
+/// Asks for `ask` once more, as the person did. The window has taken it back meanwhile.
+fn App.do_again(mut s: App, ask: sanguine.player.Ask, mut cmds: ui.Cmds<Msg>) {
+    match ask {
+        .Like { uri, on } => { if s.library.is_liked(uri) != on { act(mut s, .Like(uri.clone()), mut cmds) } }
+        .Put { id, uri, on } => { if s.library.spot_of(uri) is .Some(spot) && s.standing(id, uri).on != .Some(on) { s.put_song(spot, id, mut cmds) } }
+        .RemoveFrom { id, uri, copy, .. } => { if s.library.find(id) is .Some(i) && s.row_holding(i, uri, copy) is .Some(row) { s.remove_row(i, row, mut cmds) } }
+        .Rename { id, name } => s.rename_list(id, name)
+        .Keep { id, on } => s.keep_list(id.clone(), on)
+        .DeletePlaylist(id) => s.delete_list(id)
+        .MoveTo(id) => s.move_music(id)
+        .RemoveFromQueue { n, uri, uid, .. } => s.unqueue(n, uri, uid, s.by_key, mut cmds)
+        .RemoveAllFromQueue { songs, .. } => {
+            let there: Set<u64> = Set.new()
+            for (n, uri, uid) in songs { if s.queue_place(n, uri, uid) is .Some(i) { let _ = there.insert(i) } }
+            s.unqueue_many([i for i in 0..s.coming() if there.contains(i)], mut cmds)
+        }
+        _ => s.ask(ask.clone())
+    }
+}
+
+/// The row of playlist `i` that is the `copy`-th to hold the song `uri`.
+fn App.row_holding(s: App, i: u64, uri: str, copy: u64) -> Option<u64> {
+    let .Some(spot) = s.library.spot_of(uri) else { return .None }
+    let left = copy
+    for row in 0..s.library.playlists[i].songs.len() { if s.library.playlists[i].songs[row] == spot { if left == 0 { return .Some(row) }; left -= 1 } }
+    .None
+}
+
+/// Takes back what was done.
+fn App.undo(mut s: App, what: Undo) {
+    match what {
+        .Unqueued { removed, n, song, before } => {
+            // It may have come back by itself.
+            if s.queue_place(n, song.song.uri, song.uid) is .Some(_) { return }
+            let (were, sight) = (s.up_next.clone(), s.sight(.Queue, QUEUE_ROW))
+            s.come_again(n, song, before)
+            let asked = s.note_edit(n, song.song.uri, song.uid, .Returned { song: song.clone(), before: before.clone() })
+            s.follow_queue(were, sight, NO_ROW)
+            s.ask(.PutBack { removed, asked })
+        }
+        .Unlisted { removed, id, uri, before, before_copy } => {
+            let .Some(i) = s.library.find(id) else { return }
+            if s.library.spot_of(uri) is .Some(spot) && s.has_songs_of(i) {
+                let at = (if before == "" { Option<u64>.None } else { s.row_holding(i, before, before_copy) }) ?? s.library.playlists[i].songs.len()
+                s.library.playlists[i].songs.insert(at, spot) ?? ()
+                if i == s.open && s.query == "" { s.refresh_rows() }
+            }
+            s.ask(.InsertIn { id: id.clone(), uri: uri.clone(), before: before.clone(), before_copy, removed })
+        }
+        .UnqueuedMany(back) => s.requeue_many(back)
+        .Many { asked, id, out, added } => s.undo_many(asked, id, out, added)
+        .Dropped { list, before } => {
+            let open = s.open_id()
+            let (were, sight) = (s.list_rows(), s.sight(.Lists, s.side_row()))
+            s.changing.retain { c => c.id != list.id || !(c.to is .Gone) }
+            s.bringing.push(Bringing { list: list.clone(), before: before.clone() })
+            s.library.bring(list, before)
+            s.set_deleted(list.id, false)
+            if s.library.find(open) is .Some(at) { s.open = at }
+            s.follow_lists(were, sight)
+            s.scroll_to(s.scroll)
+            s.card_changed()
+            s.ask(.BringBack { id: list.id.clone(), before: before.clone() })
+        }
+    }
+}
+
+/// A playlist on its way back into the library, which lists made before that don't have.
+@derive(Eq, Show)
+pub struct Bringing { list: sanguine.library.Playlist, before: str }
+
+/// Other music was chosen, or the engine started anew, so a removed song has no place to go back to.
+fn App.drop_queue_undos(mut s: App) { s.keep_deeds([[!(d.does is .Some(.Undo(.Unqueued { .. } | .UnqueuedMany(_)))) for d in t.deeds] for t in s.toasts.list]) }
+
+/// Playlists that are gone take the songs that could be put back in them along.
+fn App.forget_unlisted(mut s: App) {
+    let there = [p.id.clone() for p in s.library.playlists]
+    s.keep_deeds([[!(d.does is .Some(.Undo(.Unlisted { id, .. } | .Many { id, .. })) && !there.contains(id)) for d in t.deeds] for t in s.toasts.list])
+}

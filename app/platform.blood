@@ -1,0 +1,58 @@
+/// What differs from one operating system to the next, for the window: where Sanguine keeps its
+/// files, what the engine's program is called, and how background tasks wake the window. The
+/// folder must match `data_home` in `engine/src/platform/`.
+namespace sanguine.platform
+
+/// Sanguine's folder for what must last, the one the engine uses too. Nothing when the system
+/// doesn't say where this person's files are.
+pub fn data_home() -> Option<str> needs { std.sys.Env } {
+    match std.os.target() {
+        .Windows => {
+            let local = std.sys.Env.var("LOCALAPPDATA") ?? ""
+            if local != "" { return .Some(std.path.join(local, "Sanguine")) }
+            let profile = std.sys.Env.var("USERPROFILE") ?? ""
+            if profile == "" { .None } else { .Some(std.path.join(std.path.join(std.path.join(profile, "AppData"), "Local"), "Sanguine")) }
+        }
+        .MacOs => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if home == "" { .None } else { .Some(std.path.join(home, "Library/Application Support/Sanguine")) }
+        }
+        _ => {
+            let home = std.sys.Env.var("HOME") ?? ""
+            if home == "" { .None } else { .Some(std.path.join(home, ".local/share/sanguine")) }
+        }
+    }
+}
+
+pub fn engine_name() -> str {
+    if std.os.target() is .Windows { "sanguine-engine.exe" } else { "sanguine-engine" }
+}
+
+/// The file called `name` in the folder that holds `program`. The plain `std.path.parent` only
+/// understands `/`, and Windows gives a program's own path with `\`.
+pub fn beside(flavor: std.path.PathFlavor, program: str, name: str) -> str {
+    std.path.join_in(flavor, std.path.parent_in(flavor, program) ?? ".", name)
+}
+
+/// Whether the window can be woken by a socket. Windows' window layer can't watch one, so there
+/// the window looks for news on a timer instead.
+pub fn wakes_on_socket() -> bool { !(std.os.target() is .Windows) }
+
+/// The file that shows what the program `pid` writes, where the system has one that can be waited on. With
+/// it the engine's task sleeps until the engine says something. Without it, it looks on a timer.
+pub fn output_of(pid: u32) -> Option<str> {
+    if std.os.target() is .Linux { .Some("/proc/$pid/fd/1") } else { .None }
+}
+
+/// How many pictures the window may hold. Its own drawing on Linux has room for 1,024, and the graphics card's elsewhere for
+/// 256. The rest is room for new ones to arrive before old ones go, and for the logo.
+pub fn pictures() -> u64 { if std.os.target() is .Linux { 960 } else { 230 } }
+
+/// How many bytes the window keeps a picture of `n` pixels in: its own drawing keeps large ones in half the room.
+pub fn picture_bytes(n: u64, small: bool) -> u64 { if !(std.os.target() is .Linux) { n * 4 } else if small { n * 3 } else { n * 3 / 2 } }
+
+/// How often the window looks for news where nothing can wake it.
+pub const LOOK_MS: i64 = 50
+
+/// Whether the window mixes the pixels of soft light finely and puts grain over them: its own drawing on Linux does.
+pub fn fine_light() -> bool { std.os.target() is .Linux }

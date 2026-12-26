@@ -1,0 +1,499 @@
+namespace sanguine
+
+/// A song with a cover of its own.
+priv fn covered(uri: str) -> sanguine.library.Song {
+    let s = song(uri)
+    s.cover = "cover $uri"
+    s
+}
+
+priv fn album(n: u64) -> sanguine.library.Album { sanguine.library.Album { id: "spotify:album:$n", name: "Album $n", cover: "album cover $n" } }
+
+/// Signed in, with two songs liked and `n` playlists called p0, p1 and so on, none of them opened.
+priv fn unopened(n: u64) -> App {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    let some: Vec<sanguine.library.Playlist> = []
+    for i in 0..n { some.push(sanguine.library.Playlist { name: "List $i", id: "p$i", cover: "list cover $i", state: .Waiting }) }
+    s.set_playlists(some)
+    s.add_songs("liked", "", [covered("a"), covered("b")], true, true)
+    s.now_ms = 10_000_000
+    at_liked(mut s)
+    s
+}
+
+priv fn link(id: str) -> Option<Link> { .Some(Link { id: id.clone(), cover: "" }) }
+
+/// The pointer comes to the link to `id` and rests there.
+priv fn rest_on(mut s: App, id: str) {
+    s.point_at(link(id), false)
+    on(mut s, .PointerRests)
+}
+
+priv fn guessed(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in s.asks { if a is .Guess(id) { out.push(id.clone()) } }
+    out
+}
+
+test "a page is loaded once the pointer rests on its link, and crossing links loads nothing" {
+    let s = unopened(3)
+    for id in ["p0", "p1", "p2"] {
+        s.point_at(link(id), false)
+        assert s.aimed() == .Some(id.clone())
+    }
+    s.point_at(.None, false)
+    on(mut s, .PointerRests)
+    assert s.aimed() is .None && s.asks.len() == 0
+    rest_on(mut s, "p1")
+    assert s.asks == [sanguine.player.Ask.Guess("p1")]
+    // It isn't waited on or asked for again while the pointer stays.
+    assert s.aimed() is .None
+    on(mut s, .PointerRests)
+    assert s.asks.len() == 1
+}
+
+test "a hand that slows down is ahead of itself, and one that races by or creeps isn't" {
+    let t = Trail {}
+    assert t.follow(0.0, 100.0, 1_000) is .None
+    // At full speed.
+    assert t.follow(30.0, 100.0, 1_010) is .None && t.follow(60.0, 100.0, 1_020) is .None
+    // At half of it, 90 ms from its end.
+    let .Some((x, y)) = t.follow(75.0, 100.0, 1_030) else { assert false; return }
+    assert std.f32.abs(x - 210.0) < 0.1 && y == 100.0
+    // Not moved, creeping, and moving anew after a rest.
+    assert t.follow(75.0, 100.0, 1_040) is .None && t.follow(76.0, 100.0, 1_050) is .None
+    assert t.follow(90.0, 100.0, 2_000) is .None && t.follow(110.0, 100.0, 2_010) is .None
+}
+
+test "a press doesn't wait for the pointer to rest" {
+    let s = unopened(2)
+    s.point_at(link("p1"), true)
+    assert guessed(s) == ["p1"]
+}
+
+test "a page that is ready opens whole, without asking for it" {
+    let s = unopened(2)
+    rest_on(mut s, "p1")
+    s.add_songs("p1", "", [song("c"), song("d")], true, true)
+    s.guess_over("p1", true)
+    // Until then nothing of it is in the library.
+    assert s.library.songs.len() == 2 && s.library.playlists[2].state == sanguine.library.Fill.Waiting
+    on(mut s, .Open(2))
+    assert s.rows.len() == 2 && !s.waits() && s.library.songs.len() == 4
+    assert s.asks == [sanguine.player.Ask.Guess("p1")]
+    assert s.guesses.ready.len() == 0
+}
+
+test "an artist's albums are ready with the songs" {
+    let s = unopened(1)
+    let ann = "spotify:artist:ann"
+    rest_on(mut s, ann)
+    s.set_albums(ann, "ann photo", [album(1)])
+    s.add_songs(ann, "", [song("c")], true, true)
+    s.guess_over(ann, true)
+    assert s.albums().len() == 0 && s.library.find(ann) is .None
+    on(mut s, .Visit { id: ann.clone(), name: "Ann", cover: "" })
+    assert s.albums().len() == 1 && s.rows.len() == 1 && s.asks[1] == sanguine.player.Ask.Listeners(ann) && s.asks.len() == 2
+}
+
+test "a page opened while it is being guessed is asked for too, and shows whichever comes first" {
+    let s = unopened(2)
+    rest_on(mut s, "p1")
+    on(mut s, .Open(2))
+    // The engine knows that it is reading it and doesn't ask Spotify twice, and the person waits behind nothing.
+    assert s.waits() && s.asks == [sanguine.player.Ask.Guess("p1"), sanguine.player.Ask.Load("p1")]
+    s.add_songs("p1", "", [song("c")], true, true)
+    s.guess_over("p1", true)
+    assert s.rows.len() == 1 && s.asks.len() == 2 && !s.waits()
+}
+
+test "a saved list that comes in parts is whole on the page, wherever it was opened on the way" {
+    for before in 0..4u64 {
+        let s = unopened(2)
+        rest_on(mut s, "p1")
+        for part in 0..4u64 {
+            if part == before {
+                on(mut s, .Open(2))
+                assert s.rows.len() == 0 && s.waits() && s.count_text() == ""
+            }
+            let _ = s.take_songs("p1", "", [covered("c$part")], part == 0, part == 3, part < 3)
+            // Before it is opened, Liked Songs is on screen.
+            if part >= before { assert s.rows.len() == (if part == 3 { 4 } else { 0 }) }
+        }
+        s.guess_over("p1", true)
+        assert [s.library.uri(i) for i in s.rows] == ["c0", "c1", "c2", "c3"]
+    }
+}
+
+test "Home and the hearts wait for the last part of the saved Liked Songs" {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    s.set_playlists([])
+    let some = [covered("a$n") for n in 0..8u64]
+    for song in mut some { song.artist_uri = "spotify:artist:x"; song.album_uri = "spotify:album:x" }
+    let before = s.home.rev
+    assert !s.take_songs("liked", "", [some[n].clone() for n in 0..4u64], true, false, true)
+    assert s.home.rev == before && s.home.shelves.len() == 0 && !s.library.is_liked("a0")
+    assert s.take_songs("liked", "", [some[n].clone() for n in 4..8u64], false, true, false)
+    assert s.library.is_liked("a0") && s.library.is_liked("a7") && s.home.settled && s.library.playlists[0].songs.len() == 8
+    let whole = App.signed_in()
+    whole.set_account("in", "", "")
+    whole.set_playlists([])
+    whole.add_songs("liked", "", some, true, true)
+    assert s.home.shelves == whole.home.shelves && s.home.shortcuts == whole.home.shortcuts && s.home.shelves.len() > 0
+}
+
+test "a page that is only a saved copy opens at once and is then asked about, and one that never came is forgotten" {
+    let s = unopened(3)
+    rest_on(mut s, "p1")
+    s.add_songs("p1", "", [song("c")], true, true)
+    s.guess_over("p1", false)
+    on(mut s, .Open(2))
+    assert s.rows.len() == 1 && s.asks == [sanguine.player.Ask.Guess("p1"), sanguine.player.Ask.Load("p1")]
+    s = unopened(3)
+    rest_on(mut s, "p1")
+    s.guess_over("p1", false)
+    assert s.guesses.ready.len() == 0 && s.guesses.out.len() == 0
+    on(mut s, .Open(2))
+    assert s.asks[1] == sanguine.player.Ask.Load("p1")
+}
+
+test "only so many pages are held, and the oldest goes first" {
+    let s = unopened(MOST_READY + 3)
+    for i in 0..MOST_READY + 3 {
+        rest_on(mut s, "p$i")
+        s.add_songs("p$i", "", [song("c")], true, true)
+        s.guess_over("p$i", true)
+    }
+    assert s.guesses.ready.len() == MOST_READY && s.guesses.ready[0].link.id == "p3"
+}
+
+test "nothing is guessed without an account, of what is here, or of Liked Songs" {
+    let s = unopened(2)
+    rest_on(mut s, "liked")
+    s.add_songs("p0", "", [song("c")], true, true)
+    rest_on(mut s, "p0")
+    rest_on(mut s, "")
+    assert s.asks.len() == 0
+    // What is saved is there without a connection.
+    s.set_account("connecting", "", "")
+    rest_on(mut s, "p1")
+    assert s.asks == [sanguine.player.Ask.Guess("p1")]
+}
+
+test "an artist's saved page opens whole and is then asked about once" {
+    let s = unopened(1)
+    let ann = "spotify:artist:ann"
+    s.point_at(link(ann), true)
+    on(mut s, .PointerRests)
+    s.set_albums(ann, "photo", [album(1)])
+    s.add_songs(ann, "", [song("c")], true, true)
+    s.guess_over(ann, false)
+    s.asks = []
+    on(mut s, .Visit { id: ann.clone(), name: "Ann", cover: "" })
+    assert s.rows.len() == 1 && s.albums().len() == 1 && s.songs_part() == .Here && s.rest_part() == .Here
+    assert s.asks == [sanguine.player.Ask.Listeners(ann.clone()), sanguine.player.Ask.Load(ann.clone())]
+}
+
+test "who made a page is there with it" {
+    let s = unopened(1)
+    let one = "spotify:album:1"
+    s.point_at(link(one), true)
+    s.set_maker(one, "Ann", "spotify:artist:ann", 1999, "ep")
+    s.add_songs(one, "", [song("c")], true, true)
+    s.guess_over(one, true)
+    on(mut s, .Visit { id: one.clone(), name: "One", cover: "" })
+    let p = s.library.playlists[s.open]
+    assert (p.by.clone(), p.by_uri.clone(), p.year, p.kind.clone()) == ("Ann", "spotify:artist:ann", 1999, "ep")
+    assert s.asks == [sanguine.player.Ask.Guess(one.clone())]
+    // So is whether a person's playlist is public.
+    let theirs = "spotify:playlist:1"
+    s.point_at(link(theirs), true)
+    s.set_maker(theirs, "Ben", "spotify:user:ben", 0, "", .Some(false))
+    on(mut s, .Visit { id: theirs, name: "Theirs", cover: "" })
+    assert s.library.playlists[s.open].public == .Some(false)
+}
+
+test "the lyrics are asked for with the press on their button, and the queue when the pointer comes" {
+    let s = unopened(0)
+    for id in [lyrics_id(), queue_id()] {
+        s.come_near(id, true)
+        assert s.asks.len() == 0 && s.aimed() is .None
+    }
+    s.come_near(ui.Id.none(), false)
+    s.heard(playing("spotify:track:a", .Playing))
+    s.asks = []
+    s.come_near(lyrics_id(), false)
+    // Until then they are the first thing on the list of what may be opened.
+    assert s.asks.len() == 0 && s.wishes()[0] == "lyrics spotify:track:a"
+    s.come_near(lyrics_id(), true)
+    assert s.asks == [sanguine.player.Ask.Lyrics("spotify:track:a")]
+    s.asks = []
+    on(mut s, .ToggleLyrics)
+    s.want_lyrics()
+    assert s.asks.len() == 0
+    s.set_queue(lined_up([covered("n")], ["context"]))
+    let before = s.cover_stamp()
+    s.come_near(queue_id(), false)
+    s.come_near(queue_id(), false)
+    assert s.asks == [sanguine.player.Ask.ShowQueue] && s.cover_stamp() != before && s.wanted_covers().contains("${SMALL}cover n")
+    s.come_near(ui.Id.none(), false)
+    assert s.cover_stamp() == before
+}
+
+/// What the engine was told to read ahead, each time it was, with whether anyone sees the window and has it in use.
+priv fn warmed(s: App) -> Vec<(Vec<str>, bool, bool)> {
+    let out: Vec<(Vec<str>, bool, bool)> = []
+    for a in s.asks { if a is .Warm { ids, seen, front } { out.push((ids.clone(), seen, front)) } }
+    out
+}
+
+test "what is on screen is wished for in the order it is likely, each once, and told only when it changed" {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    s.view_h = OPEN_H
+    let lists: Vec<sanguine.library.Playlist> = []
+    for i in 0..40u64 { lists.push(sanguine.library.Playlist { name: "List $i", id: "spotify:playlist:$i", state: .Waiting }) }
+    s.set_playlists(lists)
+    s.add_songs("liked", "", [], true, true)
+    s.set_theirs([Shelf { key: "shortcuts", title: "", things: [Thing { id: "liked", name: "Liked" }, Thing { id: "spotify:album:short", name: "Short" }] }, Shelf { key: "made", title: "Made", things: [Thing { id: "spotify:playlist:0", name: "List 0" }, Thing { id: "spotify:artist:made", name: "Made" }] }])
+    s.go_home()
+    let p = playing("spotify:track:a", .Playing)
+    p.track.artist_uri = "spotify:artist:ann"
+    p.track.album_uri = "spotify:album:one"
+    s.heard(p)
+    s.set_queue([Coming { song: song("spotify:track:b"), from: "context", uid: "" }])
+    s.asks = []
+    s.wish(true)
+    let all = warmed(s)
+    assert all.len() == 1 && all[0].1 && all[0].2
+    let ids = all[0].0.clone()
+    assert ids[..5] == ["lyrics spotify:track:a", "lyrics spotify:track:b", "spotify:artist:ann", "spotify:album:one", "spotify:album:short"]
+    assert ids[5..8] == ["spotify:playlist:0", "spotify:playlist:1", "spotify:artist:made"] && ids[ids.len() - 1] == "own"
+    // Those out of sight in the library aren't among them, nor is anything twice or that has no page to read.
+    assert !ids.contains("spotify:playlist:39") && !ids.contains("liked") && !ids.contains("home")
+    for i in 0..ids.len() { for j in 0..i { assert ids[i] != ids[j] } }
+    s.wish(true)
+    s.now_ms += 1_000
+    s.wish(true)
+    assert warmed(s).len() == 1
+    s.wish(false)
+    assert warmed(s).len() == 2 && !warmed(s)[1].2
+    // Nobody sees it, so nothing is asked for.
+    s.frame.unseen = true
+    s.wish(false)
+    assert warmed(s)[2] == ([], false, false)
+    s.frame.unseen = false
+    s.wish(true)
+    // The engine started again has forgotten.
+    s.asks = []
+    s.engine_down("The player stopped. It’s starting again.")
+    s.wish(true)
+    assert warmed(s).len() == 1
+}
+
+test "the radio of a song is wished for once it has played for a while, and nothing else on a page that is on its way" {
+    let s = unopened(1)
+    s.heard(playing("spotify:track:a", .Playing))
+    s.player.pin(0, s.now_ms)
+    assert !s.wishes().contains("radio spotify:track:a")
+    s.player.pin(RADIO_AFTER, s.now_ms)
+    let ids = s.wishes()
+    assert ids[ids.len() - 1] == "radio spotify:track:a"
+    on(mut s, .Search("words"))
+    assert s.wishes() == ["lyrics spotify:track:a"]
+    s.add_songs("search", "words", [song("z")], true, true)
+    s.take_found("words", Hits { top: .Some(Top { thing: Thing { id: "spotify:artist:best", name: "Best" } }), albums: [Thing { id: "spotify:album:found", name: "Found" }] }, [])
+    let ids = s.wishes()
+    assert ids.contains("spotify:artist:best") && ids.contains("spotify:album:found")
+}
+
+test "what the keyboard is at in a menu is as good as pointed at" {
+    let s = unopened(2)
+    s.menu = Menu { open: true, items: [choice(.Radio, "Go to song radio", .Visit { id: "radio:spotify:track:a", name: "A", cover: "" }), choice(.Disc, "Go to album", .Visit { id: "spotify:album:one", name: "One", cover: "c" })] }
+    assert s.menu_link() is .None
+    s.menu.at = .Some(1)
+    assert s.menu_link() == .Some(Link { id: "spotify:album:one", cover: "c" })
+    s.guess(Link { id: "spotify:album:one", cover: "c" })
+    s.guess(Link { id: "spotify:album:one", cover: "c" })
+    assert s.wishes()[..2] == ["radio spotify:track:a", "spotify:album:one"]
+    // A radio has no address yet, so there is nothing to ask for.
+    s.guess(Link { id: "radio:spotify:track:a", cover: "" })
+    assert s.asks == [sanguine.player.Ask.Guess("spotify:album:one")]
+}
+
+test "an engine that stopped leaves no guess waiting" {
+    let s = unopened(3)
+    rest_on(mut s, "p0")
+    s.engine_down("The player stopped. It’s starting again.")
+    assert s.guesses.out.len() == 0 && s.guesses.ready.len() == 0
+    rest_on(mut s, "p1")
+    on(mut s, .Open(2))
+    s.asks = []
+    s.engine_down("The player stopped. It’s starting again.")
+    assert s.asks == [sanguine.player.Ask.Load("p1")]
+}
+
+test "the covers of the pages that are ready are wanted, and the newest artist's first albums" {
+    let s = unopened(0)
+    let ann = "spotify:artist:ann"
+    s.point_at(.Some(Link { id: ann.clone(), cover: "face" }), true)
+    let albums: Vec<sanguine.library.Album> = []
+    for i in 0..40u64 { albums.push(album(i)) }
+    let before = s.cover_stamp()
+    s.set_albums(ann, "ann photo", move albums)
+    assert s.cover_stamp() != before
+    let wanted = s.wanted_covers()
+    assert wanted.contains("face") && wanted.contains("album cover 0") && !wanted.contains("album cover 20")
+    s.guess_over(ann, true)
+    s.point_at(.Some(Link { id: "spotify:album:9", cover: "nine" }), true)
+    assert s.wanted_covers().contains("face") && !s.wanted_covers().contains("album cover 0")
+}
+
+test "the covers of the first songs are ready with the page, but not an album's" {
+    let s = unopened(2)
+    rest_on(mut s, "p0")
+    let songs: Vec<sanguine.library.Song> = []
+    for i in 0..60u64 { songs.push(covered("n$i")) }
+    let before = s.cover_stamp()
+    s.add_songs("p0", "", songs, true, true)
+    assert s.cover_stamp() != before
+    assert s.wanted_covers().contains("${SMALL}cover n0") && !s.wanted_covers().contains("${SMALL}cover n40")
+    s.guess_over("p0", true)
+    rest_on(mut s, "spotify:album:1")
+    s.add_songs("spotify:album:1", "", songs, true, true)
+    assert !s.wanted_covers().contains("${SMALL}cover n0")
+}
+
+test "an artist's page asks for the covers in sight, and for more as it is scrolled" {
+    let s = unopened(0)
+    on(mut s, .Visit { id: "spotify:artist:ann", name: "Ann", cover: "" })
+    let albums: Vec<sanguine.library.Album> = []
+    for i in 0..60u64 { albums.push(album(i)) }
+    s.set_albums("spotify:artist:ann", "photo", move albums)
+    // On their way before they show.
+    assert s.wanted_covers().contains("photo") && s.wanted_covers().contains("album cover 0")
+    s.add_songs("spotify:artist:ann", "", [song("c")], true, true)
+    assert s.wanted_covers().contains("photo") && s.wanted_covers().contains("album cover 0") && !s.wanted_covers().contains("album cover 20")
+    let before = s.cover_stamp()
+    on(mut s, .ToggleAlbums)
+    assert s.cover_stamp() != before && s.wanted_covers().contains("album cover 6") && !s.wanted_covers().contains("album cover 59")
+    let before = s.cover_stamp()
+    s.scroll_to(99_999.0)
+    assert s.cover_stamp() != before && s.wanted_covers().contains("album cover 59") && !s.wanted_covers().contains("album cover 6")
+}
+
+test "a search that was answered isn't made again on the way back" {
+    let s = unopened(1)
+    on(mut s, .Search("words"))
+    s.add_songs("search", "words", [song("z")], true, true)
+    s.take_found("words", Hits {}, [])
+    s.asks = []
+    on(mut s, .Open(0))
+    on(mut s, .Back)
+    assert s.rows.len() == 1 && !s.looking && s.asks.len() == 0
+    on(mut s, .Search("other"))
+    on(mut s, .Open(0))
+    on(mut s, .Back)
+    assert s.looking && s.asks == [ask_for("other", .Songs), ask_for("other", .Rest)]
+}
+
+test "shapes show at once for what only Spotify has, and after a moment for what may be here" {
+    let s = unopened(2)
+    s.now_ms = 1_000_000
+    on(mut s, .Open(1))
+    assert s.waits() && s.count_text() == "" && s.songs_part() == .Blank && s.shapes_in() == .Some(BONES_AFTER)
+    s.now_ms += BONES_AFTER
+    assert s.songs_part() == .Bones && s.shapes_in() is .None
+    // What comes isn't held back for them.
+    s.add_songs("p0", "", [song("c")], true, true)
+    s.end_wait()
+    assert s.songs_part() == .Here && !s.late && s.count_text() == "1 song  ·  3 min"
+    on(mut s, .Open(2))
+    assert s.count_text() == "" && s.songs_part() == .Blank
+    s.add_songs("p1", "", [song("c")], true, false)
+    assert s.songs_part() == .Here && s.count_text() == "1 song  ·  3 min"
+    on(mut s, .WordsDue)
+    assert s.count_text() == "1 song  ·  3 min" && s.loads_more()
+    // A radio may have been found before.
+    on(mut s, .Visit { id: "radio:spotify:track:a", name: "Radio", cover: "" })
+    assert s.songs_part() == .Blank
+    s.now_ms += BONES_AFTER
+    assert s.songs_part() == .Bones
+}
+
+test "a page that was asked for while the pointer was on its link has its shapes that much sooner" {
+    let s = unopened(2)
+    s.now_ms = 1_000_000
+    s.point_at(.Some(Link { id: "p0", cover: "" }), true)
+    s.now_ms += BONES_AFTER
+    on(mut s, .Open(1))
+    assert s.waits() && s.songs_part() == .Bones
+}
+
+/// The link under the pointer when it is in the middle of the part `id`.
+priv fn found_at(mut s: App, id: ui.Id) -> str {
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(512, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(r) = w.rect_of(id) else { return "no such part" }
+    w.input_with(mut s, .Move { x: r.x + 3.0, y: r.y + r.h / 2.0 }, show, update_into)
+    match s.link_at(w.hovered()) { .Some(l) => l.id.clone(), .None => "none" }
+}
+
+test "every kind of link is known by the part of the window the pointer is on" {
+    let s = unopened(3)
+    let body = ui.key("root").child("body")
+    let lists = body.child("side").child("covers").child("lists")
+    let cells = body.child("page").child("songs_area").child("songs").index(1).child("cells")
+    for shut in [false, true] {
+        s.side_shut = shut
+        assert found_at(mut s, lists.index(2).child("row")) == "p1"
+    }
+    s.side_shut = false
+    assert found_at(mut s, cells.child("what").child("song").child("artist")) == "spotify:artist:ann"
+    assert found_at(mut s, cells.child("album_cell").child("album")) == "spotify:album:x"
+    // The song itself plays; it leads nowhere.
+    assert found_at(mut s, cells.child("what").child("song").child("title")) == "none"
+    on(mut s, .Visit { id: "spotify:artist:ann", name: "Ann", cover: "" })
+    let albums: Vec<sanguine.library.Album> = []
+    for i in 0..14u64 { albums.push(album(i)) }
+    s.set_albums("spotify:artist:ann", "", move albums)
+    s.add_songs("spotify:artist:ann", "", [song("c")], true, true)
+    s.view_h = OPEN_H
+    assert found_at(mut s, artist_id().child("tiles").index(0).index(1)) == "spotify:album:1"
+    assert found_at(mut s, artist_id().child("middle").child("cards").child("latest").child("card")) == "spotify:album:0"
+    on(mut s, .ToggleAlbums)
+    s.scroll_to(300.0)
+    let across = tiles_across(s.page_width(OPEN_W))
+    assert found_at(mut s, artist_id().child("tiles").index(1).index(across + 1)) == "spotify:album:${across + 1}"
+}
+
+test "an open menu stays while pages are loaded ahead" {
+    let s = unopened(3)
+    on(mut s, .ToggleMenu)
+    for m in [Msg.PointerRests, .WordsDue] {
+        on(mut s, m.clone())
+        assert s.menu.open
+    }
+}
+
+test "a page loaded early plays from its menu, whether it is all here or still on its way" {
+    for whole in [true, false] {
+        let s = unopened(2)
+        rest_on(mut s, "p1")
+        if whole {
+            s.add_songs("p1", "", [covered("c")], true, true)
+            s.guess_over("p1", true)
+        }
+        s.asks = []
+        on(mut s, .PlayList { id: "p1", name: "List 1", cover: "" })
+        if !whole {
+            assert s.asks == [sanguine.player.Ask.Load("p1")] && s.play_next == "p1"
+            s.asks = []
+            s.add_songs("p1", "", [covered("c")], true, true)
+        }
+        assert s.asks[0] == sanguine.player.Ask.PlayFrom { context: "p1", uri: "c", copy: 0 } && s.play_next == ""
+    }
+}

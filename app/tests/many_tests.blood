@@ -1,0 +1,71 @@
+/// All songs of a list go into a playlist.
+namespace sanguine
+
+/// Two playlists of the person's own, `a` with songs 1 to 3 and `b` with song 2, and an album that isn't here yet.
+priv fn two_lists() -> App {
+    let s = real()
+    for (id, first, end) in [("spotify:playlist:a", 1u64, 4u64), ("spotify:playlist:b", 2, 3)] {
+        s.library.playlists.push(sanguine.library.Playlist { name: "P $id", id: id.clone(), mine: true })
+        s.add_songs(id, "", [song("spotify:track:$n") for n in first..end], true, true)
+    }
+    s.asks = []
+    s
+}
+
+priv fn uris_in(s: App, id: str) -> Vec<str> { let .Some(i) = s.library.find(id) else { return [] }; [s.library.uri(spot) for spot in s.library.playlists[i].songs] }
+
+test "all songs of a playlist go into another from its menu, each once, and none are taken out" {
+    let s = two_lists()
+    s.open_menu(.List("spotify:playlist:a"), 100.0, 100.0, 90.0)
+    assert [c.words.clone() for c in s.menu.items].contains("Add to playlist")
+    // Not into itself.
+    let into = [c.does.clone() for c in s.menu.lists]
+    assert into.contains(Msg.PutMany("spotify:playlist:b")) && !into.contains(Msg.PutMany("spotify:playlist:a"))
+    on(mut s, .PutMany("spotify:playlist:b"))
+    assert uris_in(s, "spotify:playlist:b") == ["spotify:track:2", "spotify:track:1", "spotify:track:3"] && uris_in(s, "spotify:playlist:a").len() == 3
+    let asked = s.asks.len()
+    // Again, there is nothing to add.
+    on(mut s, .PutMany("spotify:playlist:b"))
+    assert uris_in(s, "spotify:playlist:b").len() == 3 && s.asks.len() == asked
+}
+
+test "a list that isn't here yet is read first, and then its songs go in" {
+    let s = two_lists()
+    s.open_menu(.Page { id: "spotify:album:1", name: "One", cover: "c" }, 100.0, 100.0, 90.0)
+    on(mut s, .PutMany("spotify:playlist:b"))
+    on(mut s, .PutMany("spotify:playlist:b"))
+    assert s.asks == [sanguine.player.Ask.Load("spotify:album:1")] && s.list_puts.len() == 1
+    s.add_songs("spotify:album:1", "", [song("spotify:track:8")], true, false)
+    assert uris_in(s, "spotify:playlist:b").len() == 1
+    s.add_songs("spotify:album:1", "", [song("spotify:track:9")], false, true)
+    assert uris_in(s, "spotify:playlist:b") == ["spotify:track:2", "spotify:track:8", "spotify:track:9"] && s.list_puts.len() == 0
+    // One that can't be had says so, and can be tried again.
+    s.open_menu(.Page { id: "spotify:album:2", name: "Two", cover: "c" }, 100.0, 100.0, 90.0)
+    on(mut s, .PutMany("spotify:playlist:b"))
+    s.songs_failed("spotify:album:2", "No")
+    assert s.list_puts.len() == 0 && s.toasts.list.len() > 0
+}
+
+test "artists, empty playlists and radios that are looked for have no songs to give" {
+    let s = two_lists()
+    s.library.playlists.push(sanguine.library.Playlist { name: "E", id: "spotify:playlist:e", mine: true, state: .Done })
+    for id in ["spotify:artist:ann", "spotify:playlist:e", "${RADIO}spotify:track:1", ME] { assert !s.gives_songs(id) }
+    for id in ["spotify:playlist:a", "spotify:playlist:elsewhere", "spotify:album:1"] { assert s.gives_songs(id) }
+}
+
+test "a playlist that couldn't be made with the songs of a list has them when it is tried again" {
+    let s = two_lists()
+    s.open_menu(.Page { id: "spotify:album:1", name: "One", cover: "c" }, 100.0, 100.0, 90.0)
+    on(mut s, .NewPlaylistWithMany)
+    on(mut s, .Naming("Fresh"))
+    on(mut s, .CreatePlaylist)
+    on(mut s, .NotMade { name: "Fresh", why: "Couldn’t create the playlist. Try again." })
+    assert s.new_from == "spotify:album:1"
+    // The same when it is tried again later, as something was being typed.
+    on(mut s, .CreatePlaylist)
+    on(mut s, .Search("words"))
+    on(mut s, .NotMade { name: "Fresh", why: "Couldn’t create the playlist. Try again." })
+    assert s.naming is .None
+    on(mut s, .TakeToast(s.toasts.list[s.toasts.list.len() - 1].id))
+    assert s.naming == .Some("Fresh") && s.new_from == "spotify:album:1"
+}

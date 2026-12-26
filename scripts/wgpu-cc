@@ -1,0 +1,4 @@
+#!/bin/sh
+# Clang wrapper that points Blood's ui package at a wgpu-native v29 install.
+prefix="${WGPU_NATIVE:-$HOME/.local/wgpu-native}"
+exec clang -DUI_LINUX_HAS_WGPU=1 -isystem "$prefix/include" -L"$prefix/lib" -Wl,-rpath,'$ORIGIN/lib' -Wl,-rpath,"$prefix/lib" "$@"

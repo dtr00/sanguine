@@ -1,0 +1,289 @@
+namespace sanguine
+
+priv fn list(names: Vec<str>) -> Vec<sanguine.library.Playlist> {
+    let out: Vec<sanguine.library.Playlist> = []
+    for n in names { out.push(sanguine.library.Playlist { name: "List $n", id: n.clone(), state: .Waiting }) }
+    out
+}
+
+/// Signed in, with Liked Songs and playlists a to d.
+priv fn library(names: Vec<str>) -> App {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    s.set_playlists(list(names))
+    at_liked(mut s)
+    s.asks = []
+    s
+}
+
+/// The library's own playlists in order, without Liked Songs.
+priv fn order(s: App) -> str {
+    let out = ""
+    let own = s.own_lists()
+    for n in 1..own.len() { out.push(s.library.playlists[own[n]].id) }
+    if s.library.playlists[own[0]].id == "liked" { out } else { "Liked Songs moved" }
+}
+
+/// Drags playlist `id` from the middle of its row by `rows` places. It stays in hand.
+priv fn pull(mut s: App, id: str, rows: f32) {
+    let .Some(i) = s.library.find(id) else { return }
+    let y = i.to_f32() * SIDE_ROW + 18.0 - s.side_scroll
+    on(mut s, .CarryList { id: id.clone(), y, grab: 18.0, flying: false, stage: .Start })
+    on(mut s, .CarryList { id: id.clone(), y: y + rows * SIDE_ROW, grab: 18.0, flying: false, stage: .Move })
+}
+
+priv fn release(mut s: App, id: str, stage: ui.DragKind) { on(mut s, .CarryList { id: id.clone(), y: 0.0, grab: 18.0, flying: false, stage }) }
+
+test "a dragged playlist lands where it is let go, and Spotify is told by address" {
+    let s = library(["a", "b", "c", "d"])
+    pull(mut s, "a", 2.0)
+    // Nothing is changed while it is in hand.
+    assert order(s) == "abcd" && s.asks.len() == 0
+    release(mut s, "a", .End)
+    assert order(s) == "bcad" && s.asks == [sanguine.player.Ask.MovePlaylist { id: "a", before: "d" }]
+    pull(mut s, "d", -2.0)
+    release(mut s, "d", .End)
+    assert order(s) == "bdca" && s.asks[1] == sanguine.player.Ask.MovePlaylist { id: "d", before: "c" }
+    pull(mut s, "b", 90.0)
+    release(mut s, "b", .End)
+    assert order(s) == "dcab" && s.asks[2] == sanguine.player.Ask.MovePlaylist { id: "b", before: "" }
+    // Back where it was, there is nothing to tell.
+    pull(mut s, "c", 0.3)
+    release(mut s, "c", .End)
+    assert order(s) == "dcab" && s.asks.len() == 3
+}
+
+test "nothing goes above Liked Songs, and it can't be moved" {
+    let s = library(["a", "b", "c"])
+    pull(mut s, "c", -90.0)
+    release(mut s, "c", .End)
+    assert order(s) == "cab" && s.asks == [sanguine.player.Ask.MovePlaylist { id: "c", before: "a" }]
+    pull(mut s, "liked", 2.0)
+    release(mut s, "liked", .End)
+    assert order(s) == "cab" && s.asks.len() == 1
+}
+
+test "the open playlist and the way back stay the same playlists" {
+    let s = library(["a", "b", "c"])
+    on(mut s, .Open(1))
+    on(mut s, .Visit { id: "spotify:artist:x", name: "X", cover: "" })
+    pull(mut s, "a", 90.0)
+    release(mut s, "a", .End)
+    assert order(s) == "bca" && s.library.playlists[s.open].id == "spotify:artist:x"
+    on(mut s, .Back)
+    assert s.library.playlists[s.open].id == "a"
+}
+
+test "a press opens the playlist, and Escape or leaving the window puts it back" {
+    let s = library(["a", "b", "c"])
+    pull(mut s, "b", 0.05)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .CarryList { id: "b", y: 0.0, grab: 18.0, flying: false, stage: .End }, mut cmds)
+    assert cmds.len() == 1 && (s.carry is .None) && order(s) == "abc"
+    pull(mut s, "b", 1.0)
+    on(mut s, .ByKey(.ClearSearch))
+    assert s.carry is .None
+    on(mut s, .CarryList { id: "b", y: 300.0, grab: 18.0, flying: false, stage: .Move })
+    release(mut s, "b", .End)
+    assert order(s) == "abc" && s.asks.len() == 0
+    pull(mut s, "b", 1.0)
+    release(mut s, "b", .Cancel)
+    assert order(s) == "abc" && s.asks.len() == 0
+}
+
+test "a list that arrives during a drag waits, and the move is made in it" {
+    let s = library(["a", "b", "c", "d"])
+    pull(mut s, "a", 2.0)
+    // Made on another device: d went first and b is gone.
+    s.set_playlists(list(["d", "a", "c", "e"]))
+    assert order(s) == "abcd"
+    release(mut s, "a", .End)
+    assert order(s) == "adce" && s.asks == [sanguine.player.Ask.MovePlaylist { id: "a", before: "d" }]
+    // What it was to go in front of is gone, so it stays, and it says so.
+    pull(mut s, "a", 1.0)
+    s.set_playlists(list(["a", "e"]))
+    release(mut s, "a", .End)
+    assert order(s) == "ae" && s.asks.len() == 1 && said(s) == "Couldn’t move the playlist. Try again."
+    // Escape takes the new list in too.
+    pull(mut s, "a", 1.0)
+    s.set_playlists(list(["e", "a"]))
+    on(mut s, .ByKey(.ClearSearch))
+    assert order(s) == "ea"
+}
+
+test "an older list doesn't undo a move on its way, and Spotify's no does" {
+    let s = library(["a", "b", "c"])
+    pull(mut s, "c", -2.0)
+    release(mut s, "c", .End)
+    s.set_playlists(list(["a", "b", "c"]))
+    assert order(s) == "cab"
+    s.moved("c")
+    s.set_playlists(list(["a", "b", "c"]))
+    assert order(s) == "abc" && s.moves.len() == 0
+    // An engine that stopped never answers.
+    pull(mut s, "c", -2.0)
+    release(mut s, "c", .End)
+    s.engine_down("")
+    s.set_playlists(list(["a", "b", "c"]))
+    assert order(s) == "abc"
+}
+
+test "Alt with the arrows moves the open playlist, and tells Spotify once" {
+    let s = library(["a", "b", "c", "d"])
+    on(mut s, .Open(1))
+    s.asks = []
+    on(mut s, .ByKey(.ListDown))
+    on(mut s, .ByKey(.ListDown))
+    assert order(s) == "bcad" && s.asks.len() == 0 && s.by_key
+    on(mut s, .StepsRest(1))
+    assert s.asks.len() == 0
+    on(mut s, .StepsRest(2))
+    assert s.asks == [sanguine.player.Ask.MovePlaylist { id: "a", before: "d" }]
+    // An older list still has it moved.
+    s.set_playlists(list(["a", "b", "c", "d"]))
+    assert order(s) == "bcad" && s.library.playlists[s.open].id == "a"
+    for _ in 0..9 { on(mut s, .ByKey(.ListUp)) }
+    assert order(s) == "abcd"
+    // Not Liked Songs, and not behind a search.
+    on(mut s, .Open(0))
+    on(mut s, .ByKey(.ListDown))
+    on(mut s, .Open(1))
+    on(mut s, .Search("x"))
+    on(mut s, .ByKey(.ListDown))
+    assert order(s) == "abcd"
+}
+
+test "a real drag moves a playlist, whole and as icons, and a real click opens it" {
+    for small in [false, true] {
+        let s = library(["a", "b", "c", "d"])
+        s.side_shut = small
+        s.view_h = OPEN_H
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let covers = ui.key("root").child("body").child("side").child("covers")
+        let .Some(area) = w.rect_of(covers) else { assert false; return }
+        assert area.y == TITLE_H + LISTS_TOP && area.h == s.lists_height(OPEN_H)
+        let .Some(r) = w.rect_of(covers.child("lists").index(1)) else { assert false; return }
+        let (x, y) = (r.x + 12.0, r.y + 10.0)
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        w.input_with(mut s, .Move { x, y: y + 40.0 }, show, update_into)
+        w.input_with(mut s, .Move { x, y: y + 71.0 }, show, update_into)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        // It is exactly as far from the pointer as when it was pressed, and no name shows.
+        let .Some(c) = w.rect_of(covers.child("carried").child("it")) else { assert false; return }
+        assert c.y == r.y + 71.0 && c.x == r.x && (w.rect_of(covers.child("beside").child("tag")) is .None)
+        assert w.is_dragging()
+        w.input_with(mut s, .Up { x, y: y + 71.0 }, show, update_into)
+        assert order(s) == "bcad" && s.asks == [sanguine.player.Ask.MovePlaylist { id: "a", before: "d" }] && s.open == 0
+        w.input_with(mut s, .Down { x, y: y + 3.0 * SIDE_ROW }, show, update_into)
+        w.input_with(mut s, .Up { x, y: y + 3.0 * SIDE_ROW }, show, update_into)
+        assert s.library.playlists[s.open].id == "d"
+    }
+}
+
+test "no name shows beside the icons while a playlist is held over a button" {
+    let s = library(["a", "b"])
+    s.side_shut = true
+    on(mut s, .SideAt(5))
+    on(mut s, .NameDue(s.name_waits))
+    assert s.names is .First
+    pull(mut s, "a", 1.0)
+    on(mut s, .SideAt(9))
+    on(mut s, .NameDue(s.name_waits))
+    assert s.names is .Off
+    release(mut s, "a", .End)
+    on(mut s, .SideAt(9))
+    assert s.names is .Waiting
+}
+
+test "held at an edge the list scrolls, and the playlist can go anywhere in it" {
+    for small in [false, true] {
+        let names: Vec<str> = []
+        for i in 0..40u64 { names.push("p$i ") }
+        let s = library(names)
+        s.side_shut = small
+        s.view_h = OPEN_H
+        let h = s.lists_height(OPEN_H)
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let covers = ui.key("root").child("body").child("side").child("covers")
+        let .Some(r) = w.rect_of(covers.child("lists").index(1)) else { assert false; return }
+        let (x, y) = (r.x + 12.0, r.y + 18.0)
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        w.input_with(mut s, .Move { x, y: TITLE_H + LISTS_TOP + h - 4.0 }, show, update_into)
+        assert s.drift() > 0.0
+        for _ in 0..400 { if s.drift() != 0.0 { on(mut s, .Drift) } }
+        assert s.side_scroll == s.lists_end() && s.drift() == 0.0
+        // The row it was picked up from is long out of sight, and the drag goes on.
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert w.is_dragging()
+        w.input_with(mut s, .Move { x, y: TITLE_H + LISTS_TOP + h - 3.0 }, show, update_into)
+        w.input_with(mut s, .Up { x, y: TITLE_H + LISTS_TOP + h - 3.0 }, show, update_into)
+        assert s.asks == [sanguine.player.Ask.MovePlaylist { id: "p0 ", before: "" }] && s.library.playlists[40].id == "p0 "
+    }
+}
+
+test "every playlist can be scrolled to while a card shows, and while one is being named" {
+    for (key, w_) in [(true, OPEN_W), (false, OPEN_W), (true, LEAST_W), (false, LEAST_W)] {
+        let s = library(["a", "b"])
+        if key { s.needs_key = true } else { s.set_account("failed", "Spotify didn’t send your playlists. Try again.", "") }
+        s.view_w = w_
+        s.view_h = OPEN_H
+        on(mut s, .StartNaming)
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, w_, OPEN_H)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let side = ui.key("root").child("body").child("side")
+        let .Some(area) = w.rect_of(side.child("covers")) else { assert false; return }
+        assert area.y == TITLE_H + LISTS_TOP && area.h >= s.lists_height(OPEN_H)
+    }
+}
+
+test "the bar keeps the song whatever else is said, but for no connection" {
+    let s = library(["a"])
+    s.player.track = sanguine.library.Song.new("u", "Title", "Artist", "Album", 9_000)
+    s.went_wrong("Couldn’t move the song", "Try again", .None)
+    assert headline(s) == ("Title", "Artist") && said(s) == "Couldn’t move the song. Try again."
+    // That lasts until it is over, and is no toast.
+    s.clear_toasts()
+    s.went_wrong("No connection", "Check your internet", .None)
+    assert headline(s) == ("Title", "No connection") && said(s) == ""
+    s.set_account("in", "", "")
+    assert headline(s) == ("Title", "Artist")
+    s.player.track = sanguine.library.Song.none()
+    assert headline(s) == ("Nothing playing", "Pick a song to play")
+}
+
+test "the right button does nothing while anything is dragged" {
+    let s = library(["a", "b", "c"])
+    s.library.playlists[1].mine = true
+    s.add_songs("a", "", [sanguine.library.Song.new("u", "One", "Ann", "Album", 9_000), sanguine.library.Song.new("w", "Two", "Ann", "Album", 9_000)], true, true)
+    on(mut s, .Open(1))
+    s.player.track = s.library.song(s.rows[0])
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let player = ui.key("root").child("player")
+    let playlist = ui.key("root").child("body").child("side").child("covers").child("lists").index(2)
+    let .Some(now) = w.rect_of(player.child("now")) else { assert false; return }
+    let .Some(over) = w.rect_of(row_id(0)) else { assert false; return }
+    for part in [row_id(1), player.child("middle").child("progress").child("seek"), player.child("right").child("volume"), playlist] {
+        let .Some(r) = w.rect_of(part) else { assert false; return }
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        w.input_with(mut s, .Move { x: x + 3.0, y: y - 20.0 }, show, update_into)
+        assert w.is_dragging()
+        right_click(mut w, mut s, over.x + 300.0, over.y + 5.0)
+        right_click(mut w, mut s, now.x + 60.0, now.y + 20.0)
+        assert w.is_dragging() && !s.menu.open
+        w.input_with(mut s, .Up { x: x + 3.0, y: y - 20.0 }, show, update_into)
+        assert !w.is_dragging()
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    }
+    right_click(mut w, mut s, over.x + 300.0, over.y + 5.0)
+    assert s.menu.open
+}

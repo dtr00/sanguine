@@ -1,0 +1,253 @@
+/// The page of an artist: what was opened further on it, what the liked songs hold of them, and where each
+/// part of it goes. `view/artist.blood` draws it.
+namespace sanguine
+
+/// Which of an artist's releases are on the page.
+@derive(Copy, Eq, Show)
+pub enum Kinds { All, Albums, Singles }
+
+/// What was opened further on an artist's page: all their songs, all their releases, or some kinds of them.
+@derive(Copy, Eq, Show)
+pub struct ArtistMore { pub songs: bool = false, pub albums: bool = false, pub kinds: Kinds = .All }
+
+/// The liked songs of the artist whose page is open. Worked out when a list changes, not for each frame.
+pub struct ArtistLikes {
+    /// The artist's address, and whether Liked Songs were all here to count them in.
+    pub of: str = ""
+    pub known: bool = false
+    pub songs: u64 = 0
+    pub albums: u64 = 0
+    /// Up to three covers, each another one.
+    pub covers: Vec<str> = []
+}
+
+/// What starts the address of the page with the liked songs of one artist, whose address follows. Spotify knows
+/// no such list, so it plays as single songs.
+const LIKES: str = "likes:"
+
+/// How many songs show at first, and how tall each is.
+const POPULAR: u64 = 5
+const POPULAR_ROW: f32 = 49.0
+
+/// The liked songs whose first artist is `id`, the one liked last first.
+fn App.liked_by(s: App, id: str) -> Vec<u64> {
+    let .Some(at) = s.library.find(sanguine.library.LIKED) else { return [] }
+    s.library.songs_by(s.library.playlists[at].songs, id)
+}
+
+/// Lists the songs of entry `i` of the library, if that is the liked songs of one artist.
+fn App.fill_likes(mut s: App, i: u64) {
+    let id = s.library.playlists[i].id.clone()
+    if page_kind(id) == .Likes { s.library.playlists[i].songs = s.liked_by(id[LIKES.len()..].clone()) }
+}
+
+/// Counts the liked songs of the open artist, and fills the page that lists them. While Liked Songs are on their
+/// way, what was known stays.
+fn App.read_likes(mut s: App) {
+    s.fill_likes(s.open)
+    if !s.on_artist() { return }
+    let id = s.open_id()
+    let state = if s.library.find(sanguine.library.LIKED) is .Some(i) { s.library.playlists[i].state.clone() } else { sanguine.library.Fill.Waiting }
+    let known = state is .Done | .Failed(_)
+    if !known { if s.likes.of != id { s.likes = ArtistLikes { of: id } }; return }
+    let songs = s.liked_by(id)
+    let albums: Set<str> = Set.new()
+    let covers: Vec<str> = []
+    for spot in songs {
+        let song = s.library.song(spot)
+        let _ = albums.insert(if song.album_uri == "" { song.album.clone() } else { song.album_uri.clone() })
+        if song.cover != "" && covers.len() < 3 && !covers.contains(song.cover) { covers.push(song.cover.clone()) }
+    }
+    s.likes = ArtistLikes { of: id, known, songs: songs.len(), albums: albums.len(), covers }
+}
+
+/// Spotify said how many listen to artist `id`.
+pub fn App.set_listeners(mut s: App, id: str, count: u64) {
+    if id == s.open_id() && s.listeners_due() && s.shapes_show() { s.land(.Listeners, 0) }
+    s.library.listeners.insert(id.clone(), count)
+}
+
+/// Whether the open artist's photo and releases are still to come.
+fn App.releases_due(s: App) -> bool {
+    let p = s.library.playlists[s.open]
+    !(p.state is .Failed(_)) && !s.library.albums.contains(p.id)
+}
+
+/// The releases of the open artist that are of `kinds`, the newest first.
+fn App.releases(s: App, kinds: Kinds) -> Vec<sanguine.library.Album> {
+    [a.clone() for a in s.albums() if kinds == .All || a.short() == (kinds == .Singles)]
+}
+
+/// The kinds there are to choose from, or the only one there is.
+fn App.release_kinds(s: App) -> Vec<Kinds> {
+    let (albums, singles) = (s.releases(.Albums).len(), s.releases(.Singles).len())
+    if albums > 0 && singles > 0 { [.All, .Albums, .Singles] } else if singles > 0 { [.Singles] } else { [.Albums] }
+}
+
+fn Kinds.word(k: Kinds) -> str { match k { .All => "All", .Albums => "Albums", .Singles => "Singles and EPs" } }
+
+/// The picture of the open page. An artist has a photo, or without one the cover they were opened with; until
+/// that is known there is none.
+fn App.page_picture(s: App) -> str {
+    let p = s.library.playlists[s.open]
+    if !is_artist(p.id) { return p.cover.clone() }
+    let photo = s.library.photos.lookup(p.id) ?? ""
+    if photo != "" { photo } else if s.releases_due() { "" } else { p.cover.clone() }
+}
+
+/// The picture of artist `id` on other pages: their photo where one has come, from their page or with Spotify's own
+/// home, or else `cover`.
+fn App.artist_face(s: App, id: str, cover: str) -> str {
+    let photo = s.library.photos.lookup(id) ?? ""
+    if photo != "" { return photo }
+    for shelf in s.theirs { for t in shelf.things { if t.id == id && t.cover != "" { return t.cover.clone() } } }
+    cover.clone()
+}
+
+/// How many of the artist's songs are on the page.
+fn App.popular_shown(s: App) -> u64 { if s.more.songs { s.rows.len() } else { std.num.min(s.rows.len(), POPULAR) } }
+
+/// Where the parts of an artist's page go in a window of one size, in points.
+@derive(Copy)
+struct ArtistPage {
+    /// The room between the page's edges.
+    inner: f32
+    photo: f32
+    button: f32
+    /// How far down the songs and what is beside them start.
+    top: f32
+    /// Whether the cards are beside the songs, and if not, whether they are beside each other.
+    beside: bool
+    paired: bool
+    songs_w: f32
+    card_w: f32
+    /// Which cards there are.
+    latest: bool
+    likes: bool
+    /// The room for the songs, and for them and the cards together.
+    songs_h: f32
+    middle: f32
+    /// How the releases fill the page, and how many rows of them there are.
+    tiles: Tiles
+    rows: u64
+}
+
+/// The room on either side of the page, and between its two columns.
+const PAGE_PAD: f32 = 24.0
+
+/// The room over what a page starts with: more than at its sides, or a large name looks stuck to the edge.
+const PAGE_TOP: f32 = 40.0
+const COLUMN_GAP: f32 = 31.0
+const CARDS_W: f32 = 295.0
+
+/// The room over each part of a page, which keeps it apart from the one before.
+const PART_OVER: f32 = 28.0
+
+/// The heading of a part, with the room above and under it. The tiles bring some of that room themselves.
+const PART_H: f32 = PART_OVER + 39.0;
+const TILES_HEAD_H: f32 = PART_OVER + CHIP_H + 10.0;
+
+/// The room kept for the button beside the kinds of releases.
+const SEE_ALL_W: f32 = 90.0
+
+/// The cards with covers in them, as far from the edge on every side.
+const COVER_CARD: f32 = 11.0
+const LATEST_ART: f32 = 79.0
+const LATEST_H: f32 = LATEST_ART + 2.0 * COVER_CARD;
+const LIKES_H: f32 = ROW_ART + 2.0 * COVER_CARD;
+
+/// The room at the ends of a song's row that lies on the page itself. A number at its start has as much around it already.
+const LOOSE_PAD: f32 = 11.0
+
+/// The least room for songs beside the cards, and for one card beside the other.
+const SONGS_LEAST: f32 = 352.0
+const CARD_LEAST: f32 = 231.0
+const CARD_GAP: f32 = 18.0
+
+fn App.artist_page(s: App, w: f32, h: f32) -> ArtistPage {
+    let width = s.page_width(w)
+    let inner = width - 2.0 * PAGE_PAD
+    let (photo, button) = if width < 484.0 { (89.0f32, BUTTON) } else if h < 704.0 { (ART_LOW, BUTTON) } else { (ART, BUTTON_MAIN) }
+    let words = ARTIST_H + LINE_H + button
+    let due = s.rest_part() != .Here
+    let all = s.albums().len()
+    let latest = due || all > 0
+    let likes = !s.likes.known || s.likes.songs > 0
+    let cards = latest || likes
+    let beside = cards && inner - COLUMN_GAP - CARDS_W >= SONGS_LEAST
+    let paired = !beside && latest && likes && inner >= 2.0 * CARD_LEAST + CARD_GAP
+    let cards_h: f32 = if paired { PART_H + LATEST_H } else { (if latest { PART_H + LATEST_H } else { 0.0 }) + (if likes { PART_H + LIKES_H } else { 0.0 }) }
+    // Until the songs are here there is room for as many as show at first.
+    let count = if s.songs_part() != .Here { POPULAR } else { std.num.max(s.popular_shown(), 1) }
+    let songs_h = count.to_f32() * POPULAR_ROW
+    let tiles = tiles_in(width)
+    let n = s.releases(s.more.kinds).len()
+    ArtistPage {
+        inner, photo, button, top: COVER_TOP + std.f32.max(photo, words), beside, paired,
+        songs_w: if beside { inner - COLUMN_GAP - CARDS_W } else { inner },
+        card_w: if beside { CARDS_W } else if paired { (inner - CARD_GAP) / 2.0 } else { inner },
+        latest, likes, songs_h,
+        middle: if beside { std.f32.max(PART_H + songs_h, cards_h) } else { PART_H + songs_h + cards_h },
+        tiles, rows: if due { 1 } else if s.more.albums { rows_for(n, tiles.across) } else { std.num.min(n, 1) },
+    }
+}
+
+/// The height of the name in the header, and of the line under it with the room around that. With a button they are an
+/// odd number, as the photo is, for all of it to land on whole points.
+const ARTIST_H: f32 = NAME_LINE
+const LINE_H: f32 = 36.0
+
+fn ArtistPage.tiles_h(d: ArtistPage) -> f32 { tiles_tall(d.tiles.size) }
+
+/// How far down the first row of tiles is.
+fn ArtistPage.tiles_at(d: ArtistPage) -> f32 { d.top + d.middle + TILES_HEAD_H }
+
+fn ArtistPage.tall(d: ArtistPage) -> f32 { if d.rows == 0 { d.top + d.middle + PAGE_PAD } else { d.tiles_at() + d.rows.to_f32() * d.tiles_h() + LIST_END } }
+
+/// What shows of it in a window `h` tall when it is scrolled to `at`.
+fn ArtistPage.room(d: ArtistPage, h: f32, at: f32) -> Room { Room.new(std.f32.max(h - TITLE_H - PLAYER_H, 1.0), d.tall(), at) }
+
+/// The rows of releases that show then: the first, and the one after the last.
+fn ArtistPage.release_rows(d: ArtistPage, h: f32, at: f32) -> (u64, u64) { d.room(h, at).parts(d.tiles_at(), d.tiles_h(), d.rows) }
+
+/// The releases whose covers can be seen, or almost: those in the rows on screen and in one on either side.
+fn App.releases_near(s: App) -> Vec<sanguine.library.Album> {
+    if !s.on_artist() { return [] }
+    let d = s.artist_page(s.view_w, s.view_h)
+    let (first, end) = d.release_rows(s.view_h, s.scroll)
+    let all = s.releases(s.more.kinds)
+    let from = first.saturating_sub(1) * d.tiles.across
+    [all[i].clone() for i in from..std.num.min(std.num.min(end + 1, d.rows) * d.tiles.across, all.len())]
+}
+
+/// The large and small covers in the cards.
+fn App.card_covers(s: App) -> Vec<str> {
+    if !s.on_artist() { return [] }
+    let out = ["${SMALL}$url" for url in s.likes.covers]
+    let all = s.albums()
+    if all.len() > 0 { out.push(all[0].cover.clone()) }
+    out
+}
+
+/// Changes what is opened further, staying where the page is as far as it still goes.
+fn App.show_more(mut s: App, more: ArtistMore) {
+    // Some of them may go out of sight.
+    if s.more.songs && !more.songs { s.leave_picks() }
+    s.more = more
+    s.scroll_to(s.scroll)
+}
+
+/// Where the part `id` of an artist's page leads, if it is a link to a page.
+fn App.artist_link_at(s: App, id: ui.Id) -> Option<Link> {
+    let page = artist_id()
+    let d = s.artist_page(s.view_w, s.view_h)
+    let all = s.albums()
+    if all.len() > 0 && id == page.child("middle").child("cards").child("latest").child("card") { return .Some(all[0].thing().link()) }
+    let shown = s.releases(s.more.kinds)
+    let tiles = page.child("tiles")
+    for i in 0..std.num.min(d.rows * d.tiles.across, shown.len()) { if id == tiles.index(i / d.tiles.across).index(i) { return .Some(shown[i].thing().link()) } }
+    .None
+}
+
+/// What scrolls on an artist's page: all of it.
+pub fn artist_id() -> ui.Id { ui.key("root").child("body").child("page").child("artist_area").child("artist").index(0) }

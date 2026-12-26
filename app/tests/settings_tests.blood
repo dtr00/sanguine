@@ -1,0 +1,149 @@
+/// The library as names alone, full volume, and what the account's page offers.
+namespace sanguine
+
+/// Signed in, with Liked Songs and `n` playlists that have covers, their names alone when `low`.
+priv fn shelf(n: u64, low: bool) -> App {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    s.set_playlists([sanguine.library.Playlist { name: "List $i", id: "p$i", cover: "c$i", state: .Waiting, mine: true } for i in 0..n])
+    at_liked(mut s)
+    on(mut s, .Compact(low))
+    s.asks = []
+    s
+}
+
+priv fn lists_id() -> ui.Id { ui.key("root").child("body").child("side").child("covers").child("lists") }
+
+test "a compact library shows more playlists, closer together and without covers" {
+    let s = shelf(40, true)
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    settle(mut s, mut w, mut sh)
+    let row = lists_id().index(3).child("row")
+    let .Some(r) = w.rect_of(row) else { assert false; return }
+    assert r.h == SIDE_LOW - SIDE_GAP && r.y == TITLE_H + LISTS_TOP + 3.0 * SIDE_LOW && w.rect_of(row.child("art")) is .None
+    // The name is in the middle of its row, in line with the heading.
+    let .Some(name) = w.rect_of(row.child("name").child("t")) else { assert false; return }
+    let .Some(head) = w.rect_of(ui.key("root").child("body").child("side").child("lists_head").child("heading").child("words").child("t")) else { assert false; return }
+    assert name.x == head.x && name.y - r.y == r.y + r.h - name.y - name.h && name.x + name.w <= r.x + r.w - 4.0
+    // A click opens the one under the pointer, and a right-click offers to rename it.
+    click(mut s, mut w, r.x + 30.0, r.y + 12.0)
+    assert s.library.playlists[s.open].id == "p2"
+    settle(mut s, mut w, mut sh)
+    right_click(mut w, mut s, r.x + 30.0, r.y + 12.0)
+    assert s.menu.open && offered(s.menu.items).contains("Rename playlist")
+}
+
+test "as icons the playlists have their covers, compact or not, and the same one stays on top" {
+    let s = shelf(80, true)
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    settle(mut s, mut w, mut sh)
+    s.roll_to(.Lists, 10.0 * SIDE_LOW)
+    assert !s.wanted_covers().contains("${SMALL}c30")
+    let named = s.cover_stamp()
+    for by_key in [true, false] {
+        on(mut s, if by_key { .ByKey(.ToggleSide) } else { .ToggleSide })
+        assert s.side_scroll == 10.0 * SIDE_ROW && s.wanted_covers().contains("${SMALL}c30") && s.cover_stamp() != named
+        w.invalidate()
+        settle(mut s, mut w, mut sh)
+        let row = lists_id().index(12).child("row")
+        assert w.rect_of(row) is .Some(r) && r.h == SIDE_ICON && w.rect_of(row.child("face").child("art")) is .Some(_)
+        on(mut s, if by_key { .ByKey(.ToggleSide) } else { .ToggleSide })
+        assert s.side_scroll == 10.0 * SIDE_LOW
+        w.invalidate()
+        settle(mut s, mut w, mut sh)
+    }
+    // Switched in the settings, too, and never past the end.
+    on(mut s, .Compact(false))
+    assert s.side_scroll == 10.0 * SIDE_ROW
+    s.roll_to(.Lists, 100_000.0)
+    on(mut s, .Compact(true))
+    assert s.side_scroll == s.lists_end()
+}
+
+test "in a compact library a playlist is dragged and stepped by its own height" {
+    let s = shelf(4, true)
+    let y = 1.5 * SIDE_LOW
+    on(mut s, .CarryList { id: "p0", y, grab: 13.0, flying: false, stage: .Start })
+    on(mut s, .CarryList { id: "p0", y: y + 2.0 * SIDE_LOW, grab: 13.0, flying: false, stage: .Move })
+    on(mut s, .CarryList { id: "p0", y: 0.0, grab: 13.0, flying: false, stage: .End })
+    assert s.asks == [sanguine.player.Ask.MovePlaylist { id: "p0", before: "p3" }]
+    // The open one stays in sight as the keys move it down a long list.
+    let s = shelf(60, true)
+    on(mut s, .Open(1))
+    for _ in 0..40 { on(mut s, .ByKey(.ListDown)) }
+    let top = 41.0 * SIDE_LOW - s.side_scroll
+    assert s.own_place("p0") == .Some(41) && top >= 0.0 && top + s.side_part() <= s.lists_height(s.view_h)
+}
+
+test "a compact library is still one the next time" {
+    let s = shelf(1, true)
+    assert choices(s).split(" ").contains("compact")
+    on(mut s, .Compact(false))
+    assert !choices(s).contains("compact")
+}
+
+test "at full volume the slider is full and can't be moved" {
+    let s = full()
+    s.player.volume = 35
+    on(mut s, .FullVolume(true))
+    assert s.asks == [sanguine.player.Ask.Set(sanguine.player.Kept { full_volume: true })]
+    s.asks = []
+    let level = ui.key("root").child("player").child("right").child("volume").child("level")
+    for fixed in [false, true] {
+        // Only once the player has started that way.
+        s.volume_fixed = fixed
+        let w = opened(s, OPEN_W, OPEN_H)
+        let .Some(r) = w.rect_of(level) else { assert false; return }
+        let .Some(fill) = w.rect_of(level.child("track").child("fill")) else { assert false; return }
+        assert (fill.w == r.w) == fixed
+        click(mut s, mut w, r.x + r.w / 2.0, r.y + 10.0)
+        w.input_with(mut s, .Activate { id: ui.key("root").child("player").child("right").child("volume").child("mute") }, show, update_into)
+        assert (s.asks.len() == 0) == fixed
+        s.player.volume = 35
+        s.asks = []
+    }
+    on(mut s, .Mute)
+    on(mut s, .Volume(10))
+    assert s.player.volume == 35 && s.asks.len() == 0
+}
+
+test "the account's page says who is logged in, and leads to Spotify's website and out" {
+    let s = full()
+    s.me_name = "Ann Lee"
+    assert s.settings_on(.Account)[0].does == "Ann Lee"
+    s.premium = true
+    assert s.settings_on(.Account)[0].does == "Ann Lee  ·  Premium"
+    s.me_name = ""
+    assert s.settings_on(.Account)[0].does == "Your Spotify account  ·  Premium"
+    on(mut s, .OpenSettings)
+    on(mut s, .ShowSettings(.Account))
+    s.asks = []
+    let w = opened(s, OPEN_W, OPEN_H)
+    let card = settings_all_id().child("On Spotify’s website").child("card")
+    let pages: Vec<(str, sanguine.player.AccountPage)> = [("Your account", .Overview), ("Login methods", .LoginMethods), ("Connected apps", .Apps), ("Privacy options", .Privacy)]
+    for (name, page) in pages {
+        s.asks = []
+        w.input_with(mut s, .Activate { id: card.child(name).child("press") }, show, update_into)
+        assert s.asks == [sanguine.player.Ask.OpenAccountPage(page)] && s.settings
+    }
+    s.asks = []
+    w.input_with(mut s, .Activate { id: settings_all_id().child("Profile").child("card").child("New playlists on profile").child("on") }, show, update_into)
+    assert s.asks == [sanguine.player.Ask.Set(sanguine.player.Kept { publish: true })]
+    w.input_with(mut s, .Activate { id: settings_all_id().child("Login").child("card").child("Logged in as").child("press") }, show, update_into)
+    assert s.leaving_account
+}
+
+test "every page of the settings can be reached in the smallest window" {
+    for (width, height) in [(LEAST_W, LEAST_H), (OPEN_W, OPEN_H)] {
+        let s = full()
+        s.fit_zoom(width, height)
+        on(mut s, .OpenSettings)
+        let w = opened(s, width, height)
+        let .Some(sheet) = w.rect_of(settings_id()) else { assert false; return }
+        for page in PAGES { assert w.rect_of(settings_nav_id(page)) is .Some(r) && r.h == BUTTON && r.y + r.h <= sheet.y + sheet.h - SHEET_GAP }
+        // The headings over them are only there where they fit.
+        assert (w.rect_of(settings_id().child("sides").child("side").child("pages").child("group_Music")) is .Some(_)) == (height > 500.0)
+    }
+}

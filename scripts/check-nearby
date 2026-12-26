@@ -1,0 +1,5 @@
+#!/bin/sh
+# Searches the home network for speakers and TVs for 6 seconds, with the engine's own code, and says only kinds and counts.
+# Nothing is logged in, played or changed, and no login is read.
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$here/engine" && exec cargo test --quiet --bin sanguine-engine nearby::on_the_real_network::check -- --exact --ignored --nocapture

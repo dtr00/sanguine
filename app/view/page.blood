@@ -1,0 +1,265 @@
+/// The middle: the header of whatever is open, and the frame around the songs.
+namespace sanguine
+
+fn page(mut v: ui.View<Msg>, s: App, k: Look) {
+    let narrow = s.page_narrow(v.width())
+    let width = s.page_width(v.width())
+    v.col("page", ui.Box { h: .Fill, style: k.page }) { mut v =>
+        if s.lyrics.open { lyrics_page(mut v, s, k); return }
+        if s.query != "" { chips_bar(mut v, s, k) }
+        match s.showing() { .Home => { home_page(mut v, s, k); return }, .Artist => { artist_page(mut v, s, k); return }, .Found => { found_page(mut v, s, k); return }, .Songs => () }
+        if s.query == "" { page_header(mut v, s, k, width) }
+        table_head(mut v, k, narrow, s.page_tight(v.width()), s.page_sides(v.width()))
+        room_hears(mut v, s)
+        if s.rows.len() == 0 && s.songs_part() == .Here { nothing_here(mut v, s, k) } else { song_list(mut v, s, k, narrow) }
+    }
+}
+
+/// How wide the inside of the page is in a window `w` points wide, once the strip on the right has slid.
+fn App.page_room(s: App, w: f32) -> f32 { w - s.side_width(w) - EDGE - (if s.panel is .None { 0.0 } else { PANEL + EDGE }) }
+
+/// How wide what is on a page gets, with `covers` beside each other in it. In a wider page it is in the middle.
+fn page_most(covers: f32) -> f32 { TILES_SPARE + covers * (TILE + TILE_GAP) }
+
+fn App.page_most(s: App) -> f32 { match s.width { .Compact => page_most(7.0), .Loose => page_most(9.0), .Full => std.f32.INFINITY } }
+
+/// How wide what is on the page is, and the room on each side of it.
+fn App.page_width(s: App, w: f32) -> f32 { std.f32.min(s.page_room(w), s.page_most()) }
+
+fn App.page_sides(s: App, w: f32) -> ui.Insets {
+    let over = std.f32.max(s.page_room(w) - s.page_width(w), 0.0)
+    // On a whole point, so that letters stay sharp.
+    let left = std.f32.floor(over / 2.0)
+    ui.Insets { left, top: 0.0, right: over - left, bottom: 0.0 }
+}
+
+/// Whether there is no room for the album in the list of songs.
+fn App.page_narrow(s: App, w: f32) -> bool { s.page_width(w) < 682.0 }
+
+/// Whether a row has no room for its three dots beside a cover and a title. The menu is a right click away then.
+fn App.page_tight(s: App, w: f32) -> bool { s.page_width(w) < 400.0 }
+
+fn plural(n: u64) -> str { counted(n, "song", "songs") }
+
+/// What is open, who made it, and what can be done with it. Each part has its own place, so nothing moves
+/// when another part comes late.
+fn page_header(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
+    let p = s.library.playlists[s.open]
+    let head = s.header(v.width(), v.height())
+    // Where the words start, from the page's edge.
+    let left = PAGE_PAD + head.art + COVER_GAP
+    let bones = s.lit_bones(k)
+    v.stack("header", ui.Box { h: .Fixed { pt: head.tall() }, pad: s.page_sides(v.width()) }) { mut v =>
+        page_light(mut v, s, head.tall(), head.art)
+        v.row("cover", ui.Box { pad: ui.Insets { left: PAGE_PAD, top: COVER_TOP, right: 0.0, bottom: 0.0 } }) { mut v =>
+            landing_art(mut v, "art", s, k, .Cover, 0, s.cover_due(), p.cover, list_seed(p), head.art, 9.0)
+        }
+        v.col("words", ui.Box { pad: ui.Insets { left, top: COVER_TOP - NAME_RISE + NAME_DROP, right: PAGE_PAD, bottom: 0.0 } }) { mut v =>
+            v.row("name", ui.Box { h: .Fixed { pt: NAME_H }, align: .Center }) { mut v =>
+                v.text_box("t", p.name, .Fill, .Fixed { pt: NAME_LINE }, k.page_name)
+            }
+            v.row("count", ui.Box { h: .Fixed { pt: ONE_LINE } }) { mut v =>
+                landing_line(mut v, s, bones, .Songs, 1, s.songs_part() == .Bones, 121.0, s.count_text(), s.loads_more())
+            }
+            if head.art > ART_LOW { v.spacer("gap", .Fill, .Fixed { pt: 5.0 }) }
+            v.row("by", ui.Box { h: .Fixed { pt: ONE_LINE } }) { mut v =>
+                let due = s.maker_due() && s.shapes_show()
+                if due || s.lands(.Maker, v.now_ns) { under(mut v, 200.0) { mut v => maker_bones(mut v, s, bones, due) } }
+                made_by(mut v, s, k, p, width - left - PAGE_PAD)
+            }
+        }
+        header_buttons(mut v, s, k, head, if head.under { PAGE_PAD } else { left })
+    }
+    offers(mut v, s, v.scope_id().child("header"), .List(p.id.clone())) { e => lets_go(s, e) }
+    // Its three dots have the same menu, so Tab passes it by.
+    v.passed_by()
+}
+
+/// The height of a page's name, and how far that starts above the cover
+/// for the letters to be level with it.
+const NAME_H: f32 = 38.0
+const NAME_RISE: f32 = (NAME_H - NAME_LINE) / 2.0 + NAME_IN;
+
+/// How far below the top of the cover the letters start: its corners are round, so letters level with it look too high.
+const NAME_DROP: f32 = 5.0
+
+/// What an album of this kind is called. One whose kind isn't known is an album.
+fn kind_name(kind: str) -> str { if kind == "single" { "Single" } else if kind == "ep" { "EP" } else if kind == "compilation" { "Compilation" } else { "Album" } }
+
+/// What comes before who made page `p`. A playlist by Spotify, and one of which it isn't known, says nothing of who may see it.
+fn made_words(p: sanguine.library.Playlist) -> str {
+    if page_kind(p.id) == .Album { return "${kind_name(p.kind)} by" }
+    // Only the person sees what they like.
+    let public = if p.id == sanguine.library.LIKED { Option<bool>.Some(false) } else { p.public }
+    match public { .Some(true) => "Public  ·  Playlist by", .Some(false) => "Private  ·  Playlist by", .None => "Playlist by" }
+}
+
+/// What the addresses of Spotify's own playlists start with. Only good for a likely width.
+const BY_SPOTIFY: str = "spotify:playlist:37i9dQZF1";
+
+/// The same for the shape before it is known, which most likely is someone's public playlist unless Spotify made it.
+fn likely_words(p: sanguine.library.Playlist) -> str {
+    let person = page_kind(p.id) != .Album && !p.for_you && p.radio_of == "" && !p.id.starts_with(RADIO) && !p.id.starts_with(BY_SPOTIFY)
+    made_words(if person { sanguine.library.Playlist { public: .Some(true), ..p.clone() } } else { p.clone() })
+}
+
+/// The room on both sides of the picture of who made the page, which is as tall as the line.
+const MAKER_GAP: f32 = 6.0
+
+/// Whether that picture is still waited for, now that it is known whose it is.
+fn App.face_due(s: App, now: u64) -> bool {
+    let photo = s.maker_face()
+    s.picture_due(.Maker, 0, now) && s.maker() != "" && (if photo == "" { !s.library.photos.contains(s.maker()) } else { !s.has_cover(photo) && !s.gone.contains(photo) })
+}
+
+/// The line of who made the page: what it is, their picture and their name.
+fn maker_bones(mut v: ui.View<Msg>, s: App, k: Look, due: bool) {
+    let words = s.left(mut v, .Maker, 0, 2, due)
+    let face = if due || s.face_due(v.now_ns) || s.comes(mut v, .Maker, 0, 2) < 1.0 { 1.0 } else { words }
+    let p = s.library.playlists[s.open]
+    let what = snug(mut v, if due { likely_words(p) } else { made_words(p) }, k.quiet)
+    v.row("line", ui.Box { h: .Fixed { pt: ONE_LINE }, gap: MAKER_GAP }) { mut v =>
+        v.row("what", ui.Box { w: .Fixed { pt: what }, style: still(mut v, words) }) { mut v => bone_words(mut v, k, "t", what, ONE_LINE) }
+        v.row("face", ui.Box { w: .Fixed { pt: ONE_LINE }, style: still(mut v, face) }) { mut v => bone(mut v, k, "shape", ONE_LINE, ONE_LINE, ONE_LINE / 2.0) }
+        v.row("name", ui.Box { style: still(mut v, words) }) { mut v => bone_words(mut v, k, "t", 72.0, ONE_LINE) }
+    }
+}
+
+/// The picture of who made the page, or the first letter of their name while there is none.
+fn maker_face(mut v: ui.View<Msg>, s: App, k: Look, by: str, size: f32) {
+    let photo = s.maker_face()
+    if s.face_due(v.now_ns) { v.spacer("face", .Fixed { pt: size }, .Fixed { pt: size }); return }
+    if photo != "" { picture(mut v, "face", s, photo, seed_of(by), size, size / 2.0, true); return }
+    let disc = v.style(ui.Style { bg: .Some(k.c.muted), corners: .Circle })
+    v.row("face", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: disc }) { mut v => v.text("letter", first_letter(by), k.key_name) }
+}
+
+/// Who made page `p`, in a line `room` wide with their picture before the name, and a click opens their page. There is nothing in it while that isn't known.
+fn made_by(mut v: ui.View<Msg>, s: App, k: Look, p: sanguine.library.Playlist, room: f32) {
+    let album = page_kind(p.id) == .Album
+    let uri = s.maker()
+    let own = uri == ME
+    let by = if own { s.me_name } else { p.by }
+    if by == "" || s.maker_due() { return }
+    let part = s.comes(mut v, .Maker, 0, 2)
+    let (quiet, link) = (part_seen(mut v, k.quiet, part), part_seen(mut v, k.link_name, part))
+    let font = v.lookup_style(k.quiet).font
+    let (before, after) = (made_words(p), if album && p.year > 0 { "  ·  ${p.year}" } else { "" })
+    let (first, last) = (std.f32.ceil(v.measure_text(before, font)), std.f32.ceil(v.measure_text(after, font)))
+    let name = std.f32.min(std.f32.ceil(v.measure_text(by, v.lookup_style(k.strong).font)), room - first - last - ONE_LINE - 2.0 * MAKER_GAP)
+    v.text_box("t", before, .Fixed { pt: first }, .Fixed { pt: ONE_LINE }, quiet)
+    v.spacer("gap", .Fixed { pt: MAKER_GAP }, .Fixed { pt: 1.0 })
+    // The picture and the name are one link, where there is a page to go to.
+    v.row("artist", ui.Box { w: .Hug, h: .Fixed { pt: ONE_LINE }, gap: MAKER_GAP, align: .Center, style: if uri == "" { still(mut v, part) } else { link } }) { mut v =>
+        maker_face(mut v, s, k, by, ONE_LINE)
+        v.text_box("t", by, .Fixed { pt: name }, .Fixed { pt: ONE_LINE }, k.strong)
+    }
+    if uri != "" {
+        let (called, cover) = if page_kind(uri) == .Person { (by.clone(), if own { s.me_cover.clone() } else { "" }) } else { (first_name(by), p.cover.clone()) }
+        v.on_click(.Visit { id: uri.clone(), name: called.clone(), cover: cover.clone() })
+        if is_artist(uri) { offers(mut v, s, maker_id(), .Page { id: uri, name: called, cover }, nothing_else) }
+    }
+    if after != "" { v.text_box("year", after, .Fixed { pt: last }, .Fixed { pt: ONE_LINE }, quiet) }
+}
+
+/// Play first, then a menu with what else can be done with the list, where there is anything else.
+fn header_buttons(mut v: ui.View<Msg>, s: App, k: Look, head: Header, left: f32) {
+    v.row("buttons", ui.Box { gap: 9.0, pad: ui.Insets { left, top: head.buttons_at(), right: PAGE_PAD, bottom: 0.0 } }) { mut v =>
+        // There while the songs are on their way, so the button after it stays where it is.
+        if s.rows.len() > 0 || s.waits() { play_all(mut v, s, k, head.button) }
+        let does = s.list_choices(s.open)
+        if does.len() > 1 || (does.len() == 1 && does[0].glyph != Glyph.Play) { more_button(mut v, s, k, head.button, .List(s.open_id()), nothing_else) }
+    }
+}
+
+/// Plays what is on the page from its first song that may play, or once that is here.
+fn play_all(mut v: ui.View<Msg>, s: App, k: Look, h: f32) {
+    let p = s.library.playlists[s.open]
+    let (here, going) = (s.playing_from == p.id && s.player.track.uri != "", s.plays_now(p.id))
+    let words = if going { "Playing" } else { "Play" }
+    let pad = v.lookup_style(k.pill).pad
+    // What is beside it moves along as it gets wider.
+    let want = pad.left + ICON + ICON_GAP + snug(mut v, words, k.on_pill) + pad.right
+    let wide = std.f32.round(v.spring("play wide", want, if s.turned > 0 && v.now_ns < s.turned + TURN_NS { ui.motion.LEAD } else { AT_ONCE }))
+    let at = turned(mut v, s, "play ${p.id}", going)
+    v.row("play", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: h }, gap: ICON_GAP, align: .Center, style: k.pill }) { mut v =>
+        // The level meter moves in it while it plays, until the pointer comes.
+        v.stack("sign", ui.Box { w: .Fixed { pt: ICON }, h: .Fixed { pt: ICON } }) { mut v =>
+            if going { v.stack("plays", ui.Box { h: .Fixed { pt: ICON }, style: k.until_hover }) { mut v => meter(mut v, s, ICON, k.c.primary_foreground) } }
+            v.canvas_styled("mark", ui.Size { w: ICON, h: ICON }, if going { k.on_hover } else { ui.StyleId.none() }) { mut c, _ => paint_turn(mut c, .Pause, at, ICON, k.c.primary_foreground) }
+        }
+        v.text_box("t", words, .Fixed { pt: snug(mut v, words, k.on_pill) }, .Hug, k.on_pill)
+    }
+    // It goes on where it was when it plays from here.
+    v.on_click(if here { .Toggle } else { .PlayList { id: p.id.clone(), name: p.name.clone(), cover: p.cover.clone() } })
+    v.describe(0, if going { "Pause" } else { "Play" })
+}
+
+/// Whether more songs of the page are coming, once that takes long enough to be said.
+fn App.loads_more(s: App) -> bool { s.waits() && s.late && s.songs_part() == .Here && s.rows.len() > 0 }
+
+/// The line under a page's name: how many songs and how long.
+fn App.count_text(s: App) -> str {
+    if s.songs_part() != .Here { return "" }
+    if s.rows.len() == 0 { return "No songs" }
+    let picked = if s.picks.count > 1 && !s.picks.queue { "  ·  ${s.picks.count} selected" } else { "" }
+    "${plural(s.rows.len())}  ·  ${s.rows_length}$picked"
+}
+
+fn table_head(mut v: ui.View<Msg>, k: Look, narrow: bool, tight: bool, sides: ui.Insets) {
+    // Beside empty room it is a bar of its own over the list. Where the list reaches the page's edges, so does it.
+    let apart = sides.left > 0.0
+    let look = if apart { v.style(ui.Style { radius: 9.0, ..v.lookup_style(k.band) }) } else { k.band }
+    v.row("thead", ui.Box { h: .Fixed { pt: HEAD_H }, pad: sides }) { mut v =>
+        v.col("bar", ui.Box { h: .Fill, style: look }) { mut v =>
+            if apart { v.spacer("over", .Fill, .Fixed { pt: 1.0 }) } else { rule(mut v, k) }
+            v.row("names", ui.Box { h: .Fixed { pt: HEAD_H - 2.0 }, gap: CELL_GAP, align: .Center, pad: ui.Insets.xy(PAGE_PAD, 0.0) }) { mut v =>
+                v.row("n", ui.Box { w: .Fixed { pt: NUM_W }, justify: .Center }) { mut v => v.text("t", "#", k.tag) }
+                v.text_box("title", "Title", .Fill, .Fixed { pt: ONE_LINE }, k.tag)
+                if !narrow { v.text_box("album", "Album", .Fill, .Fixed { pt: ONE_LINE }, k.tag) }
+                v.spacer("tools", .Fixed { pt: TOOLS_W }, .Fixed { pt: 1.0 })
+                v.text_box("time", "Time", .Fixed { pt: TIME_W }, .Fixed { pt: ONE_LINE }, k.tag)
+                if !tight { v.spacer("dots", .Fixed { pt: MORE_W }, .Fixed { pt: 1.0 }) }
+            }
+            if !apart { v.rect("under", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line }) }
+        }
+    }
+}
+
+/// The heart at the end of a song's row.
+const TOOLS_W: f32 = BUTTON
+
+/// The menu button after its length, where there is room for one.
+const MORE_W: f32 = BUTTON
+
+/// What goes on the open page while there are no songs on it.
+fn App.empty_text(s: App) -> str {
+    let id = s.open_id()
+    if id == sanguine.library.LIKED { "Songs you like appear here." } else if s.editable(s.open) { "Songs you add to this playlist appear here." } else if page_kind(id) == .Album { "This album has no songs." } else { "This playlist has no songs." }
+}
+
+fn nothing_here(mut v: ui.View<Msg>, s: App, k: Look) {
+    v.col("empty", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.all(53.0) }) { mut v =>
+        let look = centred(mut v, k.quiet)
+        if s.query != "" && s.search_why == "" {
+            // One line, however long what was typed is.
+            v.text_box("t", "No results for “${s.query.trim()}”.", .Fill, .Fixed { pt: ONE_LINE }, look)
+            v.text_box("fix", "Try fewer words.", .Fill, .Fixed { pt: ONE_LINE }, look)
+            return
+        }
+        let words = if s.query != "" { s.search_why.clone() } else if s.library.playlists[s.open].state is .Failed(why) { why.clone() } else { s.empty_text() }
+        v.text_box("t", words, .Fill, .Hug, look)
+        // Where the person can put songs in, this is where they find some.
+        if s.query == "" && !(s.library.playlists[s.open].state is .Failed(_)) && (s.editable(s.open) || s.open_id() == sanguine.library.LIKED) {
+            v.spacer("gap", .Fill, .Fixed { pt: 14.0 })
+            // Less room beside the icon than after the words, as it is lighter than they are.
+            let words = "Search for music"
+            v.row("find", ui.Box { w: .Hug, h: .Fixed { pt: BUTTON }, gap: 7.0, align: .Center, pad: ui.Insets { left: BUTTON_PAD - 1.0, top: 0.0, right: BUTTON_PAD + 1.0, bottom: 0.0 }, style: k.outline }) { mut v =>
+                icon(mut v, "icon", .Search, ICON, k.c.muted_foreground)
+                v.text_box("t", words, .Fixed { pt: snug(mut v, words, k.strong) }, .Fixed { pt: ONE_LINE }, k.strong)
+            }
+            v.on_click(.FocusSearch)
+            v.describe(0, words)
+        }
+    }
+}

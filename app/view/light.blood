@@ -1,0 +1,32 @@
+/// The light behind the header of a page. `light.blood` says what it looks like and when it changes.
+namespace sanguine
+
+/// Draws it from this place on, under what comes next, in a header `tall` with a picture `art` across. It takes no room.
+fn page_light(mut v: ui.View<Msg>, s: App, tall: f32, art: f32) {
+    let wide = s.light_shape(v.width(), tall, art).wide
+    under(mut v, wide) { mut v =>
+        v.stack("light", ui.Box { h: .Fixed { pt: tall } }) { mut v =>
+            for i in 0..s.lights.len() {
+                // As much of it as those after it leave.
+                let part = s.light_part(mut v, s.lights[i])
+                for j in i + 1..s.lights.len() { part *= 1.0 - s.light_part(mut v, s.lights[j]) }
+                if !s.lights[i].id.is_none() && part > 0.0 { v.image_styled("lit $i", ui.Size { w: wide, h: tall }, s.lights[i].id, still(mut v, part)) }
+            }
+        }
+    }
+}
+
+/// How much of `light` has come up.
+fn App.light_part(s: App, mut v: ui.View<Msg>, light: Light) -> f32 {
+    if light.at == 0 || !v.until(light.at + LIGHT_NS) { return 1.0 }
+    let part = ui.clamp01(v.now_ns.saturating_sub(light.at).to_f32() / LIGHT_NS.to_f32())
+    1.0 - (1.0 - part) * (1.0 - part)
+}
+
+/// `k` for the shapes in a lit header: they stand out from the light as they do from the page.
+fn App.lit_bones(s: App, k: Look) -> Look {
+    let n = s.lights.len()
+    if n == 0 || s.lights[n - 1].id.is_none() { return k }
+    let under = s.lights[n - 1].under
+    Look { c: sanguine.theme.Colors { background: under, muted: sanguine.theme.tint(under, k.c.foreground, if s.dark { 0.035 } else { 0.17 }), ..k.c }, ..k }
+}

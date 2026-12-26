@@ -1,0 +1,236 @@
+/// The page of a search: the chips, then the best match with songs beside it and a row of covers of each kind, or all
+/// of one kind.
+namespace sanguine
+
+fn chips_bar(mut v: ui.View<Msg>, s: App, k: Look) {
+    let sides = s.page_sides(v.width())
+    // Closer together where all of them wouldn't fit otherwise, even while some are missing, so that none moves later.
+    let fit = chip_fit(mut v, k, [c.word() for c in EVERY_CHIP], s.page_width(v.width()) - 2.0 * PAGE_PAD)
+    v.row("chips", ui.Box { h: .Fixed { pt: CHIPS_H }, gap: fit.gap, pad: ui.Insets { left: sides.left + PAGE_PAD, top: CHIPS_TOP, right: sides.right, bottom: 0.0 } }) { mut v =>
+        for c in s.chips() { chip(mut v, k, fit, c.word(), c == s.hits.chip, .ShowChip(c)) }
+    }
+    room_hears(mut v, s)
+}
+
+/// How far apart chips are, and the room at the ends of each.
+@derive(Copy)
+struct ChipFit { gap: f32, pad: f32 }
+
+/// How chips with these `words` go into a row `room` wide.
+fn chip_fit(mut v: ui.View<Msg>, k: Look, words: Vec<str>, room: f32) -> ChipFit {
+    let wide: f32 = 0.0
+    for w in words { wide += snug(mut v, w, k.strong) }
+    let n = words.len().to_f32()
+    if wide + n * 2.0 * CHIP_PAD + (n - 1.0) * CHIP_GAP <= room { return ChipFit { gap: CHIP_GAP, pad: CHIP_PAD } }
+    ChipFit { gap: 4.0, pad: std.f32.clamp(std.f32.floor((room - wide - (n - 1.0) * 4.0) / n / 2.0), 4.0, CHIP_PAD) }
+}
+
+fn chip_wide(mut v: ui.View<Msg>, k: Look, fit: ChipFit, words: str) -> f32 { snug(mut v, words, k.strong) + 2.0 * fit.pad }
+
+/// One of a row of which one is `chosen`.
+fn chip(mut v: ui.View<Msg>, k: Look, fit: ChipFit, words: str, chosen: bool, move does: Msg) {
+    let base = ui.Style { corners: .Capsule, pad: ui.Insets.xy(0.0, 4.0), ..v.lookup_style(k.ghost) }
+    let (bg, over, held, ink) = if chosen { (k.c.foreground, k.c.foreground, k.c.foreground, k.c.background) } else { (k.c.hover, k.c.muted, k.c.pressed, k.c.foreground) }
+    let look = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(over), pressed_bg: .Some(held), color: .Some(ink), hover_color: .Some(ink), ..base })
+    v.button_box(words, words, .Fixed { pt: chip_wide(mut v, k, fit, words) }, .Fixed { pt: CHIP_H }, look, move does)
+    if chosen { v.describe(ui.SELECTED, "") }
+}
+
+fn found_page(mut v: ui.View<Msg>, s: App, k: Look) {
+    if s.found_nothing() { nothing_here(mut v, s, k); return }
+    let (w, h) = (v.width(), v.height())
+    let room = s.found_room(w, h)
+    let (top, count, tall) = s.found_grid(w)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("found_area", ui.Box { h: .Fixed { pt: room.high } }) { mut v =>
+        v.list("found", ui.Box { h: .Fill, pad: s.page_sides(w), style: clip }, ui.ListAt { first: 0, end: 1, anchor: 0, top: 0.0 - s.on_pixel(room.at), sticky: .None, count: 1 }) { mut v =>
+            v.col_ix(0, ui.Box { h: .Fixed { pt: room.all } }) { mut v =>
+                if s.hits.chip == .All && top > 0.0 { found_middle(mut v, s, k, s.found_page(w), top) }
+                found_tiles(mut v, s, k, count, tall)
+            }
+        }
+        scroll_bar(mut v, s, k, .Songs)
+    }
+    area_hears(mut v, s, .Songs)
+}
+
+/// The best match and the songs, beside each other or one under the other, in room `high`.
+fn found_middle(mut v: ui.View<Msg>, s: App, k: Look, d: FoundPage, high: f32) {
+    let box = ui.Box { h: .Fixed { pt: high }, gap: if d.beside { FOUND_GAP } else { FOUND_OVER }, pad: ui.Insets.xy(PAGE_PAD, 0.0) }
+    if d.beside { v.row("middle", box) { mut v => found_parts(mut v, s, k, d) } } else { v.col("middle", box) { mut v => found_parts(mut v, s, k, d) } }
+}
+
+fn found_parts(mut v: ui.View<Msg>, s: App, k: Look, d: FoundPage) {
+    if d.card {
+        v.col("top", ui.Box { w: if d.beside { .Fixed { pt: d.card_w } } else { .Fill }, h: .Fixed { pt: FOUND_HEAD + TOP_H } }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed { pt: FOUND_HEAD }, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: FOUND_HEAD_END } }) { mut v => v.text_box("t", "Top result", .Fill, .Fixed { pt: HEADING_LINE }, k.heading) }
+            top_card(mut v, s, k, d.card_w)
+        }
+    }
+    if d.songs == 0 { return }
+    v.col("songs", ui.Box {}) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: FOUND_HEAD }, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: FOUND_HEAD_END } }) { mut v =>
+            v.text_box("t", "Songs", .Fill, .Fixed { pt: HEADING_LINE }, k.heading)
+            // Said only when it takes long: most answers come before it could be read.
+            if s.late && s.searching() {
+                v.row("wait", ui.Box { w: .Hug, pad: ui.Insets.xy(BUTTON_PAD, 0.0) }) { mut v => awaited(mut v, "t", "Searching Spotify", 240.0, k.quiet) }
+            } else if !s.searching() && s.rows.len() > FOUND_SONGS {
+                // Only the first of them may be here, so how many there are isn't said.
+                word_button(mut v, "all", "See all", SEE_ALL_H, part_seen(mut v, k.ghost, s.comes(mut v, .Found, FOUND_SONGS, 2)), .ShowChip(.Songs))
+            }
+        }
+        v.col("rows", ui.Box { h: .Fixed { pt: d.songs.to_f32() * TOP_ROW } }) { mut v =>
+            if s.searching() && s.hits.songs.len() < d.songs || s.lands(.Found, v.now_ns) {
+                let had = if s.lands(.Found, v.now_ns) { s.landed(.Found).had } else { s.hits.songs.len() }
+                let wide = s.page_width(v.width()) - 2.0 * PAGE_PAD - (if d.beside { d.card_w + FOUND_GAP } else { 0.0 })
+                under(mut v, wide) { mut v => for i in 0..d.songs { if i < had { v.spacer("had $i", .Fill, .Fixed { pt: TOP_ROW }) } else { found_bones(mut v, s, k, i) } } }
+            }
+            for i in 0..s.hits.songs.len() { found_song(mut v, s, k, i) }
+        }
+    }
+}
+
+/// Where song `spot` is among all that were found.
+fn App.row_of(s: App, spot: u64) -> u64 {
+    for i in 0..s.rows.len() { if s.rows[i] == spot { return i } }
+    NO_ROW
+}
+
+fn found_song(mut v: ui.View<Msg>, s: App, k: Look, i: u64) {
+    let song = s.library.song(s.hits.songs[i])
+    let row = s.row_of(s.hits.songs[i])
+    let on = song.uri == s.player.track.uri
+    let faded = k.faded_if(s.barred(song))
+    let loose = v.style(ui.Style { pad: ui.Insets.xy(LOOSE_PAD, 0.0), ..v.lookup_style(k.loose_row) })
+    let look = part_seen(mut v, loose_look(mut v, s, k, loose, row), s.comes(mut v, .Found, i, 2 + i))
+    v.col_ix(i, ui.Box { h: .Fixed { pt: TOP_ROW } }) { mut v =>
+        v.row("cells", ui.Box { h: .Fill, gap: CELL_GAP, align: .Center, style: look }) { mut v =>
+            v.row("what", ui.Box { gap: CELL_GAP, align: .Center, style: faded }) { mut v =>
+                v.stack("cover", ui.Box { w: .Fixed { pt: ROW_ART }, h: .Fixed { pt: ROW_ART } }) { mut v =>
+                    landing_picture(mut v, "art", s, .Found, i, song.cover, seed_of(song.album), ROW_ART, ROW_ART_R, false)
+                    // With no number to take the place of, the mark is on the cover, as in the queue.
+                    if on || !s.barred(song) {
+                        let going = turned(mut v, s, "going ${song.uri}", on && s.player.busy())
+                        v.rect("shade", ui.Box { h: .Fixed { pt: ROW_ART }, style: v.style(ui.Style { bg: .Some(k.c.shade), radius: ROW_ART_R, ..v.lookup_style(k.on_hover) }) })
+                        v.canvas_styled("go", ui.Size { w: ROW_ART, h: ROW_ART }, k.on_hover) { mut c, _ => paint_turn(mut c, .Pause, going, ROW_ART, k.c.on_shade) }
+                        play_press(mut v, .PressMark(row), ROW_ART, on && s.player.busy())
+                    }
+                }
+                song_words(mut v, s, k, song, on)
+            }
+            v.row("tools", ui.Box { w: .Fixed { pt: TOOLS_W }, align: .Center }) { mut v => heart_button(mut v, k, s, "like", song.uri, BUTTON) }
+            v.row("time", ui.Box { w: .Fixed { pt: if song.duration_ms >= 3_600_000 { TIME_W } else { TIME_SHORT } }, style: faded }) { mut v => v.text_box("t", sanguine.player.clock_text(song.duration_ms), .Fill, .Fixed { pt: ONE_LINE }, k.hint_right) }
+            row_dots(mut v, s, k, row, s.menu.open && s.menu.about == .Some(.Row(row)))
+        }
+    }
+    row_hears(mut v, s, v.scope_id().index(i), row)
+}
+
+/// The picture on the card, the room around it and the button that plays.
+const TOP_ART: f32 = 114.0
+const TOP_PAD: f32 = 18.0
+const TOP_PLAY: f32 = 45.0
+
+/// The room a song's heart takes after its name.
+const TOP_HEART: f32 = BUTTON
+
+/// How far under the picture its name on one line starts, and how tall each of two smaller lines is.
+const TOP_NAME: f32 = 12.0
+const TOP_LINE: f32 = 20.0
+
+/// The best match. A click opens its page, or a song's album, and the button plays it. The card is there before it is known.
+fn top_card(mut v: ui.View<Msg>, s: App, k: Look, wide: f32) {
+    let .Some(top) = s.best() else {
+        let look = v.style(ui.Style { pad: ui.Insets.all(TOP_PAD), ..v.lookup_style(k.card) })
+        v.col("card", ui.Box { h: .Fixed { pt: TOP_H }, style: look }) { mut v => under(mut v, wide - 2.0 * TOP_PAD) { mut v => top_bones(mut v, s, k, wide) } }
+        return
+    }
+    let t = top.thing
+    let lands = s.lands(.Top, v.now_ns)
+    let spot = s.top_song()
+    let faded = k.faded_if(spot is .Some(i) && s.barred(s.library.song(i)))
+    let look = v.style(ui.Style { pad: ui.Insets.all(TOP_PAD), ..v.lookup_style(k.card_press) })
+    let (first, second, third) = (s.comes(mut v, .Top, 0, 0), s.comes(mut v, .Top, 0, 1), s.comes(mut v, .Top, 0, 2))
+    v.col("card", ui.Box { h: .Fixed { pt: TOP_H }, style: look }) { mut v =>
+        if lands { under(mut v, wide - 2.0 * TOP_PAD) { mut v => top_bones(mut v, s, k, wide) } }
+        v.row("cover", ui.Box { w: .Fixed { pt: TOP_ART }, h: .Fixed { pt: TOP_ART }, style: part_seen(mut v, faded, first) }) { mut v => landing_picture(mut v, "art", s, .Top, 0, t.cover, if spot is .Some(i) { seed_of(s.library.song(i).album) } else { s.thing_seed(t) }, TOP_ART, if is_artist(t.id) { TOP_ART / 2.0 } else { 9.0 }, true) }
+        // The button is in the card's corner, and the words end before it.
+        let button = if s.can_play() { TOP_PLAY + CELL_GAP } else { 0.0 }
+        v.row("foot", ui.Box { h: .Fill, align: .End }) { mut v =>
+            top_words(mut v, s, k, top, wide - 2.0 * TOP_PAD - button, faded, second, third)
+            if s.can_play() { v.row("does", ui.Box { w: .Fixed { pt: button }, h: .Fixed { pt: TOP_PLAY }, justify: .End, style: still(mut v, third) }) { mut v => top_play(mut v, s, k, t, spot) } }
+        }
+    }
+    let .Some(i) = spot else { opens(mut v, s, v.scope_id().child("card"), t); return }
+    let song = s.library.song(i)
+    if song.album_uri != "" { v.on_click(.Visit { id: song.album_uri.clone(), name: song.album.clone(), cover: song.cover.clone() }) }
+    offers(mut v, s, v.scope_id().child("card"), .Row(s.row_of(i)), scrolls_songs)
+}
+
+/// Unlike the one on a tile it is always there.
+fn top_play(mut v: ui.View<Msg>, s: App, k: Look, t: Thing, spot: Option<u64>) {
+    let on = if spot is .Some(_) { s.player.track.uri == t.id } else { s.playing_from == t.id }
+    let now = on && s.player.busy()
+    let does = if now || (on && spot is .Some(_)) { Msg.Toggle } else if spot is .Some(i) { Msg.PlayRow(s.row_of(i)) } else { Msg.PlayList { id: t.id.clone(), name: t.name.clone(), cover: t.cover.clone() } }
+    let at = turned(mut v, s, "mark ${t.id}", now)
+    turning_button(mut v, "play", k.icon_primary, .Pause, at, TOP_PLAY, k.c.primary_foreground, does)
+    v.describe(0, if now { "Pause" } else { "Play" })
+}
+
+/// Its name in a room `wide` across, on one line or on two smaller ones, and what it is. A song's heart comes after its name.
+fn top_words(mut v: ui.View<Msg>, s: App, k: Look, top: Top, wide: f32, dim: ui.StyleId, second: f32, third: f32) {
+    let (faded, last) = (part_seen(mut v, dim, second), part_seen(mut v, dim, third))
+    let name = top.thing.name
+    let song = is_song(top.thing.id)
+    let room = if song { wide - TOP_HEART } else { wide }
+    let large = v.measure_text(name, v.lookup_style(k.page_name).font) <= room
+    let font = v.lookup_style(if large { k.page_name } else { k.heading }).font
+    let (first, rest) = if large { (name.clone(), "") } else { on_two_lines(mut v, name, font, room) }
+    // Each has its own place, so what is under a name doesn't depend on how long that is.
+    v.stack("words", ui.Box { h: .Fixed { pt: TOP_H - 2.0 * TOP_PAD - TOP_ART } }) { mut v =>
+        v.col("name", ui.Box { pad: ui.Insets { left: 0.0, top: if large { TOP_NAME } else if rest == "" { TOP_NAME + (NAME_LINE - TOP_LINE) / 2.0 } else { 4.0 }, right: wide - room, bottom: 0.0 }, style: faded }) { mut v =>
+            v.text_box("t", first, .Fill, .Fixed { pt: if large { NAME_LINE } else { TOP_LINE } }, if large { k.page_name } else { k.heading })
+            if rest != "" { v.text_box("rest", rest, .Fill, .Fixed { pt: TOP_LINE }, k.heading) }
+        }
+        v.col("line", ui.Box { pad: ui.Insets { left: 0.0, top: TOP_H - 2.0 * TOP_PAD - TOP_ART - PAIR_H, right: 0.0, bottom: 0.0 }, style: last }) { mut v => v.text_box("t", top.line(), .Fill, .Fixed { pt: PAIR_H }, k.hint) }
+        if !song { return }
+        let end = std.f32.min(std.f32.ceil(v.measure_text(if rest == "" { first } else { rest }, font)), room)
+        // The middle of the last line's letters, which is half a point below that of the line, less half the heart's button.
+        let middle = if rest == "" { TOP_NAME + NAME_LINE / 2.0 } else { 4.0 + 1.5 * TOP_LINE }
+        v.col("heart", ui.Box { pad: ui.Insets { left: end, top: middle + 0.5 - TOP_HEART / 2.0, right: 0.0, bottom: 0.0 }, style: still(mut v, second) }) { mut v => heart_button(mut v, k, s, "like", top.thing.id, TOP_HEART) }
+    }
+}
+
+/// `text` as what fits on a line `wide` across and the rest, parted at a space, or between two letters where the first
+/// word alone is too long or there are no spaces, as in Japanese.
+fn on_two_lines(mut v: ui.View<Msg>, text: str, font: ui.Font, wide: f32) -> (str, str) {
+    let ends = parted(text, wide) { part => v.measure_text(part, font) }
+    if ends.len() == 0 { return (text.clone(), "") }
+    (text[0..ends[0]].trim().clone(), text[ends[0]..].trim().clone())
+}
+
+/// `count` rows of covers, each `tall`: one of every kind under its heading, or all of the chosen kind.
+fn found_tiles(mut v: ui.View<Msg>, s: App, k: Look, count: u64, tall: f32) {
+    let t = tiles_in(s.page_width(v.width()))
+    let (first, end) = s.found_rows(v.width(), v.height())
+    let kinds = s.found_kinds()
+    v.col("tiles", ui.Box { h: .Fixed { pt: count.to_f32() * tall }, pad: TILES_PAD }) { mut v =>
+        if first > 0 { v.spacer("above", .Fill, .Fixed { pt: first.to_f32() * tall }) }
+        for r in first..end {
+            v.col_ix(r, ui.Box { h: .Fixed { pt: tall }, gap: 2.0 }) { mut v =>
+                let kind = if s.hits.chip == .All { kinds[r] } else { s.hits.chip }
+                let (x, turn) = (slot_of(kind), if kind == .Artists { 5 } else { STEPS_MOST })
+                if s.hits.chip == .All { shelf_head(mut v, k, kind.word(), s.things(kind).len(), t.across, .ShowChip(kind), false, s.comes(mut v, x, t.across, turn)) }
+                v.row("row", ui.Box {}) { mut v =>
+                    let (things, from) = (s.found_row(r, t.across), if s.hits.chip == .All { 0 } else { r * t.across })
+                    let lands = s.lands(x, v.now_ns)
+                    if lands || s.things_due(kind) && things.len() < t.across {
+                        let had = if lands { std.num.clamp(s.landed(x).had.saturating_sub(from), 0, t.across) } else { things.len() }
+                        under(mut v, s.page_width(v.width())) { mut v => tile_bones(mut v, s, k, t, x, s.things_due(kind), had, turn, kind == .Artists, from, [thing.cover.clone() for thing in things]) }
+                    }
+                    tile_row(mut v, s, k, t, 0, things, .Some(Lands { x, from, turn }))
+                }
+            }
+        }
+    }
+}

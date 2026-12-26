@@ -1,0 +1,262 @@
+/// The window as a whole: its sizes, the root of what is drawn, and the small pieces every area
+/// shares. Each area is drawn from `App` in its own file beside this one.
+namespace sanguine
+
+/// The library's width until another is chosen.
+const SIDE: f32 = 277.0
+
+/// The library's width when only its icons show.
+const RAIL: f32 = 61.0
+
+/// Whether a window `w` wide has no room for both the library and the strip on the right.
+fn App.crowded(s: App, w: f32) -> bool { w < 946.0 && !(s.panel is .None) }
+
+/// Whether the library is down to its icons in a window `w` wide.
+fn App.side_small(s: App, w: f32) -> bool { s.side_shut || s.crowded(w) }
+
+/// The width the library takes in a window `w` wide.
+fn App.side_width(s: App, w: f32) -> f32 { if s.side_small(w) { RAIL } else { s.side_room(w) } }
+
+/// The room between the page and the edge of the window.
+const EDGE: f32 = 7.0
+
+/// The bar along the top of the window.
+const TITLE_H: f32 = 49.0
+
+const PLAYER_H: f32 = 83.0
+
+/// The top of the strip on the right, with the line under it. Its words start level with the page's cover.
+const PANEL_HEAD_H: f32 = 50.0
+
+/// A page's header: the size of its cover and buttons, and whether the buttons are under the cover for
+/// want of room beside it. Where the page is low or narrow all of it is smaller, to leave room for songs.
+@derive(Copy)
+struct Header { art: f32, button: f32, under: bool }
+
+/// The room over a page's cover and under it, as much as beside it, and between a picture and its page's name.
+const COVER_TOP: f32 = PAGE_TOP
+const COVER_GAP: f32 = 18.0
+
+/// The picture at the top of a page, in a usual window and in a low one, and the buttons beside the larger one.
+const ART: f32 = 141.0
+const ART_LOW: f32 = 105.0
+const BUTTON_MAIN: f32 = 39.0
+
+fn App.header(s: App, w: f32, h: f32) -> Header {
+    if s.page_width(w) < 484.0 { return Header { art: 66.0, button: BUTTON, under: true } }
+    let small = h < 704.0
+    Header { art: if small { ART_LOW } else { ART }, button: if small { BUTTON } else { BUTTON_MAIN }, under: false }
+}
+
+/// How far down its buttons are: in line with the foot of the cover, or under it.
+fn Header.buttons_at(d: Header) -> f32 { COVER_TOP + d.art + (if d.under { 9.0 } else { 0.0 - d.button }) }
+
+fn Header.tall(d: Header) -> f32 { d.buttons_at() + d.button + PAGE_PAD }
+
+const HEAD_H: f32 = 39.0
+
+/// A row and the line under it. What is in the row is centred and an odd number of points tall, and so is the row, to
+/// land on whole pixels.
+pub const ROW_H: f32 = 54.0
+
+/// Between two parts of a row, such as a cover and its words.
+const CELL_GAP: f32 = 13.0
+
+/// The cover in a row: an even gap above and below.
+const ROW_ART: f32 = 35.0
+
+const PANEL: f32 = 330.0
+
+/// The least a cover in a row of tiles is across.
+const TILE: f32 = 136.0
+
+/// Height of the song list in a window of `w` by `h`.
+fn App.list_height(s: App, w: f32, h: f32) -> f32 {
+    // The page has a line of 1 at its top and bottom.
+    let left = h - TITLE_H - 2.0 - (if s.query == "" { s.header(w, h).tall() } else { CHIPS_H }) - HEAD_H - PLAYER_H
+    if left < ROW_H { ROW_H } else { left }
+}
+
+/// The room under the last song.
+const LIST_END: f32 = 13.0;
+
+fn App.max_scroll(s: App) -> f32 { s.room(.Songs, s.view_w, s.view_h).most() }
+
+pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
+    let k = look(mut v, s.dark, s.inter)
+    let root = v.style(ui.Style { bg: .Some(k.c.sidebar) })
+    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        if s.at_login() { login_screen(mut v, s, k); return }
+        // A shortcut is taken before the field being typed in sees it, so Space stays free for names
+        // and for a search that has words in it.
+        if (s.query == "" || s.lyrics.open) && !s.menu.types() { v.key(.Space, ui.Mods {}, .ByKey(.Toggle)) }
+        // `cmd` is Ctrl everywhere but on a Mac; `ctrl` would be the Windows key.
+        v.key(.Right, ui.Mods { cmd: true }, .ByKey(.Next))
+        v.key(.Left, ui.Mods { cmd: true }, .ByKey(.Previous))
+        v.key(.Left, ui.Mods { opt: true }, .ByKey(.Back))
+        v.key(.Right, ui.Mods { opt: true }, .ByKey(.Forward))
+        v.key(.Up, ui.Mods { opt: true }, .ByKey(.ListUp))
+        v.key(.Down, ui.Mods { opt: true }, .ByKey(.ListDown))
+        v.key(.Back, ui.Mods {}, .Back)
+        v.key(.Forward, ui.Mods {}, .Forward)
+        v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ByKey(.ToggleSide))
+        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .ByKey(.FocusSearch))
+        // In the search it is about the words.
+        if !s.in_search && s.rows_hear() && (s.lines() > 0 || s.picks.queue && s.picks.count > 0) { v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .ByKey(.PickAll)) }
+        // The first is ours, the second Spotify's.
+        v.key(.Char { ch: 'h' }, ui.Mods { cmd: true }, .ByKey(.GoHome))
+        v.key(.Char { ch: 'h' }, ui.Mods { opt: true, shift: true }, .ByKey(.GoHome))
+        v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .ByKey(.OpenSettings))
+        v.key(.Escape, ui.Mods {}, .ByKey(.ClearSearch))
+        v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+        zoom_keys(mut v)
+        // First, to start from the corner of the window. It is drawn over the rest all the same.
+        toasts(mut v, s, k)
+        let setting = settings_dialog(mut v, s, k)
+        // Over the settings, for the lists in them.
+        menus(mut v, s, k)
+        let naming = new_playlist(mut v, s, k)
+        let renaming = rename_playlist(mut v, s, k)
+        let clearing = clear_cache(mut v, s, k)
+        let leaving = sign_out(mut v, s, k)
+        let asking = delete_playlist(mut v, s, k) || naming || renaming || setting || clearing || leaving
+        // Over the dialogs, for the icons in them.
+        link_tip(mut v, s, k)
+        title_bar(mut v, s, k, if asking { .Behind } else { .Whole })
+        v.row("body", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: 0.0, right: EDGE, bottom: 0.0 } }) { mut v =>
+            sidebar(mut v, s, k)
+            page(mut v, s, k)
+            side_panel(mut v, s, k)
+        }
+        player_bar(mut v, s, k)
+    }
+}
+
+/// The keys that zoom, for the window and for a dialog over it. A `=` is a `+` without Shift, and on some
+/// keyboards each of them needs Shift.
+fn zoom_keys(mut v: ui.View<Msg>) {
+    let keys: [(u32, Shortcut); 4] = [('+', .ZoomIn), ('=', .ZoomIn), ('-', .ZoomOut), ('0', .ZoomReset)]
+    for (ch, what) in keys {
+        for shift in [false, true] { v.key(.Char { ch }, ui.Mods { cmd: true, shift }, .ByKey(what)) }
+    }
+}
+
+pub fn search_id() -> ui.Id { ui.key("root").child("title").child("find").child("search") }
+
+pub fn profile_id() -> ui.Id { ui.key("root").child("title").child("profile") }
+
+pub fn lyrics_id() -> ui.Id { ui.key("root").child("player").child("right").child("lyrics") }
+
+pub fn queue_id() -> ui.Id { ui.key("root").child("player").child("right").child("queue") }
+
+pub fn naming_id() -> ui.Id { ui.key("root").child("new_playlist").child("dim").child("middle").child("panel").child("ask").child("name") }
+
+/// The field over the playlists a song can go into.
+pub fn filter_id() -> ui.Id { ui.key("root").child("menu").child("window").child("more_place").child("more").child("filter").child("field") }
+
+/// The plus in the library.
+pub fn new_id() -> ui.Id { ui.key("root").child("body").child("side").child("lists_head").child("at").child("hold_new").child("new") }
+
+pub fn row_id(row: u64) -> ui.Id { ui.key("root").child("body").child("page").child("songs_area").child("songs").index(row) }
+
+/// The `n`-th song coming up, counted from 0, in the strip on the right. It is called after the song and not after its
+/// place, so that a press or the keys stay with it when it moves up.
+pub fn App.queue_row_id(s: App, n: u64) -> ui.Id { ui.key("root").child("body").child("panel").child("inside").child("body").child("next_area").child("next").index(s.queue_key(n)) }
+
+/// What song `n` coming up is known by. The player may give the same name twice.
+fn App.queue_key(s: App, n: u64) -> u64 {
+    if n >= s.coming() { return 0 }
+    let twins: u64 = 0
+    for i in 0..n { if s.up_next[i].uid == s.up_next[n].uid && s.up_next[i].song.uri == s.up_next[n].song.uri { twins += 1 } }
+    ui.key(s.up_next[n].uid).child(s.up_next[n].song.uri).index(twins).bits
+}
+
+/// What keeps the playlist, in the question whether to delete it.
+pub fn keep_id() -> ui.Id { ui.key("root").child("delete_playlist").child("dim").child("middle").child("panel").child("buttons").child("cancel") }
+
+/// What keeps the account, in the question whether to log out.
+pub fn stay_id() -> ui.Id { ui.key("root").child("sign_out").child("dim").child("middle").child("panel").child("buttons").child("cancel") }
+
+/// Where the key for the sound is pasted.
+pub fn key_id() -> ui.Id { ui.key("root").child("login").child("middle").child("step ${Step.Key}").child("key").child("key_text") }
+
+/// What keeps the cache, in the question whether to clear it.
+pub fn keep_cache_id() -> ui.Id { ui.key("root").child("clear_cache").child("dim").child("middle").child("panel").child("buttons").child("cancel") }
+
+/// The button of a page of the settings, on their left.
+pub fn settings_nav_id(page: SettingsPage) -> ui.Id { settings_id().child("sides").child("side").child("pages").index(page.place()) }
+
+pub fn settings_search_id() -> ui.Id { settings_id().child("sides").child("side").child("find").child("search") }
+
+/// What the settings of the open page are drawn in, all of them.
+pub fn settings_all_id() -> ui.Id { settings_id().child("sides").child("page").child("area").child("list").index(0) }
+
+pub fn settings_id() -> ui.Id { ui.key("root").child("settings").child("dim").child("middle").child("panel") }
+
+pub fn rename_id() -> ui.Id { ui.key("root").child("rename").child("dim").child("middle").child("panel").child("ask").child("name") }
+
+/// The song playing, in the player bar.
+pub fn playing_id() -> ui.Id { ui.key("root").child("player").child("now") }
+
+/// The artist of the album that is open, in its header.
+pub fn maker_id() -> ui.Id { ui.key("root").child("body").child("page").child("header").child("words").child("by").child("artist") }
+
+/// The largest a picture is that is shown from its small copy.
+const SMALL_MOST: f32 = 44.0
+
+/// Stands in for the cover of `seed`.
+fn tile(mut v: ui.View<Msg>, key: str, seed: u64, size: f32, radius: f32) {
+    let fade = sanguine.theme.tile(seed)
+    // A small one fades half as far, so its lower edge stays clear of the square around it.
+    let to = if size > SMALL_MOST { fade.to } else { sanguine.theme.tint(fade.from, fade.to, 0.5) }
+    let st = v.style(ui.Style { gradient: .Some(ui.Gradient { to, ..fade }), radius })
+    v.rect(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: st })
+}
+
+/// The place of a picture on its way: grey, with a little of the colour its tile would have.
+fn quiet_tile(mut v: ui.View<Msg>, key: str, dark: bool, seed: u64, size: f32, radius: f32) {
+    let t = sanguine.theme.tile(seed)
+    let bg = sanguine.theme.tint(sanguine.theme.colors(dark).muted, sanguine.theme.tint(t.from, t.to, 0.5), 0.15)
+    v.rect(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(bg), radius }) })
+}
+
+/// The colour of a playlist without a picture. It goes with its address, so it stays when the playlist moves.
+fn list_seed(p: sanguine.library.Playlist) -> u64 { if p.id == sanguine.library.LIKED { sanguine.theme.LIKED_TILE } else if p.radio_of != "" { seed_of(p.radio_of) } else { seed_of(p.id) } }
+
+/// The picture at `url` once it has arrived. One that isn't on this computer has a coloured tile until then and with `fades`
+/// fades in over it, but not in rows that are seen all the time. One that is comes in a moment, in which its place is grey.
+fn picture(mut v: ui.View<Msg>, key: str, s: App, url: str, seed: u64, size: f32, radius: f32, fades: bool) {
+    // A page shows the library's small copy until the full one is here.
+    let small = s.art.lookup("${SMALL}${url}")
+    let full = if size > SMALL_MOST || small is .None { s.art.lookup(url) } else { Option<ui.ImageId>.None }
+    let found = if full is .None { small } else { full }
+    let late = url == "" || s.far.contains(url)
+    let shown = if fades && late { v.spring("$key $url", if found is .None { 0.0 } else { 1.0 }, ui.motion.SWIFT) } else { 1.0 }
+    match found {
+        .None => if late && (url == "" || s.gone.contains(url)) { tile(mut v, key, seed, size, radius) } else if late { quiet_tile(mut v, key, s.dark, seed, size, radius) } else {
+            v.rect(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(sanguine.theme.colors(s.dark).muted), radius }) })
+        }
+        .Some(id) => {
+            let st = v.style(ui.Style { radius, clip_children: true })
+            v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: st }) { mut v =>
+                // Gone once the cover hides it, or it would show around the rounded corners.
+                if shown < 0.98 { quiet_tile(mut v, "tile", s.dark, seed, size, radius) }
+                v.image_styled("img", ui.Size { w: size, h: size }, id, v.style(ui.Style { opacity: shown }))
+            }
+        }
+    }
+}
+
+/// The height of each of two lines that belong together, such as a song's title and its artist.
+const PAIR_H: f32 = 18.0
+
+/// The room over them in a row, which is odd as the two aren't, for them to start on a whole point.
+const PAIR_TOP: f32 = 1.0
+const PAIR_PAD: ui.Insets = ui.Insets { left: 0.0, top: PAIR_TOP, right: 0.0, bottom: 0.0 };
+
+const TIME_W: f32 = 53.0
+
+/// The same without room for hours.
+const TIME_SHORT: f32 = 40.0
+
+const NUM_W: f32 = 31.0

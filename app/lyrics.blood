@@ -1,0 +1,336 @@
+/// The lyrics of the song that plays, in the page's place: which song's they are, which line is sung now, where that
+/// is on the page, and how long lines are parted. `view/lyrics.blood` draws them.
+///
+/// They are asked for while the page is open only. The line being sung follows from the player's position, so nothing
+/// runs between two lines.
+namespace sanguine
+
+/// A line and when it starts in the song, in ms.
+@derive(Eq, Show)
+pub struct Line { pub at: u64, pub words: str }
+
+@derive(Copy, Eq, Show)
+pub enum Fetch { Waiting, Failed, Here }
+
+/// The lyrics of the song `uri`. One without lyrics has no lines.
+@derive(Eq, Show)
+pub struct Words {
+    pub uri: str
+    pub state: Fetch = .Waiting
+    /// Whether the times are known, and whether it is read from the right.
+    pub timed: bool = false
+    pub rtl: bool = false
+    /// Who has them, to be named under them.
+    pub by: str = ""
+    pub lines: Vec<Line> = []
+}
+
+/// Where a line is: how far down, how tall, and where each of its rows ends when it takes more than one.
+pub struct LineSpot { pub top: f32, pub tall: f32, pub ends: Vec<u64> }
+
+/// The lines of the song `of` laid out in rows `wide` across, in letters of `size`.
+pub struct Laid {
+    pub of: str = ""
+    pub wide: f32 = 0.0
+    pub size: f32 = 0.0
+    pub tall: f32 = 0.0
+    pub spots: Vec<LineSpot> = []
+}
+
+pub struct Lyrics {
+    pub open: bool = false
+    /// Those of the last few songs, the one asked for last at the end.
+    pub kept: Vec<Words> = []
+    /// The song on the page, and its line being sung.
+    pub song: str = ""
+    pub line: Option<u64> = .None
+    /// Whether the page goes along with the song, and where it is while it doesn't.
+    pub follow: bool = true
+    pub scroll: f32 = 0.0
+    /// Whether the page glides to where it is now, or glided there. After a jump in the song it is there at once.
+    pub glide: bool = false
+    pub jumped: bool = false
+    pub called: bool = false
+    pub laid: Laid = Laid {}
+}
+
+/// How many songs' lyrics are kept: the one before, this one, the next and one more.
+const LYRICS_KEPT: u64 = 4
+
+/// How long before a song ends the next one's lyrics are asked for, in ms.
+const LYRICS_AHEAD: u64 = 20_000
+
+/// How far the player's reports may be behind the time counted here without the line going back, in ms.
+const LINE_SLACK: u64 = 300
+
+/// The room over the first line, between the last one and who has them, and under that, where Follow song goes.
+const LYRICS_TOP: f32 = PAGE_TOP + 4.0;
+const LYRICS_BY_GAP: f32 = 20.0
+const LYRICS_END: f32 = 57.0
+
+/// The height of the page's own buttons: Follow song, and Try again.
+const LYRICS_BUTTON: f32 = 33.0
+const LYRICS_BUTTON_PAD: f32 = 15.0
+
+/// The room around a line inside the part that is pressed.
+const LINE_PAD: f32 = 13.0
+
+/// The lyrics of the song that plays, by their place in `kept`.
+fn App.words_at(s: App) -> Option<u64> {
+    for i in 0..s.lyrics.kept.len() { if s.lyrics.kept[i].uri == s.player.track.uri { return .Some(i) } }
+    .None
+}
+
+/// Whether they are still on their way.
+fn App.lyrics_wait(s: App) -> bool {
+    is_song(s.player.track.uri) && match s.words_at() { .Some(i) => s.lyrics.kept[i].state == .Waiting, .None => true }
+}
+
+/// Whether what is in the page's place is on its way.
+pub fn App.page_waits(s: App) -> bool { if s.lyrics.open { s.lyrics_wait() } else { s.waits() } }
+
+/// Whether the page can go along with the song.
+fn App.lyrics_timed(s: App) -> bool { s.words_at() is .Some(i) && s.lyrics.kept[i].timed }
+
+/// The line being sung now.
+fn App.sung(s: App) -> Option<u64> {
+    let i = s.words_at()?
+    let w = s.lyrics.kept[i]
+    if !w.timed { return .None }
+    let at = s.player.position_at(s.now_ms)
+    let line = Option<u64>.None
+    for n in 0..w.lines.len() { if w.lines[n].at <= at { line = .Some(n) } else { break } }
+    let next = line_after(line)
+    if s.lyrics.line == .Some(next) && next < w.lines.len() && w.lines[next].at <= at + LINE_SLACK { .Some(next) } else { line }
+}
+
+fn line_after(line: Option<u64>) -> u64 { if line is .Some(n) { n + 1 } else { 0 } }
+
+/// Goes along with the song, once before each drawing. Answers whether anything looks different.
+pub fn App.sing(mut s: App) -> bool {
+    if !s.lyrics.open { return false }
+    let new = s.lyrics.song != s.player.track.uri
+    if new {
+        s.lyrics = Lyrics { open: true, kept: std.mem.take(mut s.lyrics.kept), song: s.player.track.uri.clone() }
+        // They were asked for ahead of time, so they are worth another try now.
+        if s.words_at() is .Some(i) && s.lyrics.kept[i].state == .Failed { let _ = try s.lyrics.kept.remove(i) }
+    }
+    let (jumped, called) = (std.mem.replace(mut s.lyrics.jumped, false), std.mem.replace(mut s.lyrics.called, false))
+    let line = s.sung()
+    let moved = line != s.lyrics.line
+    if !new && !moved && !called { return false }
+    let step = moved && !new && !jumped && line == .Some(line_after(s.lyrics.line))
+    let from = if called { s.lyrics.scroll } else { s.lyrics_at(s.view_h) }
+    s.lyrics.line = line
+    // Further than the page is tall it would only be a blur.
+    s.lyrics.glide = (step || called) && std.f32.abs(s.lyrics_at(s.view_h) - from) < lyrics_high(s.view_h)
+    true
+}
+
+/// In how many ms the next line starts, while someone can see it.
+pub fn App.next_line_in(s: App) -> Option<u64> {
+    if !s.lyrics.open || s.frame.unseen || !(s.player.status is .Playing) { return .None }
+    let i = s.words_at()?
+    let next = line_after(s.lyrics.line)
+    let w = s.lyrics.kept[i]
+    if !w.timed || next >= w.lines.len() { return .None }
+    let at = s.player.position_at(s.now_ms)
+    .Some(if w.lines[next].at > at { w.lines[next].at - at } else { 1 })
+}
+
+/// Asks for what the open page needs: the lyrics of the song that plays, and a little ahead those of the next.
+pub fn App.want_lyrics(mut s: App) {
+    if !s.lyrics.open || s.frame.unseen || !s.can_play() { return }
+    s.want_words(s.player.track.uri.clone())
+    let total = s.player.track.duration_ms
+    if (s.player.status is .Playing) && total > 0 && s.player.position_at(s.now_ms) + LYRICS_AHEAD >= total && s.up_next.len() > 0 { s.want_words(s.up_next[0].song.uri.clone()) }
+}
+
+fn App.want_words(mut s: App, uri: str) {
+    // Podcasts and the person's own files have none.
+    if !is_song(uri) { return }
+    for w in s.lyrics.kept { if w.uri == uri { return } }
+    if s.lyrics.kept.len() >= LYRICS_KEPT { let _ = try s.lyrics.kept.remove(if s.words_at() == .Some(0) { 1 } else { 0 }) }
+    s.lyrics.kept.push(Words { uri: uri.clone() })
+    s.ask(.Lyrics(uri.clone()))
+}
+
+/// Lyrics that came, or that couldn't be had. Those nobody waits for any more are dropped.
+pub fn App.take_words(mut s: App, move words: Words) {
+    for i in 0..s.lyrics.kept.len() {
+        if s.lyrics.kept[i].uri == words.uri && s.lyrics.kept[i].state == .Waiting {
+            if s.lyrics.open && words.uri == s.player.track.uri && words.lines.len() > 0 { s.land(.Words, 0) }
+            s.lyrics.kept[i] = move words
+            return
+        }
+    }
+}
+
+/// The engine stopped, so those on their way won't come.
+fn App.drop_waiting_words(mut s: App) { s.lyrics.kept = [w.clone() for w in s.lyrics.kept if w.state != .Waiting] }
+
+fn App.show_lyrics(mut s: App) {
+    s.leave_picks()
+    s.drag = .None
+    s.late = false
+    // Anew, wherever in the song it is.
+    s.lyrics = Lyrics { open: true, kept: std.mem.take(mut s.lyrics.kept) }
+}
+
+fn App.hide_lyrics(mut s: App) { if s.lyrics.open { s.late = false; s.lyrics = Lyrics { kept: std.mem.take(mut s.lyrics.kept) } } }
+
+/// Opens them as a step that can be taken back, or goes back to the page under them, which undoes that step.
+fn App.toggle_lyrics(mut s: App) {
+    if s.lyrics.open { s.hide_lyrics(); s.tidy_steps(); return }
+    if s.player.track.uri == "" { return }
+    s.leave()
+    s.show_lyrics()
+}
+
+/// Has the song go on from line `i`.
+fn App.sing_from(mut s: App, i: u64) {
+    let .Some(at) = s.words_at() else { return }
+    let w = s.lyrics.kept[at]
+    if !w.timed || i >= w.lines.len() { return }
+    let ms = w.lines[i].at
+    s.player.pin(ms, s.now_ms)
+    s.lyrics.follow = true
+    s.lyrics.jumped = true
+    s.ask(.Seek(ms))
+}
+
+fn App.follow_song(mut s: App) {
+    if s.lyrics.follow { return }
+    s.lyrics.scroll = s.lyrics_at(s.view_h)
+    s.lyrics.follow = true
+    s.lyrics.called = true
+}
+
+fn App.retry_lyrics(mut s: App) {
+    if s.words_at() is .Some(i) && s.lyrics.kept[i].state == .Failed { let _ = try s.lyrics.kept.remove(i) }
+    s.want_lyrics()
+}
+
+/// How much of them shows in a window `h` tall.
+fn lyrics_high(h: f32) -> f32 { std.f32.max(h - TITLE_H - PLAYER_H, 1.0) }
+
+/// The size of their letters where the page is `width` across, how tall a row of them is, and the room beside them and
+/// over and under each line.
+@derive(Copy)
+struct LineLook { size: f32, row: f32, beside: f32, over: f32 }
+
+fn line_look(width: f32) -> LineLook { if width < 528.0 { LineLook { size: HEADING, row: 24.0, beside: PAGE_PAD, over: 6.0 } } else { LineLook { size: TITLE, row: 31.0, beside: 44.0, over: 7.0 } } }
+
+/// How far the page is scrolled in a window `h` tall: with the line being sung at a third of the height while it goes along.
+fn App.lyrics_at(s: App, h: f32) -> f32 {
+    let laid = s.lyrics.laid
+    let high = lyrics_high(h)
+    let most = std.f32.max(laid.tall - high, 0.0)
+    if !s.lyrics.follow || !s.lyrics_timed() { return std.f32.clamp(s.lyrics.scroll, 0.0, most) }
+    let .Some(i) = s.lyrics.line else { return 0.0 }
+    if i >= laid.spots.len() { return 0.0 }
+    std.f32.clamp(std.f32.round(laid.spots[i].top + laid.spots[i].tall / 2.0 - high / 3.0), 0.0, most)
+}
+
+fn App.lyrics_room(s: App, h: f32) -> Room { Room.new(lyrics_high(h), s.lyrics.laid.tall, s.lyrics_at(h)) }
+
+/// Scrolls them to `to` by hand, which stops them from going along.
+fn App.scroll_lyrics(mut s: App, to: f32) {
+    if to == s.lyrics_at(s.view_h) { return }
+    s.lyrics.follow = false
+    s.lyrics.glide = false
+    s.lyrics.scroll = to
+}
+
+/// The letters they are drawn in, for `lay_lyrics` to be told how wide a text is.
+pub fn App.lyrics_font(s: App) -> ui.Font { ui.Font.sized(line_look(s.page_width(s.view_w)).size, if s.inter { INTER + 2 } else { ui.FACE_SEMIBOLD }) }
+
+/// Lays the lines out for the window's width, if that isn't done. `measure` says how wide a text is on one row. Answers
+/// whether they were.
+pub fn App.lay_lyrics(mut s: App, measure: |str| -> f32 from {}) -> bool {
+    if !s.lyrics.open { return false }
+    let .Some(i) = s.words_at() else { return false }
+    let w = s.lyrics.kept[i]
+    let look = line_look(s.page_width(s.view_w))
+    let wide = s.page_width(s.view_w) - 2.0 * look.beside
+    let laid = s.lyrics.laid
+    if w.state != .Here || w.lines.len() == 0 || laid.of == w.uri && laid.wide == wide && laid.size == look.size { return false }
+    let spots: Vec<LineSpot> = []
+    let top = LYRICS_TOP
+    for line in w.lines {
+        let ends = parted(line.words, wide, measure)
+        let tall = std.num.max(ends.len(), 1).to_f32() * look.row + 2.0 * look.over
+        spots.push(LineSpot { top, tall, ends })
+        top += tall
+    }
+    s.lyrics.glide = false
+    s.lyrics.laid = Laid { of: w.uri.clone(), wide, size: look.size, tall: top + (if w.by == "" { 0.0 } else { LYRICS_BY_GAP + ONE_LINE }) + LYRICS_END, spots: move spots }
+    true
+}
+
+/// Which lines show when the page is at `at`: the first, and the one after the last. Who has them counts as a line.
+fn App.lines_in_view(s: App, at: f32, high: f32) -> (u64, u64) {
+    let spots = s.lyrics.laid.spots
+    let first: u64 = 0
+    while first < spots.len() && spots[first].top + spots[first].tall <= at { first += 1 }
+    let end = first
+    while end < spots.len() && spots[end].top < at + high { end += 1 }
+    (first, if end == spots.len() { end + 1 } else { end })
+}
+
+/// Where each row of `text` ends when none may be wider than `wide`. Nothing when it fits on one. A row ends at a space,
+/// or between two letters of a language written without them.
+fn parted(text: str, wide: f32, measure: |str| -> f32 from {}) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    if measure(text) <= wide { return ends }
+    let places = row_ends(text)
+    let from: u64 = 0
+    let next: u64 = 0
+    while from < text.len() {
+        // Halving, as each look takes time. The rest fits, or up to one of the places, or not even the first word does.
+        let (low, high) = (next, places.len())
+        while low < high {
+            let mid = (low + high) / 2
+            if measure(text[from..places[mid]].trim()) <= wide { low = mid + 1 } else { high = mid }
+        }
+        let cut = if low > next { places[low - 1] } else { letters_that_fit(text, from, places[next], wide, measure) }
+        ends.push(cut)
+        from = cut
+        while next < places.len() && places[next] <= from { next += 1 }
+    }
+    ends
+}
+
+/// The end of as many letters of `text[from..to]`, which is too wide, as fit, and of one at least.
+fn letters_that_fit(text: str, from: u64, to: u64, wide: f32, measure: |str| -> f32 from {}) -> u64 {
+    let (low, high) = (ui.next_utf8_cluster(text, from, to), to)
+    loop {
+        let mid = ui.snap_utf8_cluster(text, from, to, (low + high) / 2)
+        if mid <= low { return low }
+        if measure(text[from..mid].trim()) <= wide { low = mid } else { high = mid }
+    }
+}
+
+/// Every place where a row of `text` may end, its own end last.
+fn row_ends(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let (at, before, from) = (0u64, 0u32, 0u64)
+    while at < text.len() {
+        let end = at + 1
+        while end < text.len() && !text.is_char_boundary(end) { end += 1 }
+        let ch: u32 = std.text.decode_char(text, at).c
+        if at > 0 && ch != ' ' && (before == ' ' || (spaceless(before) || spaceless(ch)) && !NEVER_FIRST.contains(text[at..end]) && !NEVER_LAST.contains(text[from..at])) { out.push(at) }
+        before = ch
+        from = at
+        at = end
+    }
+    out.push(text.len())
+    out
+}
+
+/// Whether the letter is Chinese or Japanese, which a row may end after.
+fn spaceless(ch: u32) -> bool { ch >= 0x2e80 && ch <= 0x9fff || ch >= 0xf900 && ch <= 0xfaff || ch >= 0xff01 && ch <= 0xff60 || ch >= 0x20000 && ch <= 0x3ffff }
+
+/// What no row starts with, and what none ends with.
+const NEVER_FIRST: str = "、。，．・：；？！）」』】〕》〉”’…‥ーゝゞヽヾ々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.:;?!)]}%"
+const NEVER_LAST: str = "（「『【〔《〈“‘([{"

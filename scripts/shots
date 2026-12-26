@@ -1,0 +1,8 @@
+#!/bin/sh
+# Draws the window's screens with made-up songs and saves them as pictures, without opening a window.
+#   scripts/shots [folder] [1x|2x] [part of a name ...]     (default: build/shots, every picture)
+#   e.g. `scripts/shots /tmp/p 1x menu settings-` draws only those, as sharp as a 1x screen shows them.
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+out=${1:-$here/build/shots}
+[ $# -gt 0 ] && shift
+mkdir -p "$out" && "$here/scripts/dev" run sanguine.dev.shots.main -- "$out" "$@" && echo "Pictures are in $out"

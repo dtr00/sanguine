@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Stand-in for Soloist: the same options, folder and control socket, and no sound. For tests of the engine.
+
+It plays from the first start on. Each start adds its options to `starts` beside this program's data folder. FAKE_STATUS is what it does then
+(playing). FAKE_ELSEWHERE=1 has another device playing. FAKE_FAIL=n makes every start after the n-th stop at once.
+FAKE_LIST="a *b !c" is what it plays: a star is a suggestion, an exclamation mark an explicit song,
+and a plus one queued by hand. FAKE_KEEPS=1 has it deaf to `set_queue`, which the real one hears from Spotify.
+It can be given back a song it lost, or leaves it out without a word with FAKE_FORGETS=1.
+"""
+import base64, hashlib, json, os, signal, socket, struct, sys, threading, time
+
+args = sys.argv[1:]
+data = args[args.index("--data-dir") + 1]
+volume = int(args[args.index("--initial-volume") + 1]) if "--initial-volume" in args else 40
+starts = os.path.join(os.path.dirname(os.path.abspath(data)), "starts")
+with open(starts, "a") as f:
+    f.write(json.dumps({"at": time.time(), "args": args}) + "\n")
+times = len(open(starts).readlines())
+if times > int(os.environ.get("FAKE_FAIL", "1000000")):
+    sys.exit("Error: the output could not be opened")
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+
+elsewhere = os.environ.get("FAKE_ELSEWHERE") == "1"
+listed, at = os.environ.get("FAKE_LIST", "0 1 2 3 4").split(), 0
+uids = [f"{n:04x}" for n in range(len(listed))]
+as_read = listed, uids
+known = {}
+songs = ["spotify:track:" + s.strip("*!+") for s in listed]
+# Started again it is silent, unless another device plays.
+first = os.environ.get("FAKE_STATUS", "playing")
+state = {"status": first if times == 1 or elsewhere else "paused", "position": 42_000, "since": time.time()}
+lock, clients = threading.RLock(), []
+
+
+def place():
+    return int(state["position"] + (time.time() - state["since"]) * 1000 * (state["status"] == "playing"))
+
+
+def full():
+    item = {"uri": songs[at], "entity_type": "track", "decorations": {"identity": {"name": f"Song {at}"}, "playback": {"duration_ms": 200_000, "content_ratings": ["explicit"] * ("!" in listed[at])}}}
+    return {"type": "playback_state", "status": state["status"], "item": item, "position": {"position_ms": place(), "timestamp_ms": int(time.time() * 1000), "speed": 1.0},
+            "volume": volume, "is_active": not elsewhere, "options": {"shuffle": True, "repeat": "context"}}
+
+
+def tell(event, to=None):
+    body = json.dumps(event).encode()
+    head = bytes([0x81, len(body)]) if len(body) < 126 else b"\x81\x7e" + struct.pack(">H", len(body))
+    for c in [to] if to else list(clients):
+        try:
+            c.sendall(head + body)
+        except OSError:
+            pass
+
+
+def do(c, m):
+    global volume, at, listed, uids, songs
+    what = m.get("command")
+    with lock:
+        state["position"], state["since"] = place(), time.time()
+        if what in ("play", "pause"):
+            state["status"] = "playing" if what == "play" else "paused"
+        elif what in ("skip_next", "skip_prev"):
+            at = (at + (1 if what == "skip_next" else -1)) % len(songs)
+            state["position"] = 0
+        elif what == "seek":
+            state["position"] = m["position_ms"]
+        elif what == "set_volume":
+            volume = m["volume"]
+        elif what == "get_queue":
+            coming = [{"uid": u, "source": "autoplay" if "*" in l else "queue" if "+" in l else "context", "item": {"uri": s, "decorations": {"identity": {"name": s}, "playback": {"content_ratings": ["explicit"] * ("!" in l)}}}} for s, l, u in zip(songs, listed, uids)]
+            return tell({"type": "queue_changed", "previous": coming[:at], "upcoming": coming[at + 1:][:m.get("limit", 10)]}, c)
+        elif what == "set_shuffle":
+            # It reads its list again, though always in the same order.
+            here, (listed, uids) = uids[at], as_read
+            at, songs = uids.index(here), ["spotify:track:" + s.strip("*!+") for s in listed]
+        elif what == "set_queue" and os.environ.get("FAKE_KEEPS") != "1":
+            # Exactly the songs it is given, each known by its uid.
+            has = {u: (l, s) for u, l, s in zip(uids, listed, songs)}
+            known.update(has)
+            has = has if os.environ.get("FAKE_FORGETS") == "1" else known
+            now, coming = (uids[at], *has[uids[at]]), [t for t in m["next_tracks"] if t["uid"] in has]
+            kept = [(t["uid"], *has[t["uid"]]) for t in m["prev_tracks"]] + [now] + [(t["uid"], *has[t["uid"]]) for t in coming]
+            at, uids, listed, songs = len(m["prev_tracks"]), *map(list, zip(*kept))
+            # One that is queued from now on has another uid.
+            for i, t in enumerate(coming, at + 1):
+                if t["provider"] == "queue" and "+" not in listed[i]:
+                    listed[i], uids[i] = "+" + listed[i].strip("*"), "q" + uids[i]
+        elif what == "add_to_queue":
+            to = max([at] + [i for i in range(at + 1, len(listed)) if "+" in listed[i]]) + 1
+            listed, uids, songs = [a[:to] + [b] + a[to:] for a, b in ((listed, "+" + m["uri"].split(":")[-1]), (uids, f"n{len(uids)}"), (songs, m["uri"]))]
+        tell(full(), c if what == "get_state" else None)
+
+
+def serve(c):
+    held = b""
+    while b"\r\n\r\n" not in held:
+        held += c.recv(4096)
+    head, held = held.split(b"\r\n\r\n", 1)
+    key = next(l.split(b":", 1)[1].strip() for l in head.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key"))
+    accept = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+    c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+    clients.append(c)
+    tell({"type": "auth_state", "logged_in": True, "is_active": not elsewhere, "device_name": "Sanguine"}, c)
+    tell(full(), c)
+    while True:
+        while len(held) >= 2:
+            n, i = held[1] & 127, 2
+            if n == 126 and len(held) >= 4:
+                n, i = struct.unpack(">H", held[2:4])[0], 4
+            if len(held) < i + 4 + n:
+                break
+            mask, body = held[i:i + 4], held[i + 4:i + 4 + n]
+            if held[0] & 15 == 1:
+                do(c, json.loads(bytes(b ^ mask[k % 4] for k, b in enumerate(body))))
+            held = held[i + 4 + n:]
+        got = c.recv(65536)
+        if not got:
+            return clients.remove(c)
+        held += got
+
+
+door = socket.create_server(("127.0.0.1", 0))
+with open(os.path.join(data, "ws.port"), "w") as f:
+    f.write(str(door.getsockname()[1]))
+while True:
+    threading.Thread(target=serve, args=(door.accept()[0],), daemon=True).start()

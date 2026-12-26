@@ -1,0 +1,481 @@
+/// Looking for what is typed. What is known here shows with the letter itself, and Spotify is asked for the rest in two
+/// requests: songs, and all else. Only one of each is under way: words typed meanwhile wait for it, and once they rest it
+/// is given up for them. `found.blood` lays out what comes of it.
+namespace sanguine
+
+/// How long after a letter Spotify may be asked for the words, in ms. The first letter is asked for at once.
+const LETTER_MS: u64 = 100
+
+/// How long someone has to rest before older words are given up for theirs, in ms: half as long again as between their
+/// last two letters, within these.
+const LEAST_REST: u64 = 150
+const MOST_REST: u64 = 400
+
+/// How long an answer is waited for, in ms. Most take about a second, and the engine asks twice within this.
+pub const ANSWERS_IN: i64 = 8_000
+
+/// How long the servers of a search stay connected at least.
+const WARM_MS: u64 = 60_000
+
+/// How many searches are remembered: 7 KB each.
+const MOST_ANSWERS: u64 = 32
+
+/// How many pages of each kind are shown before Spotify has answered. More would fill the row, and its own would be out
+/// of sight after them.
+const OWN_THINGS: u64 = 3
+
+/// How many of each kind Spotify is asked for at first. With fewer there are no more.
+const FIRST_THINGS: u64 = 10
+
+/// The two requests a search is made of: its songs, and the best match with some of every kind.
+@derive(Copy, Eq, Show)
+pub enum Half { Songs, Rest }
+
+pub fn Half.word(p: Half) -> str { match p { .Songs => "songs", .Rest => "rest" } }
+
+/// Whether Spotify has more of something than is here.
+@derive(Copy, Eq, Show)
+pub enum More { None, There, Asked }
+
+/// What Spotify said to one search, as far as it has.
+pub struct Answer {
+    pub words: str
+    /// Whether it has said which songs there are, and all else.
+    has_songs: bool = false
+    has_rest: bool = false
+    songs: Vec<u64> = []
+    more_songs: bool = false
+    rest: Hits = Hits {}
+}
+
+/// How long the first songs wait for the best match, in ms, to come into an empty page with it and not before it.
+pub const SONGS_WAIT: i64 = 400
+
+pub struct Asking {
+    /// Whether songs for these words are here and wait for that.
+    held: bool = false
+    /// The words the request for songs and the one for the rest are for, or "" while there is none.
+    songs: str = ""
+    rest: str = ""
+    /// Whether the words in the field may be asked for yet.
+    ready: bool = false
+    typed_at: u64 = 0
+    warmed_at: u64 = 0
+    /// Those used last come last.
+    answers: Vec<Answer> = []
+}
+
+fn App.words(s: App) -> str { s.query.trim().clone() }
+
+/// Another letter was typed, or one taken away.
+fn App.typed(mut s: App, text: str, mut cmds: ui.Cmds<Msg>) {
+    // Those over a search are part of it.
+    if s.lyrics.open && s.query != "" { s.toggle_lyrics() }
+    // Only spaces look for nothing.
+    if text.trim() == "" {
+        if s.query != "" { s.end_search() }
+        return
+    }
+    let first = s.query == ""
+    if first { s.leave() }
+    let gap = s.now_ms.saturating_sub(s.asking.typed_at)
+    s.asking.typed_at = s.now_ms
+    s.look_for(text.clone())
+    if !s.searching() { return }
+    if first { s.ask_now(true); return }
+    if gap > MOST_REST { s.ask_now(false) } else { cmds.after(std.time.millis(LETTER_MS.to_i64()), .SearchNow(text.clone())) }
+    cmds.after(std.time.millis(std.num.clamp(gap * 3 / 2, LEAST_REST, MOST_REST).to_i64()), .SearchRest(text.clone()))
+}
+
+/// The words in the field may be asked for from now on. `rested` when older ones are given up for them.
+fn App.ask_now(mut s: App, rested: bool) {
+    s.asking.ready = true
+    s.ask_next(rested)
+}
+
+/// Asks Spotify for what is still wanted of the words in the field, unless it is busy with others.
+fn App.ask_next(mut s: App, rested: bool) {
+    if s.query == "" || !s.asking.ready { return }
+    let words = s.words()
+    if s.looking && !s.asking.held && s.asking.songs != words && (rested || s.asking.songs == "") {
+        s.asking.songs = words.clone()
+        s.ask(.Search { words: words.clone(), part: .Songs })
+    }
+    if s.hits.due && s.asking.rest != words && (rested || s.asking.rest == "") {
+        s.asking.rest = words.clone()
+        s.ask(.Search { words, part: .Rest })
+    }
+}
+
+/// The request of `part` for `words` is over.
+fn App.asked_no_more(mut s: App, part: Half, words: str) {
+    if part == .Songs { if s.asking.songs == words { s.asking.songs = "" } } else if s.asking.rest == words { s.asking.rest = "" }
+}
+
+/// Has what a search needs beside its words ready, for someone who is about to type.
+fn App.warm_search(mut s: App) {
+    if !s.may_warm() { return }
+    s.asking.warmed_at = s.now_ms
+    s.ask(.WarmSearch)
+}
+
+fn App.may_warm(s: App) -> bool { s.can_play() && s.query == "" && s.now_ms >= s.asking.warmed_at + WARM_MS }
+
+/// What was said to `words`, made the one used last. Added when it is new.
+fn App.answer_for(mut s: App, words: str) -> u64 {
+    let answer = Answer { words: words.clone() }
+    for i in 0..s.asking.answers.len() {
+        if s.asking.answers[i].words == words { answer = s.asking.answers.remove(i) ?? Answer { words: words.clone() }; break }
+    }
+    if s.asking.answers.len() == MOST_ANSWERS { let _ = try s.asking.answers.remove(0) }
+    s.asking.answers.push(move answer)
+    s.asking.answers.len() - 1
+}
+
+/// Spotify found `songs` for `words`, and `more` of them if they are asked for.
+pub fn App.take_found_songs(mut s: App, words: str, songs: Vec<sanguine.library.Song>, more: bool) {
+    let i = s.answer_for(words)
+    s.asking.answers[i].songs = [s.library.place(song) for song in songs]
+    s.asking.answers[i].has_songs = true
+    s.asking.answers[i].more_songs = more
+    s.heard_of(.Songs, words)
+}
+
+/// Spotify said what it found for `words` beside those.
+pub fn App.take_found(mut s: App, words: str, move hits: Hits, songs: Vec<sanguine.library.Song>) {
+    hits.songs = [s.library.place(song) for song in songs]
+    let many = hits.artists.len() >= FIRST_THINGS || hits.albums.len() >= FIRST_THINGS || hits.playlists.len() >= FIRST_THINGS
+    hits.more_things = if many { .There } else { .None }
+    let i = s.answer_for(words)
+    s.asking.answers[i].rest = move hits
+    s.asking.answers[i].has_rest = true
+    s.heard_of(.Rest, words)
+}
+
+fn App.heard_of(mut s: App, part: Half, words: str) {
+    s.asked_no_more(part, words)
+    if s.query == "" { return }
+    // One that was given up is better late than not at all.
+    if words == s.words() {
+        if part == .Songs && s.search_why != "" { s.looking = true }
+        if part == .Rest && s.hits.lost { s.hits.due = true; s.hits.lost = false }
+    }
+    // What was found for the beginning of the words is a start, and that for others is only remembered.
+    if s.words().starts_with(words) {
+        // The other answer comes at about the same time, and then all of the page takes over at once, from its top.
+        if part == .Songs && words == s.words() && s.hits.due && s.hits.top is .None && s.hits.songs.len() < FOUND_SONGS && !s.asking.held && s.hits.chip == .All { s.asking.held = true; return }
+        s.take_answers()
+    }
+    s.ask_next(false)
+}
+
+/// Puts what is known of the answers on the page, each thing in the place of its shape.
+fn App.take_answers(mut s: App) {
+    s.asking.held = false
+    let (had, shaped) = (s.found_places(), s.showing() == .Songs && s.songs_part() == .Bones)
+    s.use_answers()
+    s.refresh_rows()
+    s.want_more()
+    if shaped && s.rows.len() > 0 { s.land(.Songs, 0) }
+    let has = s.found_places()
+    for x in [Slot.Top, .Found, .Artists, .Albums, .Playlists] { if has[x.at()] > had[x.at()] { s.land(x, had[x.at()]) } }
+}
+
+/// How many things are in each place of the page.
+fn App.found_places(s: App) -> [u64; 5] { [if s.hits.top is .None { 0 } else { 1 }, s.hits.songs.len(), s.hits.artists.len(), s.hits.albums.len(), s.hits.playlists.len()] }
+
+/// Whether songs wait for the best match.
+pub fn App.songs_held(s: App) -> bool { s.query != "" && s.asking.held }
+
+/// Spotify couldn't say. What there is of the other part is all there is.
+pub fn App.search_failed(mut s: App, words: str, part: Half, why: str) {
+    s.asked_no_more(part, words)
+    if s.query == "" { return }
+    if words == s.words() {
+        if s.asking.held { s.take_answers() }
+        if part == .Songs {
+            s.looking = false
+            s.search_why = why.clone()
+            s.drop_before()
+        } else {
+            s.hits.lost = true
+            s.settle_things(Hits {})
+        }
+        s.refresh_rows()
+    }
+    s.ask_next(false)
+}
+
+/// Spotify took too long, so nothing on the page waits for it any more.
+fn App.give_up_search(mut s: App) {
+    let words = s.words()
+    if s.looking { s.search_failed(words, .Songs, "Couldn’t search Spotify. Check your internet and try again.") }
+    if s.hits.due { s.search_failed(words, .Rest, "") }
+}
+
+/// The connection is there again: asks for what couldn't be had of the search on the page, which stays as it is until
+/// there is an answer.
+fn App.search_again(mut s: App) {
+    if s.query == "" { return }
+    let words = s.words()
+    for part in [Half.Songs, .Rest] {
+        let (failed, asked) = if part == .Songs { (s.search_why != "", s.asking.songs.clone()) } else { (s.hits.lost, s.asking.rest.clone()) }
+        if !failed || asked == words { continue }
+        if part == .Songs { s.asking.songs = words.clone() } else { s.asking.rest = words.clone() }
+        s.ask(.Search { words: words.clone(), part })
+    }
+}
+
+/// Starts looking for `text`. What was found for the words before keeps its place until there is something better for
+/// these, or the page would be emptied and filled again with every letter.
+fn App.look_for(mut s: App, move text: str) {
+    s.hide_lyrics()
+    s.leave_picks()
+    if s.query == "" { s.hits = Hits {}; s.rows = [] }
+    s.query = text
+    s.search_why = ""
+    s.late = false
+    s.asking.ready = false
+    s.asking.held = false
+    s.forget_landed()
+    s.looking = true
+    s.hits.due = true
+    s.hits.lost = false
+    s.hits.chip = .All
+    s.hits.more_songs = .None
+    s.hits.more_things = .None
+    let words = s.words()
+    // Anything on the page but what is the library's own is Spotify's for other words.
+    let own = s.own_songs()
+    let before = [i for i in s.rows if !own.contains(i)]
+    s.rows = own.clone()
+    for i in before { s.rows.push(i) }
+    s.hits.before = move before
+    s.mark_stale()
+    if s.hits.top is .Some(top) && !likely(top.thing.name, words) { s.hits.top = .None }
+    let needles = sanguine.library.needles(words)
+    for kind in KINDS { s.set_things(kind, settled_in(s.hits.of(kind), s.own_things(kind, words, false), needles)) }
+    if s.hits.top is .None { s.hits.top = s.own_top(words) }
+    s.use_answers()
+    s.show_rows()
+}
+
+/// Takes in what Spotify said to these words before, or else to the longest beginning of them.
+fn App.use_answers(mut s: App) {
+    let words = s.words()
+    for part in [Half.Songs, .Rest] {
+        if !(if part == .Songs { s.looking } else { s.hits.due }) { continue }
+        let best = Option<u64>.None
+        for i in 0..s.asking.answers.len() {
+            let a = s.asking.answers[i]
+            if !(if part == .Songs { a.has_songs } else { a.has_rest }) || !words.starts_with(a.words) { continue }
+            if best is .None || best is .Some(b) && s.asking.answers[b].words.len() < a.words.len() { best = .Some(i) }
+        }
+        let .Some(i) = best else { continue }
+        let whole = s.asking.answers[i].words == words
+        if whole { let _ = s.answer_for(words) }
+        let a = if whole { s.asking.answers.len() - 1 } else { i }
+        if part == .Songs {
+            let songs = s.asking.answers[a].songs.clone()
+            if whole { s.settle_songs(songs, s.asking.answers[a].more_songs) } else { s.start_songs(songs) }
+        } else {
+            let hits = s.asking.answers[a].rest.clone()
+            if whole { s.settle_things(hits) } else { s.start_things(hits) }
+        }
+    }
+}
+
+/// Spotify's songs for just these words.
+fn App.settle_songs(mut s: App, songs: Vec<u64>, more: bool) {
+    s.looking = false
+    s.search_why = ""
+    s.hits.more_songs = if more { .There } else { .None }
+    s.drop_before()
+    s.add_rows(songs)
+}
+
+fn App.add_rows(mut s: App, songs: Vec<u64>) { for i in songs { if !s.rows.contains(i) { s.rows.push(i) } } }
+
+/// Spotify's songs for the beginning of these words: those among them that have all of the words are a start, until
+/// it has said which there are for these.
+fn App.start_songs(mut s: App, songs: Vec<u64>) {
+    if !s.looking { return }
+    for i in s.library.matching(songs, s.query) { if !s.rows.contains(i) { s.rows.push(i); s.hits.before.push(i) } }
+    s.mark_stale()
+}
+
+/// Notes which songs found for other words don't have these.
+fn App.mark_stale(mut s: App) {
+    let right = s.library.matching(s.hits.before, s.query)
+    s.hits.stale = [i for i in s.hits.before if !right.contains(i)]
+}
+
+/// Spotify's answer to just these words. What is on the page and in it stays where it is.
+fn App.settle_things(mut s: App, hits: Hits) {
+    let words = s.words()
+    s.hits.due = false
+    s.hits.top = hits.top.clone()
+    // Without a song in it, those from before are better than none until Spotify has said which there are.
+    if hits.songs.len() > 0 || !s.looking { s.drop_before(); s.add_rows(hits.songs) }
+    for kind in KINDS { s.set_things(kind, settled(s.hits.of(kind), hits.of(kind), s.own_things(kind, words, true))) }
+    s.hits.more_things = hits.more_things
+    if !s.chips().contains(s.hits.chip) { s.hits.chip = .All }
+}
+
+/// What of an answer to the beginning of these words goes with all of them. Its best match is one only when it is
+/// very likely to be that of these too.
+fn App.start_things(mut s: App, hits: Hits) {
+    let words = s.words()
+    let needles = sanguine.library.needles(words)
+    if s.hits.top is .None && hits.top is .Some(top) && likely(top.thing.name, words) {
+        s.hits.top = .Some(top.clone())
+        for i in hits.songs { if s.library.uri(i) == top.thing.id && !s.rows.contains(i) { s.rows.push(i); s.hits.before.push(i) } }
+    }
+    s.start_songs(hits.songs)
+    for kind in KINDS { s.set_things(kind, settled_in(s.hits.of(kind), [t.clone() for t in hits.of(kind) if t.goes_with(needles)], needles)) }
+}
+
+/// Asks for all of the kind that is looked at, once, when only the first of it are here.
+fn App.want_more(mut s: App) {
+    let songs = s.hits.chip == .Songs
+    // A row of a very wide page has room for more than the first of them.
+    let some = s.hits.chip == .All && tiles_across(s.page_width(s.view_w)) <= FIRST_THINGS
+    if some || (if songs { s.looking || s.hits.more_songs != .There } else { s.hits.due || s.hits.more_things != .There }) { return }
+    if songs { s.hits.more_songs = .Asked } else { s.hits.more_things = .Asked }
+    s.ask(.SearchMore { words: s.words(), part: if songs { .Songs } else { .Rest } })
+}
+
+/// The rest of the songs. They come `whole`, or not at all and may be asked for again.
+pub fn App.take_more_songs(mut s: App, words: str, songs: Vec<sanguine.library.Song>, whole: bool) {
+    let more = [s.library.place(song) for song in songs]
+    for a in mut s.asking.answers {
+        if a.words != words || !whole { continue }
+        for i in more { a.songs.push(i) }
+        a.more_songs = false
+    }
+    if words != s.words() || s.query == "" { return }
+    s.hits.more_songs = if whole { .None } else { .There }
+    s.add_rows(more)
+    s.refresh_rows()
+}
+
+/// The rest of the artists, albums and playlists.
+pub fn App.take_more_things(mut s: App, words: str, more: Hits, whole: bool) {
+    for a in mut s.asking.answers {
+        if a.words != words || !whole { continue }
+        for kind in KINDS { a.rest.set(kind, added(a.rest.of(kind), more.of(kind))) }
+        a.rest.more_things = .None
+    }
+    if words != s.words() || s.query == "" { return }
+    s.hits.more_things = if whole { .None } else { .There }
+    let had = s.found_places()
+    for kind in KINDS { s.set_things(kind, added(s.hits.of(kind), more.of(kind))) }
+    s.refresh_rows()
+    for kind in KINDS { if s.hits.of(kind).len() > had[slot_of(kind).at()] { s.land(slot_of(kind), had[slot_of(kind).at()]) } }
+}
+
+/// `shown` and after it those of `more` that aren't in it.
+fn added(shown: Vec<Thing>, more: Vec<Thing>) -> Vec<Thing> {
+    let out = shown.clone()
+    for t in more { if at_id(out, t.id) is .None { out.push(t.clone()) } }
+    out
+}
+
+fn at_id(things: Vec<Thing>, id: str) -> Option<u64> {
+    for i in 0..things.len() { if things[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// `shown` while its words are typed on: each that no longer goes with them gives its place to the next of `better`, and
+/// stays while there is none.
+fn settled_in(shown: Vec<Thing>, better: Vec<Thing>, needles: Vec<str>) -> Vec<Thing> {
+    let out: Vec<Thing> = []
+    let next = [t.clone() for t in better if at_id(shown, t.id) is .None]
+    let used: u64 = 0
+    for t in shown {
+        if used == next.len() || t.goes_with(needles) || !(at_id(better, t.id) is .None) { out.push(t.clone()) } else { out.push(next[used].clone()); used += 1 }
+    }
+    for i in used..next.len() { out.push(next[i].clone()) }
+    out
+}
+
+/// `shown` once Spotify has `found` what there is: what is in that or is the library's `own` stays in its place, and the
+/// rest gives it up.
+fn settled(shown: Vec<Thing>, found: Vec<Thing>, own: Vec<Thing>) -> Vec<Thing> {
+    let out: Vec<Thing> = []
+    let next = [t.clone() for t in added(found, own) if at_id(shown, t.id) is .None]
+    let used: u64 = 0
+    for t in shown {
+        let same: Option<str> = if at_id(found, t.id) is .Some(i) { .Some(found[i].cover.clone()) } else if at_id(own, t.id) is .Some(i) { .Some(own[i].cover.clone()) } else { .None }
+        if same is .Some(cover) { out.push(if t.cover == "" { Thing { cover, ..t.clone() } } else { t.clone() }) } else if used < next.len() { out.push(next[used].clone()); used += 1 }
+    }
+    for i in used..next.len() { out.push(next[i].clone()) }
+    out
+}
+
+/// Whether something called `name` is very likely what someone who typed `words` is after: it starts with them, and they
+/// are more than a letter or two.
+fn likely(name: str, words: str) -> bool {
+    let (name, words) = (sanguine.library.plain(name), sanguine.library.plain(words))
+    words.len() >= 3 && name.starts_with(words)
+}
+
+fn Thing.goes_with(t: Thing, needles: Vec<str>) -> bool { t.nearness(needles) > 0 }
+
+/// How well it goes with what is typed: by its name, or less so by who made it.
+fn Thing.nearness(t: Thing, needles: Vec<str>) -> u64 {
+    let by_name = sanguine.library.likeness(sanguine.library.plain(t.name), needles)
+    if by_name > 0 { by_name + 1 } else if page_kind(t.id) == .Album && sanguine.library.likeness(sanguine.library.plain(t.by), needles) > 0 { 1 } else { 0 }
+}
+
+/// The liked songs that go with what is typed, the closest first.
+fn App.own_songs(mut s: App) -> Vec<u64> {
+    let own = [i for i in s.library.search(s.query) if s.library.is_liked(s.library.uri(i))]
+    s.library.closest(own, s.query, OWN_FIRST)
+}
+
+/// The pages of `kind` that are known here and go with `words`, the closest first. Until Spotify has answered, an artist
+/// whose photo isn't known has none, as another picture would only be there until it comes.
+fn App.own_things(mut s: App, kind: Chip, words: str, settled: bool) -> Vec<Thing> {
+    let out = s.known_things(kind, words, settled)
+    out.truncate(OWN_THINGS)
+    out
+}
+
+fn App.known_things(mut s: App, kind: Chip, words: str, settled: bool) -> Vec<Thing> {
+    let needles = sanguine.library.needles(words)
+    let all: Vec<Thing> = []
+    if kind == .Playlists { for p in s.library.playlists { if !p.visiting { all.push(list_thing(p)) } } }
+    for p in ranked(s.plays, s.now_ms) { if chip_of(p.thing.id) == .Some(kind) && !s.deleted.contains(p.thing.id) && s.known_thing(p.thing).goes_with(needles) { all.push(s.known_thing(p.thing)) } }
+    if kind != .Playlists && s.library.find(sanguine.library.LIKED) is .Some(liked) {
+        let songs = s.library.called(s.library.playlists[liked].songs, words)
+        if kind == .Artists {
+            for a in s.top_artists(songs, songs.len(), 1) { all.push(Thing { id: a.id.clone(), name: a.name.clone(), by: "Artist", cover: s.artist_face(a.id, if settled { a.cover.clone() } else { "" }) }) }
+        } else {
+            for (spot, _) in s.library.most_of(songs, .Album, songs.len()) { all.push(s.library.song(spot).album_thing()) }
+        }
+    }
+    if kind == .Albums { for albums in s.library.albums.values_view() { for a in albums { if sanguine.library.likeness(sanguine.library.plain(a.name), needles) > 0 { all.push(a.thing()) } } } }
+    let out: Vec<Thing> = []
+    let taken: Set<str> = Set.new()
+    for near in 0..NEAREST { for t in all { if t.id != "" && t.nearness(needles) == NEAREST - near && taken.insert(t.id.clone()) { out.push(t.clone()) } } }
+    out
+}
+
+/// The most `Thing.nearness` can be.
+const NEAREST: u64 = 4
+
+/// The best match before Spotify has said one: an artist who is known here, when most of their name is typed and nobody
+/// else's here starts so. An album or a playlist never is, as a song or an artist is often called the same.
+fn App.own_top(mut s: App, words: str) -> Option<Top> {
+    if !likely("$words ", words) { return .None }
+    let near = [t.clone() for t in s.known_things(.Artists, words, false) if likely(t.name, words)]
+    // Another picture in this place would be seen to change.
+    if near.len() != 1 || near[0].cover == "" { return .None }
+    if words.len() * 3 < near[0].name.len() * 2 { .None } else { .Some(Top { thing: near[0].clone() }) }
+}
+
+/// The part of a search's page that `id` goes on.
+fn chip_of(id: str) -> Option<Chip> {
+    match page_kind(id) { .Artist => .Some(.Artists), .Album => .Some(.Albums), .Playlist => if id.starts_with("spotify:playlist:") { .Some(.Playlists) } else { .None }, _ => .None }
+}

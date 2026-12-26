@@ -1,0 +1,65 @@
+/// Drawn by the real renderer, without a window on any screen.
+namespace sanguine
+
+struct Fading { y: f32 }
+
+/// Half faded, and with its shadow taller than its window.
+fn half_faded(s: Fading, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(sanguine.theme.colors(true).primary) })
+    let sheet = v.style(ui.Style { bg: .Some(sanguine.theme.colors(true).card), opacity: 0.5, whole: true, overlay: true, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.5 })
+    v.col("root", ui.Box { h: .Fill, style: back, pad: ui.Insets { left: 20.0, top: s.y, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("sheet", ui.Box { w: .Fixed { pt: 60.0 }, h: .Fixed { pt: 184.0 }, style: sheet }) }
+}
+
+priv fn faded(mut sh: ui.Window, mut w: ui.Scene<Msg>, y: f32) -> Vec<u8> needs { ui.WindowHost } {
+    w.invalidate()
+    let kind = w.step_host_with(Fading { y }, mut sh, half_faded)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let out: Vec<u8> = [0u8 for _ in 0..100u64 * 200 * 4]
+    let _ = sh.read_pixels(mut out)
+    out
+}
+
+test "what fades while it moves at the window's edge looks as if drawn anew" {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(100.0, 200.0, "fades", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
+        if !sh.is_open() { return }
+        let w = ui.Scene.open<Msg>(16, 100.0, 200.0)
+        for y in [4.0f32, 5.0, 8.0, 12.0, 6.0] {
+            let fresh = ui.Window.open(100.0, 200.0, "fresh", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
+            let other = ui.Scene.open<Msg>(16, 100.0, 200.0)
+            assert faded(mut sh, mut w, y) == faded(mut fresh, mut other, y)
+            fresh.close()
+        }
+        sh.close()
+    }
+}
+
+/// A picture of soft colours, `side` pixels each way.
+priv fn soft_colours(side: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for y in 0..side { for x in 0..side { for c in [x * 255 / side, y * 255 / side, 255 - (x + y) * 127 / side, 255] { out.push(c.to_u8()) } } }
+    out
+}
+
+/// Where the window's picture has each part of a colour.
+priv const BGRA: [u64; 4] = [2, 1, 0, 3]
+
+priv struct Shown { id: ui.ImageId }
+
+priv fn one_picture(s: Shown, mut v: ui.View<Msg>) { v.col("root", ui.Box { h: .Fill }) { mut v => v.image("img", ui.Size { w: 212.0, h: 212.0 }, s.id) } }
+
+test "a large picture, kept in half the room, looks the same" {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(212.0, 212.0, "large", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
+        if !sh.is_open() { return }
+        let (w, was) = (ui.Scene.open<Msg>(16, 212.0, 212.0), soft_colours(212))
+        let kind = w.step_host_with(Shown { id: sh.upload_image(was, 212, 212) }, mut sh, one_picture)
+        let _ = sh.present_offscreen(mut w, kind, false)
+        let now: Vec<u8> = [0u8 for _ in 0..212u64 * 212 * 4]
+        let _ = sh.read_pixels(mut now)
+        let worst: u64 = 0
+        for i in 0..now.len() { let (a, b) = (now[i].to_u64(), was[i - i % 4 + BGRA[i % 4]].to_u64()); worst = std.num.max(worst, std.num.max(a, b) - std.num.min(a, b)) }
+        assert worst <= 4
+        sh.close()
+    }
+}

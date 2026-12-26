@@ -1,0 +1,302 @@
+namespace sanguine
+
+const ANN: str = "spotify:artist:ann";
+
+priv fn released(n: u64, kind: str) -> sanguine.library.Album { sanguine.library.Album { id: "spotify:album:$n", name: "Release $n", cover: "release $n", year: 2026 - n % 20, kind: kind.clone(), songs: n % 3 } }
+
+/// Ann's page, before anything of it has come. Of the liked songs `liked` are hers, three to an album.
+priv fn artist_with(liked: u64) -> App {
+    let s = App.signed_in()
+    s.set_account("in", "", "")
+    s.set_playlists([sanguine.library.Playlist { name: "Mix", id: "spotify:playlist:m", state: .Waiting, mine: true }])
+    let songs: Vec<sanguine.library.Song> = []
+    for i in 0..liked {
+        let one = song("liked$i")
+        one.album_uri = "spotify:album:l${i / 3}"
+        one.cover = "liked ${i / 3}"
+        songs.push(move one)
+    }
+    let other = song("other")
+    other.artist_uri = "spotify:artist:bob"
+    songs.push(move other)
+    s.add_songs("liked", "", songs, true, true)
+    on(mut s, .Visit { id: ANN.clone(), name: "Ann", cover: "opened with" })
+    s.asks = []
+    s
+}
+
+pub fn artist_due() -> App { artist_with(0) }
+
+/// Ann's page with `songs` songs and `releases` releases, of which every third is a single.
+pub fn artist(songs: u64, liked: u64, releases: u64) -> App {
+    let s = artist_with(liked)
+    let albums: Vec<sanguine.library.Album> = []
+    for i in 0..releases { albums.push(released(i, if i % 3 == 0 { "single" } else { "album" })) }
+    s.set_albums(ANN, "photo", move albums)
+    s.add_songs(ANN, "", [song("hit$i") for i in 0..songs], true, true)
+    s
+}
+
+/// One whose page is much taller than the window.
+pub fn far_artist() -> App {
+    let s = artist(10, 3, 90)
+    on(mut s, .MoreSongs)
+    on(mut s, .ToggleAlbums)
+    s
+}
+
+priv fn piece(names: Vec<str>) -> ui.Id {
+    let id = artist_id()
+    for n in names { id = id.child(n) }
+    id
+}
+
+priv fn seen_at(mut s: App, width: f32, height: f32) -> ui.Scene<Msg> {
+    s.view_w = width
+    s.view_h = height
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(512, width, height)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    w
+}
+
+test "an artist's page has their first songs, their newest release, what is liked and a row of releases" {
+    let s = artist(10, 14, 24)
+    let w = seen_at(mut s, OPEN_W, OPEN_H)
+    let songs = piece(["middle", "popular", "songs"])
+    assert (w.rect_of(songs.index(4)) is .Some(_)) && (w.rect_of(songs.index(5)) is .None)
+    assert s.likes.songs == 14 && s.likes.albums == 5 && s.likes.covers == ["liked 0", "liked 1", "liked 2"]
+    let .Some(row) = w.rect_of(songs) else { assert false; return }
+    let .Some(card) = w.rect_of(piece(["middle", "cards", "latest", "card"])) else { assert false; return }
+    assert card.w == CARDS_W && card.x == row.x + row.w + COLUMN_GAP && card.y == row.y
+    assert (w.rect_of(piece(["tiles"]).index(0).index(5)) is .Some(_)) && (w.rect_of(piece(["tiles"]).index(1)) is .None)
+    assert w.rect_of(ui.key("root").child("body").child("page").child("thead")) is .None
+    assert w.rect_of(songs.index(0).child("cells").child("what").child("song").child("artist")) is .None
+}
+
+test "See all opens more in place, and shut again" {
+    let s = artist(10, 0, 24)
+    let before = s.artist_page(OPEN_W, OPEN_H)
+    on(mut s, .MoreSongs)
+    let more = s.artist_page(OPEN_W, OPEN_H)
+    assert more.songs_h == 2.0 * before.songs_h && more.rows == 1
+    on(mut s, .ToggleAlbums)
+    assert s.artist_page(OPEN_W, OPEN_H).rows == 4
+    s.scroll_to(99_999.0)
+    let far = s.scroll
+    on(mut s, .ToggleAlbums)
+    on(mut s, .MoreSongs)
+    // There is less to scroll, so it stays at the end.
+    assert s.artist_page(OPEN_W, OPEN_H).tall() == before.tall() && s.scroll < far && s.scroll == s.max_scroll()
+}
+
+test "only the kinds there are can be chosen, and the row follows" {
+    let s = artist(5, 0, 24)
+    assert s.release_kinds() == [.All, .Albums, .Singles]
+    on(mut s, .ShowKinds(.Singles))
+    assert s.releases(s.more.kinds).len() == 8 && s.releases(s.more.kinds)[1].id == "spotify:album:3"
+    s.library.albums.insert(ANN.clone(), [released(1, "ep"), released(2, "single")])
+    assert s.release_kinds() == [.Singles]
+    s.library.albums.insert(ANN.clone(), [released(1, "compilation")])
+    assert s.release_kinds() == [.Albums]
+}
+
+test "a part with nothing in it is left out, and with no cards the songs take the whole width" {
+    for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+        for (liked, releases) in [(0u64, 0u64), (0, 3), (4, 0), (4, 3)] {
+            let s = artist(5, liked, releases)
+            let w = seen_at(mut s, width, height)
+            let d = s.artist_page(width, height)
+            assert (w.rect_of(piece(["middle", "cards", "latest"])) is .Some(_)) == (releases > 0)
+            assert (w.rect_of(piece(["middle", "cards", "likes"])) is .Some(_)) == (liked > 0)
+            assert (d.rows == 1) == (releases > 0) && d.beside == (width > 1000.0 && liked + releases > 0)
+            if liked + releases == 0 { assert d.songs_w == d.inner }
+        }
+    }
+}
+
+test "nothing moves when the songs, the photo and the releases come" {
+    for (width, height, queue) in [(OPEN_W, OPEN_H, false), (OPEN_W, OPEN_H, true), (LEAST_W, LEAST_H, false), (LEAST_W, LEAST_H, true)] {
+        for late in [false, true] {
+            let s = artist_with(4)
+            if queue { on(mut s, .ToggleQueue) }
+            if late { s.now_ms += BONES_AFTER }
+            let parts = [piece(["header"]), piece(["header", "face"]), piece(["header", "words", "buttons", "play"]), piece(["header", "words", "buttons", "more"]), piece(["middle", "popular"]), piece(["middle", "cards", "latest"]), piece(["middle", "cards", "likes", "card"]), piece(["kinds"]), piece(["tiles"])]
+            let w = seen_at(mut s, width, height)
+            let before = [w.rect_of(p) for p in parts]
+            for r in before { assert r is .Some(_) }
+            // The shapes are where what they stand for will be, and there are none in the first moment.
+            let songs = piece(["middle", "popular", "songs"])
+            let (latest, tile) = (piece(["middle", "cards", "latest", "card"]), piece(["tiles"]).index(0))
+            let shapes = [under_at(songs).index(1).child("song").child("art").child("shape"), latest, latest.child("lead").child("shape").child("art"), under_at(tile).child("tiles").index(1).child("art").child("shape"), piece(["header", "face", "shape", "art"])]
+            let real = [songs.index(1).child("cells").child("song").child("art"), latest, latest.child("lead").child("photo").child("art"), tile.index(1).child("cover").child("art"), piece(["header", "face", "photo", "art"])]
+            let drawn = [w.rect_of(p) for p in shapes]
+            for r in drawn { assert (r is .Some(_)) == late }
+            let tall = s.artist_page(width, height).tall()
+            for step in 0..2u64 {
+                if step == 0 { s.set_albums(ANN, "photo", [released(i, "album") for i in 0..24]) } else { s.add_songs(ANN, "", [song("hit$i") for i in 0..10], true, true) }
+                s.end_wait()
+                let w = seen_at(mut s, width, height)
+                assert [w.rect_of(p) for p in parts] == before
+                assert s.artist_page(width, height).tall() == tall
+                assert [w.rect_of(p) for p in parts] == before && s.artist_page(width, height).tall() == tall
+                if step == 1 { for i in 0..real.len() { let now = w.rect_of(real[i]); assert (now is .Some(_)) && (!late || now == drawn[i]) } }
+            }
+        }
+    }
+}
+
+test "every part is where the scroll bar takes it to be, in every window" {
+    let long = "The Extraordinarily Long Named Orchestra of the Northern Harbour Towns and Their Many Friends"
+    for (width, height) in [(OPEN_W, OPEN_H), (1870.0, 1100.0), (990.0, OPEN_H), (LEAST_W, LEAST_H), (1760.0, 1163.0), (947.0, 626.0)] {
+        for queue in [false, true] {
+            for wide in [220.0f32, SIDE, 418.0] {
+                let s = artist(10, 14, 9)
+                s.library.playlists[s.open].name = long.clone()
+                s.side_wide = wide
+                if queue { on(mut s, .ToggleQueue) }
+                on(mut s, .ToggleAlbums)
+                let d = s.artist_page(width, height)
+                s.view_w = width
+                s.view_h = height
+                let last = s.albums().len() - 1
+                s.scroll_to(99_999.0)
+                let w = seen_at(mut s, width, height)
+                let .Some(page) = w.rect_of(ui.key("root").child("body").child("page")) else { assert false; return }
+                let .Some(all) = w.rect_of(artist_id()) else { assert false; return }
+                let .Some(tile) = w.rect_of(piece(["tiles"]).index(last / d.tiles.across).index(last)) else { assert false; return }
+                // At its end the last tile is whole.
+                assert std.f32.abs(all.h - d.tall()) < 0.5 && tile.y + tile.h <= page.y + page.h && tile.x + tile.w <= page.x + page.w
+                s.scroll_to(0.0)
+                let w = seen_at(mut s, width, height)
+                for p in [piece(["header", "words", "buttons", "more"]), piece(["middle", "cards", "latest", "card"]), piece(["middle", "cards", "likes", "card"]), piece(["middle", "popular", "songs"])] {
+                    let .Some(r) = w.rect_of(p) else { assert false; return }
+                    assert r.x >= page.x + PAGE_PAD && r.x + r.w <= page.x + page.w - PAGE_PAD + 0.5
+                }
+            }
+        }
+    }
+}
+
+test "the wheel and the bar scroll the whole page, header too" {
+    let s = far_artist()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(512, OPEN_W, OPEN_H)
+    s.view_h = OPEN_H
+    settle(mut s, mut w, mut sh)
+    let spots = [piece(["header"]), piece(["middle", "popular", "songs"]).index(1), piece(["middle", "cards", "latest", "card"]), piece(["middle", "cards", "likes", "card"])]
+    for id in spots {
+        s.scroll_to(0.0)
+        w.invalidate()
+        settle(mut s, mut w, mut sh)
+        let (x, y) = middle(w, id)
+        w.input_with(mut s, .Wheel { x, y, dy: 40.0 }, show, update_into)
+        assert s.scroll == 40.0
+        settle(mut s, mut w, mut sh)
+        let (_, moved) = middle(w, id)
+        assert moved == y - 40.0
+    }
+    on(mut s, .PullBar { area: .Songs, from: 0.0, by: 0.0, stage: .Start })
+    on(mut s, .PullBar { area: .Songs, from: 0.0, by: 9_000.0, stage: .Move })
+    assert s.scroll == s.max_scroll() && s.max_scroll() > 2_000.0
+}
+
+test "a song on an artist's page plays there, and the ones off screen aren't drawn" {
+    let s = artist(10, 0, 0)
+    let w = seen_at(mut s, OPEN_W, OPEN_H)
+    w.input_with(mut s, .Activate { id: piece(["middle", "popular", "songs"]).index(2).child("cells").child("n").child("press") }, show, update_into)
+    assert s.asks[0] == sanguine.player.Ask.PlayFrom { context: ANN.clone(), uri: "hit2", copy: 0 }
+    let s = artist(400, 0, 0)
+    on(mut s, .MoreSongs)
+    s.view_h = OPEN_H
+    s.scroll_to(100.0 * POPULAR_ROW)
+    let w = seen_at(mut s, OPEN_W, OPEN_H)
+    let songs = piece(["middle", "popular", "songs"])
+    assert (w.rect_of(songs.index(0)) is .None) && (w.rect_of(songs.index(100)) is .Some(_)) && (w.rect_of(songs.index(399)) is .None)
+}
+
+test "the card with the liked songs opens a list of them, which plays as single songs and follows the hearts" {
+    let s = artist(5, 3, 0)
+    let w = seen_at(mut s, OPEN_W, OPEN_H)
+    w.input_with(mut s, .Activate { id: piece(["middle", "cards", "likes", "card"]) }, show, update_into)
+    assert s.library.playlists[s.open].name == "Songs you like by Ann" && s.rows.len() == 3 && s.asks.len() == 0 && !s.waits()
+    on(mut s, .PlayRow(1))
+    let uris: Vec<str> = ["liked0", "liked1", "liked2"]
+    assert s.asks[0] == sanguine.player.Ask.PlayList { uris: uris.clone(), at: 1 }
+    s.asks = []
+    on(mut s, .PlayList { id: "likes:$ANN", name: "", cover: "" })
+    assert s.asks[0] == sanguine.player.Ask.PlayList { uris, at: 0 }
+    s.liked("liked1", false)
+    assert s.rows.len() == 2
+    on(mut s, .Back)
+    assert s.on_artist() && s.likes.songs == 2
+    on(mut s, .Forward)
+    assert s.rows.len() == 2
+}
+
+test "what is liked waits for Liked Songs and stays while they are read again" {
+    let s = artist_with(4)
+    let songs = [s.library.song(i) for i in s.library.playlists[0].songs]
+    s.add_songs("liked", "", [songs[0].clone()], true, false)
+    assert s.likes.known && s.likes.songs == 4
+    s.add_songs("liked", "", [songs[1].clone()], false, true)
+    assert s.likes.songs == 2
+    // For someone else opened while they are on their way, the count waits but its room is there.
+    s.add_songs("liked", "", [songs[0].clone()], true, false)
+    on(mut s, .Visit { id: "spotify:artist:bob", name: "Bob", cover: "" })
+    assert !s.likes.known && s.likes.songs == 0 && s.artist_page(OPEN_W, OPEN_H).likes
+}
+
+test "the photo is the artist's own, or else the cover they were opened with" {
+    let s = artist_with(0)
+    // Not a cover that a photo would take over from.
+    assert s.page_picture() == ""
+    s.set_albums(ANN, "photo", [released(1, "album")])
+    assert s.page_picture() == "photo"
+    // Spotify had trouble the next time.
+    s.albums_failed(ANN)
+    assert s.page_picture() == "photo" && s.albums().len() == 1
+    let s = artist_with(0)
+    s.albums_failed(ANN)
+    assert s.page_picture() == "opened with" && !s.releases_due()
+}
+
+test "an engine that stops while an artist's albums are on their way is asked again" {
+    let s = artist_with(0)
+    s.add_songs(ANN, "", [song("hit")], true, true)
+    s.engine_down("Stopped")
+    assert s.asks == [sanguine.player.Ask.Load(ANN.clone())]
+    s.set_albums(ANN, "", [])
+    s.add_songs(ANN, "", [song("hit")], true, true)
+    s.asks = []
+    s.engine_down("Stopped")
+    assert s.asks.len() == 0
+}
+
+test "an artist's page asks how many listen to them once, and its dots open its menu" {
+    let s = real()
+    on(mut s, .Visit { id: "spotify:artist:ann", name: "Ann", cover: "" })
+    assert s.asks.contains(sanguine.player.Ask.Listeners("spotify:artist:ann"))
+    s.library.listeners.insert("spotify:artist:ann", 1_234_567)
+    s.asks = []
+    on(mut s, .Back)
+    on(mut s, .Forward)
+    assert !s.asks.contains(sanguine.player.Ask.Listeners("spotify:artist:ann"))
+    assert counted(1_234_567, "monthly listener", "monthly listeners") == "1,234,567 monthly listeners" && counted(1, "monthly listener", "monthly listeners") == "1 monthly listener"
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(r) = w.rect_of(piece(["header", "words", "buttons", "more"])) else { assert false; return }
+    press(mut w, mut s, r.x + r.w / 2.0, r.y + r.h / 2.0)
+    assert s.menu.open && s.menu.x == r.x && offered(s.menu.items).contains("Go to artist radio")
+}
+
+test "how many listen to the artist who plays is known before their page is opened" {
+    let s = real()
+    let p = playing("a", .Playing)
+    p.track.artist_uri = "spotify:artist:ann"
+    s.asks = []
+    s.heard(p.clone())
+    s.heard(p.clone())
+    assert s.asks == [sanguine.player.Ask.Listeners("spotify:artist:ann")]
+}

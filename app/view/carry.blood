@@ -1,0 +1,70 @@
+/// A playlist on its way to another place in the library: the row in hand, and the others making room.
+namespace sanguine
+
+/// Entry `i` of the library drawn over the others, `y` down from the top of the list, with room for it
+/// at place `to`. `up` falls from 1 to 0 as it settles.
+@derive(Copy)
+struct Lift { i: u64, to: u64, y: f32, up: f32 }
+
+/// The playlist in hand or gliding to its place, and nothing once it is there.
+fn lifted(mut v: ui.View<Msg>, s: App, scroll: f32) -> Option<Lift> {
+    let .Some(c) = s.carry else { return .None }
+    if c.stage is .Pressed { return .None }
+    let held = c.stage is .InHand
+    let .Some(at) = s.carried() else { return .None }
+    let i = s.own_lists()[at.from]
+    let glide = v.spring("carry_y", at.top, if held { AT_ONCE } else { s.pace(ui.motion.LEAD) })
+    // Nothing comes between the hand and the row. Even a spring that lands at once is a frame late.
+    let y = if held { at.top } else { glide }
+    let up = v.spring("carry_up", if held { 1.0 } else { 0.0 }, s.pace(ui.motion.LEAD))
+    if !held && up == 0.0 && y == at.top { return .None }
+    .Some(Lift { i, to: at.to, y: std.f32.round(y) - scroll, up })
+}
+
+/// The room row `n` leaves above it. One spring opens it and closes it, so that the rows further down
+/// stay where they are.
+fn room_above(mut v: ui.View<Msg>, lift: Option<Lift>, n: u64, i: u64, step: f32) -> f32 {
+    let .Some(l) = lift else { return 0.0 }
+    std.f32.round(v.spring("room_$i", if n == l.to { step } else { 0.0 }, ui.motion.LEAD))
+}
+
+/// The room that was left above the first row drawn.
+fn passed(lift: Option<Lift>, first: u64, step: f32) -> f32 { if lift is .Some(l) && l.to < first { step } else { 0.0 } }
+
+/// Keeps the pressed row's drag going while the row itself is drawn over the list.
+fn carry_handle(mut v: ui.View<Msg>, s: App, i: u64) {
+    v.col_ix(i, ui.Box { h: .Fixed { pt: 0.0 } }) { mut v =>
+        v.row("row", ui.Box { h: .Fixed { pt: 0.0 } }) { mut v => v.spacer("none", .Fixed { pt: 0.0 }, .Fixed { pt: 0.0 }) }
+        carry_drag(mut v, s, i, false)
+    }
+    // To the window it is only the same part, and the drag the same drag, with everything the row had.
+    offers(mut v, s, v.scope_id().index(i), .List(s.library.playlists[i].id.clone()), nothing_else)
+}
+
+/// Lets the playlist just drawn be dragged. Liked Songs stays first.
+fn carry_drag(mut v: ui.View<Msg>, s: App, i: u64, flying: bool) {
+    let id = s.library.playlists[i].id
+    if id == sanguine.library.LIKED { return }
+    let top = TITLE_H + LISTS_TOP
+    v.on_drag { ev => .Some(.CarryList { id: id.clone(), y: ev.y - top, grab: ev.start_y - ev.rect.y, flying, stage: ev.kind }) }
+}
+
+/// The carried playlist, over the others.
+fn carried_row(mut v: ui.View<Msg>, s: App, k: Look, rows: SideRows, l: Lift, full: f32, wide: f32) {
+    let on = s.query == "" && s.open == l.i
+    let held = v.lookup_style(row_style(mut v, s, k, rows, s.library.playlists[l.i], true)).bg ?? k.c.muted
+    let hover = v.lookup_style(row_style(mut v, s, k, rows, s.library.playlists[l.i], false)).hover_bg ?? k.c.hover
+    // Under the pointer it settles into the look of a row that is.
+    let rest = if v.is_hovered(v.scope_id().child("carried").child("it")) { hover } else { held.with_alpha(0.0) }
+    let bg = if on { held } else { rest.mix_srgb(held, l.up) }
+    let look = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(bg), pressed_bg: .Some(bg), shadow_blur: 9.0, shadow_dy: 2.0, shadow_alpha: l.up * (if s.dark { 0.4 } else { 0.12 }),
+        ..v.lookup_style(rows.plain)
+    })
+    v.col("carried", ui.Box { w: .Fixed { pt: wide }, h: .Fill }) { mut v =>
+        v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: std.f32.max(l.y, 0.0) })
+        v.col("it", ui.Box { h: .Fixed { pt: rows.step - SIDE_GAP } }) { mut v => playlist_cells(mut v, s, k, rows, s.library.playlists[l.i], s.is_open(l.i), full, look) }
+        // It can be caught again before it lands.
+        carry_drag(mut v, s, l.i, true)
+    }
+}

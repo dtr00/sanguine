@@ -1,0 +1,227 @@
+namespace sanguine
+
+/// Only notes in `delete_name` whether a press asked for something. Moving the window or a scroll bar
+/// and shutting what is open by a press beside it are not things to click.
+priv fn heard_into(mut s: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match m {
+        .DragBar { .. } | .PullBar { .. } | .DragSide { .. } | .CloseMenu | .ClearSearch | .CloseSettings => { if s.delete_name == "" { s.delete_name = "aside" } }
+        .OverArea(_) | .LeftArea(_) | .SideAt(_) | .SideLeft | .SideMoved | .SeamAt(_) | .SeamLeft | .MenuOver { .. } | .MenuLeft | .MoreOver(_) => ()
+        _ => s.delete_name = "does"
+    }
+    cmds
+}
+
+/// Goes everywhere in the window, presses each part it finds once, answers where the cursor promised something else than happened,
+/// and how many places had the hand.
+priv fn wrong_places(mut s: App, width: f32, height: f32) -> (str, u64) {
+    s.view_w = width
+    s.view_h = height
+    // Where the bar is pressed is always another volume.
+    s.player.volume = 101
+    let w = ui.Scene.open<Msg>(512, width, height)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let (wrong, hands) = ("", 0u64)
+    let pressed: Set<u64> = Set.new()
+    let y: f32 = 3.0
+    while y < height {
+        let x: f32 = 3.0
+        while x < width {
+            w.input_with(mut s, .Move { x, y }, show, heard_into)
+            let at = w.hovered().bits
+            x += 11.0
+            if !pressed.insert(at) { continue }
+            let c = w.cursor()
+            s.delete_name = ""
+            w.input_with(mut s, .Down { x: x - 11.0, y }, show, heard_into)
+            w.input_with(mut s, .Up { x: x - 11.0, y }, show, heard_into)
+            let ok = match c { .Pointer => s.delete_name != "", _ => s.delete_name != "does" }
+            if !ok { wrong = "$wrong ${(x - 11.0).to_u64()},${y.to_u64()}" }
+            if c is .Pointer { hands += 1 }
+        }
+        y += 11.0
+    }
+    (wrong, hands)
+}
+
+/// The window with every page and everything that opens over it.
+priv fn screens() -> Vec<(str, App)> {
+    let out: Vec<(str, App)> = []
+    let plain = real()
+    plain.heard(playing("a", .Playing))
+    out.push(("songs", move plain))
+    let own = real()
+    own.frame.drawn_by_app = true
+    on(mut own, .Open(1))
+    out.push(("own playlist", move own))
+    let icons = real()
+    icons.side_shut = true
+    out.push(("icons", move icons))
+    let rename = real()
+    on(mut rename, .Open(1))
+    on(mut rename, .RenameList("m"))
+    out.push(("rename", move rename))
+    let key = real()
+    key.needs_key = true
+    out.push(("key", move key))
+    let welcome = App.signed_out()
+    welcome.frame.drawn_by_app = true
+    out.push(("welcome", welcome.clone()))
+    welcome.set_account("asking", "none", "https://a")
+    out.push(("asking", welcome.clone()))
+    welcome.set_account("connecting", "", "")
+    welcome.needs_key = true
+    out.push(("no key yet", welcome.clone()))
+    welcome.key_text = "abc"
+    out.push(("a key", move welcome))
+    let leaving = real()
+    on(mut leaving, .AskSignOut)
+    out.push(("log out", move leaving))
+    // The songs' screen has the long library too, so one sweep goes over both of their bars.
+    for area in AREAS { if area != .Lists { out.push(("scrolls", full_of(area))) } }
+    out.push(("artist", artist(10, 14, 9)))
+    out.push(("artist on the way", artist_due()))
+    out.push(("a search", answered("song")))
+    out.push(("a search on its way", looking()))
+    let lines = singing(true)
+    on(mut lines, .Roll { area: .Lyrics, by: 200.0 })
+    out.push(("lyrics, scrolled", move lines))
+    out.push(("lyrics without times", singing(false)))
+    let lost = singing(true)
+    lost.lyrics.kept = [Words { uri: lost.lyrics.song.clone(), state: .Failed }]
+    lost.lyrics.laid = Laid {}
+    out.push(("lyrics that failed", move lost))
+    let empty = real()
+    empty.frame.drawn_by_app = true
+    on(mut empty, .StartNaming)
+    out.push(("dialog, no name", empty.clone()))
+    on(mut empty, .Naming("Mine"))
+    out.push(("dialog, named", move empty))
+    let grave = real()
+    on(mut grave, .AskDelete("m"))
+    out.push(("delete", move grave))
+    let menu = real()
+    on(mut menu, .ToggleMenu)
+    out.push(("profile menu", move menu))
+    out
+}
+
+/// Every fourth screen from `first` on, so that they are gone through side by side.
+priv fn swept(first: u64) -> str {
+    let out = ""
+    let all = screens()
+    let i = first
+    while i < all.len() {
+        let s = all[i].1.clone()
+        let (wrong, hands) = wrong_places(mut s, OPEN_W, OPEN_H)
+        if wrong != "" || hands == 0 { out = "$out ${all[i].0}:$wrong" }
+        i += 4
+    }
+    out
+}
+
+@tag("slow")
+test "the hand is wherever a press does something, and nowhere else, 1 of 4" { assert swept(0) == "" }
+@tag("slow")
+test "the hand is wherever a press does something, and nowhere else, 2 of 4" { assert swept(1) == "" }
+@tag("slow")
+test "the hand is wherever a press does something, and nowhere else, 3 of 4" { assert swept(2) == "" }
+@tag("slow")
+test "the hand is wherever a press does something, and nowhere else, 4 of 4" { assert swept(3) == "" }
+
+/// A window with the pointer in the middle of `id`.
+priv fn pointed(mut s: App, id: ui.Id) -> ui.Scene<Msg> {
+    let w = opened(s, OPEN_W, OPEN_H)
+    let (x, y) = middle(w, id)
+    w.input_with(mut s, .Move { x, y }, show, update_into)
+    w
+}
+
+test "each place has its own cursor" {
+    let s = real()
+    s.heard(playing("a", .Playing))
+    let root = ui.key("root")
+    let (title, page, player) = (root.child("title"), root.child("body").child("page"), root.child("player"))
+    let cells = page.child("songs_area").child("songs").index(1).child("cells")
+    let places: Vec<(ui.Id, ui.PointerCursor)> = [
+        (title.child("side"), .Pointer), (title.child("profile"), .Pointer), (title.child("find").child("search"), .Text),
+        (title.child("left").child("grip_left"), .Default), (title.child("left").child("back"), .Default),
+        (root.child("body").child("side").child("covers").child("lists").index(1).child("row"), .Pointer),
+        (cells.child("n"), .Pointer), (cells.child("what").child("song").child("artist"), .Pointer), (cells.child("album_cell").child("album"), .Pointer),
+        (cells.child("tools").child("like"), .Pointer), (page.child("header").child("words").child("count"), .Default),
+        (player.child("middle").child("progress").child("seek"), .Pointer), (player.child("right").child("volume").child("level"), .Pointer),
+        (player.child("middle").child("progress").child("total"), .Default),
+    ]
+    for (id, want) in places { assert pointed(mut s, id).cursor() == want }
+    s.player.track.duration_ms = 0
+    assert pointed(mut s, player.child("middle").child("progress").child("seek")).cursor() == .Default
+}
+
+test "what is dimmed and can't be pressed has the arrow" {
+    let keyless = App.signed_out()
+    keyless.needs_key = true
+    keyless.account = .Connecting
+    let save = part(keyless, ["key", "ends", "save"])
+    assert pointed(mut keyless, save).cursor() == .Default
+    keyless.key_text = "abc"
+    assert pointed(mut keyless, save).cursor() == .Pointer
+    let s = real()
+    on(mut s, .StartNaming)
+    let buttons = ui.key("root").child("new_playlist").child("dim").child("middle").child("panel").child("buttons")
+    assert pointed(mut s, buttons.child("go")).cursor() == .Default && pointed(mut s, buttons.child("cancel")).cursor() == .Pointer
+    on(mut s, .Naming("Mine"))
+    assert pointed(mut s, buttons.child("go")).cursor() == .Pointer
+    // A song behind it.
+    assert pointed(mut s, ui.key("root").child("body").child("page").child("songs_area").child("songs").index(0)).cursor() == .Default
+}
+
+test "the cursor follows a page that changes under a still pointer" {
+    let s = real()
+    let back = ui.key("root").child("title").child("left").child("back")
+    let w = pointed(mut s, back)
+    assert w.cursor() == .Default
+    on(mut s, .Open(1))
+    drawn(mut w, s)
+    assert w.cursor() == .Pointer
+    on(mut s, .StartNaming)
+    drawn(mut w, s)
+    assert w.cursor() == .Default
+    on(mut s, .ClearSearch)
+    on(mut s, .Back)
+    drawn(mut w, s)
+    assert w.cursor() == .Default
+}
+
+test "whatever is dragged keeps its cursor wherever it goes" {
+    let s = library(["a", "b", "c", "d"])
+    s.heard(playing("a", .Playing))
+    let root = ui.key("root")
+    let list = root.child("body").child("side").child("covers").child("lists").index(1)
+    let player = root.child("player")
+    for (id, want) in [
+        (list, ui.PointerCursor.Pointer), (player.child("middle").child("progress").child("seek"), .Pointer),
+        (root.child("title").child("left").child("grip_left"), .Default), (root.child("title").child("find").child("search"), .Text),
+    ] {
+        let w = pointed(mut s, id)
+        let (x, y) = middle(w, id)
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        for (tx, ty) in [(x, y + 40.0), (600.0f32, 400.0f32), (560.0, 22.0), (900.0, 710.0), (300.0, 60.0)] {
+            w.input_with(mut s, .Move { x: tx, y: ty }, show, update_into)
+            drawn(mut w, s)
+            assert w.cursor() == want
+        }
+        w.input_with(mut s, .Up { x: 300.0, y: 60.0 }, show, update_into)
+    }
+    // A song in a playlist of your own.
+    let t = real()
+    on(mut t, .Open(1))
+    let row = root.child("body").child("page").child("songs_area").child("songs").index(0).child("cells").child("what").child("song").child("title")
+    let w = pointed(mut t, row)
+    let (x, y) = middle(w, row)
+    w.input_with(mut t, .Down { x, y }, show, update_into)
+    for (tx, ty) in [(x, y + 60.0), (100.0f32, 600.0f32), (560.0, 22.0)] {
+        w.input_with(mut t, .Move { x: tx, y: ty }, show, update_into)
+        drawn(mut w, t)
+        assert (t.drag is .Some(_)) && w.cursor() == .Pointer
+    }
+}
