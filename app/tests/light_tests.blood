@@ -134,6 +134,21 @@ test "the light has no flat fields, its grain stays with it, and there is none b
     }
 }
 
+test "a light comes up in steps of a sixtieth of a second, whatever the screen's rate" {
+    // A 240 Hz screen's frames: four to a step, of which only the first shows anything new.
+    let (frame, steps): (u64, Vec<f32>) = (4_166_667, [])
+    let t: u64 = 0
+    while t < LIGHT_NS {
+        let now = light_rise(t)
+        if steps.len() == 0 || steps[steps.len() - 1] != now { steps.push(now) }
+        assert now == light_rise(t / LIGHT_STEP_NS * LIGHT_STEP_NS)
+        t += frame
+    }
+    assert steps.len() == 10 && steps[0] == 0.0 && steps[9] < 1.0
+    for i in 1..steps.len() { assert steps[i] > steps[i - 1] }
+    assert light_rise(LIGHT_NS) == 1.0
+}
+
 /// What `tend_light` in `main.blood` does, without a window.
 priv fn tend(mut s: App) -> str {
     let _ = s.spent_lights(s.clock)

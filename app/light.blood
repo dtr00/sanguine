@@ -26,8 +26,17 @@ const LIGHT_RISE: f32 = 110.0
 const GREYS_AT: f32 = 72.0
 const GREYS_CLEAR: f32 = 4.65
 
-/// How long one takes to change into the next.
+/// How long one takes to change into the next, and how far apart its steps are: 60 a second, whatever the screen's rate,
+/// for each step draws all of the header again. A frame between two steps is the last one again, which costs nothing.
 const LIGHT_NS: u64 = 160_000_000
+const LIGHT_STEP_NS: u64 = 16_666_667
+
+/// How much of a light has come up `gone_ns` after it began, easing out.
+fn light_rise(gone_ns: u64) -> f32 {
+    if gone_ns >= LIGHT_NS { return 1.0 }
+    let part = ui.clamp01((gone_ns / LIGHT_STEP_NS * LIGHT_STEP_NS).to_f32() / LIGHT_NS.to_f32())
+    1.0 - (1.0 - part) * (1.0 - part)
+}
 
 /// How large a part of it each of its pixels is. The toolkit adds the grain to what is enlarged this much.
 const LIGHT_STEP_X: f32 = 6.0
@@ -141,9 +150,10 @@ pub fn light_pixels(tones: [u8], d: LightShape, fine: bool) -> Vec<u8> {
     let part = (d.wide - mid) / LIGHT_REACH
     let page: Vec<f32> = [std.f32.round(from_linear(c)) for c in [look.background.r, look.background.g, look.background.b]]
 
-    // The cover, blurred.
-    let across: Vec<Vec<f32>> = [weights((((c.to_f32() + 0.5) * d.wide / cols.to_f32()) - LIGHT_EDGE + LIGHT_BEFORE) / (LIGHT_COVER * part), TONES_W, 0.5 / TONES_W.to_f32()) for c in 0..cols]
-    let blurred: Vec<f32> = []
+    // The cover, blurred. How much each tone counts in each column, one column after another.
+    let across = Vec.with_capacity<f32>(cols * TONES_W)
+    for c in 0..cols { for w in weights((((c.to_f32() + 0.5) * d.wide / cols.to_f32()) - LIGHT_EDGE + LIGHT_BEFORE) / (LIGHT_COVER * part), TONES_W, 0.5 / TONES_W.to_f32()) { across.push(w) } }
+    let blurred = Vec.with_capacity<f32>(cols * rows * 3)
     let (sum, low, count): (f32, f32, f32) = (0.0, 0.0, 0.0)
     for r in 0..rows {
         let down = weights(0.5 + ((r.to_f32() + 0.5) * d.tall / rows.to_f32() - half) / LIGHT_COVER, TONES_H, (TONES_H.to_f32() / 2.0 + 0.5) / TONES_W.to_f32())
@@ -151,7 +161,7 @@ pub fn light_pixels(tones: [u8], d: LightShape, fine: bool) -> Vec<u8> {
         for j in 0..TONES_H { for i in 0..TONES_W * 3 { line[i] = line[i] + down[j] * tones[j * TONES_W * 3 + i].to_f32() } }
         for c in 0..cols {
             let rgb: [f32; 3] = [0.0, 0.0, 0.0]
-            for i in 0..TONES_W { let w = across[c][i]; for k in 0..3u64 { rgb[k] = rgb[k] + w * line[i * 3 + k] } }
+            for i in 0..TONES_W { let w = across[c * TONES_W + i]; for k in 0..3u64 { rgb[k] = rgb[k] + w * line[i * 3 + k] } }
             let grey = (rgb[0] + rgb[1] + rgb[2]) / 3.0
             for k in 0..3u64 { rgb[k] = std.f32.clamp(grey + (rgb[k] - grey) * (if d.dark { LIGHT_COLOUR } else { LIGHT_COLOUR_PALE }), 0.0, 255.0); blurred.push(rgb[k]) }
             let x = (c.to_f32() + 0.5) * d.wide / cols.to_f32()
@@ -171,13 +181,14 @@ pub fn light_pixels(tones: [u8], d: LightShape, fine: bool) -> Vec<u8> {
     let least = if d.dark { (grey + 0.05) / GREYS_CLEAR - 0.05 - own } else { own - ((grey + 0.05) * GREYS_CLEAR - 0.05) }
 
     let linear: Vec<f32> = [to_linear(i.to_f32()) for i in 0..257u64]
+    let page_lin: [f32; 3] = [to_linear(page[0]), to_linear(page[1]), to_linear(page[2])]
     let sides: Vec<f32> = []
     for c in 0..cols {
         let x = (c.to_f32() + 0.5) * d.wide / cols.to_f32()
         let fall = std.f32.pow(1.0 - ui.clamp01((x - mid) / (d.wide - mid)), LIGHT_FALL)
         sides.push(fall * (if d.cut { 1.0f32 } else if x < LIGHT_EDGE { 0.5 * smooth_step(x / LIGHT_EDGE) } else { 0.5 + 0.5 * smooth_step((x - LIGHT_EDGE) / LIGHT_RISE) }) * (if d.dark { LIGHT_DARK } else { LIGHT_PALE }))
     }
-    let out: Vec<u8> = []
+    let out = Vec.with_capacity<u8>(cols * rows * 4)
     for r in 0..rows {
         let y = (r.to_f32() + 0.5) * d.tall / rows.to_f32()
         let foot = d.tall - 2.0
@@ -199,7 +210,7 @@ pub fn light_pixels(tones: [u8], d: LightShape, fine: bool) -> Vec<u8> {
             let goes = std.f32.abs(brightness(lin[0], lin[1], lin[2]) - own) / may
             if goes > 0.5 {
                 let keep = (1.0 - 0.5 * std.f32.pow(2.7182818, 1.0 - 2.0 * goes)) / goes
-                for k in 0..3u64 { let own = to_linear(page[k]); rgb[k] = from_linear(own + (lin[k] - own) * keep) }
+                for k in 0..3u64 { rgb[k] = from_linear(page_lin[k] + (lin[k] - page_lin[k]) * keep) }
             }
             put_shade(mut out, rgb, page, fine)
         }
