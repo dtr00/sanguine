@@ -11,7 +11,6 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
 use librespot_core::Session;
 use librespot_protocol::connect::{Capabilities, Cluster, ClusterUpdate, DeviceInfo, MemberType, PutStateRequest};
 use librespot_protocol::devices::DeviceType;
@@ -19,11 +18,11 @@ use librespot_protocol::player::{PlayerState, ProvidedTrack};
 use protobuf::{Message as _, MessageField};
 use serde_json::{Value, json};
 use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::Message;
 
 use crate::library::{Fail, hex, image_url, in_time};
-use crate::news::{PING, Said, open};
+use crate::news::{PING, Said};
 use crate::protocol::{self, Ask, Looking, Other, Player, Queued, Song, Status, Tell};
+use crate::ws::Frame;
 use crate::{Shared, lock, nearby, now_ms, playback, queue, requests, saved_volume, sound, sync, tell};
 
 /// How many songs coming up are shown, as with our own player.
@@ -95,8 +94,8 @@ struct Away {
     id: String,
     /// Its `track` is as much as Spotify says of it by itself.
     player: Player,
-    /// The songs coming up, each as Spotify has it too.
-    next: Vec<(Value, Queued)>,
+    /// The songs coming up. What Spotify says of each is in `queue`.
+    next: Vec<Queued>,
     /// All of what Spotify says of its queue.
     queue: their_queue::Theirs,
     context: String,
@@ -131,7 +130,7 @@ pub fn needs(shared: &Arc<Shared>, id: &str) -> impl Fn() -> bool + use<> {
 
 /// The songs coming up on the other device that has the music, and the list they are from.
 pub fn music_there(shared: &Shared) -> Option<(Vec<Queued>, String)> {
-    lock(&shared.others.known).away.as_ref().map(|a| (a.next.iter().map(|(_, q)| q.clone()).collect(), a.context.clone()))
+    lock(&shared.others.known).away.as_ref().map(|a| (a.next.clone(), a.context.clone()))
 }
 
 /// The next account has its own.
@@ -357,8 +356,8 @@ async fn there(shared: &Shared, ask: &Ask) -> Result<(), Fail> {
         Ask::SkipTo { n } => {
             // By what the window shows, as the device may have gone on since.
             let shown = lock(&shared.others.known).shown.as_ref().and_then(|s| s.get((*n as usize).checked_sub(1)?).cloned()).ok_or("no such song")?;
-            let track = away.next.iter().find(|(_, q)| q.uid == shown.uid && q.song.uri == shown.song.uri).map(|(track, _)| track).ok_or("that song is over")?;
-            say(json!({ "endpoint": "skip_next", "track": track })).await
+            let track = away.queue.next.iter().find(|t| t.uid == shown.uid && t.uri == shown.song.uri && is_song(t)).ok_or("that song is over")?;
+            say(json!({ "endpoint": "skip_next", "track": as_spotify_has_it(track) })).await
         }
         // These say themselves how it went.
         Ask::RemoveFromQueue { .. } | Ask::RemoveAllFromQueue { .. } | Ask::MoveInQueue { .. } | Ask::PutBack { .. } | Ask::PutAllBack { .. } | Ask::PlayFromQueue { .. } => {
@@ -574,7 +573,7 @@ fn show_queue(shared: &Shared) {
     let songs = {
         let known = lock(&shared.others.known);
         let Some(away) = known.away.as_ref() else { return };
-        let mut songs: Vec<Queued> = away.next.iter().map(|(_, q)| q.clone()).collect();
+        let mut songs = away.next.clone();
         songs.iter_mut().for_each(|q| details(shared, &mut q.song));
         songs.retain(|q| !q.song.title.is_empty());
         if known.shown.as_ref() == Some(&songs) {
@@ -590,7 +589,7 @@ fn show_queue(shared: &Shared) {
 fn listen(shared: &Arc<Shared>) {
     let start = !std::mem::replace(&mut lock(&shared.others.known).listening, true);
     if start {
-        shared.spawn(stay(shared.clone()));
+        shared.spawn_lasting(stay(shared.clone()));
     }
     shared.others.news.send_modify(|n| *n += 1);
 }
@@ -627,7 +626,7 @@ async fn stay(shared: Arc<Shared>) {
 
 /// Listens until nobody needs it any more, or the line breaks.
 async fn hear(shared: &Arc<Shared>, session: &Session) -> Result<(), Fail> {
-    let mut socket = open(session).await?;
+    let (mut heard, mut talk) = crate::net::dealer(session).await?;
     let (mut look, mut ping) = (tokio::time::interval(LOOK), tokio::time::interval_at(Instant::now() + PING, PING));
     let (mut unneeded, mut answered) = (0, true);
     loop {
@@ -635,7 +634,7 @@ async fn hear(shared: &Arc<Shared>, session: &Session) -> Result<(), Fail> {
             _ = look.tick() => {
                 unneeded = if lock(&shared.others.known).needed() { 0 } else { unneeded + 1 };
                 if unneeded > LINGERS {
-                    let _ = tokio::time::timeout(Duration::from_secs(2), socket.close(None)).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(2), talk.close()).await;
                     return Ok(());
                 }
             }
@@ -643,16 +642,16 @@ async fn hear(shared: &Arc<Shared>, session: &Session) -> Result<(), Fail> {
                 if !std::mem::replace(&mut answered, false) {
                     return Err("Spotify went quiet".into());
                 }
-                socket.send(Message::Ping(Default::default())).await.map_err(|_| "the line broke")?;
+                talk.ping().await.map_err(|_| "the line broke")?;
             }
-            said = socket.next() => {
+            said = heard.next() => {
                 answered = true;
                 match said.ok_or("Spotify closed the line")?.map_err(|_| "the line broke")? {
-                    Message::Text(text) => if let Some(cluster) = understand(session, &text).await? {
+                    Frame::Text(text) => if let Some(cluster) = understand(session, &text).await? {
                         take_in(shared, &cluster);
                     },
-                    Message::Close(_) => return Err("Spotify closed the line".into()),
-                    _ => {}
+                    Frame::Ping(body) => talk.pong(&body).await.map_err(|_| "the line broke")?,
+                    Frame::Other => {}
                 }
             }
         }
@@ -716,7 +715,7 @@ pub fn take_in(shared: &Arc<Shared>, cluster: &Cluster) {
         known.live = true;
         known.at = cluster.active_device_id.clone();
         known.ours_there = !ours.is_empty() && cluster.device.contains_key(&ours);
-        let songs: Vec<String> = away.iter().flat_map(|a| std::iter::once(a.player.track.uri.clone()).chain(a.next.iter().map(|(_, q)| q.song.uri.clone()))).filter(|uri| !uri.is_empty()).collect();
+        let songs: Vec<String> = away.iter().flat_map(|a| std::iter::once(a.player.track.uri.clone()).chain(a.next.iter().map(|q| q.song.uri.clone()))).filter(|uri| !uri.is_empty()).collect();
         known.away = away;
         let new = !songs.is_empty() && songs != known.asked_about;
         if new {
@@ -827,7 +826,7 @@ fn music(id: &str, device: Option<&DeviceInfo>, state: &PlayerState, server_now:
             repeat: if options.repeating_track { "track" } else if options.repeating_context { "context" } else { "off" }.into(),
             error: String::new(),
         },
-        next: state.next_tracks.iter().filter(|t| is_song(t)).take(SHOWN).map(|t| (as_spotify_has_it(t), Queued { song: song(t), from: t.provider.clone(), uid: t.uid.clone() })).collect(),
+        next: state.next_tracks.iter().filter(|t| is_song(t)).take(SHOWN).map(|t| Queued { song: song(t), from: t.provider.clone(), uid: t.uid.clone() }).collect(),
         queue: their_queue::Theirs::read(state),
         context: Some(&state.context_uri).filter(|uri| uri.starts_with("spotify:") && !uri.starts_with("spotify:internal:")).cloned().unwrap_or_default(),
         cannot,
@@ -923,7 +922,7 @@ pub mod tests {
         assert_eq!((p.status, p.track.title.as_str(), p.track.artist.as_str(), p.track.ms), (Status::Playing, "now", "Ann", 200_000));
         // It was there two seconds ago by Spotify's clock.
         assert_eq!((p.position_ms, p.at_ms, p.volume, p.shuffle, p.repeat.as_str()), (42_000, 8_000, 50, true, "off"));
-        assert_eq!(away.next.iter().map(|(_, q)| (q.song.title.as_str(), q.from.as_str())).collect::<Vec<_>>(), [("a", "queue"), ("b", "context"), ("c", "autoplay")]);
+        assert_eq!(away.next.iter().map(|q| (q.song.title.as_str(), q.from.as_str())).collect::<Vec<_>>(), [("a", "queue"), ("b", "context"), ("c", "autoplay")]);
         assert!(away.cannot.is_empty() && away.context == "spotify:playlist:p" && !away.first);
         let state = all.player_state.mut_or_insert_default();
         state.is_paused = true;
@@ -1203,11 +1202,10 @@ pub mod tests {
 #[cfg(test)]
 mod on_the_account {
     use super::*;
-    use crate::news::Socket;
 
     struct Look {
         session: Session,
-        socket: Socket,
+        socket: crate::net::Dealer,
         ours: String,
         last: Cluster,
     }
@@ -1223,7 +1221,7 @@ mod on_the_account {
             // Under a name of its own, so that the Sanguine that is open keeps its connection. Without a cache nothing is saved.
             let session = Session::new(librespot_core::SessionConfig { device_id: format!("{:0>40}", random_name()?), ..Default::default() }, None);
             in_time(session.connect(login, false)).await.map_err(|e| format!("couldn't log in: {:?}", e.kind))?;
-            let socket = open(&session).await?;
+            let socket = crate::net::dealer(&session).await?;
             let mut look = Look { session, socket, ours, last: Cluster::default() };
             if !look.wait(20, |_| true).await? {
                 return Err("Spotify said nothing of the devices".into());
@@ -1234,8 +1232,8 @@ mod on_the_account {
         /// Hears Spotify until the devices are as `is` wants them. Answers whether they were in time.
         async fn wait(&mut self, seconds: u64, is: impl Fn(&Cluster) -> bool) -> Result<bool, Fail> {
             let end = Instant::now() + Duration::from_secs(seconds);
-            while let Ok(said) = tokio::time::timeout_at(end, self.socket.next()).await {
-                let Message::Text(text) = said.ok_or("Spotify closed the line")?.map_err(|_| "the line broke")? else { continue };
+            while let Ok(said) = tokio::time::timeout_at(end, self.socket.0.next()).await {
+                let Frame::Text(text) = said.ok_or("Spotify closed the line")?.map_err(|_| "the line broke")? else { continue };
                 if let Some(cluster) = understand(&self.session, &text).await? {
                     self.last = cluster;
                     if is(&self.last) {

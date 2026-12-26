@@ -343,12 +343,21 @@ impl Shared {
 
     /// Runs work that belongs to the signed-in account.
     fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
+        self.run(Box::pin(task), true);
+    }
+
+    /// The same for work that lasts for as long as something needs it, as listening to Spotify does. It isn't counted
+    /// as busy: while it ran, the memory of everything else done meanwhile would never be handed back.
+    fn spawn_lasting(&self, task: impl Future<Output = ()> + Send + 'static) {
+        self.run(Box::pin(task), false);
+    }
+
+    /// Runs `task`, counted as busy or not. Boxed, so the wrapping below is compiled once and not again for every kind of work.
+    fn run(&self, task: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>, busy: bool) {
         if let Some(work) = lock(&self.work).as_mut() {
             // Finished ones would otherwise be kept until signing out.
             while work.tasks.try_join_next().is_some() {}
-            let busy = Busy::new();
-            // Boxed, so the wrapping below is compiled once and not again for every kind of work.
-            let task: std::pin::Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(task);
+            let busy = busy.then(Busy::new);
             work.tasks.spawn(async move {
                 let _busy = busy;
                 task.await
@@ -899,5 +908,24 @@ mod tests {
         drop(first);
         assert_eq!(waiting.await.unwrap(), 1);
         assert!(lock(&shared.turns).is_empty());
+    }
+
+    /// Work that lasts, as listening to Spotify does, never keeps the memory of the rest from being handed back.
+    #[tokio::test(flavor = "current_thread")]
+    async fn lasting_work_is_never_counted_as_busy() {
+        let shared = Arc::new(Shared::new(Cache::new(None::<&str>, None, None, None).unwrap(), 50));
+        *lock(&shared.work) = Some(Work { tasks: tokio::task::JoinSet::new(), changes: tokio::sync::mpsc::unbounded_channel().0 });
+        // Many, so that what other tests run meanwhile can't hide it.
+        const MANY: usize = 1000;
+        let busy = || BUSY.load(std::sync::atomic::Ordering::Relaxed);
+        (0..MANY).for_each(|_| shared.spawn_lasting(std::future::pending()));
+        tokio::task::yield_now().await;
+        assert!(busy() < MANY, "{}", busy());
+        (0..MANY).for_each(|_| shared.spawn(std::future::pending()));
+        tokio::task::yield_now().await;
+        assert!(busy() >= MANY, "{}", busy());
+        let mut work = lock(&shared.work).take().unwrap();
+        work.tasks.shutdown().await;
+        assert!(busy() < MANY, "{}", busy());
     }
 }
