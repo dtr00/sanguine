@@ -67,6 +67,14 @@ pub struct Asking {
 
 fn App.words(s: App) -> str { s.query.trim().clone() }
 
+/// The words of the searches that a step back or forward leads to.
+pub fn App.searches_back(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in s.trail { if p.query != "" { out.push(p.query.trim().clone()) } }
+    for p in s.ahead { if p.query != "" { out.push(p.query.trim().clone()) } }
+    out
+}
+
 /// Another letter was typed, or one taken away.
 fn App.typed(mut s: App, text: str, mut cmds: ui.Cmds<Msg>) {
     // Those over a search are part of it.

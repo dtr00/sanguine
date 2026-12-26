@@ -147,6 +147,7 @@ pub fn turn(
     let aimed = l.s.aimed()
     let tipping = if l.s.tip_waits() { Option<str>.Some("tip ${l.s.name_waits}") } else { Option<str>.None }
     let easing = l.pics.rest_due(ui.WindowHost.now_ns())
+    let forgetting: Option<u64> = if l.s.guesses_due() is .Some(ms) { .Some(ui.WindowHost.now_ns() + ms.saturating_sub(l.s.now_ms) * 1_000_000) } else { .None }
     let seeking = l.s.key_looks > 0 && l.s.seeks_key()
     let more = l.r.next(
         mut l.s,
@@ -176,6 +177,7 @@ pub fn turn(
             if hearing is .Some(name) { sh.every(name, std.time.millis(sanguine.HEARD_MS.to_i64()), .Wake) }
             if singing is .Some(due) { sh.at("line", due, .Wake) }
             if easing is .Some(due) { sh.at("covers", due, .Wake) }
+            if forgetting is .Some(due) { sh.at("guesses", due, .Wake) }
         },
         draw,
         { mut s, move msg, mut cmds =>
@@ -307,14 +309,14 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         }
         // The engine has the file; reading and shrinking it happens off to the side.
         .CoverAt { key, path } => { if l.pics.told(key) { let _ = covers.try_send(sanguine.bridge.CoverJob { key, path }) }; return false }
-        .CoverAway(key) => { l.pics.none_here(key); let _ = l.s.far.insert(sanguine.address(key)) }
+        .CoverAway(key) => { l.pics.none_here(key); l.s.note_far(key, false) }
         .Cover { url, path, w, h, rgba, tones } => {
             if !take_picture(mut l, url, rgba, w, h) { l.pics.miss(url); return changed }
             l.pics.put(url, path, sanguine.platform.picture_bytes(w * h, url.starts_with(sanguine.SMALL)) + sanguine.TONES_BYTES)
             // The small and the large copy have the same.
             if !l.s.tones.contains(sanguine.address(url)) { l.s.tones.insert(sanguine.address(url), tones) }
         }
-        .CoverLost(key) => { l.pics.miss(key); let _ = l.s.far.insert(sanguine.address(key)); let _ = l.s.gone.insert(sanguine.address(key)) }
+        .CoverLost(key) => { l.pics.miss(key); l.s.note_far(key, true) }
     }
     changed
 }
@@ -325,6 +327,7 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
 fn follow_up(mut l: Live, asks: std.sync.Channel<sanguine.player.Ask>, covers: std.sync.Channel<sanguine.bridge.CoverJob>, changed: bool) -> bool needs { ui.WindowHost } {
     let was = l.s.inside
     l.s.come_in()
+    l.s.forget_guesses()
     let changed = changed || l.s.inside != was
     l.s.settle_cover()
     l.s.end_wait()
@@ -339,6 +342,7 @@ fn follow_up(mut l: Live, asks: std.sync.Channel<sanguine.player.Ask>, covers: s
     let fresh = now != l.stamp
     if fresh {
         l.stamp = move now
+        l.pics.search(l.s.words(), l.s.searches_back())
         l.pics.want(l.s.wanted_covers(), l.s.clock)
     }
     for f in l.pics.next() { fetch(asks, covers, f) }

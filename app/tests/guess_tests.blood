@@ -169,6 +169,34 @@ test "only so many pages are held, and the oldest goes first" {
     assert s.guesses.ready.len() == MOST_READY && s.guesses.ready[0].link.id == "p3"
 }
 
+test "a page that wasn't opened in time is let go with its covers, unless the pointer is still on its link" {
+    let s = unopened(3)
+    s.point_at(.Some(Link { id: "p1", cover: "list cover 1" }), false)
+    on(mut s, .PointerRests)
+    s.now_ms += 10_000
+    rest_on(mut s, "p2")
+    s.point_at(.None, false)
+    s.add_songs("p1", "", [covered("c")], true, true)
+    s.guess_over("p1", true)
+    assert s.guesses_due() == .Some(s.now_ms - 10_000 + READY_FOR) && s.wanted_covers().contains("list cover 1")
+    s.now_ms += READY_FOR - 10_000
+    let rev = s.guesses.rev
+    s.forget_guesses()
+    assert s.guesses.ready.len() == 1 && s.guesses.ready[0].link.id == "p2" && s.guesses.rev > rev && !s.wanted_covers().contains("list cover 1")
+    // The one under the pointer stays for as long as it is there.
+    s.point_at(link("p2"), false)
+    s.now_ms += READY_FOR
+    s.forget_guesses()
+    assert s.guesses.ready.len() == 1 && s.guesses_due() is .None
+    s.point_at(.None, false)
+    assert s.guesses_due() is .Some(_)
+    s.forget_guesses()
+    assert s.guesses.ready.len() == 0 && s.guesses_due() is .None
+    // Opened later, it is asked for as any other page.
+    on(mut s, .Open(2))
+    assert s.asks.contains(sanguine.player.Ask.Load("p1"))
+}
+
 test "nothing is guessed without an account, of what is here, or of Liked Songs" {
     let s = unopened(2)
     rest_on(mut s, "liked")
