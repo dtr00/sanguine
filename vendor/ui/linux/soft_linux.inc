@@ -548,10 +548,24 @@ static void touch_line(UiGpu *g, const Cmd *c, const StrokeInst *was, const Stro
     }
 }
 
+// The drawing threads take the places side by side, so no two may share a pixel: those that do become one.
+static void join_spots(UiGpu *g) {
+    for (uint32_t i = 0; i < g->spot_n; i++)
+        for (uint32_t j = i + 1; j < g->spot_n;) {
+            Spot *a = &g->spots[i], *b = &g->spots[j];
+            if (a->x0 >= b->x1 || b->x0 >= a->x1 || a->y0 >= b->y1 || b->y0 >= a->y1) { j++; continue; }
+            *a = (Spot){ mini(a->x0, b->x0), mini(a->y0, b->y0), maxi(a->x1, b->x1), maxi(a->y1, b->y1) };
+            *b = g->spots[--g->spot_n];
+            // The larger one can reach one that was passed.
+            i = 0; j = 1;
+        }
+}
+
 // Whether 'b' holds the last frame wherever touch noted a place, none of them under a fading layer: then draw_spots can
 // draw only those places. Asked before g->listed takes this frame's tiles.
-static bool spots_fit(const UiGpu *g, const SoftBuf *b) {
+static bool spots_fit(UiGpu *g, const SoftBuf *b) {
     if (!g->spot_n || g->spot_n > MAX_SPOTS) return false;
+    join_spots(g);
     for (uint32_t i = 0; i < g->spot_n; i++) {
         const Spot *s = &g->spots[i];
         for (int ty = s->y0 / TILE; ty <= (s->y1 - 1) / TILE; ty++)

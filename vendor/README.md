@@ -70,7 +70,8 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   marks their tiles as changed, when `scene_sig` says that all else is the same. A frame the same as the last
   one is not listed again either. Of a straight line only the stretch between where each end was and is counts as
   changed (`touch_line`), and only those places are drawn again, not the tiles they lie on (`draw_spots`), where the
-  picture drawn on holds the last frame: a song's progress costs a few pixels a frame instead of its whole length.
+  picture drawn on holds the last frame, with those that overlap joined into one: a song's progress costs a few pixels
+  a frame instead of its whole length.
   It works with fading layers too (`g->listed` keeps the tiles as listed, before the layers are mixed in); a line in a
   layer has the layer's picture drawn again.
 - `draw_stroke` in `ui/soft_raster.inc` goes through only the part of a straight line that shows (`line_part`), where

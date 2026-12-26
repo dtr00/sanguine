@@ -208,6 +208,25 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (half != 1) printf("%-34s rests, and wakes for more\n", "lines that keep swaying");
+    // Boxes that pulse and lie over each other, large enough that helpers draw them: no two may draw the same pixels at once.
+    gpu = ui_gpu_create(NULL, 900, 600, 1.0f);
+    qn = in = sn = tn = rn = cn = wn = 0;
+    uint32_t all = clip(0, 0, 0, 0, 0);
+    quad(all, 0, 0, 900, 600, 0, 0.01f, 1.0f);
+    for (int i = 0; i < 2; i++) {
+        QuadInst *q = quad(all, 100 + (float)i * 10, 100 + (float)i * 10, 500, 350, 0, 0.5f, 0.5f);
+        q->flags |= UI_FLAG_PULSE;
+        q->second_ink = (blood_f16x4){ 0.1f16, 0.4f16, 0.2f16, 0 };
+        q->shadow = (blood_f16x4){ 0.4f16, 0.1f16, 0.3f16, 0 };
+    }
+    uint64_t steady = wrong, pulsed = swayed_frames;
+    for (int i = 0; i < 100; i++) {
+        for (uint32_t k = 1; k < qn; k++) quads[k].border[3] = (_Float16)((float)(i % 20) / 20.0f);
+        show();
+    }
+    pulsed = swayed_frames - pulsed;
+    ui_gpu_destroy(gpu);
+    if (wrong != steady || pulsed < 90) { printf("FAIL: pulsing boxes over each other: %llu of 100 frames wrong, %llu only pulsed\n", (unsigned long long)(wrong - steady), (unsigned long long)pulsed); return 1; }
     // That it would be seen if a row were moved wrongly.
     gpu = ui_gpu_create(NULL, 700, 440, 1.0f);
     Scene s = { .w = 700, .h = 440, .fade = 1, .hover = -1 };
