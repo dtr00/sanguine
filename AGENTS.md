@@ -30,6 +30,8 @@
   but takes 10 minutes, so run it for one part and one system when that is enough.
 - On Windows nothing may open a terminal, not even for a moment. Both programs are of the windowed kind, which
   `scripts/tests/windows-programs` checks in that build, and the engine starts others only by `platform::quiet`.
+- The same build installs, updates and removes Sanguine on a real Windows with `scripts/tests/windows-installer.ps1`. Never run
+  that on a computer where someone uses Sanguine: it replaces the one that is installed.
 - `vendor/` is someone else's library with a short list of our changes (`vendor/README.md`). Keep that
   list true when you change anything there.
 - The sound is Spotify's Soloist, started and signed in by the engine. Playing through librespot or
