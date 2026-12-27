@@ -323,6 +323,41 @@ test "one who is unblocked before their name came isn't asked about for ever" {
     assert s.asks.len() == 0 && s.blocked.list.len() == 1
 }
 
+test "a name that comes while a change is on its way is kept, and isn't asked for again until that is made" {
+    for undone in [false, true] {
+        let s = liked_of(false)
+        s.set_blocked([Ban { id: BY_ANN.clone(), at: 5 }], true, false)
+        on(mut s, .OpenSettings)
+        on(mut s, .ShowSettings(.Blocked))
+        s.want_names()
+        on(mut s, .Unblock { id: BY_ANN.clone(), then: .Nothing })
+        if undone { on(mut s, .Undo(.Blocked { ban: s.blocked.list[0].clone(), on: false })) }
+        // Told before the change is made, without a name and then with it.
+        s.asks = []
+        s.set_blocked([Ban { id: BY_ANN.clone(), at: 5 }], true, false)
+        s.want_names()
+        assert s.asks.len() == 0 && s.is_blocked(BY_ANN) == undone
+        s.set_blocked([Ban { id: BY_ANN.clone(), at: 5, name: "Ann", photo: "p" }], true, false)
+        s.want_names()
+        assert s.asks.len() == 0 && s.blocked.list == [Ban { id: BY_ANN.clone(), at: 5, name: "Ann", photo: "p" }] && s.is_blocked(BY_ANN) == undone
+    }
+}
+
+test "an explicit song that is paused still says that its artist is blocked, and waits for them" {
+    let s = liked_of(true)
+    s.kept = .Some(sanguine.player.Kept { explicit: false })
+    s.player.track = sanguine.library.Song { explicit: true, ..song("a") }
+    s.player.status = .Paused
+    on(mut s, .Toggle)
+    assert s.asks.len() == 0 && said(s) == "Ann is blocked [Unblock]"
+    on(mut s, .Unblock { id: BY_ANN.clone(), then: .Nothing })
+    s.asks = []
+    on(mut s, .Toggle)
+    assert s.asks.len() == 0
+    answers(mut s, false, true)
+    assert wants(s) == [sanguine.player.Ask.Resume]
+}
+
 test "Spotify's answer leaves what the person did meanwhile alone" {
     let s = liked_of(false)
     s.library.playlists[1].songs = []

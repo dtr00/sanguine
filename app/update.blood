@@ -193,7 +193,7 @@ fn App.start_song(mut s: App, song: sanguine.library.Song, ask: sanguine.player.
 fn App.play_or_pause(mut s: App) {
     let playing = s.player.busy()
     // One that plays already goes on to its end.
-    if !playing && !s.explicit_off(s.player.track) && s.holds_back(s.player.track, .Resume) { return }
+    if !playing && s.holds_blocked(s.player.track, .Resume) { return }
     let at = s.player.position_at(s.now_ms)
     s.player.pin(at, s.now_ms)
     s.pending = ""

@@ -59,6 +59,8 @@ pub fn App.set_blocked(mut s: App, list: Vec<Ban>, here: bool, failed: bool) {
     for b in stay { if !s.is_blocked(b.id) { s.place_ban(b) } }
     // Read before these were made.
     for i in 0..s.blocked.due.len() {
+        // Their name may have come since.
+        for b in s.blocked.list { if b.id == s.blocked.due[i].ban.id && (b.name != "" || b.gone) { s.blocked.due[i].ban = Ban { at: s.blocked.due[i].ban.at, ..b.clone() } } }
         let c = s.blocked.due[i].clone()
         s.blocked.due[i].before = s.is_blocked(c.ban.id)
         s.show_blocked(c.ban, c.on)
@@ -91,8 +93,9 @@ pub fn App.want_names(mut s: App) {
     }
     if s.blocked.asked || !s.can_play() { return }
     let nameless = !s.blocked.here
-    // The engine no longer knows of those just unblocked.
-    for b in s.blocked.list { if s.is_blocked(b.id) && b.name == "" && !b.gone { nameless = true } }
+    // The engine knows only of those who are blocked, and once a change is made.
+    let changing = [c.ban.id.clone() for c in s.blocked.due]
+    for b in s.blocked.list { if s.is_blocked(b.id) && !changing.contains(b.id) && b.name == "" && !b.gone { nameless = true } }
     if !nameless { return }
     s.blocked.asked = true
     s.blocked.failed = false
@@ -103,14 +106,19 @@ fn App.shows_blocked(s: App) -> bool { s.settings && s.settings_query.trim() == 
 
 /// Keeps `song` from being asked for while it can't play, and says why. Answers whether it did.
 fn App.holds_back(mut s: App, song: sanguine.library.Song, then: Then) -> bool {
-    if s.barred(song) { s.say_barred(song, then); return true }
+    if s.explicit_off(song) && !s.blocks(song) { s.say_explicit_off(); return true }
+    s.holds_blocked(song, then)
+}
+
+/// The same where only its artist matters: whether they are blocked, or still on the way to be unblocked. `then` waits for that.
+fn App.holds_blocked(mut s: App, song: sanguine.library.Song, then: Then) -> bool {
+    if s.blocks(song) { s.say_blocked(song, then); return true }
     for i in 0..s.blocked.due.len() { if s.blocked.due[i].ban.id == song.artist_uri && !s.blocked.due[i].on { s.blocked.due[i].then = then.clone(); return true } }
     false
 }
 
-/// Says why `song` doesn't play. `then` is what was asked for.
-fn App.say_barred(mut s: App, song: sanguine.library.Song, then: Then) {
-    if !s.blocks(song) { s.say_explicit_off(); return }
+/// Says that the artist of `song` is blocked, with the way out. `then` is what was asked for.
+fn App.say_blocked(mut s: App, song: sanguine.library.Song, then: Then) {
     let name = first_name(song.artist)
     let words = if fits_in(name) { "$name is blocked" } else { BLOCKED_WORDS.clone() }
     s.toast(Toast { id: 0, tone: .Told, words, button: "Unblock", deeds: [Deed { does: .Some(.Unblock { id: song.artist_uri.clone(), then: then.clone() }) }], kind: "blocked" })

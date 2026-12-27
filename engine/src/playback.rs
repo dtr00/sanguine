@@ -36,16 +36,7 @@ pub async fn begin(shared: &Shared, session: &Session, number: u64, plan: Value)
         None => return,
     }
     let song = song_of(&plan).to_string();
-    let mut heard = Ok(None);
-    // Until the player hears that the artist was unblocked, it plays another song of the list in place of this one. On its own the
-    // song is silent until then.
-    if artist_of(shared, &song).is_some_and(|artist| shared.blocked.just_freed(&artist)) {
-        let alone = resume(None, &song, 0);
-        heard = make_sound(shared, session, number, &[alone.clone(), alone], &mut turn).await;
-    }
-    if let Ok(nap) = heard {
-        heard = make_sound(shared, session, number, &[plan], &mut turn).await.map(|later| nap.or(later));
-    }
+    let heard = make_sound_of(shared, session, number, &song, 0, &[plan], &mut turn).await;
     drop(turn);
     match heard {
         Ok(Some(nap)) => catch_up(shared, nap).await,
@@ -95,7 +86,7 @@ pub async fn carry_on(shared: &Shared, number: u64) {
     if plans[0] != alone {
         plans.push(alone);
     }
-    let heard = make_sound(shared, &session, number, &plans, &mut turn).await;
+    let heard = make_sound_of(shared, &session, number, &track, at, &plans, &mut turn).await;
     drop(turn);
     match heard {
         Ok(Some(nap)) => catch_up(shared, nap).await,
@@ -173,6 +164,39 @@ pub fn next(shared: &Shared, line: &sound::Line) {
 }
 
 struct Silent;
+
+/// The same as `make_sound`, for `plans` that begin with `song` at `at` ms, whose artist may have been unblocked just now.
+async fn make_sound_of(shared: &Shared, session: &Session, number: u64, song: &str, at: u32, plans: &[Value], songs: &mut Asked) -> Result<Option<sound::Nap>, Silent> {
+    let freed = artist_of(shared, song).is_some_and(|artist| shared.blocked.just_freed(&artist));
+    let mut nap = None;
+    for plans in stages(freed, song, at, plans) {
+        match make_sound(shared, session, number, &plans, songs).await {
+            Ok(later) => nap = nap.or(later),
+            Err(Silent) => {
+                // What it holds is still to be given back.
+                if let Some(nap) = nap {
+                    lock(&shared.nap).get_or_insert(nap);
+                }
+                return Err(Silent);
+            }
+        }
+    }
+    Ok(nap)
+}
+
+/// What is tried one after the other, each once the one before was heard. Until the player hears that the artist of `song` was
+/// unblocked, it plays another song of the list in its place. On its own the song is silent until then, so that goes first.
+fn stages(freed: bool, song: &str, at: u32, plans: &[Value]) -> Vec<Vec<Value>> {
+    let alone = resume(None, song, at);
+    let mut all = Vec::new();
+    if freed {
+        all.push(vec![alone.clone(), alone.clone()]);
+    }
+    if !freed || plans != [alone] {
+        all.push(plans.to_vec());
+    }
+    all
+}
 
 /// Tries each plan until one is heard, and answers what the player was doing before it slept, if it
 /// did. Gives way, without counting as a failure, when something newer is asked for.
@@ -678,6 +702,16 @@ mod tests {
         assert_eq!(song_of(&play("liked", "x", None, vec![], 0)), "x");
         assert_eq!(song_of(&play("", "", None, vec!["a".into(), "b".into()], 1)), "b");
         assert_eq!(song_of(&resume(None, "q", 5)), "q");
+    }
+
+    #[test]
+    fn a_song_whose_artist_was_just_unblocked_is_tried_alone_before_its_list() {
+        let (list, alone) = (json!({ "context_uri": "spotify:playlist:p", "offset": { "uri": "a" }, "position_ms": 5 }), resume(None, "a", 5));
+        let both = [list.clone(), alone.clone()];
+        assert_eq!(stages(false, "a", 5, &both), [both.to_vec()]);
+        assert_eq!(stages(true, "a", 5, &both), [vec![alone.clone(), alone.clone()], both.to_vec()]);
+        assert_eq!(stages(true, "a", 5, &[alone.clone()]), [vec![alone.clone(), alone.clone()]]);
+        assert_eq!(stages(false, "a", 5, &[alone.clone()]), [vec![alone]]);
     }
 
     #[test]

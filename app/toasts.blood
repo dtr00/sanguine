@@ -316,7 +316,7 @@ pub fn App.went_wrong(mut s: App, why: str, fix: str, of: Option<sanguine.player
     if of is .Some(.RemoveAllFromQueue { asked, .. }) { s.keep_deeds([[!(d.of is .Some(.RemoveAllFromQueue { asked: other, .. }) && other == asked) for d in t.deeds] for t in s.toasts.list]) }
     // The player bar says that for as long as it lasts.
     if why == UNREACHED { s.offline = true; return }
-    if why == BLOCKED_WORDS && s.blocks(s.player.track) { s.say_barred(s.player.track.clone(), .Resume); return }
+    if why == BLOCKED_WORDS && s.blocks(s.player.track) { s.say_blocked(s.player.track.clone(), .Resume); return }
     if why == BARRED_WORDS { s.say_explicit_off(); return }
     // The settings say it beside the one that was kept.
     if s.settings && (of is .Some(.Quality(_) | .Tune(_))) { return }
