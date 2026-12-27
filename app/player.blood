@@ -133,7 +133,7 @@ pub enum Ask {
     Repeat { mode: Repeat }
     Queue { uri: str }
     Like { uri: str, on: bool }
-    /// Unblocks an artist, or has them blocked again as they were, since `at` in Unix seconds.
+    /// Blocks an artist, since `at` in Unix seconds, or unblocks them.
     Block { id: str, on: bool, at: u64 }
     /// Look up who the blocked artists are.
     NameBlocked

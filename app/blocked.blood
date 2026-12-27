@@ -17,9 +17,10 @@ pub enum Then {
     Resume
 }
 
-/// A change to them that shows already and that the engine has yet to answer: `on` to have `ban` blocked again.
+/// A change to them that shows already and that the engine has yet to answer: `on` to have `ban` blocked. `before` is whether they
+/// were, as far as Spotify said and with the changes made before this one.
 @derive(Eq, Show)
-pub struct BlockChange { ban: Ban, on: bool, then: Then = .Nothing }
+pub struct BlockChange { ban: Ban, on: bool, before: bool, then: Then = .Nothing }
 
 /// All that is known of them. `ids` has the addresses of those who are blocked. `list` has the one blocked last first, and also
 /// those just unblocked in the settings, who stay in their place there until the person leaves.
@@ -57,7 +58,13 @@ pub fn App.set_blocked(mut s: App, list: Vec<Ban>, here: bool, failed: bool) {
     for b in list { let _ = s.blocked.ids.insert(b.id.clone()) }
     for b in stay { if !s.is_blocked(b.id) { s.place_ban(b) } }
     // Read before these were made.
-    for c in s.blocked.due.clone() { s.show_blocked(c.ban, c.on) }
+    for i in 0..s.blocked.due.len() {
+        let c = s.blocked.due[i].clone()
+        s.blocked.due[i].before = s.is_blocked(c.ban.id)
+        s.show_blocked(c.ban, c.on)
+    }
+    // There may be new ones in it. After a failure the person asks for the names again.
+    if here && !failed { s.blocked.asked = false }
     s.renew_menu()
 }
 
@@ -133,12 +140,13 @@ fn App.block(mut s: App, id: str, name: str) {
 fn block_ask(ban: Ban, on: bool) -> sanguine.player.Ask { .Block { id: ban.id.clone(), on, at: ban.at } }
 
 fn App.change_block(mut s: App, ban: Ban, on: bool, then: Then) {
+    let before = s.is_blocked(ban.id)
     s.drop_then()
     s.keep_deeds([[!(d.does is .Some(.Unblock { id, .. }) && id == ban.id) for d in t.deeds] for t in s.toasts.list])
     let _ = s.blocked.notes.remove(ban.id)
     s.show_blocked(ban, on)
     s.renew_menu()
-    s.blocked.due.push(BlockChange { ban: ban.clone(), on, then: then.clone() })
+    s.blocked.due.push(BlockChange { ban: ban.clone(), on, before, then: then.clone() })
     s.ask(block_ask(ban, on))
 }
 
@@ -157,9 +165,9 @@ pub fn App.block_over(mut s: App, id: str, on: bool, done: bool, offline: bool, 
             if on && s.player.busy() && s.blocks(s.player.track) { act(mut s, .Next, mut cmds) }
             return
         }
-        // What was asked for since counts.
-        for later in s.blocked.due { if later.ban.id == id { return } }
-        s.show_blocked(c.ban, !on)
+        // What was asked for since counts, from where this one began.
+        for later in i..s.blocked.due.len() { if s.blocked.due[later].ban.id == id { s.blocked.due[later].before = c.before; return } }
+        s.show_blocked(c.ban, c.before)
         s.renew_menu()
         let ask = block_ask(c.ban, on)
         s.keep_deeds([[d.of != .Some(ask.clone()) for d in t.deeds] for t in s.toasts.list])
@@ -176,19 +184,16 @@ pub fn App.block_over(mut s: App, id: str, on: bool, done: bool, offline: bool, 
 fn App.go_ahead(mut s: App, then: Then, mut cmds: ui.Cmds<Msg>) {
     match then {
         .Nothing => ()
-        .Play { song, ask, from } => {
-            if s.holds_back(song, then) { return }
-            s.show_loading(song)
-            s.ask_play(ask.clone())
-            if from == "" { s.playing_from = "" } else { s.note_started(from) }
-        }
+        .Play { song, ask, from } => s.start_song(song, ask, from)
         .Resume => { if !s.player.busy() { act(mut s, .Toggle, mut cmds) } }
     }
 }
 
 /// The engine that was making the changes stopped. It tells who is blocked when it is back.
 fn App.drop_block_changes(mut s: App) {
-    for c in std.mem.take(mut s.blocked.due) { s.show_blocked(c.ban, !c.on) }
+    let due = std.mem.take(mut s.blocked.due)
+    // The last first, back to what it was before all of them.
+    for i in 0..due.len() { let c = due[due.len() - 1 - i].clone(); s.show_blocked(c.ban, c.before) }
     s.blocked.asked = false
 }
 

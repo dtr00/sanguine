@@ -172,6 +172,59 @@ test "undone before Spotify answered, only the last counts" {
     assert s.asks.len() == 0 && !s.is_blocked(BY_ANN)
 }
 
+test "changes that all fail leave everything as it was before the first" {
+    for was in [false, true] {
+        let s = liked_of(was)
+        if was { on(mut s, .Unblock { id: BY_ANN.clone(), then: .Nothing }) } else { on(mut s, .Block { id: BY_ANN.clone(), name: "Ann" }) }
+        presses_toast(mut s)
+        let down = s.clone()
+        answers(mut s, !was, false)
+        assert s.is_blocked(BY_ANN) == was
+        answers(mut s, was, false)
+        assert s.is_blocked(BY_ANN) == was
+        // The first was made, and only the way back wasn't.
+        let half = down.clone()
+        answers(mut half, !was, true)
+        answers(mut half, was, false)
+        assert half.is_blocked(BY_ANN) != was
+        down.drop_block_changes()
+        assert down.is_blocked(BY_ANN) == was
+    }
+}
+
+test "a song dragged up to play isn't cut off by one that waited for its artist" {
+    let s = liked_of(true)
+    s.player.track = other("now")
+    s.player.status = .Playing
+    s.set_queue(lined_up([other("x"), other("y")], ["context", "context"], ["1", "2"]))
+    on(mut s, .PlayRow(0))
+    presses_toast(mut s)
+    s.play_now(Drag { from: 1, to: 0, moved: true }, 0.0)
+    answers(mut s, false, true)
+    assert s.player.track.uri == "y"
+}
+
+test "only the reason that names it is told as a block, and of the song that failed" {
+    let s = liked_of(false)
+    on(mut s, .PlayRow(0))
+    s.heard(playing("a", .Playing))
+    s.heard(sanguine.player.Player { track: other("bob1"), ..playing("a", .Paused) })
+    s.set_blocked([ann_blocked()], true, false)
+    s.heard(sanguine.player.Player { track: other("bob1"), error: "The sound didn’t start. Try again in a moment.", ..playing("a", .Paused) })
+    assert said(s).starts_with("The sound didn’t start")
+    // A later song of the list, by someone who was blocked meanwhile, goes on itself.
+    let s = liked_of(false)
+    on(mut s, .PlayRow(1))
+    s.heard(sanguine.player.Player { track: other("bob1"), ..playing("a", .Playing) })
+    s.set_blocked([ann_blocked()], true, false)
+    s.heard(sanguine.player.Player { error: "This artist is blocked.", ..playing("c", .Paused) })
+    assert said(s) == "Ann is blocked [Unblock]"
+    presses_toast(mut s)
+    s.asks = []
+    answers(mut s, false, true)
+    assert wants(s) == [sanguine.player.Ask.Resume] && s.player.track.uri == "c"
+}
+
 test "every menu about an artist or a song ends with blocking or unblocking" {
     for blocked in [false, true] {
         let s = liked_of(blocked)
@@ -241,6 +294,13 @@ test "who they are is asked for once while their list is open, and again when it
     on(mut s, .RetryBlocked)
     s.want_names()
     assert s.asks.len() == 2 && !s.blocked.failed
+    // One who is blocked elsewhere meanwhile is looked up too, and so are those a failure left once there is news.
+    s.set_blocked([Ban { id: BY_ANN.clone(), at: 5, name: "Ann" }], true, false)
+    s.want_names()
+    assert s.asks.len() == 2
+    s.set_blocked([Ban { id: "spotify:artist:new", at: 9 }, Ban { id: BY_ANN.clone(), at: 5 }], true, false)
+    s.want_names()
+    assert s.asks.len() == 3
     // Those already known by name need nothing.
     let s = liked_of(true)
     on(mut s, .OpenSettings)

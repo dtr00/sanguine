@@ -51,10 +51,7 @@ pub fn answer_here(shared: &Arc<Shared>, ask: Ask) {
         Ask::Search { q, part: Part::Rest } => shared.spawn(find::find(shared.clone(), q, shared.searches.rest.take())),
         Ask::SearchMore { q, part: Part::Songs } => shared.spawn(sync::search_more(shared.clone(), q)),
         Ask::SearchMore { q, part: Part::Rest } => shared.spawn(find::more(shared.clone(), q)),
-        Ask::NameBlocked => {
-            let account = shared.clone();
-            shared.spawn(async move { blocked::name(&account).await });
-        }
+        Ask::NameBlocked => shared.spawn(blocked::name(shared.clone())),
         Ask::WarmSearch => shared.spawn(find::warm(shared.clone())),
         Ask::RemoveFromQueue { n, uri, uid, asked } => queue::remove(shared, &[(n, uri, uid)], asked),
         Ask::RemoveAllFromQueue { songs, asked } => queue::remove(shared, &songs, asked),

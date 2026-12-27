@@ -1,5 +1,6 @@
 //! What may play by itself: whether music goes on with suggestions once it ends, and whether explicit
-//! songs, and those of artists blocked just now, are passed over. Soloist can be told neither, so its reports are watched and it is corrected.
+//! songs are passed over. Soloist can be told neither, so its reports are watched and it is corrected. It passes over blocked
+//! artists itself, but hears of a new one late, so those are watched for too.
 
 use std::collections::HashSet;
 use std::sync::atomic::Ordering::SeqCst;

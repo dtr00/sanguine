@@ -74,6 +74,7 @@ pub fn App.end_presses(mut s: App) {
 /// Takes in what the engine says is playing, without undoing what was just clicked.
 pub fn App.heard(mut s: App, move p: sanguine.player.Player) {
     s.song_told(p.track.uri, p.error != "")
+    let asked = s.pending.clone()
     if s.pending != "" {
         if p.track.uri == s.pending || (p.status is .Playing) && !(s.lands is .Some(l) && s.now_ms < l.until && (p.track.uri == l.before || has_song(s.passed, p.track.uri))) || p.error != "" {
             s.pending = ""
@@ -90,15 +91,18 @@ pub fn App.heard(mut s: App, move p: sanguine.player.Player) {
     if p.status is .Playing && !(s.player.status is .Playing) { s.offline = false }
     s.heard_from(p.context.clone())
     s.player = move p
-    s.hear_error()
+    s.hear_error(asked)
 }
 
-/// Says why a song didn't play, once.
-fn App.hear_error(mut s: App) {
+/// Says why a song didn't play, once. `asked` is the one that was waited for, or "".
+fn App.hear_error(mut s: App, asked: str) {
     let why = s.player.error.clone()
     if why == s.play_error { return }
     s.play_error = why.clone()
-    // It was blocked elsewhere meanwhile, which the engine has just looked up.
-    if why != "" && s.last_play.clone() is .Some((song, ask)) && s.blocks(song) { s.say_barred(song, .Play { song: song.clone(), ask, from: s.playing_from.clone() }); return }
+    if why.starts_with(BLOCKED_WORDS) {
+        // Blocked elsewhere meanwhile, which the engine has just looked up.
+        if s.last_play.clone() is .Some((song, ask)) && (song.uri == asked || song.uri == s.player.track.uri) && s.blocks(song) { s.say_barred(song, .Play { song: song.clone(), ask, from: s.playing_from.clone() }); return }
+        if s.blocks(s.player.track) { s.say_barred(s.player.track.clone(), .Resume); return }
+    }
     if why.starts_with(UNREACHED) { s.offline = true } else if why != "" { s.say_words(why, if s.last_play is .Some(_) { .Some(.PlayAgain) } else { .None }) }
 }

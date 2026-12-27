@@ -164,10 +164,8 @@ fn App.delete_list(mut s: App, id: str) {
     s.ask(move ask)
 }
 
-/// Shows song `spot` of the library in the player at once, before the engine answers.
-fn App.load(mut s: App, spot: u64) { s.show_loading(s.library.song(spot)) }
-
-fn App.show_loading(mut s: App, song: sanguine.library.Song) {
+/// Shows `song` in the player at once, before the engine answers.
+fn App.load(mut s: App, song: sanguine.library.Song) {
     s.player.track = song.clone()
     s.player.status = .Playing
     s.player.error = ""
@@ -181,6 +179,14 @@ fn App.ask_play(mut s: App, move what: sanguine.player.Ask) {
     s.pending = s.player.track.uri.clone()
     s.last_play = if what is .PlayList { uris, .. } && uris.len() > AGAIN_MOST { .None } else { .Some((s.player.track.clone(), what.clone())) }
     s.ask(move what)
+}
+
+/// Plays `song` with the request `ask`, from the page `from` or "", or says why it can't play.
+fn App.start_song(mut s: App, song: sanguine.library.Song, ask: sanguine.player.Ask, from: str) {
+    if s.holds_back(song, .Play { song: song.clone(), ask: ask.clone(), from: from.clone() }) { return }
+    s.load(song)
+    s.ask_play(ask.clone())
+    if from == "" { s.playing_from = "" } else { s.note_started(from) }
 }
 
 /// Longer lists of songs aren't worth the memory.
@@ -403,10 +409,7 @@ fn App.play_list(mut s: App, id: str) {
     let songs = s.library.playlists[i].songs.clone()
     let first = s.first_allowed(songs) ?? s.held_song(songs)
     let ask = s.play_ask(id, songs, first)
-    if s.holds_back(s.library.song(songs[first]), .Play { song: s.library.song(songs[first]), ask: ask.clone(), from: id.clone() }) { return }
-    s.load(songs[first])
-    s.ask_play(move ask)
-    s.note_started(id)
+    s.start_song(s.library.song(songs[first]), ask, id)
 }
 
 /// What has the keys in the settings when nothing else does: the page's button, or the search while it shows what it found.
@@ -885,10 +888,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let spot = s.rows[row]
             let from = if s.query == "" { s.open_id() } else { "" }
             let ask = s.play_ask(from, s.rows, row)
-            if s.holds_back(s.library.song(spot), .Play { song: s.library.song(spot), ask: ask.clone(), from: from.clone() }) { return }
-            s.load(spot)
-            s.ask_play(move ask)
-            if from != "" { s.note_started(from) } else { s.playing_from = "" }
+            s.start_song(s.library.song(spot), ask, from)
         }
         .Like(uri) => {
             let on = !s.library.is_liked(uri)

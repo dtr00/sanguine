@@ -197,7 +197,7 @@ fn App.waits_tall(s: App) -> f32 { if s.waits_on(s.shown_settings()) { 58.0 } el
 /// What was changed waits for the player, which can be told not to. It is always in sight.
 fn waits_note(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
     v.rect("above", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line })
-    v.row("waits", ui.Box { h: .Fixed { pt: s.waits_tall() - 1.0 }, gap: 18.0, align: .Center, pad: ui.Insets.xy(if roomy { SHEET_PAD } else { SHEET_PAD_LESS }, 0.0) }) { mut v =>
+    v.row("waits", ui.Box { h: .Fixed { pt: s.waits_tall() - 1.0 }, gap: 18.0, align: .Center, pad: ui.Insets.xy(sheet_pad(roomy), 0.0) }) { mut v =>
         v.text_box("t", s.waits_text(), .Fill, .Hug, k.hint)
         word_button(mut v, "apply", "Apply now", BUTTON, if s.applying { k.waiting } else { k.outline }, .ApplyNow)
         if s.applying { v.describe(ui.DISABLED, "") } else { pressed_by_key(mut v, .ApplyNow) }

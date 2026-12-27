@@ -153,6 +153,7 @@ fn App.move_coming(mut s: App, from: u64, to: u64) {
 
 /// Plays the song let go of over Now playing, `y` down the list. All others stay coming up.
 fn App.play_now(mut s: App, d: Drag, y: f32) {
+    s.drop_then()
     let asked = s.note_move(d.from, 0)
     s.ask(.PlayFromQueue { n: d.from, uri: s.up_next[d.from].song.uri.clone(), uid: s.up_next[d.from].uid.clone(), asked })
     s.queue_glide.part(d.to, 0, QUEUE_ROW, 0, s.coming(), s.clock)

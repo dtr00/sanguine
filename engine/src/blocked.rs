@@ -1,9 +1,10 @@
 //! The artists the person blocked. Spotify keeps them for the account, and its player passes over their songs: it stays silent, or
-//! plays another song of the list. So it has to be known before one is asked for. The list only has addresses; who they are is looked up once someone looks at it.
+//! plays another song of the list. So it has to be known before one is asked for. The list only has addresses; who they are is
+//! looked up once someone looks at it.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
 
 use librespot_core::Session;
 use librespot_protocol::collection2v2::CollectionItem;
@@ -118,10 +119,15 @@ fn show(shared: &Shared, failed: bool) {
     tell(Tell::Blocked { list: lock(&shared.blocked.list).clone(), here: shared.blocked.here.load(SeqCst), failed });
 }
 
-fn save_and_show(shared: &Shared, failed: bool) {
+/// Keeps them for the next start, unless Spotify's list never came: then this is only a part of it.
+fn save(shared: &Shared) {
     if shared.blocked.here.load(SeqCst) {
         cache::save_blocked(&lock(&shared.blocked.list));
     }
+}
+
+fn save_and_show(shared: &Shared, failed: bool) {
+    save(shared);
     show(shared, failed);
 }
 
@@ -138,7 +144,8 @@ pub async fn read(shared: &Shared, session: &Session) -> Result<bool, library::F
 }
 
 /// Looks up who they are, and first the list itself where it never came.
-pub async fn name(shared: &Shared) {
+pub async fn name(shared: Arc<Shared>) {
+    let shared = &*shared;
     let named = async {
         let session = shared.session_soon().await.ok_or("no connection to Spotify")?;
         if !shared.blocked.here.load(SeqCst) {
@@ -162,7 +169,7 @@ pub async fn name(shared: &Shared) {
     save_and_show(shared, failed);
 }
 
-/// Unblocks artist `id`, or blocks them again since `at`.
+/// Blocks artist `id`, since `at`, or unblocks them.
 pub async fn change(shared: &Shared, session: &Session, id: String, on: bool, at: i64) {
     let item = CollectionItem { uri: id.clone(), added_at: if on { at } else { 0 }, is_removed: !on, ..Default::default() };
     let done = library::asked(session.spclient().write_collection(SET, vec![item])).await;
@@ -170,7 +177,7 @@ pub async fn change(shared: &Shared, session: &Session, id: String, on: bool, at
         log::error!("blocking: {e}");
     } else {
         shared.blocked.change(&id, on, at);
-        cache::save_blocked(&lock(&shared.blocked.list));
+        save(shared);
     }
     tell(Tell::BlockOver { id, on, done: done.is_ok(), offline: false });
 }
@@ -194,6 +201,20 @@ mod tests {
         b.take(vec![("a".into(), 5), ("b".into(), 9), ("d".into(), 1)]);
         assert_eq!((ids(&b), b.nameless()), (vec!["b".into(), "a".into(), "d".into()], vec!["d".into()]));
         assert_eq!(lock(&b.list)[1], Ban { id: "a".into(), at: 5, name: "Ann".into(), photo: "photo".into(), gone: false });
+    }
+
+    /// Someone was blocked here before Spotify's list came.
+    #[test]
+    fn a_part_of_the_list_is_not_kept_for_the_whole() {
+        let shared = Shared::new(librespot_core::cache::Cache::new(None::<&str>, None, None, None).unwrap(), 50);
+        cache::clear();
+        shared.blocked.block("a");
+        save(&shared);
+        assert_eq!(cache::blocked(), None);
+        shared.blocked.take(vec![("a".into(), 1), ("b".into(), 2)]);
+        save(&shared);
+        assert_eq!(cache::blocked().map(|list| list.len()), Some(2));
+        cache::clear();
     }
 
     #[test]

@@ -85,7 +85,7 @@ pub enum Ask {
     Repeat { mode: String },
     Queue { uri: String },
     Like { uri: String, on: bool },
-    /// Unblock an artist, or have them blocked again as they were, since `at` in Unix seconds. Answered as `block_over`.
+    /// Block an artist, since `at` in Unix seconds, or unblock them. Answered as `block_over`.
     Block { id: String, on: bool, at: i64 },
     /// Look up who the blocked artists are. Answered as `blocked`.
     NameBlocked,

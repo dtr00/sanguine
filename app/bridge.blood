@@ -29,7 +29,7 @@ pub enum Event {
     /// The artists who are blocked, the last one first. `here` once Spotify's list is known, and `failed` when that or some names
     /// couldn't be had.
     Blocked { list: Vec<sanguine.Ban>, here: bool, failed: bool }
-    /// An artist was unblocked, or blocked again, or couldn't be: `offline` when for want of a connection.
+    /// An artist was blocked or unblocked, or couldn't be: `offline` when for want of a connection.
     BlockOver { id: str, on: bool, done: bool, offline: bool }
     /// A playlist was just made.
     Created { id: str }
