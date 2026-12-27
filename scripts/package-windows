@@ -1,0 +1,15 @@
+#!/bin/sh
+# Builds the Windows installer from programs that are built already. It needs makensis, and runs on Linux too.
+#   scripts/package-windows <folder with sanguine.exe, sanguine-engine.exe and vcruntime140.dll> <installer.exe>
+set -e
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+[ $# = 2 ] || { sed -n '2,3s/^# *//p' "$0" >&2; exit 1; }
+programs=$(CDPATH='' cd -- "$1" && pwd)
+case $2 in /*) out=$2 ;; *) out=$PWD/$2 ;; esac
+"$here/scripts/tests/windows-programs" "$programs/sanguine.exe" "$programs/sanguine-engine.exe"
+version=$(sed -n 's/^version = "\([0-9.]*\).*/\1/p' "$here/engine/Cargo.toml" | head -1)
+all=$(mktemp -d); trap 'rm -rf "$all"' EXIT
+cp "$programs/sanguine.exe" "$programs/sanguine-engine.exe" "$programs/vcruntime140.dll" "$here/packaging/LICENSE-lucide.txt" "$all/"
+cp -r "$here/packaging/fonts" "$all/"
+"$here/scripts/licenses" "$all/licenses.txt" x86_64-pc-windows-msvc
+makensis -V2 -WX -DVERSION="$version" -DSOURCE="$all" -DOUT="$out" "$here/packaging/windows/installer.nsi"
