@@ -271,5 +271,5 @@ test "looking for a newer version is asked for once, says what came of it, and c
     assert s.asks == [sanguine.player.Ask.Set(sanguine.player.Kept { updates: false })]
     // A copy that something else updates has neither.
     s.computer.updates = false
-    assert ![one.name.clone() for one in s.settings_on(.About)].contains("Look for updates")
+    assert ![one.name.clone() for one in s.settings_on(.About)].contains("Check automatically")
 }
