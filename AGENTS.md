@@ -2,14 +2,17 @@
 
 - `app/` is a Blood package. Run `blood guide` for syntax and laws, `blood guide std` for the standard
   library's signatures, and `blood guide list` for all topics.
-- After any change run `scripts/test`. It type-checks the window, runs its tests, the engine's, the
+- After any change run `scripts/test`. It runs `scripts/lint` first, then the window's tests, the engine's, the
   graphics-driver chooser's, and the checks of letters in every script and of scrolling to the pixel.
 - While working, run less than that: `scripts/dev check` after each change, then only the tests it
   touches, by file (`scripts/dev test app/tests/menu_tests.blood`) or by words in their names
   (`scripts/dev test app -k "the hand"`). `scripts/dev test app --skip-tag slow` runs all but the four
   that press everywhere in the window, which take nine tenths of the time. The engine's tests are
   `cargo test` in `engine/`; `--release` is for what is shipped and takes many times as long to build.
-  Run `scripts/test` before a commit.
+  `scripts/test window` and `scripts/test engine` run one part's tests, without the linting. Run `scripts/test` before a commit.
+- `scripts/lint` checks how everything is written: `blood check`, `blood lint`, Clippy, `cargo fmt`, `shellcheck`
+  where it is installed, and spaces and indentation. `scripts/lint --fix` repairs what it can. A lint warning is an error, advice is
+  not. GitHub runs the same on every pull request (`.github/workflows/checks.yml`), and starts the tests only if it passes.
 - `scripts/shots <folder> 1x menu card-` draws only the pictures with one of those parts in their names,
   as a 1x screen shows them, in a second instead of half a minute.
 - `scripts/check-devices <Sanguine's folder>` looks at the devices of a real account without changing anything, and says only kinds

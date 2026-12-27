@@ -15,7 +15,6 @@ fn sidebar(mut v: ui.View<Msg>, s: App, k: Look) {
     let room = s.side_beside(v.width(), landed(strip))
     // By whole points, or the page beside it would keep being redrawn after it seems to have stopped.
     let width = std.f32.round(RAIL + (room - RAIL) * open)
-    let clip = v.style(ui.Style { clip_children: true })
     // The parts keep the width they have when it is open, and are cut off by what holds them.
     let full = room - 2.0 * SIDE_EDGE
     // It would lie over a dialog and a menu, and take the pointer from it.
