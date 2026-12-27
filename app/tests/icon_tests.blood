@@ -212,8 +212,8 @@ test "a filled icon that fades isn't filled twice" {
         let half = pixels(Drawing { t: .Pause, at: 0.0, plain: .Some(.Heart), shown: 0.5 }, .Scale1x)
         assert half.len() > 0
         // Inside the heart, off the line around it. Half the ink is about 180 of 245 where colours are mixed as light is, and
-        // about 126 elsewhere. Filled twice it is 216 where they are mixed as light.
+        // about 126 elsewhere. Filled twice it would be 216 or 185. Linux never fills twice.
         let there = half[((8 + 8) * 31 + 8 + 5) * 4]
-        assert there > 110 && there < 195
+        assert there > 110 && there < 184
     }
 }
