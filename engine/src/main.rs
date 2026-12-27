@@ -66,6 +66,8 @@ fn tell(t: Tell) {
         line.push(b'\n');
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(&line).and_then(|_| out.flush());
+        #[cfg(feature = "update-rehearsal")]
+        update::note(&line);
     }
 }
 
@@ -458,6 +460,8 @@ async fn main() {
     tell(Tell::Player { player: lock(&shared.player).clone() });
     update::begin(&shared);
     tokio::spawn(update::watch());
+    #[cfg(feature = "update-rehearsal")]
+    tokio::spawn(update::clicked(shared.clone()));
     settings::show(&shared);
     tokio::spawn(watch_desktop());
     tokio::spawn(announce_songs(shared.clone()));
@@ -674,7 +678,7 @@ fn tell_computer(dark: Option<bool>) {
         }
         *look
     };
-    tell(Tell::Computer { version: env!("CARGO_PKG_VERSION"), offset: chrono::Local::now().offset().local_minus_utc() / 60, look, at_login: platform::desktop::at_login().unwrap_or_default(), notifies: cfg!(target_os = "linux") });
+    tell(Tell::Computer { version: update::ours().to_string(), offset: chrono::Local::now().offset().local_minus_utc() / 60, look, at_login: platform::desktop::at_login().unwrap_or_default(), notifies: cfg!(target_os = "linux") });
 }
 
 async fn watch_desktop() {

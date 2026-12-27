@@ -7,8 +7,8 @@ use std::time::Duration;
 use super::Fault;
 use super::notice::Download;
 
-/// Only over a secure line. The tests have a server of their own on this computer.
-const LINES: &str = if cfg!(test) { "=http" } else { "=https" };
+/// Only over a secure line. Tests and rehearsals have a server of their own on this computer.
+const LINES: &str = if cfg!(any(test, feature = "update-rehearsal")) { "=http" } else { "=https" };
 
 /// How often the window hears how much has come.
 const SAY_EVERY: Duration = Duration::from_millis(100);

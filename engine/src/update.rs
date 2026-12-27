@@ -84,12 +84,17 @@ fn source() -> Source {
 }
 
 /// This version. A rehearsal can call itself another.
-fn ours() -> Version {
+pub fn ours() -> Version {
     #[cfg(feature = "update-rehearsal")]
     if let Some(v) = option_env!("SANGUINE_VERSION").and_then(|v| v.parse().ok()) {
         return v;
     }
     env!("CARGO_PKG_VERSION").parse().expect("Cargo.toml has a version")
+}
+
+/// Whether a rehearsal set `name`. In a release nothing does.
+fn rehearsed(name: &str) -> bool {
+    cfg!(feature = "update-rehearsal") && std::env::var_os(name).is_some()
 }
 
 fn folder() -> PathBuf {
@@ -124,10 +129,29 @@ pub fn started() {
     ONCE.call_once(|| helper::sign(&folder(), &ours().to_string()));
 }
 
+/// Writes down for a rehearsal what the window is told.
+#[cfg(feature = "update-rehearsal")]
+pub fn note(line: &[u8]) {
+    use std::io::Write as _;
+    if let Some(file) = std::env::var_os("SANGUINE_UPDATE_TALK") {
+        let _ = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut f| f.write_all(line));
+    }
+}
+
+/// In a rehearsal the click on the button is a file that comes to be in the home folder.
+#[cfg(feature = "update-rehearsal")]
+pub async fn clicked(shared: Arc<Shared>) {
+    let click = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).unwrap_or_default()).join("update-now");
+    while std::fs::remove_file(&click).is_err() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    run(shared).await;
+}
+
 /// Looks for a newer version now and then, for as long as Sanguine runs.
 pub async fn watch() {
     let Some(place) = place().filter(|_| !source().keys.is_empty()) else { return };
-    tokio::time::sleep(FIRST_LOOK).await;
+    tokio::time::sleep(if rehearsed("SANGUINE_UPDATE_NOW") { Duration::from_secs(1) } else { FIRST_LOOK }).await;
     // By now the helper that started this version, if one did, is done with the old one.
     if !helper::at_work(&folder()) {
         place.tidy();

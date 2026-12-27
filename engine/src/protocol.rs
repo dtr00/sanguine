@@ -610,7 +610,7 @@ pub enum Tell {
     /// The computer: whether its desktop is `dark` or `light`, how Sanguine opens at login, and whether it can
     /// say which song plays. Empty for what it doesn't say or can't do. `offset` is how many minutes its clock is
     /// ahead of UTC.
-    Computer { version: &'static str, offset: i32, look: &'static str, at_login: &'static str, notifies: bool },
+    Computer { version: String, offset: i32, look: &'static str, at_login: &'static str, notifies: bool },
     /// What was played on this computer, as far back as `plays` remembers.
     Plays { list: Vec<Play> },
     /// The shelves of Spotify's own home.

@@ -73,6 +73,8 @@ pub enum Event {
     /// `look` is `dark`, `light` or empty when the desktop doesn't say.
     Computer { computer: sanguine.player.Computer, look: str }
     Update { update: sanguine.player.Update }
+    /// A newer version waits to take this one's place.
+    Leave
     Devices { list: Vec<sanguine.player.Device> }
     /// The account's other devices.
     Others { others: sanguine.Others }
@@ -230,6 +232,8 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
         let how = c.str_or("at_login", "")?
         let at_login: Option<sanguine.player.AtLogin> = if how == "no" { .Some(.No) } else if how == "minimized" { .Some(.Minimized) } else if how == "yes" { .Some(.Yes) } else { .None }
         .Some(.Computer { computer: sanguine.player.Computer { version: c.str_or("version", "")?, offset: c.i64_or("offset", 0)?, at_login, notifies: c.bool_or("notifies", false)? }, look: c.str_or("look", "")? })
+    } else if kind == "leave" {
+        .Some(.Leave)
     } else if kind == "update" {
         let at = c.str_or("step", "")?
         let step: sanguine.player.UpdateStep = if at == "found" { .Found } else if at == "downloading" { .Downloading } else if at == "restarting" { .Restarting } else if at == "failed" { .Failed } else { .None }
