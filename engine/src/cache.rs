@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
+use crate::blocked::Ban;
 use crate::data_dir;
 use crate::library::{RowList, Rows};
 use crate::protocol::{Album, Maker, Me, Play, Playlist, Shelf, Song, Thing, Tune};
@@ -110,6 +111,14 @@ pub fn save_me(me: &Me) {
 
 pub fn me() -> Option<Me> {
     load(dir().join("me.json"))
+}
+
+pub fn save_blocked(list: &[Ban]) {
+    save(dir().join("blocked.json"), &list);
+}
+
+pub fn blocked() -> Option<Vec<Ban>> {
+    load(dir().join("blocked.json"))
 }
 
 pub fn save_plays(plays: &[Play]) {

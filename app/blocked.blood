@@ -1,0 +1,230 @@
+/// The artists the person blocked in Spotify. Its player passes over their songs, so they are never asked for:
+/// the window says why, and unblocks the artist when the person wants that. The settings list all of them.
+namespace sanguine
+
+/// A blocked artist: their address, and when they were blocked, in Unix seconds, or 0. Their name is looked up once someone looks
+/// at the list; `gone` when Spotify has none for them.
+@derive(Eq, Show)
+pub struct Ban { pub id: str, pub at: u64 = 0, pub name: str = "", pub photo: str = "", pub gone: bool = false }
+
+/// What was asked for of a blocked artist, and comes once they are unblocked.
+@derive(Eq, Show)
+pub enum Then {
+    Nothing
+    /// `song`, by the request `ask`, from the page `from` or "".
+    Play { song: sanguine.library.Song, ask: sanguine.player.Ask, from: str }
+    /// The song in the player goes on.
+    Resume
+}
+
+/// A change to them that shows already and that the engine has yet to answer: `on` to have `ban` blocked. `before` is whether they
+/// were, as far as Spotify said and with the changes made before this one.
+@derive(Eq, Show)
+pub struct BlockChange { ban: Ban, on: bool, before: bool, then: Then = .Nothing }
+
+/// All that is known of them. `ids` has the addresses of those who are blocked. `list` has the one blocked last first, and also
+/// those just unblocked in the settings, who stay in their place there until the person leaves.
+pub struct Blocked {
+    pub list: Vec<Ban> = []
+    ids: Set<str> = Set.new()
+    /// Whether Spotify's list has come, and whether it or some names couldn't be had.
+    pub here: bool = false
+    pub failed: bool = false
+    /// Whether the names were asked for since the list was opened.
+    asked: bool = false
+    due: Vec<BlockChange> = []
+    /// What the settings say of artists that couldn't be changed, by address.
+    notes: Map<str, str> = Map.new()
+}
+
+/// The longest name, in letters, that leaves room beside it to say that the artist is blocked.
+const NAMED_MOST: u64 = 28
+
+fn App.is_blocked(s: App, id: str) -> bool { s.blocked.ids.contains(id) }
+
+/// Whether the player passes over `song`, as its artist is blocked.
+fn App.blocks(s: App, song: sanguine.library.Song) -> bool { song.artist_uri != "" && s.is_blocked(song.artist_uri) }
+
+/// Who is blocked, as Spotify has it, or with `failed` what is known of it when some couldn't be had.
+pub fn App.set_blocked(mut s: App, list: Vec<Ban>, here: bool, failed: bool) {
+    s.blocked.here = here
+    s.blocked.failed = failed
+    let stay = [b.clone() for b in s.blocked.list if s.shows_blocked() && !s.is_blocked(b.id)]
+    // The engine learns the names only when they are looked up.
+    let names: Map<str, (str, str)> = Map.new()
+    for b in s.blocked.list { if b.name != "" { names.insert(b.id.clone(), (b.name.clone(), b.photo.clone())) } }
+    s.blocked.list = [if b.name == "" && !b.gone && names.lookup(b.id) is .Some((name, photo)) { Ban { name, photo, ..b.clone() } } else { b.clone() } for b in list]
+    s.blocked.ids = Set.new()
+    for b in list { let _ = s.blocked.ids.insert(b.id.clone()) }
+    for b in stay { if !s.is_blocked(b.id) { s.place_ban(b) } }
+    // Read before these were made.
+    for i in 0..s.blocked.due.len() {
+        // Their name may have come since.
+        for b in s.blocked.list { if b.id == s.blocked.due[i].ban.id && (b.name != "" || b.gone) { s.blocked.due[i].ban = Ban { at: s.blocked.due[i].ban.at, ..b.clone() } } }
+        let c = s.blocked.due[i].clone()
+        s.blocked.due[i].before = s.is_blocked(c.ban.id)
+        s.show_blocked(c.ban, c.on)
+    }
+    // There may be new ones in it. After a failure the person asks for the names again.
+    if here && !failed { s.blocked.asked = false }
+    s.renew_menu()
+}
+
+/// Shows `ban` as blocked, in its place by when that was, or as not blocked.
+fn App.show_blocked(mut s: App, ban: Ban, on: bool) {
+    if on { let _ = s.blocked.ids.insert(ban.id.clone()) } else { let _ = s.blocked.ids.remove(ban.id) }
+    s.blocked.list.retain { b => b.id != ban.id }
+    if on || s.shows_blocked() { s.place_ban(ban) }
+}
+
+fn App.place_ban(mut s: App, ban: Ban) {
+    let at: u64 = 0
+    while at < s.blocked.list.len() && s.blocked.list[at].at > ban.at { at += 1 }
+    s.blocked.list.insert(at, ban.clone()) ?? ()
+}
+
+/// Asks who they are while their list is on screen, once until it is opened again.
+pub fn App.want_names(mut s: App) {
+    if !s.shows_blocked() {
+        s.blocked.asked = false
+        if s.blocked.notes.len() > 0 { s.blocked.notes = Map.new() }
+        if s.blocked.list.len() > s.blocked.ids.len() { let ids = s.blocked.ids.clone(); s.blocked.list.retain { b => ids.contains(b.id) } }
+        return
+    }
+    if s.blocked.asked || !s.can_play() { return }
+    let nameless = !s.blocked.here
+    // The engine knows only of those who are blocked, and once a change is made.
+    let changing = [c.ban.id.clone() for c in s.blocked.due]
+    for b in s.blocked.list { if s.is_blocked(b.id) && !changing.contains(b.id) && b.name == "" && !b.gone { nameless = true } }
+    if !nameless { return }
+    s.blocked.asked = true
+    s.blocked.failed = false
+    s.ask(.NameBlocked)
+}
+
+fn App.shows_blocked(s: App) -> bool { s.settings && s.settings_query.trim() == "" && s.shown_settings() == .Blocked }
+
+/// Keeps `song` from being asked for while it can't play, and says why. Answers whether it did.
+fn App.holds_back(mut s: App, song: sanguine.library.Song, then: Then) -> bool {
+    if s.explicit_off(song) && !s.blocks(song) { s.say_explicit_off(); return true }
+    s.holds_blocked(song, then)
+}
+
+/// The same where only its artist matters: whether they are blocked, or still on the way to be unblocked. `then` waits for that.
+fn App.holds_blocked(mut s: App, song: sanguine.library.Song, then: Then) -> bool {
+    if s.blocks(song) { s.say_blocked(song, then); return true }
+    for i in 0..s.blocked.due.len() { if s.blocked.due[i].ban.id == song.artist_uri && !s.blocked.due[i].on { s.blocked.due[i].then = then.clone(); return true } }
+    false
+}
+
+/// Says that the artist of `song` is blocked, with the way out. `then` is what was asked for.
+fn App.say_blocked(mut s: App, song: sanguine.library.Song, then: Then) {
+    let name = first_name(song.artist)
+    let words = if fits_in(name) { "$name is blocked" } else { BLOCKED_WORDS.clone() }
+    s.toast(Toast { id: 0, tone: .Told, words, button: "Unblock", deeds: [Deed { does: .Some(.Unblock { id: song.artist_uri.clone(), then: then.clone() }) }], kind: "blocked" })
+}
+
+fn fits_in(name: str) -> bool { name != "" && letters(name) <= NAMED_MOST }
+
+fn letters(text: str) -> u64 { let n: u64 = 0; for _ in text.chars() { n += 1 }; n }
+
+/// Unblocks artist `id`. It shows at once, and `then` waits until Spotify has it so.
+fn App.unblock(mut s: App, id: str, then: Then) {
+    if !s.is_blocked(id) { return }
+    let ban = Ban { id: id.clone() }
+    for b in s.blocked.list { if b.id == id { ban = b.clone() } }
+    s.change_block(ban, false, then)
+    // A song that starts says it as well, and in the settings the artist's row does.
+    if then is .Nothing && !s.shows_blocked() { s.say_done("Artist unblocked", "artists unblocked", block_ask(ban, false), .Some(.Blocked { ban, on: false })) }
+}
+
+/// Blocks artist `id`, who is called `name`. What plays of them goes on until Spotify has it so.
+fn App.block(mut s: App, id: str, name: str) {
+    if s.is_blocked(id) { return }
+    let ban = Ban { id: id.clone(), at: s.now_ms / 1_000, name: name.clone(), photo: s.library.photos.lookup(id) ?? "" }
+    s.change_block(ban, true, .Nothing)
+    s.say_done(if fits_in(name) { "$name blocked" } else { "Artist blocked" }, "artists blocked", block_ask(ban, true), .Some(.Blocked { ban, on: true }))
+}
+
+fn block_ask(ban: Ban, on: bool) -> sanguine.player.Ask { .Block { id: ban.id.clone(), on, at: ban.at } }
+
+fn App.change_block(mut s: App, ban: Ban, on: bool, then: Then) {
+    let before = s.is_blocked(ban.id)
+    s.drop_then()
+    s.keep_deeds([[!(d.does is .Some(.Unblock { id, .. }) && id == ban.id) for d in t.deeds] for t in s.toasts.list])
+    let _ = s.blocked.notes.remove(ban.id)
+    s.show_blocked(ban, on)
+    s.renew_menu()
+    s.blocked.due.push(BlockChange { ban: ban.clone(), on, before, then: then.clone() })
+    s.ask(block_ask(ban, on))
+}
+
+/// Other music was chosen, so what waits for an artist to be unblocked doesn't cut in.
+fn App.drop_then(mut s: App) { for c in mut s.blocked.due { c.then = .Nothing } }
+
+/// The engine made the first change to artist `id`, or couldn't: `offline` when for want of a connection.
+pub fn App.block_over(mut s: App, id: str, on: bool, done: bool, offline: bool) {
+    for i in 0..s.blocked.due.len() {
+        let c = s.blocked.due[i].clone()
+        if c.ban.id != id || c.on != on { continue }
+        let _ = try s.blocked.due.remove(i)
+        if done {
+            s.go_ahead(c.then)
+            // The player passes over their other songs. One that is paused stays, and says why when it is to go on.
+            if on && s.player.busy() && s.blocks(s.player.track) && !s.barred_there("next") { s.next_song() }
+            return
+        }
+        // What was asked for since counts, from where this one began.
+        for later in i..s.blocked.due.len() { if s.blocked.due[later].ban.id == id { s.blocked.due[later].before = c.before; return } }
+        s.show_blocked(c.ban, c.before)
+        s.renew_menu()
+        let ask = block_ask(c.ban, on)
+        s.keep_deeds([[d.of != .Some(ask.clone()) for d in t.deeds] for t in s.toasts.list])
+        if offline { s.offline = true }
+        // A toast would be behind them.
+        if s.shows_blocked() { s.blocked.notes.insert(id.clone(), if offline { "No connection. Check your internet." } else if on { "Couldn’t undo. Try again." } else { "Couldn’t unblock. Try again." }); return }
+        let again: Msg = if on { .Undo(.Blocked { ban: c.ban.clone(), on: false }) } else { .Unblock { id: id.clone(), then: c.then.clone() } }
+        s.say_failed(if on { "Couldn’t block the artist" } else { "Couldn’t unblock the artist" }, "Try again", .Some(again))
+        return
+    }
+}
+
+/// Does what was asked for before the artist was unblocked.
+fn App.go_ahead(mut s: App, then: Then) {
+    match then {
+        .Nothing => ()
+        .Play { song, ask, from } => s.start_song(song, ask, from)
+        .Resume => { if !s.player.busy() && s.player.track.uri != "" && !s.barred_there("play") { s.play_or_pause() } }
+    }
+}
+
+/// The engine that was making the changes stopped. It tells who is blocked when it is back.
+fn App.drop_block_changes(mut s: App) {
+    let due = std.mem.take(mut s.blocked.due)
+    // The last first, back to what it was before all of them.
+    for i in 0..due.len() { let c = due[due.len() - 1 - i].clone(); s.show_blocked(c.ban, c.before) }
+    s.blocked.asked = false
+}
+
+/// The song that says why none of `spots` plays: one that would play once its artist is unblocked, where there is any.
+fn App.held_song(s: App, spots: Vec<u64>) -> u64 {
+    for i in 0..spots.len() { let song = s.library.song(spots[i]); if s.blocks(song) && !s.explicit_off(song) { return i } }
+    0
+}
+
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// The day of `at`, in Unix seconds, where the clock is `offset` minutes ahead of UTC: `Mar 5, 2024`.
+fn day_text(at: u64, offset: i64) -> str {
+    let days = std.num.max(at.to_i64() + offset * 60, 0).to_u64() / 86_400
+    let year: u64 = 1970
+    while days >= (if is_leap(year) { 366u64 } else { 365 }) { days -= if is_leap(year) { 366 } else { 365 }; year += 1 }
+    for m in 0..12u64 {
+        let long: u64 = if m == 1 { if is_leap(year) { 29 } else { 28 } } else if m == 3 || m == 5 || m == 8 || m == 10 { 30 } else { 31 }
+        if days < long { return "${MONTHS[m]} ${days + 1}, $year" }
+        days -= long
+    }
+    ""
+}
+
+fn is_leap(year: u64) -> bool { year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) }

@@ -21,7 +21,7 @@ use tokio::time::Instant;
 use crate::library::{self, Fail};
 use crate::protocol::Ask;
 use crate::ws::Frame;
-use crate::{Shared, ahead, cache, holders, lock, now_ms, quality, sync, tuning};
+use crate::{Shared, ahead, blocked, cache, holders, lock, now_ms, quality, sync, tuning};
 
 /// Something that isn't as it was.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +32,8 @@ pub enum Change {
     List { id: String, revision: Vec<u8> },
     /// Songs were liked or unliked, or something else happened to the collection when it can't be read.
     Likes(Option<Vec<(String, bool)>>),
+    /// Artists were blocked or unblocked.
+    Blocked,
     /// What Spotify keeps of the account's settings.
     Account,
     /// Nobody knows. `open` is the page on screen.
@@ -150,6 +152,8 @@ fn meant(said: &Said) -> Option<Change> {
             // Albums are in it too.
             if read.as_ref().is_some_and(Vec::is_empty) { None } else { Some(Change::Likes(read)) }
         }
+        // Each change is told of twice, once with `json` at the end. Who it is about is looked up.
+        ["collection", "artistban", ..] => Some(Change::Blocked),
         _ => None,
     }
 }
@@ -297,6 +301,7 @@ impl Change {
             Change::List { .. } => "a playlist".into(),
             Change::Likes(None) => "liked songs, in a shape that isn't known".into(),
             Change::Likes(Some(songs)) => format!("{} liked songs", songs.len()),
+            Change::Blocked => "the blocked artists".into(),
             Change::Account => "the account's settings".into(),
             Change::Missed { .. } => "a look for what was missed".into(),
         }
@@ -342,6 +347,7 @@ pub fn take_in(shared: &Shared, change: Change) {
             }
             ahead::look_soon(shared, ahead::LIKED);
         }
+        Change::Blocked => ahead::look_soon(shared, ahead::BLOCKED),
         Change::Account => ahead::look_soon(shared, ahead::SETTINGS),
         Change::Missed { open } => {
             {
@@ -351,7 +357,7 @@ pub fn take_in(shared: &Shared, change: Change) {
                 }
                 *looked = now_ms();
             }
-            for what in [ahead::LIBRARY, ahead::LIKES, ahead::ME] {
+            for what in [ahead::LIBRARY, ahead::LIKES, ahead::ME, ahead::BLOCKED] {
                 ahead::look_soon(shared, what);
             }
             if library::playlist_id(&open).is_ok() {
@@ -390,6 +396,7 @@ pub async fn read(shared: &Shared, session: &Session, what: &str) -> Result<bool
             tokio::join!(quality::show(shared), tuning::show(shared));
             Ok(true)
         }
+        ahead::BLOCKED => blocked::read(shared, session).await,
         ahead::ME => {
             sync::send_me(session.clone()).await;
             Ok(true)
@@ -514,6 +521,7 @@ mod tests {
         for odd in [json!({ "items": [{ "what": 1 }] }), json!({ "songs": [] }), json!("AAEC"), json!([])] {
             assert_eq!(said(at, odd), Some(Change::Likes(None)));
         }
+        assert_eq!(said("hm://collection/artistban/some.one/json", json!("AAEC")), Some(Change::Blocked));
         assert_eq!(said("hm://collection/artist/some.one/json", json!({ "items": [] })), None);
     }
 
@@ -542,6 +550,11 @@ mod tests {
             gather(&mut due, change);
         }
         assert_eq!(due, [list("a", 2), Change::Library(vec![2]), list("b", 1)]);
+        let mut twice = Vec::new();
+        for at in ["hm://collection/artistban/some.one/json", "hm://collection/artistban/some.one"] {
+            gather(&mut twice, said(at, json!("")).unwrap());
+        }
+        assert_eq!(twice, [Change::Blocked]);
         let songs = |id: &str| Change::Likes(Some(vec![(id.into(), true)]));
         let mut due = vec![songs("a")];
         gather(&mut due, songs("b"));

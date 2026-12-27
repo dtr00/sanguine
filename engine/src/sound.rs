@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::library::Fail;
 use crate::protocol::{Ask, Player, Queued, Song, Status, Tell};
-use crate::rules::{self, Act, Watch};
+use crate::rules::{self, Act, Rules, Watch};
 use crate::{Shared, lock, now_ms, others, pair, platform, queue, settings, tell};
 
 /// How many coming songs are asked for: more than the player lists, which is up to 80.
@@ -673,13 +673,19 @@ fn follow_rules(shared: &Arc<Shared>, watch: &mut Watch, said: &mut Player, mut 
         watch.chosen(wanted.choice);
     }
     watch.jumps(lock(&shared.jump).take());
-    let settings = lock(&shared.settings).clone();
-    // Not every report says it, and the library may know.
-    if next.track.explicit.is_none() {
-        next.track.explicit = lock(&shared.songs).get(&next.track.uri).and_then(|s| s.explicit);
+    let set = Rules::of(shared);
+    // Not every report says these, and the library may know.
+    if next.track.explicit.is_none() || next.track.artist_uri.is_empty() {
+        let known = lock(&shared.songs).get(&next.track.uri).map(|s| s.song());
+        if let Some(known) = known {
+            next.track.explicit = next.track.explicit.or(known.explicit);
+            if next.track.artist_uri.is_empty() {
+                next.track.artist_uri = known.artist_uri;
+            }
+        }
     }
     let pause = || line.command("pause", json!({}));
-    match watch.next(&settings, said, &next, wanted.quiet, now) {
+    match watch.next(&set, said, &next, wanted.quiet, now) {
         Act::Nothing => {}
         Act::Skip(songs) => line.skip(songs),
         Act::Hold { tell } => {
@@ -707,7 +713,8 @@ fn follow_rules(shared: &Arc<Shared>, watch: &mut Watch, said: &mut Player, mut 
         }
         Act::Stop => {
             pause();
-            tell(Tell::Notice { why: "Explicit songs are off", fix: "", of: None });
+            let blocked = set.blocked.contains(&next.track.artist_uri);
+            tell(Tell::Notice { why: if blocked { "This artist is blocked" } else { "Explicit songs are off" }, fix: "", of: None });
         }
     }
     true
@@ -1142,6 +1149,19 @@ mod tests {
             settings::choose(&s.shared, settings::Settings { explicit: false, autoplay: false, ..Default::default() });
             on_to(&s, "d", Status::Playing).await;
             on_to(&s, "e", Status::Paused).await;
+            s.clear().await;
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn songs_of_a_blocked_artist_are_passed_over_until_none_are_left() {
+            let _one = ONE.lock().await;
+            let s = Stage::set("blocked", &[("FAKE_LIST", "a ~b ~c d ~e f ~g")]).await;
+            settings::choose(&s.shared, settings::Settings { autoplay: false, ..Default::default() });
+            s.shared.blocked.block("spotify:artist:blocked");
+            // This player has yet to hear of it, as the real one just after.
+            on_to(&s, "d", Status::Playing).await;
+            on_to(&s, "f", Status::Playing).await;
+            on_to(&s, "g", Status::Paused).await;
             s.clear().await;
         }
 

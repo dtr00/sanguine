@@ -110,7 +110,7 @@ fn App.shut_panel(mut s: App) {
 }
 
 /// Says why an explicit song doesn't play, in the engine's words.
-fn App.say_barred(mut s: App) { s.toast(Toast { id: 0, tone: .Told, words: BARRED_WORDS, button: "Open settings", deeds: [Deed { does: .Some(.GoToSettings(.Playback)) }], kind: "barred" }) }
+fn App.say_explicit_off(mut s: App) { s.toast(Toast { id: 0, tone: .Told, words: BARRED_WORDS, button: "Open settings", deeds: [Deed { does: .Some(.GoToSettings(.Playback)) }], kind: "barred" }) }
 
 /// Takes row `row` out of playlist `i`.
 fn App.remove_row(mut s: App, i: u64, row: u64, mut cmds: ui.Cmds<Msg>) {
@@ -164,9 +164,9 @@ fn App.delete_list(mut s: App, id: str) {
     s.ask(move ask)
 }
 
-/// Shows song `spot` of the library in the player at once, before the engine answers.
-fn App.load(mut s: App, spot: u64) {
-    s.player.track = s.library.song(spot)
+/// Shows `song` in the player at once, before the engine answers.
+fn App.load(mut s: App, song: sanguine.library.Song) {
+    s.player.track = song.clone()
     s.player.status = .Playing
     s.player.error = ""
     s.player.pin(0, s.now_ms)
@@ -179,6 +179,27 @@ fn App.ask_play(mut s: App, move what: sanguine.player.Ask) {
     s.pending = s.player.track.uri.clone()
     s.last_play = if what is .PlayList { uris, .. } && uris.len() > AGAIN_MOST { .None } else { .Some((s.player.track.clone(), what.clone())) }
     s.ask(move what)
+}
+
+/// Plays `song` with the request `ask`, from the page `from` or "", or says why it can't play.
+fn App.start_song(mut s: App, song: sanguine.library.Song, ask: sanguine.player.Ask, from: str) {
+    if s.holds_back(song, .Play { song: song.clone(), ask: ask.clone(), from: from.clone() }) { return }
+    s.load(song)
+    s.ask_play(ask.clone())
+    if from == "" { s.playing_from = "" } else { s.note_started(from) }
+}
+
+/// Pauses the song in the player, or has it go on, unless its artist is blocked.
+fn App.play_or_pause(mut s: App) {
+    let playing = s.player.busy()
+    // One that plays already goes on to its end.
+    if !playing && s.holds_blocked(s.player.track, .Resume) { return }
+    let at = s.player.position_at(s.now_ms)
+    s.player.pin(at, s.now_ms)
+    s.pending = ""
+    s.player.status = if playing { .Paused } else { .Playing }
+    s.presses.play = s.now_ms + BELIEVED_MS
+    s.ask(if playing { .Pause } else { .Resume })
 }
 
 /// Longer lists of songs aren't worth the memory.
@@ -400,10 +421,9 @@ fn App.play_list(mut s: App, id: str) {
         return
     }
     let songs = s.library.playlists[i].songs.clone()
-    let .Some(first) = s.first_allowed(songs) else { s.say_barred(); return }
-    s.load(songs[first])
-    s.ask_play(s.play_ask(id, songs, first))
-    s.note_started(id)
+    let first = s.first_allowed(songs) ?? s.held_song(songs)
+    let ask = s.play_ask(id, songs, first)
+    s.start_song(s.library.song(songs[first]), ask, id)
 }
 
 /// What has the keys in the settings when nothing else does: the page's button, or the search while it shows what it found.
@@ -452,6 +472,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg.turns() { s.turned = if s.with_keys() { 0 } else { s.clock } }
     // Whatever else is played or stopped, a list still on its way doesn't cut in.
     if msg is .Toggle | .Next | .Previous | .PlayRow(_) | .SkipTo(_) { s.play_next = "" }
+    if msg is .Toggle | .Next | .Previous | .PlayRow(_) | .SkipTo(_) | .PlayList { .. } | .PlayAgain { s.drop_then() }
     // A menu shuts for anything done beside it, such as scrolling the list or a shortcut.
     if !msg.leaves_menu() { s.menu.open = false; s.hide_tip() }
     s.leave_gone()
@@ -704,7 +725,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClosePanel => s.shut_panel()
         .SkipTo(n) => {
             if n == 0 || n > s.coming() { return }
-            if s.barred(s.up_next[n - 1].song) { s.say_barred(); return }
+            if s.holds_back(s.up_next[n - 1].song, .Nothing) { return }
             // With the keys on it, it was the keyboard, and they stay in the list.
             if s.focus == s.queue_row_id(n - 1) { s.by_key = true }
             s.set_off(n - 1, PLAYS_IN, .None)
@@ -892,10 +913,9 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PlayRow(row) => {
             if row >= s.rows.len() { return }
             let spot = s.rows[row]
-            if s.barred(s.library.song(spot)) { s.say_barred(); return }
-            s.load(spot)
-            s.ask_play(s.play_ask(if s.query == "" { s.open_id() } else { "" }, s.rows, row))
-            if s.query == "" { s.note_started(s.open_id()) } else { s.playing_from = "" }
+            let from = if s.query == "" { s.open_id() } else { "" }
+            let ask = s.play_ask(from, s.rows, row)
+            s.start_song(s.library.song(spot), ask, from)
         }
         .Like(uri) => {
             let on = !s.library.is_liked(uri)
@@ -905,6 +925,10 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.liked(uri, on)
             s.ask(.Like { uri, on })
         }
+        .Unblock { id, then } => s.unblock(id, then)
+        .Block { id, name } => s.block(id, name)
+        .OpenBlocked { id, name, cover } => { s.shut_settings(mut cmds); act(mut s, .Visit { id, name, cover }, mut cmds) }
+        .RetryBlocked => s.blocked.asked = false
         .TakeKeys(id) => cmds.focus(id)
         .ToastsDue => s.end_toasts()
         .DropToast(id) => s.drop_toast(id)
@@ -925,17 +949,11 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .HomeLate => s.home_late = true
         .PointerRests => s.guess_link()
         .Toggle => {
-            let playing = s.player.busy()
             if s.player.track.uri == "" {
                 if s.rows.len() > 0 { cmds.send(.PlayRow(s.first_row())) } else if s.showing() == .Home { s.play_list(sanguine.library.LIKED) }
                 return
             }
-            let at = s.player.position_at(s.now_ms)
-            s.player.pin(at, s.now_ms)
-            s.pending = ""
-            s.player.status = if playing { .Paused } else { .Playing }
-            s.presses.play = s.now_ms + BELIEVED_MS
-            s.ask(if playing { .Pause } else { .Resume })
+            s.play_or_pause()
         }
         .Next => s.next_song()
         .Previous => {

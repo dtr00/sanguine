@@ -297,7 +297,7 @@ async fn go(shared: &Arc<Shared>, notice: &Notice) -> Result<Claim, Fault> {
     fetch::prove(&file, want)?;
     platform::prepare(&place, &file).await?;
     at("restarting", 0);
-    // Ending would lose a like that is still on its way. Before the music is written down, as it plays on meanwhile.
+    // Ending would lose a like or a block that is still on its way. Before the music is written down, as it plays on meanwhile.
     let _ = tokio::time::timeout(CHANGES_WITHIN, crate::requests::changes_made(shared)).await;
     let music = folder().join(MUSIC);
     handover::give(shared, &music, now_ms());

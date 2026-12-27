@@ -2,6 +2,13 @@
 
 What people who use Sanguine notice, a line for each change. The settings, the update button and the releases show these lines.
 
+## Unreleased
+
+### New
+
+- Block artists you don’t want to hear
+- See who is blocked in the settings, and unblock them
+
 ## 0.1.0-alpha.3 (2026-12-27)
 
 ### New

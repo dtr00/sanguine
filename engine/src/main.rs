@@ -9,6 +9,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod ahead;
+mod blocked;
 mod budget;
 mod cache;
 #[cfg(test)]
@@ -198,6 +199,7 @@ struct Shared {
     /// The radios that were found, as in `cache::save_radios`.
     radios: Mutex<HashMap<String, (protocol::Playlist, u64)>>,
     known: news::Known,
+    blocked: blocked::Blocked,
     /// What was taken off Home with a playlist that was deleted, in case it is brought back.
     dropped: Mutex<HashMap<String, (Vec<protocol::Play>, home::Dropped)>>,
     others: others::Others,
@@ -315,6 +317,7 @@ impl Shared {
             ahead: Default::default(),
             radios: Mutex::default(),
             known: Default::default(),
+            blocked: Default::default(),
             dropped: Mutex::default(),
             others: Default::default(),
             nearby: Default::default(),
@@ -498,6 +501,7 @@ async fn main() {
             if let Some(me) = cache::me() {
                 tell(Tell::Me(me));
             }
+            blocked::show_saved(&shared);
             quality::show_saved();
             tuning::show_saved();
             running = Some(tokio::spawn(stay_connected(shared.clone(), c)));
@@ -764,6 +768,7 @@ async fn forget_account(shared: &Arc<Shared>) {
     *lock(&shared.made) = Default::default();
     shared.holders.forget().await;
     shared.known.forget();
+    shared.blocked.forget();
     lock(&shared.dropped).clear();
     lock(&shared.makers).clear();
     lock(&shared.listeners).clear();
@@ -836,6 +841,7 @@ async fn keep_connection(shared: &Arc<Shared>, first: Credentials, connected: &t
                     shared.spawn(sync::open_library(shared.clone(), session.clone()));
                 }
                 if !ever {
+                    ahead::look_soon(shared, ahead::BLOCKED);
                     shared.spawn(sync::send_me(session.clone()));
                     shared.spawn(home::refresh(shared.clone()));
                     // Once for each login. From then on there is a saved answer to show until the settings are opened.

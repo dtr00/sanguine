@@ -43,6 +43,7 @@ test "asks match what the engine reads" {
     assert Ask.Tune(.CrossfadeFor(7)).encode() == r#"{"do":"tune","what":"crossfade_for","to":7}"#
     assert Ask.Tune(.Gapless(false)).encode() == r#"{"do":"tune","what":"gapless","to":false}"#
     assert Ask.ApplyNow.encode() == r#"{"do":"apply_now"}"#
+    assert Ask.Block { id: "a", on: true, at: 5 }.encode() == r#"{"do":"block","id":"a","on":true,"at":5}"# && Ask.NameBlocked.encode() == r#"{"do":"name_blocked"}"#
     assert Ask.ShowQueue.encode() == r#"{"do":"show_queue"}"#
 }
 

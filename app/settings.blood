@@ -5,10 +5,10 @@
 namespace sanguine
 
 @derive(Copy, Eq, Show)
-pub enum SettingsPage { General, Appearance, Playback, Sound, Storage, Account, About }
+pub enum SettingsPage { General, Appearance, Playback, Sound, Storage, Blocked, Account, About }
 
 /// Every page, in the order they are listed.
-const PAGES: [SettingsPage; 7] = [SettingsPage.General, .Appearance, .Playback, .Sound, .Storage, .Account, .About];
+const PAGES: [SettingsPage; 8] = [SettingsPage.General, .Appearance, .Playback, .Sound, .Storage, .Blocked, .Account, .About];
 
 fn SettingsPage.place(p: SettingsPage) -> u64 {
     for i in 0..PAGES.len() { if PAGES[i] == p { return i } }
@@ -16,10 +16,10 @@ fn SettingsPage.place(p: SettingsPage) -> u64 {
 }
 
 /// The heading it is listed under.
-fn SettingsPage.group(p: SettingsPage) -> str { match p { .General | .Appearance => "App", .Playback | .Sound | .Storage => "Music", .Account | .About => "Sanguine" } }
+fn SettingsPage.group(p: SettingsPage) -> str { match p { .General | .Appearance => "App", .Playback | .Sound | .Storage | .Blocked => "Music", .Account | .About => "Sanguine" } }
 
 fn SettingsPage.name(p: SettingsPage) -> str {
-    match p { .General => "General", .Appearance => "Appearance", .Playback => "Playback", .Sound => "Sound", .Storage => "Storage", .Account => "Account", .About => "About" }
+    match p { .General => "General", .Appearance => "Appearance", .Playback => "Playback", .Sound => "Sound", .Storage => "Storage", .Blocked => "Blocked artists", .Account => "Account", .About => "About" }
 }
 
 fn SettingsPage.about(p: SettingsPage) -> str {
@@ -29,12 +29,13 @@ fn SettingsPage.about(p: SettingsPage) -> str {
         .Playback => "Change how songs follow each other."
         .Sound => "Change how your music sounds."
         .Storage => "Change what Sanguine saves on this computer."
+        .Blocked => "See whose songs don’t play."
         .Account => "Change your Spotify account."
         .About => "See what Sanguine is made of."
     }
 }
 
-fn SettingsPage.glyph(p: SettingsPage) -> Glyph { match p { .General => .Settings, .Appearance => .Sun, .Playback => .Play, .Sound => .Speaker, .Storage => .Drive, .Account => .Person, .About => .Info } }
+fn SettingsPage.glyph(p: SettingsPage) -> Glyph { match p { .General => .Settings, .Appearance => .Sun, .Playback => .Play, .Sound => .Speaker, .Storage => .Drive, .Blocked => .Blocked, .Account => .Person, .About => .Info } }
 
 /// A setting with a list to choose from.
 @derive(Copy, Eq, Show)
@@ -107,6 +108,8 @@ fn App.settings_on(s: App, p: SettingsPage) -> Vec<Setting> {
             all.push(Setting { section: "Cache", name: "Space for saved songs", does: "Choose how much space saved songs may take.", control: .Pick(.Room) })
             if s.stored is .Some(n) { all.push(Setting { section: "Cache", name: "Saved now", does: "Songs and pictures take ${size_text(n)}.", control: .Press { words: "Clear cache", does: .AskClear } }) }
         }
+        // `view/blocked.blood` draws the list. This has the page listed, and a search find it.
+        .Blocked => { if s.inside { all.push(Setting { section: "", name: "Blocked artists", does: "Unblock an artist.", control: .Nothing }) } }
         .Account => {
             if !s.inside { return [] }
             all.push(Setting { section: "Login", name: "Logged in as", does: s.who(), control: .Press { words: "Log out", does: .AskSignOut } })

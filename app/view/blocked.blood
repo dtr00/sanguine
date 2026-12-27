@@ -1,0 +1,79 @@
+/// The page of the settings with the artists who are blocked.
+namespace sanguine
+
+/// One of them, with the line over the next.
+const BAN_ROW: f32 = 61.0
+
+/// The heading of a page of the settings, down to what is under it, without the room over it.
+const PAGE_HEAD: f32 = NAME_LINE + 4.0 + ONE_LINE + SECTION_GAP;
+
+/// How far down the settings the first of them is, where `side` is the room around the page.
+fn bans_from(side: f32) -> f32 { side - NAME_IN + PAGE_HEAD + GROUP_HEAD + 9.0 }
+
+/// Those on screen: the first, and the one after the last.
+fn App.bans_in_view(s: App, w: f32, h: f32) -> (u64, u64) { s.room(.Settings, w, h).parts(bans_from(sheet_pad(settings_size(w, h).0 >= SHEET_ROOMY)), BAN_ROW, s.blocked.list.len()) }
+
+/// The photos of those on screen and a few below.
+fn App.ban_covers(s: App) -> Vec<str> {
+    if !s.shows_blocked() { return [] }
+    let (first, end) = s.bans_in_view(s.view_w, s.view_h)
+    ["${SMALL}${s.blocked.list[i].photo}" for i in first..std.num.min(end + 6, s.blocked.list.len()) if s.blocked.list[i].photo != ""]
+}
+
+fn blocked_list(mut v: ui.View<Msg>, s: App, k: Look) {
+    let all = s.blocked.list
+    if all.len() == 0 {
+        if s.blocked.here { v.text_box("none", "Artists you block in Spotify appear here.", .Fill, .Hug, k.quiet); return }
+        if !s.blocked.failed { v.row("due", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v => awaited(mut v, "t", "Loading artists", 160.0, k.quiet) }; return }
+        v.row("failed", ui.Box { gap: 18.0, align: .Center }) { mut v =>
+            v.text_box("t", "Couldn’t load your blocked artists.", .Fill, .Hug, k.quiet)
+            word_button(mut v, "again", "Try again", BUTTON, k.outline, .RetryBlocked)
+        }
+        return
+    }
+    let (first, end) = s.bans_in_view(v.width(), v.height())
+    v.col("blocked", ui.Box { gap: 9.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v =>
+            v.text_box("t", counted(s.blocked.ids.len(), "artist", "artists"), .Fill, .Fixed { pt: ONE_LINE }, k.strong)
+            if s.blocked.failed { word_button(mut v, "again", "Load names again", BUTTON, k.ghost, .RetryBlocked) }
+        }
+        v.col("card", ui.Box { h: .Fixed { pt: all.len().to_f32() * BAN_ROW - 1.0 }, style: k.group }) { mut v =>
+            if first > 0 { v.spacer("above", .Fill, .Fixed { pt: first.to_f32() * BAN_ROW }) }
+            for i in first..end { ban_row(mut v, s, k, i, all[i], i + 1 == all.len()) }
+        }
+    }
+}
+
+fn ban_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, b: Ban, last: bool) {
+    let named = b.name != ""
+    let name = if named { b.name.clone() } else if b.gone { "No longer on Spotify" } else { "Unknown artist" }
+    let blocked = s.is_blocked(b.id)
+    let note = s.blocked.notes.lookup(b.id) ?? ""
+    let second = if note != "" { note } else if !blocked { "Unblocked" } else if b.at > 0 { "Blocked ${day_text(b.at, s.computer.offset)}" } else { "" }
+    let due = blocked && !named && !b.gone && !s.blocked.failed
+    v.col_ix(i, ui.Box { h: .Fixed { pt: if last { BAN_ROW - 1.0 } else { BAN_ROW } } }) { mut v =>
+        v.row("line", ui.Box { h: .Fixed { pt: BAN_ROW - 1.0 }, gap: 18.0, align: .Center }) { mut v =>
+            v.row("who", ui.Box { h: .Fill, gap: CELL_GAP, align: .Center, style: if named { k.ban } else { ui.StyleId.none() } }) { mut v =>
+                if due { bone(mut v, k, "photo", ROW_ART, ROW_ART, ROW_ART / 2.0, .Some(k.c.card)) } else if b.photo == "" { no_photo(mut v, k) } else { picture(mut v, "photo", s, b.photo, seed_of(b.id), ROW_ART, ROW_ART / 2.0, false) }
+                v.col("words", ui.Box { pad: PAIR_PAD }) { mut v =>
+                    if due { bone_words(mut v, k, "name", bone_length(i) * 0.8, PAIR_H, .Some(k.c.card)) } else { v.text_box("name", name, .Fill, .Fixed { pt: PAIR_H }, if named { k.strong } else { k.quiet }) }
+                    if second != "" { v.text_box("second", second, .Fill, .Fixed { pt: PAIR_H }, if note != "" { k.wrong } else { k.hint }) }
+                }
+            }
+            if named {
+                v.on_click(.OpenBlocked { id: b.id.clone(), name: b.name.clone(), cover: b.photo.clone() })
+                v.describe(0, "Open ${b.name}")
+            }
+            // As wide either way, so that the words beside it stay.
+            let does: Msg = if blocked { .Unblock { id: b.id.clone(), then: .Nothing } } else { .Undo(.Blocked { ban: b.clone(), on: false }) }
+            v.button_box("change", if blocked { "Unblock" } else { "Undo" }, .Fixed { pt: snug(mut v, "Unblock", k.strong) + 2.0 * BUTTON_PAD }, .Fixed { pt: BUTTON }, k.outline, move does)
+            v.describe(0, if blocked { "Unblock $name" } else { "Block $name again" })
+        }
+        if !last { v.rect("under", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line }) }
+    }
+}
+
+/// Stands in for the photo of an artist without one.
+fn no_photo(mut v: ui.View<Msg>, k: Look) {
+    v.row("photo", ui.Box { w: .Fixed { pt: ROW_ART }, h: .Fixed { pt: ROW_ART }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(k.c.muted), corners: .Circle }) }) { mut v => icon(mut v, "icon", .Person, ICON, k.c.muted_foreground) }
+}

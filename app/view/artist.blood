@@ -36,13 +36,39 @@ fn artist_header(mut v: ui.View<Msg>, s: App, k: Look, d: ArtistPage) {
                 landing_line(mut v, s, s.lit_bones(k), .Listeners, 1, s.listeners_due() && s.shapes_show(), 158.0, if s.library.listeners.lookup(p.id) is .Some(n) { counted(n, "monthly listener", "monthly listeners") } else { "" })
             }
             v.row("buttons", ui.Box { h: .Fixed { pt: d.button }, gap: 9.0 }) { mut v =>
-                if s.rows.len() > 0 || s.waits() { play_all(mut v, s, k, d.button) }
+                if s.is_blocked(p.id) { blocked_button(mut v, s, k, p.id, d.button) } else if s.rows.len() > 0 || s.waits() { play_all(mut v, s, k, d.button) }
                 more_button(mut v, s, k, d.button, .List(p.id.clone()), scrolls_songs)
             }
         }
     }
     offers(mut v, s, v.scope_id().child("header"), .List(p.id.clone())) { e => match lets_go(s, e) { .Pass => scrolls_songs(e), done => done } }
     v.passed_by()
+}
+
+/// Stands where Play is, as nothing of this artist plays. It says so, and what a press does while the pointer or the keys are on it.
+fn blocked_button(mut v: ui.View<Msg>, s: App, k: Look, id: str, h: f32) {
+    let (rest, does) = ("Artist blocked", "Unblock artist")
+    let own = v.scope_id().child("blocked")
+    let keyed = s.focus == own
+    let (to, at_once): (f32, bool) = (if keyed || v.is_hovered(own) { 1.0 } else { 0.0 }, keyed || s.by_key)
+    let way = v.spring("does", to, if at_once { AT_ONCE } else { ui.motion.LEAD })
+    // What is there at once doesn't wait for the spring, which lands a little later.
+    let at = if at_once { to } else { landed(way) }
+    let pad = v.lookup_style(k.pill_quiet).pad
+    let words = std.f32.max(snug(mut v, rest, k.strong), snug(mut v, does, k.strong))
+    // As wide either way, so that nothing beside it moves.
+    v.stack("blocked", ui.Box { w: .Fixed { pt: pad.left + ICON + BUTTON_GAP + words + pad.right }, h: .Fixed { pt: h }, style: k.pill_quiet }) { mut v =>
+        // One is gone before the other comes, as both at once can't be read.
+        for (glyph, says, shown) in [(Glyph.Blocked, rest, 1.0 - 2.0 * at), (.Unblock, does, 2.0 * at - 1.0)] {
+            if shown <= 0.0 { continue }
+            v.row(says, ui.Box { h: .Fill, gap: BUTTON_GAP, align: .Center, style: still(mut v, ui.clamp01(shown)) }) { mut v =>
+                icon(mut v, "icon", glyph, ICON, k.c.foreground)
+                v.text_box("t", says, .Fixed { pt: words }, .Fixed { pt: ONE_LINE }, k.strong)
+            }
+        }
+    }
+    v.on_click(.Unblock { id: id.clone(), then: .Nothing })
+    v.describe(0, "Artist blocked, unblock")
 }
 
 /// The heading of a part of the page, `wide` across, with what goes at its end.
@@ -92,7 +118,7 @@ fn popular_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, time_w: f32) {
     let barred = s.barred(song)
     v.col_ix(i, ui.Box { h: .Fixed { pt: POPULAR_ROW } }) { mut v =>
         v.row("cells", ui.Box { h: .Fill, gap: CELL_GAP, align: .Center, style: part_seen(mut v, loose_look(mut v, s, k, k.loose_row, i), s.comes(mut v, .Songs, i, 1 + i)) }) { mut v =>
-            number_cell(mut v, s, k, i, song.uri, on, barred, i)
+            number_cell(mut v, s, k, i, song, on, i)
             v.row("song", ui.Box { gap: CELL_GAP, align: .Center, style: k.faded_if(barred) }) { mut v =>
                 landing_picture(mut v, "art", s, .Songs, i, song.cover, seed_of(song.album), ROW_ART, ROW_ART_R, false)
                 v.text_box("title", song.title, .Fill, .Fixed { pt: ONE_LINE }, if on { k.strong_on } else { k.strong })

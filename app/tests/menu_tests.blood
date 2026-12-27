@@ -50,16 +50,16 @@ priv fn middle(w: ui.Scene<Msg>, id: ui.Id) -> (f32, f32) {
 test "a song's menu offers what applies to it, what it does before where it goes" {
     let s = real()
     ask(mut s, .Row(0))
-    assert offered(s.menu.items) == ["Remove from Liked Songs", "Add to playlist", "Add to queue", "Go to artist", "Go to album"]
+    assert offered(s.menu.items) == ["Remove from Liked Songs", "Add to playlist", "Add to queue", "Go to artist", "Go to album", "Block Ann"]
     assert offered(s.menu.more) == ["New playlist", "Mix"]
     on(mut s, .Open(1))
     ask(mut s, .Row(1))
-    assert offered(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Remove from this playlist", "Add to queue", "Go to artist", "Go to album"]
+    assert offered(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Remove from this playlist", "Add to queue", "Go to artist", "Go to album", "Block Ann"]
     // A page doesn't offer to go to itself.
     on(mut s, .Visit { id: "spotify:album:x", name: "Album", cover: "" })
     s.add_songs("spotify:album:x", "", [song("q")], true, true)
     ask(mut s, .Row(0))
-    assert offered(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Add to queue", "Go to artist"]
+    assert offered(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Add to queue", "Go to artist", "Block Ann"]
     // Without a player there is nothing to queue in, and no way to like.
     s.account = .Connecting
     ask(mut s, .Row(0))
@@ -87,7 +87,7 @@ test "playlists, albums and artists have menus of their own" {
         assert offered(s.menu.items) == ["Play", "Add to playlist"]
     }
     ask(mut s, .Page { id: "spotify:artist:ann", name: "Ann", cover: "" })
-    assert offered(s.menu.items) == ["Play", "Go to artist radio", "Go to artist", "Copy link"]
+    assert offered(s.menu.items) == ["Play", "Go to artist radio", "Go to artist", "Copy link", "Block artist"]
     ask(mut s, .Page { id: "spotify:album:x", name: "Album", cover: "" })
     assert offered(s.menu.items) == ["Play", "Add to playlist", "Go to album radio", "Go to album", "Copy link"]
     // Nothing in it and not yours: there is nothing to offer.
@@ -102,7 +102,7 @@ test "a line parts the groups of a menu, never at an end and never twice in a ro
     s.add_songs("spotify:playlist:m", "", [song("spotify:track:1")], true, true)
     on(mut s, .Open(1))
     ask(mut s, .Row(0))
-    assert laid_out(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Remove from this playlist", "Add to queue", "-", "Go to song radio", "Go to artist", "Go to album", "-", "Copy link"]
+    assert laid_out(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Remove from this playlist", "Add to queue", "-", "Go to song radio", "Go to artist", "Go to album", "-", "Copy link", "-", "Block Ann"]
     ask(mut s, .List("spotify:playlist:m"))
     assert laid_out(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "-", "Copy link", "-", "Delete playlist"]
     ask(mut s, .List("spotify:playlist:t"))
@@ -212,14 +212,14 @@ test "a right-click opens the menu of what is under it, and plays, drags and ope
     let row = row_id(1).child("cells")
     let side = body.child("side").child("covers").child("lists")
     for (id, first, last) in [
-        (row_id(0), "Remove from Liked Songs", "Go to album"),
-        (row.child("tools").child("like"), "Remove from Liked Songs", "Go to album"),
-        (row.child("what").child("song").child("artist"), "Play", "Copy link"),
+        (row_id(0), "Remove from Liked Songs", "Block Ann"),
+        (row.child("tools").child("like"), "Remove from Liked Songs", "Block Ann"),
+        (row.child("what").child("song").child("artist"), "Play", "Block artist"),
         (side.index(1), "Play", "Delete playlist"),
         (side.index(0), "Play", "Add to playlist"),
         (body.child("page").child("header"), "Play", "Add to playlist"),
-        (s.queue_row_id(0), "Add to Liked Songs", "Go to album"),
-        (ui.key("root").child("player").child("now"), "Remove from Liked Songs", "Go to album"),
+        (s.queue_row_id(0), "Add to Liked Songs", "Block Ann"),
+        (ui.key("root").child("player").child("now"), "Remove from Liked Songs", "Block Ann"),
     ] {
         // Each opens over the one before, with no click in between.
         let (x, y) = middle(w, id)

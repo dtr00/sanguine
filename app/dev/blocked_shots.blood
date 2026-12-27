@@ -1,0 +1,78 @@
+/// Pictures of blocked artists. `shots.blood` draws them with the rest.
+namespace sanguine.dev.shots
+
+/// Songs of a blocked artist: the message on Play in a list beside the queue, a song's menu, an album and a search with nothing
+/// else in them, and the artist's page. Each before anyone was blocked, too.
+fn blocked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let mara = "spotify:artist:Mara Vale"
+    for blocked in [false, true] {
+        for name in ["list", "menu", "queue", "artist", "artist-hover", "artist-dots", "album", "search", "long", "several", "after"] {
+            let s = signed_in("", sanguine.OPEN_W, sanguine.OPEN_H)
+            for i in 0..60u64 { let song = s.library.song(s.rows[i]); s.library.put(s.rows[i], sanguine.library.Song { artist_uri: "spotify:artist:${song.artist}", album_uri: "spotify:album:${song.album}", ..song }) }
+            if blocked { s.set_blocked([sanguine.Ban { id: mara.clone(), name: "Mara Vale" }], true, false) }
+            let found = [s.library.song(s.rows[i]) for i in 0..14u64]
+            let hers = [s.library.song(s.rows[i * 11]) for i in 0..5u64]
+            let cmds = ui.Cmds.new<sanguine.Msg>()
+            if name.starts_with("artist") {
+                sanguine.update(mut s, .Visit { id: mara.clone(), name: "Mara Vale", cover: "" }, mut cmds)
+                s.add_songs(mara, "", hers, true, true)
+                s.set_listeners(mara, 48_210)
+                s.set_albums(mara, "", [sanguine.library.Album { id: "spotify:album:$i", name: hers[i].album.clone(), cover: "", year: 2026 - i, kind: if i % 2 == 0 { "album" } else { "single" }, songs: 9 - i } for i in 0..5u64])
+            } else if name == "album" {
+                sanguine.update(mut s, .Visit { id: "spotify:album:x", name: "Small Hours", cover: "" }, mut cmds)
+                s.add_songs("spotify:album:x", "", hers, true, true)
+                s.set_maker("spotify:album:x", "Mara Vale", mara, 2026, "album")
+            } else if name == "search" {
+                sanguine.update(mut s, .Search("paper"), mut cmds)
+                s.take_found_songs("paper", found, false)
+                s.take_found("paper", sanguine.Hits {}, [])
+            } else if name == "queue" {
+                s.set_queue(lined_up([s.library.song(s.rows[i]) for i in 8..15u64], ["queue", "context", "context", "context", "context", "context", "context"]))
+                sanguine.update(mut s, .ToggleQueue, mut cmds)
+            }
+            if name == "long" { let song = s.library.song(s.rows[0]); s.library.put(s.rows[0], sanguine.library.Song { artist: "Maximiliana Featherstonehaugh-Cholmondeley and the Orchestra", ..song }) }
+            if name == "several" { let song = s.library.song(s.rows[0]); s.library.put(s.rows[0], sanguine.library.Song { artist: "Mara Vale, Juno Park", ..song }) }
+            if name == "after" { sanguine.update(mut s, .Block { id: mara.clone(), name: "Mara Vale" }, mut cmds) }
+            // From the three dots, where the others are right clicks.
+            if name == "artist-dots" { sanguine.update(mut s, .OpenMenu { about: .List(mara.clone()), x: if blocked { 628.0 } else { 562.0 }, y: 218.0, above: 170.0, by_key: false, from: ui.Id.none() }, mut cmds) }
+            if name == "menu" || name == "several" { sanguine.update(mut s, .OpenMenu { about: .Row(0), x: 560.0, y: 330.0, above: 330.0, by_key: true, from: ui.Id.none() }, mut cmds) } else if !name.starts_with("artist") && name != "after" { sanguine.update(mut s, .PlayRow(0), mut cmds) }
+            s.by_key = true
+            for look in ["", "-light"] {
+                s.dark = look == ""
+                for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
+                    let did: Vec<ui.Input> = if name == "artist-hover" { [.Move { x: if size == "" { 540.0 } else { 430.0 }, y: if size == "" { 194.0 } else { 176.0 } }] } else { [] }
+                    ok = shot_after(s, std.path.join(dir, "${if blocked { "blocked" } else { "unblocked" }}-$name$size$look.png"), w, h, .Scale1x, did) && ok
+                }
+            }
+        }
+    }
+    ok
+}
+
+/// The list of blocked artists in the settings: empty, of every length, on its way, and with what can go wrong in it.
+fn ban_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    for name in ["none", "few", "some", "many", "loading", "names", "failed", "unnamed", "gone", "undo"] {
+        let s = signed_in("", sanguine.OPEN_W, sanguine.OPEN_H)
+        s.kept = .Some(sanguine.player.Kept {})
+        s.computer.version = "0.1.0"
+        let people: Vec<str> = ["Mara Vale", "The Low Tides", "Juno Park", "Cassette Club", "Oren & Finch", "Night Bakery", "Sol Reyes", "Glass Orchard", "Ivy Moreau", "Kite Season", "DJ Pavement", "夜の図書館", "Maximiliana Featherstonehaugh-Cholmondeley and the Bartholomew Fitzgerald Orchestra"]
+        let count: u64 = if name == "none" || name == "loading" || name == "failed" { 0 } else if name == "many" { 400 } else if name == "few" { 3 } else { 30 }
+        let list = [sanguine.Ban { id: "spotify:artist:$i", at: 1_790_000_000 - i * 3_333_333, name: if name == "names" || name == "unnamed" && i % 4 == 1 || name == "gone" && i == 1 { "" } else { people[i % people.len()].clone() }, photo: if i % 5 == 3 { "" } else { "made:$i" }, gone: name == "gone" && i == 1 } for i in 0..count]
+        s.set_blocked(list, name != "loading" && name != "failed", name == "failed" || name == "unnamed")
+        let cmds = ui.Cmds.new<sanguine.Msg>()
+        sanguine.update(mut s, .OpenSettings, mut cmds)
+        sanguine.update(mut s, .ShowSettings(.Blocked), mut cmds)
+        if name == "undo" { sanguine.update(mut s, .Unblock { id: "spotify:artist:1", then: .Nothing }, mut cmds); sanguine.update(mut s, .Unblock { id: "spotify:artist:3", then: .Nothing }, mut cmds); s.block_over("spotify:artist:3", false, false, false) }
+        if name == "many" { s.settings_tall = 25_000.0; sanguine.update(mut s, .Roll { area: .Settings, by: 9_000.0 }, mut cmds) }
+        s.by_key = true
+        for look in ["", "-light"] {
+            s.dark = look == ""
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
+                ok = shot_at(s, std.path.join(dir, "bans-$name$size$look.png"), w, h, .Scale1x) && ok
+            }
+        }
+    }
+    ok
+}

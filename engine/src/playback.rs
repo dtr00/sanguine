@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use crate::protocol::{self, Ask, Tell};
 use crate::rules::Jump;
 use crate::sync::known_songs;
-use crate::{Shared, library, lock, now_ms, queue, saved_volume, sound, tell};
+use crate::{Shared, blocked, library, lock, now_ms, queue, saved_volume, sound, tell};
 
 /// Notes what is about to be played, so carrying on later goes on from there. A sleeping player
 /// then wakes with this song rather than the one it stopped in.
@@ -35,12 +35,13 @@ pub async fn begin(shared: &Shared, session: &Session, number: u64, plan: Value)
         Some(false) => return stopped(shared, number, "The sound isn’t ready yet. Try again in a moment."),
         None => return,
     }
-    let heard = make_sound(shared, session, number, &[plan], &mut turn).await;
+    let song = song_of(&plan).to_string();
+    let heard = make_sound_of(shared, session, number, &song, 0, &[plan], &mut turn).await;
     drop(turn);
     match heard {
         Ok(Some(nap)) => catch_up(shared, nap).await,
         Ok(None) => {}
-        Err(Silent) => stopped(shared, number, "Couldn’t play that. Try again."),
+        Err(Silent) => stopped(shared, number, why_silent(shared, &song, "Couldn’t play that. Try again.")),
     }
 }
 
@@ -77,12 +78,12 @@ pub async fn carry_on(shared: &Shared, number: u64) {
     if plans[0] != alone {
         plans.push(alone);
     }
-    let heard = make_sound(shared, &session, number, &plans, &mut turn).await;
+    let heard = make_sound_of(shared, &session, number, &track, at, &plans, &mut turn).await;
     drop(turn);
     match heard {
         Ok(Some(nap)) => catch_up(shared, nap).await,
         Ok(None) => {}
-        Err(Silent) => stopped(shared, number, "Couldn’t resume the music. Pick a song to play."),
+        Err(Silent) => stopped(shared, number, why_silent(shared, &track, "Couldn’t resume the music. Pick a song to play.")),
     }
 }
 
@@ -161,9 +162,17 @@ pub fn next(shared: &Shared, line: &sound::Line) {
 
 struct Silent;
 
-/// Tries each plan until one is heard, and answers what the player was doing before it slept, if it
-/// did. Gives way, without counting as a failure, when something newer is asked for.
-async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Value], songs: &mut Asked) -> Result<Option<sound::Nap>, Silent> {
+/// Has `plans` make sound, which begin with `song` at `at` ms. Its artist may have been unblocked just now. Answers what the player
+/// was doing before it slept, if it did, for `catch_up`.
+async fn make_sound_of(
+    shared: &Shared,
+    session: &Session,
+    number: u64,
+    song: &str,
+    at: u32,
+    plans: &[Value],
+    songs: &mut Asked,
+) -> Result<Option<sound::Nap>, Silent> {
     if sound::rehearsing() {
         let nap = lock(&shared.nap).take();
         log::info!("would play: {}", plans[0].to_string().chars().take(160).collect::<String>());
@@ -172,6 +181,44 @@ async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Va
         }
         return Ok(None);
     }
+    let freed = artist_of(shared, song).is_some_and(|artist| shared.blocked.just_freed(&artist));
+    // The nap stays where newer requests reach it until the last stage is heard.
+    for plans in stages(freed, song, at, plans) {
+        match make_sound(shared, session, number, &plans, songs).await {
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
+            Err(Silent) => {
+                // An earlier stage may be heard, and so may what played before: that goes on when the player passes over all that
+                // it was asked for.
+                if shared.is_latest_play(number)
+                    && let Some(line) = lock(&shared.line).clone()
+                {
+                    line.command("pause", json!({}));
+                }
+                return Err(Silent);
+            }
+        }
+    }
+    Ok(settle(shared, number))
+}
+
+/// What is tried one after the other, each once the one before was heard. Until the player hears that the artist of `song` was
+/// unblocked, it plays another song of the list in its place. On its own the song is silent until then, so that goes first.
+fn stages(freed: bool, song: &str, at: u32, plans: &[Value]) -> Vec<Vec<Value>> {
+    let alone = resume(None, song, at);
+    let mut all = Vec::new();
+    if freed {
+        all.push(vec![alone.clone(), alone.clone()]);
+    }
+    if !freed || plans != [alone] {
+        all.push(plans.to_vec());
+    }
+    all
+}
+
+/// Tries each plan until one is heard, and answers whether one was. Gives way, without counting as a failure, when something
+/// newer is asked for.
+async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Value], songs: &mut Asked) -> Result<bool, Silent> {
     for (i, plan) in plans.iter().enumerate() {
         hold_volume(shared);
         expect_sound(shared, number);
@@ -182,21 +229,27 @@ async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Va
         let asked = now_ms();
         match start(shared, session, number, plan).await {
             Ok(true) => {}
-            Ok(false) => return Ok(None),
+            Ok(false) => return Ok(false),
             Err(e) => {
                 log::error!("play: {e}");
                 continue;
             }
         }
         if std::env::var_os("SANGUINE_REMOTE_DEVICE").is_some() {
-            return Ok(None);
+            return Ok(false);
         }
         // Spotify takes the request whether or not the player can do it, so listen for sound.
         let until = Instant::now() + Duration::from_secs(if i + 1 < plans.len() { 6 } else { 10 });
-        while playing_by(shared, number, asked, until, &older).await {
+        let heard = async || {
+            tokio::select! {
+                heard = playing_by(shared, number, asked, until, &older) => heard,
+                () = found_blocked(shared, session, song) => false,
+            }
+        };
+        while heard().await {
             if shared.is_latest_play(number) {
                 songs.0 = vec![song.into()];
-                return Ok(settle(shared, number));
+                return Ok(true);
             }
             settle(shared, number);
             pause_taken(shared).await;
@@ -205,11 +258,39 @@ async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Va
             }
         }
         if !shared.is_latest_play(number) {
-            return Ok(None);
+            return Ok(false);
         }
         log::error!("play: the player took the request and stayed silent");
     }
     Err(Silent)
+}
+
+/// How long a song may take to be heard before it is looked up whether its artist was blocked elsewhere.
+const HEARD_BY: Duration = Duration::from_millis(1_500);
+
+/// Returns once `song` turns out to be by a blocked artist, for which the player stays silent. Otherwise never.
+async fn found_blocked(shared: &Shared, session: &Session, song: &str) {
+    if let Some(artist) = artist_of(shared, song).filter(|a| !shared.blocked.just_freed(a)) {
+        tokio::time::sleep(HEARD_BY).await;
+        if !shared.blocked.has(&artist)
+            && let Err(e) = blocked::read(shared, session).await
+        {
+            log::warn!("who is blocked: {e}");
+        }
+        if shared.blocked.has(&artist) {
+            return;
+        }
+    }
+    std::future::pending().await
+}
+
+fn artist_of(shared: &Shared, song: &str) -> Option<String> {
+    lock(&shared.songs).get(song).map(|s| s.song().artist_uri).filter(|a| !a.is_empty())
+}
+
+/// Why `song` stayed silent: its artist is blocked, or else `other`.
+fn why_silent(shared: &Shared, song: &str, other: &'static str) -> &'static str {
+    if artist_of(shared, song).is_some_and(|a| shared.blocked.has(&a)) { "This artist is blocked." } else { other }
 }
 
 /// The song a plan starts with.
@@ -640,6 +721,16 @@ mod tests {
         assert_eq!(song_of(&play("liked", "x", None, vec![], 0)), "x");
         assert_eq!(song_of(&play("", "", None, vec!["a".into(), "b".into()], 1)), "b");
         assert_eq!(song_of(&resume(None, "q", 5)), "q");
+    }
+
+    #[test]
+    fn a_song_whose_artist_was_just_unblocked_is_tried_alone_before_its_list() {
+        let (list, alone) = (json!({ "context_uri": "spotify:playlist:p", "offset": { "uri": "a" }, "position_ms": 5 }), resume(None, "a", 5));
+        let both = [list.clone(), alone.clone()];
+        assert_eq!(stages(false, "a", 5, &both), [both.to_vec()]);
+        assert_eq!(stages(true, "a", 5, &both), [vec![alone.clone(), alone.clone()], both.to_vec()]);
+        assert_eq!(stages(true, "a", 5, std::slice::from_ref(&alone)), [vec![alone.clone(), alone.clone()]]);
+        assert_eq!(stages(false, "a", 5, std::slice::from_ref(&alone)), [vec![alone]]);
     }
 
     #[test]

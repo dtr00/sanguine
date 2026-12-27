@@ -14,6 +14,11 @@ const SHEET_ROOMY: f32 = 836.0
 const SHEET_PAD: f32 = 35.0
 const SHEET_PAD_LESS: f32 = 22.0
 
+fn sheet_pad(roomy: bool) -> f32 { if roomy { SHEET_PAD } else { SHEET_PAD_LESS } }
+
+/// The room between the parts of a page.
+const SECTION_GAP: f32 = 26.0
+
 /// The room beside and between the parts on their left, and over the first.
 const SHEET_GAP: f32 = 13.0
 const SHEET_TOP: f32 = 9.0
@@ -98,7 +103,7 @@ fn page_links(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
     v.col("pages", ui.Box { gap: SIDE_GAP }) { mut v =>
         for p in pages {
             if p.group() != group {
-                if group != "" { v.spacer("above_${p.group()}", .Fill, .Fixed { pt: if headed { above } else { 9.0 } }) }
+                if group != "" { v.spacer("above_${p.group()}", .Fill, .Fixed { pt: if headed { above } else { 4.0 } }) }
                 group = p.group()
                 if headed { v.row("group_$group", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center, pad: ui.Insets.xy(SHEET_IN, 0.0) }) { mut v => v.text("t", group, k.tag) } }
             }
@@ -155,12 +160,13 @@ fn settings_page(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
 fn all_settings(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
     let page = s.shown_settings()
     let all = s.settings_on(page)
-    let side: f32 = if roomy { SHEET_PAD } else { SHEET_PAD_LESS }
-    v.col_ix(0, ui.Box { gap: 26.0, pad: ui.Insets { left: side, top: side - NAME_IN, right: side, bottom: side } }) { mut v =>
+    let side = sheet_pad(roomy)
+    v.col_ix(0, ui.Box { gap: SECTION_GAP, pad: ui.Insets { left: side, top: side - NAME_IN, right: side, bottom: side } }) { mut v =>
         v.col("words", ui.Box { gap: 4.0 }) { mut v =>
             v.text_box("name", page.name(), .Fill, .Fixed { pt: NAME_LINE }, k.page_name)
             v.text_box("about", page.about(), .Fill, .Fixed { pt: ONE_LINE }, k.quiet)
         }
+        if page == .Blocked { blocked_list(mut v, s, k); return }
         let from: u64 = 0
         while from < all.len() {
             let to = from + 1
@@ -192,7 +198,7 @@ fn App.waits_tall(s: App) -> f32 { if s.waits_on(s.shown_settings()) { 58.0 } el
 /// What was changed waits for the player, which can be told not to. It is always in sight.
 fn waits_note(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
     v.rect("above", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line })
-    v.row("waits", ui.Box { h: .Fixed { pt: s.waits_tall() - 1.0 }, gap: 18.0, align: .Center, pad: ui.Insets.xy(if roomy { SHEET_PAD } else { SHEET_PAD_LESS }, 0.0) }) { mut v =>
+    v.row("waits", ui.Box { h: .Fixed { pt: s.waits_tall() - 1.0 }, gap: 18.0, align: .Center, pad: ui.Insets.xy(sheet_pad(roomy), 0.0) }) { mut v =>
         v.text_box("t", s.waits_text(), .Fill, .Hug, k.hint)
         word_button(mut v, "apply", "Apply now", BUTTON, if s.applying { k.waiting } else { k.outline }, .ApplyNow)
         if s.applying { v.describe(ui.DISABLED, "") } else { pressed_by_key(mut v, .ApplyNow) }

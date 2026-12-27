@@ -280,7 +280,16 @@ fn App.song_choices(s: App, spot: u64, row: u64) -> Vec<Choice> {
     let goes = radio_choice(song.uri, song.title)
     if s.elsewhere(song.artist_uri) { goes.push(choice(.Person, "Go to artist", .Visit { id: song.artist_uri.clone(), name: first_name(song.artist), cover: song.cover.clone() })) }
     if s.elsewhere(song.album_uri) { goes.push(choice(.Disc, "Go to album", .Visit { id: song.album_uri.clone(), name: song.album.clone(), cover: song.cover.clone() })) }
-    grouped([does, goes, copy_choice(song.uri)])
+    // Of several artists it is the one that "Go to artist" goes to.
+    grouped([does, goes, copy_choice(song.uri), s.block_choice(song.artist_uri, first_name(song.artist), song.artist.contains(", "))])
+}
+
+/// Blocks artist `id`, or unblocks them: the last choice of every menu about an artist or a song, on its own. `named` says whom,
+/// where it may be one of several.
+fn App.block_choice(s: App, id: str, name: str, named: bool) -> Vec<Choice> {
+    if !is_artist(id) || !s.can_play() { return [] }
+    let whom = if named && fits_in(name) { name.clone() } else { "artist" }
+    if s.is_blocked(id) { [choice(.Unblock, "Unblock $whom", .Unblock { id: id.clone(), then: .Nothing })] } else { [choice(.Blocked, "Block $whom", .Block { id: id.clone(), name: name.clone() })] }
 }
 
 /// Whether there is a page `id` and it isn't the one on screen.
@@ -299,7 +308,7 @@ fn App.list_choices(s: App, i: u64) -> Vec<Choice> {
     let p = s.library.playlists[i]
     let does: Vec<Choice> = []
     // One that is empty has nothing to play. One not looked into yet may have.
-    if s.can_play() && (p.songs.len() > 0 || !(p.state is .Done)) { does.push(choice(.Play, "Play", .PlayList { id: p.id.clone(), name: p.name.clone(), cover: p.cover.clone() })) }
+    if s.can_play() && !s.is_blocked(p.id) && (p.songs.len() > 0 || !(p.state is .Done)) { does.push(choice(.Play, "Play", .PlayList { id: p.id.clone(), name: p.name.clone(), cover: p.cover.clone() })) }
     if s.gives_songs(p.id) { does.push(choice(.ListPlus, "Add to playlist", .OpenMore)) }
     let ends: Vec<Choice> = []
     if s.editable(i) {
@@ -308,12 +317,12 @@ fn App.list_choices(s: App, i: u64) -> Vec<Choice> {
     }
     if s.addable(i) { does.push(choice(.Keep, "Add to library", .KeepList { id: p.id.clone(), on: true })) }
     if s.keepable(i) && !p.visiting { does.push(choice(.Unkeep, "Remove from library", .KeepList { id: p.id.clone(), on: false })) }
-    grouped([does, radio_choice(p.id, p.name), copy_choice(p.id), ends])
+    grouped([does, radio_choice(p.id, p.name), copy_choice(p.id), ends, s.block_choice(p.id, p.name, false)])
 }
 
 fn App.page_choices(s: App, id: str, name: str, cover: str) -> Vec<Choice> {
     let does: Vec<Choice> = []
-    if s.can_play() { does.push(choice(.Play, "Play", .PlayList { id: id.clone(), name: name.clone(), cover: cover.clone() })) }
+    if s.can_play() && !s.is_blocked(id) { does.push(choice(.Play, "Play", .PlayList { id: id.clone(), name: name.clone(), cover: cover.clone() })) }
     if s.gives_songs(id) { does.push(choice(.ListPlus, "Add to playlist", .OpenMore)) }
     let goes = radio_choice(id, name)
     if s.elsewhere(id) {
@@ -325,7 +334,7 @@ fn App.page_choices(s: App, id: str, name: str, cover: str) -> Vec<Choice> {
         }
         goes.push(choice(glyph, words, .Visit { id: id.clone(), name: name.clone(), cover: cover.clone() }))
     }
-    grouped([does, goes, copy_choice(id)])
+    grouped([does, goes, copy_choice(id), s.block_choice(id, name, false)])
 }
 
 /// The song `about` stands for: where it is in the library, and its row on screen.
