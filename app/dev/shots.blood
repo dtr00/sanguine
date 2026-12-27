@@ -51,6 +51,7 @@ fn shot_after(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.Bac
     let pictures = s.menu_covers()
     for url in s.ban_covers() { pictures.push(url.clone()) }
     for url in pictures { if url.contains("made:") { s.art.insert(url.clone(), sh.upload_image(made_cover(sanguine.seed_of(url)), 70, 70)) } }
+    if s.me_cover.starts_with("made:") { s.art.insert(s.me_cover.clone(), sh.upload_image(made_cover(18), 70, 70)) }
     light_up(mut s, mut sh)
     if s.lyrics.open {
         let _ = s.sing()
@@ -663,6 +664,10 @@ pub fn main() -> u8 {
             real.view_h = sanguine.OPEN_H
         }
         ok = toast_shots(dir) && ok
+        ok = update_shots(dir) && ok
+        ok = notes_shots(dir) && ok
+        ok = fault_shots(dir) && ok
+        ok = check_shots(dir) && ok
         ok = login_shots(dir) && ok
         ok = compact_shots(dir) && ok
         ok = barred_shots(dir) && ok

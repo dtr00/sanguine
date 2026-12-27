@@ -58,6 +58,8 @@ struct Look {
     /// Headings of a table or a group, and the words on a key.
     tag: ui.StyleId
     hint: ui.StyleId
+    /// A line that may go on on the next.
+    note: ui.StyleId
     hint_right: ui.StyleId
     /// What went wrong, beside what it went wrong with.
     wrong: ui.StyleId
@@ -187,6 +189,7 @@ fn look(mut v: ui.View<Msg>, dark: bool, inter: bool) -> Look {
         tag: label(mut v, TEXT, f.medium, c.muted_foreground),
         key_name: label(mut v, KEY, f.medium, c.muted_foreground),
         hint: label(mut v, TEXT, f.regular, c.muted_foreground),
+        note: label(mut v, TEXT, f.regular, c.foreground),
         hint_right: v.style(ui.Style { color: .Some(c.muted_foreground), font: ui.Font.sized(TEXT, f.regular), text_align: .Some(.Right) }),
         wrong: label(mut v, TEXT, f.regular, c.destructive),
         page: v.style(ui.Style { bg: .Some(c.background), border_w: 1.0, border: .Some(c.border), radius: 15.0, clip_children: true }),

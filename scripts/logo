@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Turns packaging/linux/sanguine.svg into app/view/logo_pixels.blood, for the title bar, and logo_large.blood, for the login
-screen. Run it after changing the icon.
+"""Turns packaging/linux/sanguine.svg into app/view/logo_pixels.blood, for the title bar, logo_large.blood, for the login
+screen, packaging/windows/sanguine.ico, the installer's picture beside it, and packaging/macos/Sanguine.icns. Run it after
+changing the icon.
 
-Each is twice the size it has there, so it is sharp on an ordinary screen and a dense one. The light rim is left out: that
-small, it looks like a white outline. Needs rsvg-convert and magick.
+The first two are twice the size they have there, so they are sharp on an ordinary screen and a dense one. All but the
+Mac's and the installer's leave out the light rim, which looks like a white outline when small. Needs rsvg-convert and
+magick.
 
-The large one is packed to a third of its size, because only someone who is logged out sees it, and `logo_large`
+The large one is packed to a third of its size, to keep the program small, and `logo_large`
 (app/view/login.blood) unpacks it: one byte a pixel, two bits for each of its four values, saying how far the value is from
 left + above - above left. 0, 1 and 2 are no step, one up and one down; 3 is a step that follows the last pixel's byte.
 """
-import os, re, subprocess, zlib
+import os, re, struct, subprocess, zlib
 
 
 def packed(rgba, side):
@@ -28,17 +30,60 @@ def packed(rgba, side):
     return bytes(codes + steps)
 
 
+def drawn(svg, side, form):
+    """`svg` as `side` pixels square in magick's `form`, from one drawn sixteen times that size, or as large as 4096 pixels."""
+    big = str(min(side * 16, 4096))
+    png = subprocess.run(["rsvg-convert", "-w", big, "-h", big], input=svg.encode(), capture_output=True, check=True).stdout
+    return subprocess.run(["magick", "png:-", "-filter", "box", "-resize", f"{side}x{side}", "-depth", "8", "-strip", form], input=png, capture_output=True, check=True).stdout
+
+
+def ico(pictures):
+    """A Windows icon of PNGs, which Windows 10 and 11 read in every size."""
+    at, heads = 6 + 16 * len(pictures), b""
+    for side, png in pictures:
+        heads += struct.pack("<BBBBHHII", side % 256, side % 256, 0, 0, 1, 32, len(png), at)
+        at += len(png)
+    return struct.pack("<HHH", 0, 1, len(pictures)) + heads + b"".join(png for _, png in pictures)
+
+
+def argb(rgba):
+    """What a Mac wants its two smallest icons in, as PNGs there come out scrambled in an app: opacity, red, green and blue one
+    after another, each with its runs of three or more equal bytes packed."""
+    out = bytearray(b"ARGB")
+    for channel in (rgba[3::4], rgba[0::4], rgba[1::4], rgba[2::4]):
+        at, plain = 0, bytearray()
+        while at < len(channel):
+            run = 1
+            while run < 130 and at + run < len(channel) and channel[at + run] == channel[at]:
+                run += 1
+            if run < 3:
+                plain.append(channel[at])
+                run = 1
+            if plain and (run >= 3 or len(plain) == 128 or at + run == len(channel)):
+                out += bytes([len(plain) - 1]) + plain
+                plain.clear()
+            if run >= 3:
+                out += bytes([run + 125, channel[at]])
+            at += run
+    return bytes(out)
+
+
+def icns(pictures):
+    body = b"".join(kind + struct.pack(">I", 8 + len(png)) + png for kind, png in pictures)
+    return b"icns" + struct.pack(">I", 8 + len(body)) + body
+
+
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-svg, rims = re.subn(r'<use href="#tile" fill="none" stroke="url\(#rim\)"[^>]*/>', "", open("packaging/linux/sanguine.svg").read())
+whole = open("packaging/linux/sanguine.svg").read()
+svg, rims = re.subn(r'<use href="#tile" fill="none" stroke="url\(#rim\)"[^>]*/>', "", whole)
 assert rims == 1
 # Without the empty edge, so that its sides are on whole pixels.
 svg = svg.replace('viewBox="0 0 128 128"', 'viewBox="2 2 124 124"')
-# The small one has no shadows, which would only blur its bars.
+# The small ones have no shadows, which would only blur their bars.
 small, shadows = re.subn(r'<use href="#wave"[^>]*color="#080518"[^>]*/>', "", svg)
 assert shadows == 4
-for file, name, side, drawn in (("logo_pixels", "LOGO", 42, small), ("logo_large", "LOGO_LARGE", 132, svg)):
-    png = subprocess.run(["rsvg-convert", "-w", str(side * 16), "-h", str(side * 16)], input=drawn.encode(), capture_output=True, check=True).stdout
-    rgba = subprocess.run(["magick", "png:-", "-filter", "box", "-resize", f"{side}x{side}", "-depth", "8", "rgba:-"], input=png, capture_output=True, check=True).stdout
+for file, name, side, shape in (("logo_pixels", "LOGO", 42, small), ("logo_large", "LOGO_LARGE", 132, svg)):
+    rgba = drawn(shape, side, "rgba:-")
     assert len(rgba) == side * side * 4
     large = name == "LOGO_LARGE"
     data, what = (packed(rgba, side), ", packed: `logo_large` in login.blood unpacks it") if large else (rgba, " as rows of red, green, blue and opacity")
@@ -51,3 +96,18 @@ for file, name, side, drawn in (("logo_pixels", "LOGO", 42, small), ("logo_large
         f.write(f"/// The icon{what}.\n")
         f.write(f"pub const {name}{'_PACKED' if large else ''}: [u8; {len(data)}] = [\n" + "".join(f"    {r},\n" for r in rows) + "];\n")
     print(f"app/view/{file}.blood")
+
+with open("packaging/windows/sanguine.ico", "wb") as f:
+    f.write(ico([(side, drawn(small if side < 48 else svg, side, "png32:-")) for side in (16, 20, 24, 32, 40, 48, 64, 128, 256)]))
+print("packaging/windows/sanguine.ico")
+# Twice the 164 by 314 pixels it has on an ordinary screen. NSIS reads only plain old bitmaps.
+subprocess.run(["magick", "-size", "328x628", "xc:#0b0b0d", "(", "png:-", ")", "-gravity", "center", "-geometry", "+0-40", "-composite", "-colors", "255", "-type", "Palette", "-compress", "none", "BMP3:packaging/windows/installer.bmp"], input=drawn(whole, 176, "png32:-"), check=True)
+print("packaging/windows/installer.bmp")
+# On a Mac an icon's tile leaves a tenth of the picture empty on each side: 824 of 1024 points.
+room = 124 * 1024 / 824
+mac = whole.replace('viewBox="0 0 128 128"', f'viewBox="{64 - room / 2} {64 - room / 2} {room} {room}"')
+kinds = ((b"ic11", 32), (b"ic12", 64), (b"ic07", 128), (b"ic08", 256), (b"ic13", 256), (b"ic09", 512), (b"ic14", 512))
+with open("packaging/macos/Sanguine.icns", "wb") as f:
+    least = [(kind, argb(drawn(mac, side, "rgba:-"))) for kind, side in ((b"ic04", 16), (b"ic05", 32))]
+    f.write(icns(least + [(kind, drawn(mac, side, "png32:-")) for kind, side in kinds]))
+print("packaging/macos/Sanguine.icns")

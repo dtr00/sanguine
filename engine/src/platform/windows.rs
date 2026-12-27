@@ -69,3 +69,77 @@ pub mod media {
 
     pub fn start(_news: watch::Receiver<Player>, _keys: UnboundedSender<Ask>) {}
 }
+
+/// This system's name in the notice of a release, and its download there: the installer.
+pub const SYSTEM: &str = "windows-x64";
+pub const DOWNLOAD: &str = "sanguine-windows-x64-setup.exe";
+/// What the old version is called until the new one has started. The installer has a use of its own for `.old`.
+pub const OLD: &str = ".before";
+/// What the engine needs in its own folder to run.
+pub const NEEDED_BESIDE: [&str; 1] = ["vcruntime140.dll"];
+
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+/// The folder of the copy that `exe` belongs to, if the installer put it there.
+pub fn updatable(exe: &Path) -> Option<PathBuf> {
+    let app = local_app_data().join("Programs").join("Sanguine");
+    (super::same_folder(exe.parent()?, &app) && app.join("uninstall.exe").exists()).then_some(app)
+}
+
+pub fn window_in(app: &Path) -> PathBuf {
+    app.join("sanguine.exe")
+}
+
+/// The installer unpacks what is in it by itself.
+pub async fn prepare(_place: &crate::update::Place, _file: &Path) -> Result<(), crate::update::Fault> {
+    Ok(())
+}
+
+/// Windows can't have two folders change places in one step.
+pub fn exchange(_a: &Path, _b: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// A command for a program that goes on by itself when this one ends, without a terminal.
+pub fn apart(program: &Path) -> tokio::process::Command {
+    let mut command = super::quiet(program);
+    command.creation_flags(super::CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    command
+}
+
+/// How long the installer may take. It needs about a second.
+const INSTALLER_PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Keeps a copy of the old version and runs the installer unseen, which closes what is still open of it.
+pub async fn replace(place: &crate::update::Place, download: &Path) -> Result<(), crate::update::Fault> {
+    place.keep()?;
+    let ended = tokio::time::timeout(INSTALLER_PATIENCE, super::quiet(download).arg("/S").kill_on_drop(true).status()).await;
+    match ended {
+        Ok(Ok(code)) if code.success() => Ok(()),
+        ended => {
+            log::warn!("update: the installer gave up: {ended:?}");
+            place.untouched()?;
+            Err(crate::update::Fault::Installer)
+        }
+    }
+}
+
+/// As long as the installer waits for Sanguine to end.
+const RESTORE_TRIES: u32 = 60;
+
+/// Puts the old version back, and says so under Installed apps, too.
+pub async fn restore(place: &crate::update::Place) -> Result<(), crate::update::Fault> {
+    // Windows moves no folder in use, and the new version's engine may still be ending.
+    let mut tries = 0;
+    while let Err(fault) = place.back() {
+        tries += 1;
+        if tries == RESTORE_TRIES {
+            return Err(fault);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    let version = crate::update::ours().to_string();
+    let entry = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Sanguine";
+    let _ = super::quiet("reg").args(["add", entry, "/v", "DisplayVersion", "/d", &version, "/f"]).status().await;
+    Ok(())
+}

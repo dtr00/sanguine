@@ -1,0 +1,83 @@
+/// When the card with what is new in a newer version is there. It comes once the pointer has rested on the update button,
+/// or at once with the keyboard, stays while either is on the button or on the card, and goes with Escape.
+namespace sanguine
+
+/// The card with what is new, while it is there or about to come or go.
+pub struct NotesCard {
+    pub open: bool = false
+    /// Whether it came by the keyboard, when it comes or goes by itself, and whether it was put away while the pointer or
+    /// the keyboard stayed on it.
+    pub still: bool = false
+    pub due: Option<u64> = .None
+    pub hidden: bool = false
+    pub more: Unfolded = Unfolded {}
+    /// How much of its lines shows, as last drawn, how much there is, and how far they are scrolled.
+    pub high: f32 = 0.0
+    pub tall: f32 = 0.0
+    pub scroll: f32 = 0.0
+}
+
+/// The groups that are unfolded, and the first line of what the keyboard unfolded.
+pub struct Unfolded { pub groups: u64 = 0, pub first: Option<ui.Id> = .None }
+
+/// How long the pointer rests on the button first, as on a link, and how long it may take from there to the card.
+const NOTES_OPEN_NS: u64 = 500_000_000
+const NOTES_SHUT_NS: u64 = 200_000_000
+
+/// Notes what the pointer and the keyboard are on now, and whether the pointer is over the card. Answers whether anything
+/// looks different.
+pub fn App.point_notes(mut s: App, under: ui.Id, focus: ui.Id, over: bool) -> bool {
+    let was = s.notes.open
+    if !s.update.has_card() || s.has_dialog() || s.menu.open || s.hands_full() { s.shut_notes(); return was }
+    let (pointed, keyed) = (under == update_id() || s.notes.open && over, s.keys_on_notes(focus))
+    if !pointed && !keyed { s.notes.hidden = false }
+    if s.notes.hidden { return false }
+    if keyed || pointed && s.notes.open {
+        // What the keyboard asks for has no motion.
+        if !s.notes.open { s.notes.still = true }
+        s.notes.open = true
+        s.notes.due = .None
+    } else if pointed == s.notes.open {
+        s.notes.due = .None
+    } else if s.notes.due is .None {
+        s.notes.due = .Some(s.clock + if pointed { NOTES_OPEN_NS } else { NOTES_SHUT_NS })
+    }
+    s.notes.open != was
+}
+
+/// Whether the keyboard is on the button, or on a part of the card while that is there.
+fn App.keys_on_notes(s: App, id: ui.Id) -> bool {
+    if id.is_none() { return false }
+    if id == update_id() { return true }
+    if !s.notes.open { return false }
+    for g in 0..3u64 { if id == note_more_id(.Some(g)) { return true } }
+    id == notes_all_id() || id == note_more_id(.None) || s.notes.more.first == Option<ui.Id>.Some(id)
+}
+
+/// Shows all of the lines of `groups`, on the card or, with `here`, in the settings, where the first new one is `first`.
+fn App.unfold_notes(mut s: App, groups: u64, first: u64, here: bool, by_key: bool, mut cmds: ui.Cmds<Msg>) {
+    let g: u64 = if groups & 1 != 0 { 0 } else if groups & 2 != 0 { 1 } else { 2 }
+    let line = note_line_id(here, g, first)
+    s.by_key = by_key
+    let was = if here { s.notes_here.groups } else { s.notes.more.groups }
+    let more = Unfolded { groups: was | groups, first: if by_key { .Some(line) } else { .None } }
+    if here { s.notes_here = more } else { s.notes.more = more }
+    if by_key { cmds.focus(line) }
+}
+
+/// Notes how much of the card's lines shows and how much there is, now that they are drawn as `w`.
+pub fn App.measure_notes(mut s: App, w: ui.Scene<Msg>) {
+    let (.Some(area), .Some(all)) = (w.rect_of(notes_area_id()), w.rect_of(notes_groups_id(false))) else { return }
+    s.notes.high = area.h
+    s.notes.tall = all.h
+}
+
+/// The time that was waited for has come.
+fn App.turn_notes(mut s: App) {
+    let .Some(due) = s.notes.due else { return }
+    if s.clock < due { return }
+    if s.notes.open { s.shut_notes() } else { s.notes = NotesCard { open: true } }
+}
+
+/// The next time it comes it is as short as at first.
+fn App.shut_notes(mut s: App) { s.notes = NotesCard { hidden: s.notes.hidden } }

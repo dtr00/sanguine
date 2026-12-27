@@ -5,6 +5,10 @@ edition = "2024"
 license = "MIT"
 description = "Sanguine's sound and Spotify connection, driven over stdin and stdout"
 
+[features]
+# For trying an update against a server of one's own, with a key of one's own. Never in a release.
+update-rehearsal = []
+
 [dependencies]
 librespot-core = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-protocol = { git = "https://github.com/crmne/librespot", rev = "87687cb663a940ed6ae2974a2d8a4466ff7cdf6b", default-features = false }
@@ -40,6 +44,8 @@ pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 rand = { version = "0.9", default-features = false, features = ["thread_rng"] }
 # The computer's root certificates, for the line Spotify tells of changes on. Already built for librespot.
 rustls-native-certs = "0.8"
+# The signature of a newer version. Already built for rustls.
+ring = { version = "0.17", default-features = false }
 # The secrets of a login.
 sha2 = "0.10"
 getrandom = "0.3"

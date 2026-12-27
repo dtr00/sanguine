@@ -61,6 +61,16 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
 - A Wayland window's app id is made from the program's file name (`app_id_of` in `ui/linux/wayland_linux.c`), as its
   class on X11 is, where Blood's copy makes it from the title. The program and its launcher entry are called `sanguine`
   while the title is Sanguine, and a desktop ties the two together by that id.
+- `ui.set_icon` (`ui/window/wayland.blood`) gives a window its icon on Linux, for a program that isn't installed: by
+  `_NET_WM_ICON` on X11 (`x11_set_icon`), and by `xdg_toplevel_icon_v1` where the Wayland compositor has it
+  (`wayland_set_icon`; GNOME doesn't). `ui/linux/protocols/xdg-toplevel-icon-v1-*` is `wayland-scanner` 1.26 output.
+- `ui/win/shell_win.c` shows the program's own icon, number 1 in its resources, in the title bar and the taskbar, in the
+  size each needs (`win_set_icon`). Blood's copy leaves the system's plain icon.
+- `ui.frame_state` also says when the system's title bar shows the icon and the name (`titled`, on Windows), and when
+  macOS's three buttons lie over what the app draws (`lights`, not in full screen). `ui.frame_act` moves, minimizes and zooms
+  a Mac's window too (`blood_linux_frame` in `ui/mac/shell_mac.m` and `ui/win/shell_win.c`).
+- A Mac's unified toolbar is put away in full screen (`windowWillEnterFullScreen` in `ui/mac/shell_mac.m`), where it would
+  cover the top of what the app draws.
 - A window that doesn't open on Wayland tries again, up to five times, before it opens under X11 with the desktop's
   title bar (`ui/linux/shell_linux.c`), and a busy compositor gets two seconds to answer instead of 50 quick asks.
 - Tab passes by a node marked `decorative` (`ui/routing/routes.blood`), so the dimmed window around a

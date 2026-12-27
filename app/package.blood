@@ -4,6 +4,10 @@ Package {
     version: "0.1.0"
     entry: "sanguine.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
+    ffi: .Some { value: Ffi {
+        // A program of Windows' other kind opens a terminal.
+        windows: Link { c_sources: ["errors_win.c"], c_flags: ["-std=c23"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    } }
     deps: [
         Dep { name: "image", source: .Blood }
         Dep { name: "ui", allow_ffi: true }

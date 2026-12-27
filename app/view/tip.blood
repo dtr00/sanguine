@@ -52,6 +52,8 @@ pub fn App.tip_of(s: App, id: ui.Id, said: str, at: Option<ui.Rect>) -> Option<L
     if s.link_at(id) is .Some(link) { return .Some(link) }
     let .Some(r) = at else { return .None }
     let in_library = r.y >= TITLE_H && r.y < s.view_h - PLAYER_H && r.x + r.w <= s.side_width(s.view_w)
+    // The button for a newer version has a card of its own, where that is known.
+    if id == update_id() && s.update.has_card() { return .None }
     if said == "" || in_library || r.w != r.h || r.w > TOP_PLAY { return .None }
     .Some(Link { id: "", cover: "", words: said.clone() })
 }

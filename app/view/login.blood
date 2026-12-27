@@ -16,8 +16,8 @@ const LOGIN_LOGO: f32 = 66.0
 
 const LOGIN_BUTTON: f32 = BUTTON_MAIN
 
-/// The login screen's icon as rows of red, green, blue and opacity. The program keeps it packed, a third of that size,
-/// because someone who is logged in never sees it. Each pixel has one byte in `LOGO_LARGE_PACKED`, two bits for each of
+/// The large icon, for the login screen and the window's icon on Linux, as rows of red, green, blue and opacity. The
+/// program keeps it packed, a third of that size. Each pixel has one byte in `LOGO_LARGE_PACKED`, two bits for each of
 /// its four values, saying how far the value is from left + above - above left: 0, 1 and 2 are no step, one up and one
 /// down, and 3 is a step that follows the last pixel's byte. `scripts/logo` packs it.
 pub fn logo_large() -> Vec<u8> {

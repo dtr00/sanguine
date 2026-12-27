@@ -77,6 +77,10 @@ pub enum Event {
     Settings { kept: sanguine.player.Kept, waiting: bool, applying: bool, volume_fixed: bool }
     /// `look` is `dark`, `light` or empty when the desktop doesn't say.
     Computer { computer: sanguine.player.Computer, look: str }
+    Update { update: sanguine.player.Update }
+    UpdateChecked { how: sanguine.player.UpdateCheck }
+    /// A newer version waits to take this one's place.
+    Leave
     Devices { list: Vec<sanguine.player.Device> }
     /// The account's other devices.
     Others { others: sanguine.Others }
@@ -233,14 +237,23 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
         .Some(.Settings {
             kept: sanguine.player.Kept {
                 normalize: k.bool_or("normalize", true)?, level: if level == "quiet" { .Quiet } else if level == "loud" { .Loud } else { .Normal },
-                device: k.str_or("device", "")?, device_name: k.str_or("device_name", "")?, exclusive: k.bool_or("exclusive", false)?, full_volume: k.bool_or("full_volume", false)?, room: k.u64_or("cache_mb", 1024)?, notify: k.bool_or("notify", false)?, autoplay: k.bool_or("autoplay", true)?, explicit: k.bool_or("explicit", true)?, publish: k.bool_or("publish", false)?,
+                device: k.str_or("device", "")?, device_name: k.str_or("device_name", "")?, exclusive: k.bool_or("exclusive", false)?, full_volume: k.bool_or("full_volume", false)?, room: k.u64_or("cache_mb", 1024)?, notify: k.bool_or("notify", false)?, autoplay: k.bool_or("autoplay", true)?, explicit: k.bool_or("explicit", true)?, publish: k.bool_or("publish", false)?, updates: k.bool_or("updates", true)?,
             }
             waiting: c.bool_or("waiting", false)?, applying: c.bool_or("applying", false)?, volume_fixed: c.bool_or("volume_fixed", false)?,
         })
     } else if kind == "computer" {
         let how = c.str_or("at_login", "")?
         let at_login: Option<sanguine.player.AtLogin> = if how == "no" { .Some(.No) } else if how == "minimized" { .Some(.Minimized) } else if how == "yes" { .Some(.Yes) } else { .None }
-        .Some(.Computer { computer: sanguine.player.Computer { version: c.str_or("version", "")?, offset: c.i64_or("offset", 0)?, at_login, notifies: c.bool_or("notifies", false)? }, look: c.str_or("look", "")? })
+        .Some(.Computer { computer: sanguine.player.Computer { version: c.str_or("version", "")?, offset: c.i64_or("offset", 0)?, at_login, notifies: c.bool_or("notifies", false)?, updates: c.bool_or("updates", false)?, notes: read_notes(c)? }, look: c.str_or("look", "")? })
+    } else if kind == "update_checked" {
+        let fault = c.str_or("fault", "")?
+        .Some(.UpdateChecked { how: if fault == "" { .Newest } else { .Failed { fault: sanguine.player.UpdateFault.from(fault) } } })
+    } else if kind == "leave" {
+        .Some(.Leave)
+    } else if kind == "update" {
+        let at = c.str_or("step", "")?
+        let step: sanguine.player.UpdateStep = if at == "found" { .Found } else if at == "downloading" { .Downloading } else if at == "restarting" { .Restarting } else if at == "failed" { .Failed } else { .None }
+        .Some(.Update { update: sanguine.player.Update { step, version: c.str_or("version", "")?, part: std.num.min(c.u64_or("part", 0)?, 99), notes: read_notes(c)?, fault: sanguine.player.UpdateFault.from(c.str_or("fault", "")?) } })
     } else if kind == "plays" {
         let out: Vec<sanguine.Play> = []
         let list = c.field("list")?
@@ -319,6 +332,19 @@ priv fn read_list(p: std.json.Cursor) -> sanguine.library.Playlist fails { std.j
     sanguine.library.Playlist { id: p.str_or("id", "")?, name: p.str_or("name", "")?, cover: p.str_or("cover", "")?, state: .Waiting, mine: p.bool_or("mine", false)?, for_you: p.bool_or("for_you", false)?, public: read_public(p)?, shown: p.bool_or("shown", false)? }
 }
 
+/// What is new in a version, where that is said.
+priv fn read_notes(c: std.json.Cursor) -> sanguine.player.Notes fails { std.json.Bad } {
+    let .Some(n) = c.opt_field("notes")? else { return sanguine.player.Notes {} }
+    sanguine.player.Notes { added: read_words(n.opt_field("added")?)?, changed: read_words(n.opt_field("changed")?)?, fixed: read_words(n.opt_field("fixed")?)? }
+}
+
+priv fn read_words(move list: Option<std.json.Cursor>) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let .Some(each) = move list else { return out }
+    while each.next_elem()? is .Some(w) { out.push(w.as_str()?) }
+    out
+}
+
 /// Whether a playlist is public, where the engine knows.
 priv fn read_public(c: std.json.Cursor) -> Option<bool> fails { std.json.Bad } { match c.opt_field("public")? { .Some(said) => .Some(said.as_bool()?), .None => .None } }
 
@@ -377,9 +403,9 @@ pub fn supervise(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>
 priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>, out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) -> str
     needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
     let cmd = std.sys.command(bin)
-    cmd.stdout = .Capture
-    cmd.stderr = .File { path: log.clone() }
-    let child = try { std.sys.spawn_stdin(cmd)? } catch { std.sys.IoError { .. } => return "Part of Sanguine is missing. Install it again." }
+    let streams = std.sys.SpawnOptions.piped()
+    streams.stderr = .File { path: log.clone() }
+    let child = try { std.sys.spawn_io(cmd, streams)? } catch { std.sys.IoError { .. } => return "Part of Sanguine is missing. Install it again." }
     // What the engine writes, to wait on. The reading itself stays with `child`.
     let said: Option<std.os.Fd> = if sanguine.platform.output_of(child.pid()) is .Some(file) {
         try { .Some(std.sys.Fs.open(file, .ReadNonBlock)?) } catch { std.sys.IoError { .. } => .None }
@@ -390,6 +416,7 @@ priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>
     let events: Vec<std.sys.PollEvent> = []
     let held = std.bytes.Bytes.new()
     let why = ""
+    let leaving = false
     let busy_until = std.sys.Clock.now() + LIVELY
     while why == "" {
         // What the window asked for goes out first, so a click is never kept waiting.
@@ -404,13 +431,13 @@ priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>
         }
         if closed { break }
         let buf = std.bytes.Bytes.new()
-        let ended = try { child.read_within(mut buf, 0)? == 0 } catch {
+        let ended = try { child.read_stdout_within(mut buf, 0)? == 0 } catch {
             std.sys.IoError { kind, .. } => !((kind is .TimedOut) || (kind is .WouldBlock))
         }
         if ended { why = STOPPED }
         if buf.len() > 0 {
             lively = true
-            take_lines(mut held, buf.view_of(), out, wake)
+            if take_lines(mut held, buf.view_of(), out, wake) { leaving = true }
         }
         if why != "" { break }
         // One read takes only part of what waits. A long list is many of them: on the timer, a nap between each
@@ -446,18 +473,27 @@ priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>
         let _ = try std.sys.Poll.close(mut p)
     }
     if move said is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+    if leaving {
+        // What puts the new version in place was started by the engine, and Windows ends it with the engine's group. That is let go
+        // of while the engine still runs: once it has ended, so has its group. The engine ends as its input closes with this.
+        match std.sys.IoChild.detach(move child) {
+            .Ok(_) => ()
+            .Err(e) => { let std.sys.IoDetachError { child: kept, .. } = move e; std.sys.IoChild.abort(move kept) }
+        }
+        return why
+    }
     // Closing its input asks the engine to finish up.
     child.close_stdin()
     let rest = std.bytes.Bytes.new()
-    let _ = try child.read_within(mut rest, 800 * MS)
-    std.sys.PipeChild.abort(move child)
+    let _ = try child.read_stdout_within(mut rest, 800 * MS)
+    std.sys.IoChild.abort(move child)
     why
 }
 
 priv const STOPPED: str = "The player stopped. It’s starting again."
 
 /// Writes the engine one line. Answers whether it took it.
-priv fn say(mut child: std.sys.PipeChild, ask: sanguine.player.Ask) -> bool needs { std.sys.Process } {
+priv fn say(mut child: std.sys.IoChild, ask: sanguine.player.Ask) -> bool needs { std.sys.Process } {
     let line = ask.encode()
     line.push("\n")
     try { child.write_all(line)?; true } catch { std.sys.IoError { .. } => false }
@@ -493,9 +529,10 @@ pub fn hush(ear: std.os.Fd) needs { std.sys.Net } {
     }
 }
 
-/// Adds `fresh` to what is held and sends off every complete line.
-priv fn take_lines(mut held: std.bytes.Bytes, fresh: [u8], out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) needs { std.sys.Net } {
+/// Adds `fresh` to what is held and sends off every complete line. Answers whether one of them asks the window to leave.
+priv fn take_lines(mut held: std.bytes.Bytes, fresh: [u8], out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) -> bool needs { std.sys.Net } {
     let start: u64 = 0
+    let leaves = false
     for i in 0..fresh.len() {
         if fresh[i] != '\n' { continue }
         held.push_bytes(fresh[start..i])
@@ -503,12 +540,16 @@ priv fn take_lines(mut held: std.bytes.Bytes, fresh: [u8], out: std.sync.Channel
         // Anything that isn't one of our objects is chatter from a library.
         if held.len() > 0 && held.view_of()[0] == '{' {
             let event = try { read(held.view_of())? } catch { std.json.Bad { .. } => Option<Event>.None }
-            if move event is .Some(e) { post(out, wake, move e) }
+            if move event is .Some(e) {
+                if e is .Leave { leaves = true }
+                post(out, wake, move e)
+            }
         }
         // A page of songs is a line of 60 KB and more. What held it is let go rather than kept for the next one.
         if held.len() > LONG_LINE { held = std.bytes.Bytes.new() } else { held.clear() }
     }
     held.push_bytes(fresh[start..fresh.len()])
+    leaves
 }
 
 const LONG_LINE: u64 = 4_096

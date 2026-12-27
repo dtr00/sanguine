@@ -32,6 +32,10 @@ pub enum Msg {
     SideLeft
     /// The pointer has rested long enough for a name, if it is still on what it was on at `wait`.
     NameDue { wait: u64 }
+    /// Shows all lines of these groups of what is new, a bit for each, the first of them at `first` in its group.
+    MoreNotes { groups: u64, first: u64, here: bool, by_key: bool }
+    /// The card with what is new comes or goes.
+    NotesDue
     Minimize
     Maximize
     /// Opens or shuts the library on the left.
@@ -125,6 +129,11 @@ pub enum Msg {
     Open { playlist: u64 }
     /// Opens the home page.
     GoHome
+    /// Puts the newer version in this one's place.
+    UpdateSanguine
+    OpenReleases
+    CheckUpdates
+    LookForUpdates { on: bool }
     /// Open an album or artist by address.
     Visit { id: str, name: str, cover: str }
     /// Opens the album `id` where its song `song` is.
@@ -347,7 +356,7 @@ pub struct Hearted { pub uri: str = "", pub at: u64 = 0, pub by_key: bool = fals
 /// Whether this comes with time or from the engine, and not from the person.
 fn Msg.by_itself(m: Msg) -> bool {
     m is .Wake | .Tick | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .CoverLate | .Pace | .DialogDrawn
-        | .SearchNow(_) | .SearchRest(_) | .SearchLate(_) | .SongsWaited | .SeamDue(_) | .NameDue(_) | .MenuDue(_)
+        | .SearchNow(_) | .SearchRest(_) | .SearchLate(_) | .SongsWaited | .SeamDue(_) | .NameDue(_) | .NotesDue | .MenuDue(_)
 }
 
 /// Whether an open menu stays through this: its own messages, what comes by itself, and the pointer passing over the window.
@@ -370,7 +379,7 @@ pub struct Tip { pub words: str, pub at: ui.Rect }
 /// A part of the window that scrolls: the songs, the library, the songs coming up, the settings,
 /// those found by a search in them, a menu, its submenu and the lyrics. Home and an artist's page scroll as the songs.
 @derive(Copy, Eq, Show)
-pub enum Area { Songs, Lists, Queue, Settings, Found, Menu, More, Lyrics }
+pub enum Area { Songs, Lists, Queue, Settings, Found, Menu, More, Lyrics, Notes }
 
 /// A scroll bar in hand: how far down its strip it was when it was pressed, and is now.
 @derive(Copy, Eq, Show)
@@ -727,6 +736,17 @@ pub struct App {
     pub others: Others = Others {}
     pub watches_others: bool = false
     pub computer: sanguine.player.Computer = sanguine.player.Computer {}
+    pub update: sanguine.player.Update = sanguine.player.Update {}
+    pub update_check: sanguine.player.UpdateCheck = .None
+    /// The version that didn't start, so that this one is back.
+    pub update_back: str = ""
+    /// What its button said before, how many times that changed, and when it last did, by the window's clock.
+    pub update_was: sanguine.player.Update = sanguine.player.Update {}
+    pub update_turn: u64 = 0
+    pub update_turned: u64 = 0
+    /// The card with what is new in it, and what is unfolded of the same in the settings, for the version that runs.
+    pub notes: NotesCard = NotesCard {}
+    pub notes_here: Unfolded = Unfolded {}
     pub devices: Vec<sanguine.player.Device> = []
     /// How much room saved songs and pictures take, in bytes, once the engine has looked.
     pub stored: Option<u64> = .None
@@ -999,6 +1019,9 @@ pub fn App.engine_down(mut s: App, why: str) {
     s.drop_block_changes()
     s.others = Others {}
     s.watches_others = false
+    // The next engine knows nothing of what this one was at.
+    if s.update_check == .Looking { s.update_check = .None }
+    if s.update.step is .Downloading | .Restarting { s.take_update(sanguine.player.Update { step: .Found, version: s.update.version.clone() }) }
     if !s.inside { s.login_cut_short(why); return }
     s.faces = Set.new()
     s.key_sent = false

@@ -33,6 +33,8 @@ pub struct Settings {
     pub explicit: bool,
     /// Whether playlists made here show on the person's profile.
     pub publish: bool,
+    /// Whether newer versions of Sanguine are looked for.
+    pub updates: bool,
 }
 
 impl Default for Settings {
@@ -49,6 +51,7 @@ impl Default for Settings {
             autoplay: true,
             explicit: true,
             publish: false,
+            updates: true,
         }
     }
 }

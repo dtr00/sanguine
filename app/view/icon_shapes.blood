@@ -57,6 +57,7 @@ fn stroke_glyph(mut c: ui.canvas.Ctx, g: Glyph, o: f32, k: f32, line: ui.canvas.
         .WidthLoose => strokes(mut c, o, k, WIDTH_LOOSE_LINES, line)
         .WidthFull => strokes(mut c, o, k, WIDTH_FULL_LINES, line)
         .Again => strokes(mut c, o, k, AGAIN_LINES, line)
+        .Download => strokes(mut c, o, k, DOWNLOAD_LINES, line)
         .Info => strokes(mut c, o, k, INFO_LINES, line)
         .Alert => strokes(mut c, o, k, ALERT_LINES, line)
         .Check => strokes(mut c, o, k, CHECK_LINES, line)
@@ -624,6 +625,13 @@ const AGAIN_LINES: [f32; 56] = [
     13.5, 7.27, 13.5, 10.71, 10.81, 13.5, 7.5, 13.5, 7.5, 13.5, 4.19, 13.5, 1.5, 10.71, 1.5, 7.27, 1.5, 7.27, 1.5,
     3.92, 4.19, 1.5, 7.5, 1.5, 7.5, 1.5, 9.18, 1.5, 10.79, 2.1, 11.99, 3.14, 11.99, 3.14, 11.99, 3.14, 13.5, 4.5,
     13.5, 4.5, 13.5, 1.5, 13.5, 1.5, 13.5, 4.5, 13.5, 4.5, 13.5, 4.5, 13.5, 4.5, 10.17, 4.5, 10.17, 4.5
+];
+
+const DOWNLOAD_LINES: [f32; 64] = [
+    7.5, 9.75, 7.5, 9.75, 7.5, 2.25, 7.5, 2.25, 13.5, 9.75, 13.5, 9.75, 13.5, 12.25, 13.5, 12.25, 13.5, 12.25, 13.5,
+    12.94, 12.9, 13.5, 12.17, 13.5, 12.17, 13.5, 12.17, 13.5, 2.83, 13.5, 2.83, 13.5, 2.83, 13.5, 2.1, 13.5, 1.5,
+    12.94, 1.5, 12.25, 1.5, 12.25, 1.5, 12.25, 1.5, 9.75, 1.5, 9.75, 4.17, 6.62, 4.17, 6.62, 7.5, 9.75, 7.5, 9.75,
+    7.5, 9.75, 7.5, 9.75, 10.83, 6.62, 10.83, 6.62
 ];
 
 const INFO_LINES: [f32; 48] = [

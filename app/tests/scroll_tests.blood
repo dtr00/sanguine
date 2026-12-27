@@ -36,6 +36,7 @@ priv fn full_of(area: Area) -> App {
             s.menu.more_open = true
         }
         .Lyrics => { s = singing(true); sung_at(mut s, 0) }
+        .Notes => { s = newer(.Found); s.update.notes = sanguine.player.Notes { fixed: made_lines(60) }; s.notes.open = true; s.notes.more.groups = 4 }
     }
     s
 }
@@ -51,6 +52,7 @@ priv fn area_id(area: Area) -> ui.Id {
         .Menu => ui.key("root").child("menu").child("window").child("sheet_place").child("sheet").child("choices")
         .More => ui.key("root").child("menu").child("window").child("more_place").child("more").child("choices")
         .Lyrics => body.child("page").child("lyrics_area")
+        .Notes => notes_area_id()
     }
 }
 

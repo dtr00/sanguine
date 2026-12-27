@@ -1,9 +1,8 @@
 /// The button in the title bar for the account. `menu.blood` draws the menu under it.
 namespace sanguine
 
-/// How large the ring around the account's picture is, and the picture in it.
-const RING: f32 = 29.0
-const FACE: f32 = 21.0
+/// How large the account's picture is. The ring around it is as tall as all else in the bar.
+const FACE: f32 = 23.0
 
 /// The account's picture in a ring, or the first letter of its name until there is one. The ring makes it look
 /// like the button it is.
@@ -13,18 +12,16 @@ fn profile_button(mut v: ui.View<Msg>, s: App, k: Look) {
     let open = s.menu.open && s.menu.account
     let ring = v.style(ui.Style {
         corners: .Circle, border_w: 1.0, border: .Some(k.c.input), bg: .Some(if open { k.c.pressed } else { ui.Color.clear() }),
-        hover_bg: .Some(k.c.pressed), pressed_bg: .Some(k.c.input), hover_border: .Some(k.c.muted_foreground), inherit_hover: true,
+        hover_bg: .Some(k.c.pressed), pressed_bg: .Some(k.c.input), hover_border: .Some(k.c.muted_foreground),
     })
-    v.row("profile", ui.Box { w: .Fixed { pt: TITLE_PART }, h: .Fixed { pt: TITLE_PART }, align: .Center, justify: .Center }) { mut v =>
-        v.row("ring", ui.Box { w: .Fixed { pt: RING }, h: .Fixed { pt: RING }, align: .Center, justify: .Center, style: ring }) { mut v =>
-            if !pictured && letter == "" {
-                icon(mut v, "nobody", .Person, FACE, k.c.foreground)
-            } else if pictured {
-                picture(mut v, "art", s, s.me_cover, 0, FACE, FACE / 2.0, true)
-            } else {
-                let disc = v.style(ui.Style { bg: .Some(k.c.primary), corners: .Circle })
-                v.row("disc", ui.Box { w: .Fixed { pt: FACE }, h: .Fixed { pt: FACE }, align: .Center, justify: .Center, style: disc }) { mut v => v.text("letter", letter, k.on_primary) }
-            }
+    v.row("profile", ui.Box { w: .Fixed { pt: TITLE_PART }, h: .Fixed { pt: TITLE_PART }, align: .Center, justify: .Center, style: ring }) { mut v =>
+        if !pictured && letter == "" {
+            icon(mut v, "nobody", .Person, FACE, k.c.foreground)
+        } else if pictured {
+            picture(mut v, "art", s, s.me_cover, 0, FACE, FACE / 2.0, true)
+        } else {
+            let disc = v.style(ui.Style { bg: .Some(k.c.primary), corners: .Circle })
+            v.row("disc", ui.Box { w: .Fixed { pt: FACE }, h: .Fixed { pt: FACE }, align: .Center, justify: .Center, style: disc }) { mut v => v.text("letter", letter, k.on_primary) }
         }
     }
     v.on_click(.ToggleMenu)

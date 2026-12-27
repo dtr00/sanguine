@@ -43,6 +43,7 @@ mod songs;
 mod sound;
 mod sync;
 mod tuning;
+mod update;
 mod ws;
 
 use std::collections::HashMap;
@@ -66,6 +67,8 @@ fn tell(t: Tell) {
         line.push(b'\n');
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(&line).and_then(|_| out.flush());
+        #[cfg(feature = "update-rehearsal")]
+        update::note(&line);
     }
 }
 
@@ -428,9 +431,15 @@ fn elsewhere() -> Option<PathBuf> {
 // pool of memory of its own.
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    let args: Vec<_> = std::env::args_os().collect();
     let log = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).build();
     log::set_max_level(log.filter());
     let _ = log::set_boxed_logger(Box::new(budget::Listening(log)));
+    if let [_, what, orders] = args.as_slice()
+        && what == update::helper::ARGUMENT
+    {
+        return update::helper::finish(std::path::Path::new(orders)).await;
+    }
     let dir = data_dir();
     // Only this user may read the folder, because the saved sign-in is in it.
     let private = platform::make_private(&dir);
@@ -456,6 +465,12 @@ async fn main() {
         tell(Tell::Devices { list: platform::desktop::devices().await });
     });
     tell(Tell::Player { player: lock(&shared.player).clone() });
+    // Before anything that asks for work, which would come to nothing.
+    open_work(&shared);
+    update::begin(&shared);
+    tokio::spawn(update::watch(shared.clone()));
+    #[cfg(feature = "update-rehearsal")]
+    tokio::spawn(update::clicked(shared.clone()));
     settings::show(&shared);
     tokio::spawn(watch_desktop());
     tokio::spawn(announce_songs(shared.clone()));
@@ -464,7 +479,6 @@ async fn main() {
     if std::env::var_os("SANGUINE_NO_SOUND").is_none() && std::env::var_os("SANGUINE_NO_MEDIA_KEYS").is_none() {
         platform::media::start(shared.news.subscribe(), keys);
     }
-    open_work(&shared);
     let ending = Ending;
     part_with_free_accounts();
     // Said before anyone logs in, so the key can be fetched while the library is.
@@ -524,6 +538,7 @@ async fn main() {
             }
         };
         match ask {
+            Ask::Ready => update::started(),
             Ask::Connect => {
                 if running.is_none() {
                     let shared = shared.clone();
@@ -607,6 +622,15 @@ async fn main() {
             Ask::OpenText { path } => {
                 tokio::spawn(async move { platform::open_in_browser(&path).await });
             }
+            Ask::Update => {
+                tokio::spawn(update::run(shared.clone()));
+            }
+            Ask::CheckUpdates => {
+                tokio::spawn(update::check());
+            }
+            Ask::OpenReleases => {
+                tokio::spawn(platform::open_in_browser(update::RELEASES));
+            }
             ask => requests::answer(&shared, ask),
         }
     }
@@ -667,11 +691,13 @@ fn tell_computer(dark: Option<bool>) {
         *look
     };
     tell(Tell::Computer {
-        version: env!("CARGO_PKG_VERSION"),
+        version: update::ours().to_string(),
         offset: chrono::Local::now().offset().local_minus_utc() / 60,
         look,
         at_login: platform::desktop::at_login().unwrap_or_default(),
         notifies: cfg!(target_os = "linux"),
+        updates: update::able(),
+        notes: update::notes(),
     });
 }
 

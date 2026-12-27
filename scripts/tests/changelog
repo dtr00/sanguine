@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Checks the form of CHANGELOG.md, which the engine reads (`Notes::of` in engine/src/update/notice.rs) and releases are made from.
+
+A version is `## 0.1.0 (2026-12-31)`, newest first, and only the first may be `## Unreleased`. Its groups are `### New`,
+`### Changed` and `### Fixed`, in that order, each with lines of `- ` and at most 80 characters, and no full stop.
+"""
+import pathlib, re, sys
+
+MOST = 80
+GROUPS = ["New", "Changed", "Fixed"]
+wrong, versions, groups, empty = [], [], None, None
+
+
+def end_group(n):
+    if empty:
+        wrong.append((n, f"nothing under {empty}"))
+
+
+lines = (pathlib.Path(__file__).resolve().parents[2] / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+for n, line in enumerate(lines, 1):
+    if line.startswith("## "):
+        end_group(n)
+        if not re.fullmatch(r"## (Unreleased|\d+\.\d+\.\d+(-[a-z]+\.\d+)? \(\d{4}-\d\d-\d\d\))", line) or (line == "## Unreleased" and versions):
+            wrong.append((n, "not a version with its day"))
+        if line in versions:
+            wrong.append((n, "a version that is there already"))
+        versions.append(line)
+        groups, empty = [], None
+    elif line.startswith("#") and versions:
+        end_group(n)
+        name = line.removeprefix("### ")
+        if name not in GROUPS or [g for g in GROUPS if g in groups + [name]] != groups + [name]:
+            wrong.append((n, "not New, Changed or Fixed, or not in that order"))
+        groups.append(name)
+        empty = name
+    elif line and versions:
+        empty = None
+        if not re.fullmatch(r"- \S.*\S", line) or not groups:
+            wrong.append((n, "not a line of a group"))
+        elif len(line) - 2 > MOST:
+            wrong.append((n, f"{len(line) - 2} characters, and {MOST} is the most"))
+        elif line[-1] in ".…":
+            wrong.append((n, "ends in a full stop"))
+end_group(len(lines))
+for n, what in wrong:
+    print(f"CHANGELOG.md:{n}: {what}")
+if wrong or not versions:
+    sys.exit(1)
+print(f"{len(versions)} versions in the changelog.")

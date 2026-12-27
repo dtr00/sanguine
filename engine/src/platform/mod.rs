@@ -18,11 +18,18 @@ mod windows;
 use windows as os;
 
 mod input;
+#[cfg(unix)]
+mod unpacked;
 
 pub use input::stdin;
 #[cfg(target_os = "linux")]
 pub use linux::desktop;
+pub use os::{DOWNLOAD, NEEDED_BESIDE, OLD, SYSTEM, updatable, window_in};
+#[cfg(windows)]
+pub use os::{apart, exchange, prepare, replace, restore};
 pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_left_over, tied_to_us};
+#[cfg(unix)]
+pub use unpacked::{apart, exchange, prepare, replace, restore};
 
 /// The same for a desktop Sanguine can't ask or tell anything yet. The settings leave out what these can't do.
 #[cfg(not(target_os = "linux"))]
@@ -162,6 +169,12 @@ pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
     command
 }
 
+/// Whether both are the same folder, however they are written: a home folder may be reached through a link.
+#[cfg(not(target_os = "macos"))]
+fn same_folder(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Opens a web page. Answers whether that seems to have worked: a command still running after a few
 /// seconds has become the browser itself.
 pub async fn open_in_browser(url: &str) -> bool {
@@ -229,6 +242,26 @@ fn port_from_netstat(list: &str, pid: u32) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On Windows a program started any other way than by `quiet` flashes a terminal.
+    #[test]
+    fn every_program_is_started_out_of_sight() {
+        fn look(folder: &Path, loud: &mut Vec<String>) {
+            for file in std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()) {
+                let name = file.file_name().unwrap().to_string_lossy().into_owned();
+                if file.is_dir() {
+                    if name != "linux" {
+                        look(&file, loud);
+                    }
+                } else if name != "macos.rs" && !file.ends_with("platform/mod.rs") && std::fs::read_to_string(&file).unwrap().contains("Command::new") {
+                    loud.push(name);
+                }
+            }
+        }
+        let mut loud = Vec::new();
+        look(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut loud);
+        assert_eq!(loud, Vec::<String>::new());
+    }
 
     #[test]
     fn the_open_port_is_read_from_each_systems_list() {

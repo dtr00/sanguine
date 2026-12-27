@@ -393,6 +393,7 @@ fn App.shut_clearing(mut s: App, mut cmds: ui.Cmds<Msg>) {
 
 fn App.shut_settings(mut s: App, mut cmds: ui.Cmds<Msg>) {
     s.settings = false
+    s.notes_here = Unfolded {}
     s.slide = .None
     cmds.after(std.time.millis(0), .DialogDrawn)
 }
@@ -525,6 +526,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.name_at(id) { cmds.after(std.time.millis(NAME_WAIT_MS), .NameDue(s.name_waits)) }
         }
         .SideLeft => s.leave_side()
+        .NotesDue => s.turn_notes()
+        .MoreNotes { groups, first, here, by_key } => s.unfold_notes(groups, first, here, by_key, mut cmds)
         .NameDue(wait) => { if s.names is .Waiting && wait == s.name_waits { s.names = .First } }
         .ToggleSide => s.toggle_side()
         .DragSide { dx, x, y, stage } => s.drag_side(dx, x, y, stage)
@@ -645,6 +648,14 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.log_out()
         }
         .Open(i) => { if i < s.library.playlists.len() { s.open_new(i) } }
+        .OpenReleases => s.ask(.OpenReleases)
+        .CheckUpdates => { if s.update_check != .Looking && !(s.update.step is .Downloading | .Restarting) { s.update_check = .Looking; s.ask(.CheckUpdates) } }
+        .LookForUpdates(on) => { if s.kept.clone() is .Some(k) { k.updates = on; s.set_kept(k) } }
+        .UpdateSanguine => {
+            if !s.update.waits_for_click() { return }
+            s.take_update(sanguine.player.Update { step: .Downloading, version: s.update.version.clone() })
+            s.asks.push(.Update)
+        }
         .GoHome => { s.bar_held = false; s.go_home() }
         .Visit { id, name, cover } => {
             let i = s.reach(id, name, cover)
@@ -667,6 +678,9 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClearSearch => {
             if s.undo_side() {
                 return
+            } else if s.notes.open {
+                s.shut_notes()
+                s.notes.hidden = true
             } else if s.toast_in_focus() is .Some(_) {
                 let _ = s.shut_toast()
             } else if s.queue_drag is .Some(_) {

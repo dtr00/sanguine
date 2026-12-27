@@ -56,6 +56,38 @@ fn listening(table: &str, mine: &std::collections::HashSet<String>) -> Option<u1
     })
 }
 
+/// This system's name in the notice of a release, its download there, the folder in that, and the programs in the folder.
+pub const SYSTEM: &str = "linux-x64";
+pub const DOWNLOAD: &str = "sanguine-linux-x64.tar.gz";
+/// What the old version is called until the new one has started.
+pub const OLD: &str = ".old";
+pub const UNPACKED: &str = "Sanguine";
+pub const PROGRAMS: [&str; 2] = ["sanguine", "sanguine-engine"];
+/// What the engine needs in its own folder to run.
+pub const NEEDED_BESIDE: [&str; 0] = [];
+
+/// The folder of the copy that `exe` belongs to, if `packaging/linux/install` made it.
+pub fn updatable(exe: &Path) -> Option<PathBuf> {
+    let app = data_home().join("app");
+    (super::same_folder(exe.parent()?, &app) && cfg!(target_arch = "x86_64")).then_some(app)
+}
+
+pub fn window_in(app: &Path) -> PathBuf {
+    app.join("sanguine")
+}
+
+pub fn unpacks(file: &Path, into: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("tar");
+    command.arg("-xzf").arg(file).arg("-C").arg(into);
+    command
+}
+
+/// Zero when `a` and `b` have changed places.
+pub fn exchange_flagged(a: &std::ffi::CStr, b: &std::ffi::CStr) -> i32 {
+    // SAFETY: two strings that end in a zero and outlive the call.
+    unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_EXCHANGE) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

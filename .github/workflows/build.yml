@@ -2,8 +2,7 @@
 #
 # It runs when asked (Actions > Build > Run workflow, or `gh workflow run build.yml -f part=engine
 # -f system=windows`), for version tags, and for pushes to `ci/...` branches. It does not run on
-# every push: this is a private repository, where Windows minutes count double and macOS minutes
-# tenfold against the account's free allowance.
+# every push: run `scripts/test` before those.
 name: Build
 
 on:
@@ -64,6 +63,11 @@ jobs:
         run: cargo test --release
       - name: Build
         run: cargo build --release
+      - name: Icon, name and version (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        working-directory: .
+        run: packaging/windows/label.ps1 engine/target/release/sanguine-engine.exe
       - uses: actions/upload-artifact@v4
         with:
           name: sanguine-engine-${{ matrix.name }}
@@ -120,6 +124,10 @@ jobs:
           mkdir -p build
           # As scripts/build does on Linux, where it was measured. It needs lld, which also folds equal code.
           blood build sanguine.main --opt s${{ matrix.name == 'linux' && ' --lto full' || '' }} -o "build/sanguine${{ matrix.name == 'windows' && '.exe' || '' }}"
+      - name: Icon, name and version (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: packaging/windows/label.ps1 build/sanguine.exe
       # Both programs need this Microsoft library, which a new Windows computer may not have.
       - name: C runtime to ship beside the programs (Windows)
         if: matrix.name == 'windows'
@@ -163,16 +171,16 @@ jobs:
             cp -r packaging/fonts "$app/MacOS/"
             scripts/licenses "$app/MacOS/licenses.txt" aarch64-apple-darwin
             cp packaging/macos/Info.plist "$app/"
+            cp packaging/macos/Sanguine.icns "$app/Resources/"
             cp packaging/LICENSE-lucide.txt "$app/Resources/"
             cp packaging/macos/README.txt macos/Sanguine/
             (cd macos && zip -qry ../out/sanguine-macos-arm64.zip Sanguine)
           fi
           if [ -d parts/sanguine-window-windows ]; then
-            mkdir -p windows/Sanguine
-            cp parts/sanguine-window-windows/sanguine.exe parts/sanguine-window-windows/vcruntime140.dll parts/sanguine-engine-windows/sanguine-engine.exe packaging/windows/README.txt packaging/LICENSE-lucide.txt windows/Sanguine/
-            cp -r packaging/fonts windows/Sanguine/
-            scripts/licenses windows/Sanguine/licenses.txt x86_64-pc-windows-msvc
-            (cd windows && zip -qr ../out/sanguine-windows-x64.zip Sanguine)
+            sudo apt-get update -qq && sudo apt-get install -y -qq nsis
+            mkdir windows
+            cp parts/sanguine-window-windows/* parts/sanguine-engine-windows/* windows/
+            scripts/package-windows windows out/sanguine-windows-x64-setup.exe
           fi
           ls -la out
       - uses: actions/upload-artifact@v4
@@ -180,3 +188,18 @@ jobs:
           name: sanguine-downloads
           path: out/*
           if-no-files-found: error
+
+  installer:
+    needs: [plan, package]
+    if: ${{ contains(needs.plan.outputs.systems, 'windows') }}
+    name: installer (windows)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sanguine-downloads
+      - name: Install, update and remove
+        shell: pwsh
+        run: scripts/tests/windows-installer.ps1 ./sanguine-windows-x64-setup.exe

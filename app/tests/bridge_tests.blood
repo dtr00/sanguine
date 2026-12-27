@@ -64,8 +64,8 @@ test "the engine's lines are understood" {
     assert [p.public for p in lists] == [.Some(true), .Some(false), .None]
     let .Some(.Settings { kept, waiting, applying, volume_fixed }) = read(r#"{"t":"settings","settings":{"normalize":false,"level":"loud","device":"d","device_name":"Desk","exclusive":true,"full_volume":true,"cache_mb":500,"notify":true,"autoplay":false,"explicit":false,"publish":true},"waiting":true,"applying":false,"volume_fixed":true}"#)? else { assert false; return }
     assert kept == sanguine.player.Kept { normalize: false, level: .Loud, device: "d", device_name: "Desk", exclusive: true, full_volume: true, room: 500, notify: true, autoplay: false, explicit: false, publish: true } && waiting && !applying && volume_fixed
-    let .Some(.Computer { computer, look }) = read(r#"{"t":"computer","version":"1.2.3","look":"light","at_login":"minimized","notifies":true}"#)? else { assert false; return }
-    assert computer == sanguine.player.Computer { version: "1.2.3", at_login: .Some(.Minimized), notifies: true } && look == "light"
+    let .Some(.Computer { computer, look }) = read(r#"{"t":"computer","version":"1.2.3","look":"light","at_login":"minimized","notifies":true,"notes":{"added":["a"],"changed":[],"fixed":["b","c"]}}"#)? else { assert false; return }
+    assert computer == sanguine.player.Computer { version: "1.2.3", at_login: .Some(.Minimized), notifies: true, notes: sanguine.player.Notes { added: ["a"], fixed: ["b", "c"] } } && look == "light"
     let .Some(.Computer { computer, .. }) = read(r#"{"t":"computer","version":"1","look":"","at_login":"","notifies":false}"#)? else { assert false; return }
     assert computer.at_login is .None
     let .Some(.Quality(value)) = read(r#"{"t":"quality","value":4}"#)? else { assert false; return }

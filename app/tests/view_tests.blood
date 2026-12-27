@@ -1550,6 +1550,41 @@ test "the library's button is over the plus, and the logo over the page's edge, 
     }
 }
 
+test "the logo and the name go where the system's title bar has them, and leave no gap" {
+    let title = ui.key("root").child("title")
+    for width in [OPEN_W, LEAST_W] {
+        let s = real()
+        s.frame.titled = true
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, width, LEAST_H)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        assert w.rect_of(title.child("left").child("grip")) is .None
+        let .Some(side) = w.rect_of(title.child("side")) else { assert false; return }
+        let .Some(back) = w.rect_of(title.child("left").child("back")) else { assert false; return }
+        assert side.x + side.w / 2.0 == RAIL / 2.0 && back.x == side.x + side.w + 4.0
+    }
+}
+
+test "a Mac's buttons have nothing under them, at every zoom" {
+    let title = ui.key("root").child("title")
+    for zoomed in [70u64, 100, 160] {
+        for width in [OPEN_W, LEAST_W] {
+            let s = real()
+            s.frame.lights = true
+            s.zoomed = zoomed
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(256, width, LEAST_H)
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+            let .Some(side) = w.rect_of(title.child("side")) else { assert false; return }
+            let .Some(ahead) = w.rect_of(title.child("left").child("forward")) else { assert false; return }
+            let .Some(find) = w.rect_of(search_id()) else { assert false; return }
+            assert side.x * zoomed.to_f32() / 100.0 > LIGHTS - 1.0
+            assert side.y == 10.0
+            assert ahead.x + ahead.w < find.x && find.x == title_side(width)
+        }
+    }
+}
+
 test "a playlist's menu button fits in its header in every window, and deleting asks first" {
     let page = ui.key("root").child("body").child("page").child("header")
     for (width, queue) in [(OPEN_W, false), (OPEN_W, true), (900.0, true), (LEAST_W, false), (LEAST_W, true)] {
@@ -2524,7 +2559,7 @@ test "the title bar shows the account's picture as soon as either copy of it is 
     s.me_name = "ann"
     s.me_cover = "https://i/x"
     s.art.insert("https://i/x", ui.ImageId.none())
-    let ring = ui.key("root").child("title").child("profile").child("ring")
+    let ring = ui.key("root").child("title").child("profile")
     let sh = ui.FakeShell {}
     let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
