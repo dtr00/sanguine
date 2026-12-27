@@ -1,5 +1,5 @@
-//! The artists the person blocked. Spotify keeps them for the account, and its player takes their songs and stays silent, so it
-//! has to be known before one is asked for. The list only has addresses; who they are is looked up once someone looks at it.
+//! The artists the person blocked. Spotify keeps them for the account, and its player passes over their songs: it stays silent, or
+//! plays another song of the list. So it has to be known before one is asked for. The list only has addresses; who they are is looked up once someone looks at it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;

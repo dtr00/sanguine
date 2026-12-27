@@ -105,10 +105,32 @@ pub fn answer_here(shared: &Arc<Shared>, ask: Ask) {
 pub fn plan(shared: &Shared, ask: &Ask) -> Option<(serde_json::Value, String)> {
     let Ask::Play { context, uri, uris, at, copy, found_by } = ask else { return None };
     let uris = if found_by.is_empty() { uris.clone() } else { shared.searches.with_the_rest(found_by, uris.clone()) };
+    let (uris, at) = without_blocked(shared, uris, *at);
     // The first copy is where Spotify starts by itself.
     let row = if *copy > 0 { known_row(shared, context, uri, *copy) } else { None };
-    let song = uris.get(*at as usize).unwrap_or(uri).clone();
-    Some((playback::play(context, uri, row, uris, *at), song))
+    let song = uris.get(at as usize).unwrap_or(uri).clone();
+    Some((playback::play(context, uri, row, uris, at), song))
+}
+
+/// The songs that the player doesn't pass over, and where the one at `at` is among them. That one stays in any case. With others
+/// left in, the player may count to another song.
+fn without_blocked(shared: &Shared, uris: Vec<String>, at: u32) -> (Vec<String>, u32) {
+    let blocked = shared.blocked.ids();
+    if blocked.is_empty() {
+        return (uris, at);
+    }
+    let songs = lock(&shared.songs);
+    let plays = |uri: &str| !songs.get(uri).is_some_and(|s| blocked.contains(&s.song().artist_uri));
+    let (mut kept, mut place) = (Vec::new(), at);
+    for (i, uri) in uris.into_iter().enumerate() {
+        if i == at as usize {
+            place = kept.len() as u32;
+        } else if !plays(&uri) {
+            continue;
+        }
+        kept.push(uri);
+    }
+    (kept, place)
 }
 
 fn show_loading(shared: &Shared) {
@@ -474,6 +496,24 @@ mod tests {
 
     fn click(song: &str) -> Ask {
         Ask::Play { context: "liked".into(), uri: song.into(), uris: Vec::new(), at: 0, copy: 0, found_by: String::new() }
+    }
+
+    #[test]
+    fn a_list_of_songs_goes_without_those_of_blocked_artists_and_still_starts_at_the_chosen_one() {
+        let shared = asleep();
+        for (uri, artist) in [("a", "ann"), ("b", "bob"), ("c", "ann"), ("d", "bob")] {
+            lock(&shared.songs).learn(Song { uri: uri.into(), title: "T".into(), artist_uri: artist.into(), ..Default::default() });
+        }
+        let sent = |at: u32| {
+            let uris = ["a", "b", "c", "d", "unknown"].map(String::from).to_vec();
+            let (plan, song) = plan(&shared, &Ask::Play { context: String::new(), uri: String::new(), uris, at, copy: 0, found_by: String::new() }).unwrap();
+            (plan["uris"].clone(), plan["index"].clone(), song)
+        };
+        assert_eq!(sent(3), (json!(["a", "b", "c", "d", "unknown"]), json!(3), "d".into()));
+        shared.blocked.block("ann");
+        assert_eq!(sent(3), (json!(["b", "d", "unknown"]), json!(1), "d".into()));
+        // The chosen one stays, or another would start in its place.
+        assert_eq!(sent(2), (json!(["b", "c", "d", "unknown"]), json!(1), "c".into()));
     }
 
     /// The song a sleeping player will wake in, where in it, and how many skips follow.

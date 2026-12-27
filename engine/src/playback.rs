@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::protocol::{self, Ask, Tell};
-use crate::rules::{Jump, Rules};
+use crate::rules::Jump;
 use crate::sync::known_songs;
 use crate::{Shared, blocked, library, lock, now_ms, saved_volume, sound, tell, queue};
 
@@ -35,11 +35,16 @@ pub async fn begin(shared: &Shared, session: &Session, number: u64, plan: Value)
         Some(false) => return stopped(shared, number, "The sound isn’t ready yet. Try again in a moment."),
         None => return,
     }
-    // The player may not have heard yet that the artist was unblocked.
-    let freed = artist_of(shared, song_of(&plan)).is_some_and(|artist| shared.blocked.just_freed(&artist));
     let song = song_of(&plan).to_string();
-    let plans = vec![plan; if freed { TRIES_FREED } else { 1 }];
-    let heard = make_sound(shared, session, number, &plans, &mut turn).await;
+    let mut heard = Ok(None);
+    // Until the player hears that the artist was unblocked, it plays another song of the list in place of this one. On its own the
+    // song is silent until then.
+    if artist_of(shared, &song).is_some_and(|artist| shared.blocked.just_freed(&artist)) {
+        heard = make_sound(shared, session, number, &vec![resume(None, &song, 0); TRIES_FREED], &mut turn).await;
+    }
+    if let Ok(nap) = heard {
+        heard = make_sound(shared, session, number, &[plan], &mut turn).await.map(|later| nap.or(later));
+    }
     drop(turn);
     match heard {
         Ok(Some(nap)) => catch_up(shared, nap).await,
@@ -154,11 +159,8 @@ pub fn next(shared: &Shared, line: &sound::Line) {
     if not_there_yet(shared, 1) {
         return;
     }
-    // Those that may not play are passed over in the same go, as far as is known what comes.
-    let rules = Rules::of(shared);
-    let first = lock(&shared.queue).shown(rules.autoplay).iter().position(|q| rules.allows(&q.song)).map_or(1, |i| i as u32 + 1);
-    let far = lock(&shared.queue).way_to(first).map_or(first, |(_, far)| far);
-    if far > 1 { skip_to(shared, line, first) } else { lock(&shared.queue).send(1); line.skip(1) }
+    let far = lock(&shared.queue).way_to(1).map_or(1, |(_, far)| far);
+    if far > 1 { skip_to(shared, line, 1) } else { lock(&shared.queue).send(1); line.skip(1) }
 }
 
 struct Silent;

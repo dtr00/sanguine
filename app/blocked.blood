@@ -1,4 +1,4 @@
-/// The artists the person blocked in Spotify. Its player takes their songs and stays silent, so they are never asked for:
+/// The artists the person blocked in Spotify. Its player passes over their songs, so they are never asked for:
 /// the window says why, and unblocks the artist when the person wants that. The settings list all of them.
 namespace sanguine
 
@@ -13,8 +13,6 @@ pub enum Then {
     Nothing
     /// `song`, by the request `ask`, from the page `from` or "".
     Play { song: sanguine.library.Song, ask: sanguine.player.Ask, from: str }
-    /// The song that was at place `n` of what is coming up.
-    Coming { n: u64, uri: str, uid: str }
     /// The song in the player goes on.
     Resume
 }
@@ -43,7 +41,7 @@ const NAMED_MOST: u64 = 28
 
 fn App.is_blocked(s: App, id: str) -> bool { s.blocked.ids.contains(id) }
 
-/// Whether the player stays silent for `song`, as its artist is blocked.
+/// Whether the player passes over `song`, as its artist is blocked.
 fn App.blocks(s: App, song: sanguine.library.Song) -> bool { song.artist_uri != "" && s.is_blocked(song.artist_uri) }
 
 /// Who is blocked, as Spotify has it, or with `failed` what is known of it when some couldn't be had.
@@ -155,8 +153,8 @@ pub fn App.block_over(mut s: App, id: str, on: bool, done: bool, offline: bool, 
         let _ = try s.blocked.due.remove(i)
         if done {
             s.go_ahead(c.then, mut cmds)
-            // On to the next one that may play. One that is paused stays, and says why when it is to go on.
-            if on && s.player.busy() && s.blocks(s.player.track) { act(mut s, s.next_allowed(), mut cmds) }
+            // The player passes over their other songs. One that is paused stays, and says why when it is to go on.
+            if on && s.player.busy() && s.blocks(s.player.track) { act(mut s, .Next, mut cmds) }
             return
         }
         // What was asked for since counts.
@@ -174,12 +172,6 @@ pub fn App.block_over(mut s: App, id: str, on: bool, done: bool, offline: bool, 
     }
 }
 
-/// What goes to the first song coming up that may play. Where none is known to, the engine finds what follows.
-fn App.next_allowed(s: App) -> Msg {
-    for i in 0..s.coming() { if !s.barred(s.up_next[i].song) { return .SkipTo(i + 1) } }
-    .Next
-}
-
 /// Does what was asked for before the artist was unblocked.
 fn App.go_ahead(mut s: App, then: Then, mut cmds: ui.Cmds<Msg>) {
     match then {
@@ -190,7 +182,6 @@ fn App.go_ahead(mut s: App, then: Then, mut cmds: ui.Cmds<Msg>) {
             s.ask_play(ask.clone())
             if from == "" { s.playing_from = "" } else { s.note_started(from) }
         }
-        .Coming { n, uri, uid } => { if s.queue_place(n, uri, uid) is .Some(i) { act(mut s, .SkipTo(i + 1), mut cmds) } }
         .Resume => { if !s.player.busy() { act(mut s, .Toggle, mut cmds) } }
     }
 }

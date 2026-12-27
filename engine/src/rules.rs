@@ -1,5 +1,5 @@
 //! What may play by itself: whether music goes on with suggestions once it ends, and whether explicit
-//! songs and those of blocked artists are passed over. Soloist can be told neither, so its reports are watched and it is corrected.
+//! songs, and those of artists blocked just now, are passed over. Soloist can be told neither, so its reports are watched and it is corrected.
 
 use std::collections::HashSet;
 use std::sync::atomic::Ordering::SeqCst;
@@ -22,7 +22,7 @@ const NEAR_END: u32 = 1_500;
 pub struct Rules {
     pub autoplay: bool,
     pub explicit: bool,
-    /// The addresses of artists. Soloist wouldn't play their songs anyway.
+    /// The addresses of artists. Soloist passes over their songs by itself, once it has heard that they are blocked.
     pub blocked: HashSet<String>,
 }
 

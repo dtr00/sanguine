@@ -695,8 +695,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClosePanel => s.shut_panel()
         .SkipTo(n) => {
             if n == 0 || n > s.coming() { return }
-            let next = s.up_next[n - 1].clone()
-            if s.holds_back(next.song, .Coming { n: n - 1, uri: next.song.uri.clone(), uid: next.uid.clone() }) { return }
+            if s.holds_back(s.up_next[n - 1].song, .Nothing) { return }
             // With the keys on it, it was the keyboard, and they stay in the list.
             if s.focus == s.queue_row_id(n - 1) { s.by_key = true }
             s.set_off(n - 1, PLAYS_IN, .None)

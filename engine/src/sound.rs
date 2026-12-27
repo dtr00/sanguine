@@ -1132,13 +1132,9 @@ mod tests {
             let s = Stage::set("blocked", &[("FAKE_LIST", "a ~b ~c d ~e f ~g")]).await;
             settings::choose(&s.shared, settings::Settings { autoplay: false, ..Default::default() });
             s.shared.blocked.block("spotify:artist:blocked");
-            // The player got to one by itself.
+            // This player has yet to hear of it, as the real one just after.
             on_to(&s, "d", Status::Playing).await;
-            // Next goes past it in one go, as the window shows.
-            until("what comes next", 5, || lock(&s.shared.queue).shown(false).len() == 3).await;
-            let line = lock(&s.shared.line).clone().unwrap();
-            crate::playback::next(&s.shared, &line);
-            until("f", 5, || lock(&s.shared.player).track.uri == "spotify:track:f").await;
+            on_to(&s, "f", Status::Playing).await;
             on_to(&s, "g", Status::Paused).await;
             s.clear().await;
         }

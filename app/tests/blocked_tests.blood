@@ -78,18 +78,18 @@ test "a refused unblocking puts the artist back and can be tried again with what
     }
 }
 
-test "a song in the queue is reached once its artist is unblocked, wherever it is by then" {
+test "a song in the queue, listed before its artist was blocked, says so and is left to the player" {
     let s = liked_of(true)
     s.player.track = other("now")
     s.player.status = .Playing
     s.set_queue(lined_up([other("x"), song("y")], ["context", "context"], ["1", "2"]))
     on(mut s, .SkipTo(2))
-    assert s.asks.len() == 0 && s.coming() == 2
+    assert s.asks.len() == 0 && s.coming() == 2 && said(s) == "Ann is blocked [Unblock]"
     presses_toast(mut s)
-    s.set_queue(lined_up([song("y")], ["context"], ["2"]))
+    assert s.asks == [unblocks()]
     s.asks = []
     answers(mut s, false, true)
-    assert wants(s) == [sanguine.player.Ask.SkipTo(1)]
+    assert wants(s).len() == 0 && said(s) == "Artist unblocked [Undo]"
 }
 
 test "a song that stays silent as its artist was blocked elsewhere says that instead of asking to try again" {
@@ -105,7 +105,7 @@ test "a song that stays silent as its artist was blocked elsewhere says that ins
     assert s.asks.len() == 0 && said(s) == "Ann is blocked [Unblock]"
 }
 
-test "blocking acts at once, goes on to the next song that may play, and can be undone" {
+test "blocking acts at once, goes on to the next song, and can be undone" {
     let s = liked_of(false)
     s.library.photos.insert(BY_ANN.clone(), "photo")
     s.player.track = song("a")
@@ -116,7 +116,7 @@ test "blocking acts at once, goes on to the next song that may play, and can be 
     assert s.blocks(s.library.song(s.rows[0])) && s.blocked.list == [Ban { id: BY_ANN.clone(), at: 10, name: "Ann", photo: "photo" }]
     s.asks = []
     answers(mut s, true, true)
-    assert wants(s) == [sanguine.player.Ask.SkipTo(2)] && s.player.track.uri == "bob1"
+    assert wants(s) == [sanguine.player.Ask.Next]
     // Asked for again, nothing happens.
     s.asks = []
     on(mut s, .Block { id: BY_ANN.clone(), name: "Ann" })
