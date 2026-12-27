@@ -226,7 +226,7 @@ fn dots(mut c: ui.canvas.Ctx, o: f32, scale: f32, ink: ui.Color) {
 
 /// A triangle among others, with no seam between them: on Windows and macOS the soft edges of two would let a little through.
 /// Its outer edges are hard then, too, and the line of the icon goes over those. It is moved a little, as Windows leaves out
-/// the pixels whose middle is right on an edge that two share.
+/// the pixels whose middle is right on an edge that two share, and not as far down as across, or an even slope would stay there.
 fn seamless(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, d: ui.canvas.Pt, ink: ui.Color) {
     let (x, y) = (0.017f32, 0.011f32)
     c.tri_solid(ui.canvas.Pt.new(a.x + x, a.y + y), ui.canvas.Pt.new(b.x + x, b.y + y), ui.canvas.Pt.new(d.x + x, d.y + y), ink, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA)
