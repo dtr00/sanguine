@@ -30,7 +30,7 @@ fn toast_ground_id(key: str) -> ui.Id { ui.key("root").child("toasts").child(key
 
 /// How wide toast `t` is by itself, in a window `w` wide. It is as far from both sides, on whole points.
 fn toast_wide(mut v: ui.View<Msg>, k: Look, t: Toast, w: f32) -> f32 {
-    let wide = TOAST_PAD + ICON + ICON_GAP + snug(mut v, t.says(), k.strong) + toast_end(mut v, k, t)
+    let wide = TOAST_PAD + ICON + BUTTON_GAP + snug(mut v, t.says(), k.strong) + toast_end(mut v, k, t)
     w - 2.0 * std.f32.floor((w - std.f32.min(std.f32.min(wide, TOAST_MOST), w - 2.0 * TOAST_EDGE)) / 2.0)
 }
 
@@ -96,8 +96,8 @@ fn toast_pill(mut v: ui.View<Msg>, s: App, k: Look, t: Toast, p: Pose, wide: f32
             v.row("in", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: from, top: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { opacity: says }) }) { mut v =>
                 let (glyph, ink): (Glyph, ui.Color) = match t.tone { .Done => (.Check, k.c.primary_icon), .Failed => (.Alert, k.c.destructive), .Told => (.Info, k.c.muted_foreground) }
                 icon(mut v, "icon", glyph, ICON, ink)
-                v.spacer("after", .Fixed { pt: ICON_GAP }, .Fixed { pt: 1.0 })
-                v.text_box("t", t.says(), .Fixed { pt: wide - TOAST_PAD - ICON - ICON_GAP - end }, .Fixed { pt: ONE_LINE }, k.strong)
+                v.spacer("after", .Fixed { pt: BUTTON_GAP }, .Fixed { pt: 1.0 })
+                v.text_box("t", t.says(), .Fixed { pt: wide - TOAST_PAD - ICON - BUTTON_GAP - end }, .Fixed { pt: ONE_LINE }, k.strong)
                 if t.button == "" { return }
                 v.spacer("before", .Fixed { pt: TOAST_IN }, .Fixed { pt: 1.0 })
                 v.button_box("act", t.button, .Fixed { pt: toast_button_wide(mut v, k, t) }, .Fixed { pt: TOAST_BUTTON }, k.toast_button, .TakeToast(t.id))

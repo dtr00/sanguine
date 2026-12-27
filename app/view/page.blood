@@ -172,6 +172,9 @@ fn header_buttons(mut v: ui.View<Msg>, s: App, k: Look, head: Header, left: f32)
     }
 }
 
+/// After the triangle, which ends further from the words than other icons do.
+const PLAY_GAP: f32 = BUTTON_GAP - 1.0;
+
 /// Plays what is on the page from its first song that may play, or once that is here.
 fn play_all(mut v: ui.View<Msg>, s: App, k: Look, h: f32) {
     let p = s.library.playlists[s.open]
@@ -179,10 +182,10 @@ fn play_all(mut v: ui.View<Msg>, s: App, k: Look, h: f32) {
     let words = if going { "Playing" } else { "Play" }
     let pad = v.lookup_style(k.pill).pad
     // What is beside it moves along as it gets wider.
-    let want = pad.left + ICON + ICON_GAP + snug(mut v, words, k.on_pill) + pad.right
+    let want = pad.left + ICON + PLAY_GAP + snug(mut v, words, k.on_pill) + pad.right
     let wide = std.f32.round(v.spring("play wide", want, if s.turned > 0 && v.now_ns < s.turned + TURN_NS { ui.motion.LEAD } else { AT_ONCE }))
     let at = turned(mut v, s, "play ${p.id}", going)
-    v.row("play", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: h }, gap: ICON_GAP, align: .Center, style: k.pill }) { mut v =>
+    v.row("play", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: h }, gap: PLAY_GAP, align: .Center, style: k.pill }) { mut v =>
         // The level meter moves in it while it plays, until the pointer comes.
         v.stack("sign", ui.Box { w: .Fixed { pt: ICON }, h: .Fixed { pt: ICON } }) { mut v =>
             if going { v.stack("plays", ui.Box { h: .Fixed { pt: ICON }, style: k.until_hover }) { mut v => meter(mut v, s, ICON, k.c.primary_foreground) } }
@@ -254,7 +257,7 @@ fn nothing_here(mut v: ui.View<Msg>, s: App, k: Look) {
             v.spacer("gap", .Fill, .Fixed { pt: 14.0 })
             // Less room beside the icon than after the words, as it is lighter than they are.
             let words = "Search for music"
-            v.row("find", ui.Box { w: .Hug, h: .Fixed { pt: BUTTON }, gap: 7.0, align: .Center, pad: ui.Insets { left: BUTTON_PAD - 1.0, top: 0.0, right: BUTTON_PAD + 1.0, bottom: 0.0 }, style: k.outline }) { mut v =>
+            v.row("find", ui.Box { w: .Hug, h: .Fixed { pt: BUTTON }, gap: BUTTON_GAP, align: .Center, pad: ui.Insets { left: BUTTON_PAD - 1.0, top: 0.0, right: BUTTON_PAD + 1.0, bottom: 0.0 }, style: k.outline }) { mut v =>
                 icon(mut v, "icon", .Search, ICON, k.c.muted_foreground)
                 v.text_box("t", words, .Fixed { pt: snug(mut v, words, k.strong) }, .Fixed { pt: ONE_LINE }, k.strong)
             }

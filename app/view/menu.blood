@@ -175,7 +175,7 @@ fn menu_wide(mut v: ui.View<Msg>, k: Look, items: Vec<Choice>) -> f32 {
     for item in items {
         // Why something can't be taken now is said beside all of its words.
         if item.kind == .Pick && item.dead && item.hint != "" { most = LISTS_MOST }
-        let end = if item.hint == "" { 0.0 } else { ICON_GAP + std.f32.ceil(v.measure_text(item.hint, v.lookup_style(k.hint).font)) + 1.0 + if item.busy { ICON + SPINNER_GAP } else { 0.0 } }
+        let end = if item.hint == "" { 0.0 } else { ICON_GAP + std.f32.ceil(v.measure_text(item.hint, v.lookup_style(k.hint).font)) + 1.0 + if item.busy { ICON + BUTTON_GAP } else { 0.0 } }
         let arrow: f32 = end + if item.on || item.does == Msg.OpenMore { ICON + 4.0 } else { 0.0 }
         wide = std.f32.max(wide, std.f32.ceil(v.measure_text(item.words, font)) + 1.0 + MENU_BEFORE + arrow + MENU_AFTER)
     }

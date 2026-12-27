@@ -63,7 +63,7 @@ const UPDATE_LEFT: f32 = 11.0
 const UPDATE_RIGHT: f32 = 12.0
 
 /// Between the icon and the words. The spinner has more empty room around it than the icons, so that all look as far away.
-fn sanguine.player.Update.gap(u: sanguine.player.Update) -> f32 { if u.step is .Restarting { SPINNER_GAP - 1.0 } else { SPINNER_GAP } }
+fn sanguine.player.Update.gap(u: sanguine.player.Update) -> f32 { if u.step is .Restarting { BUTTON_GAP - 1.0 } else { BUTTON_GAP } }
 
 /// How wide the button is, or 0 when there is none, whether it is only an icon, and how far it is from what it said to what
 /// it says, from 0 to 1. Below 0 it hadn't finished coming to the first.
