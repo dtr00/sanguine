@@ -145,9 +145,13 @@ async fn show_saved_to(shared: &Shared, id: &str, mut told: impl FnMut(&str, boo
         }
         name = called;
         let uris: Vec<String> = songs.iter().map(|s| s.uri.clone()).collect();
-        let mut known = lock(&shared.songs);
-        songs.into_iter().for_each(|s| known.learn(s));
-        held = show.then(|| known.written(&uris));
+        {
+            let mut known = lock(&shared.songs);
+            songs.into_iter().for_each(|s| known.learn(s));
+            held = show.then(|| known.written(&uris));
+        }
+        // The next part may be here already, and then waiting for it lets nobody else in.
+        tokio::task::yield_now().await;
     }
     // A broken file answers nothing, and the window drops what it was told of it when the list comes from Spotify.
     let saved = reading.await.ok()??;
@@ -1100,14 +1104,19 @@ mod tests {
             }
         };
         let (mut parts, mut ends) = (Vec::new(), Vec::new());
+        let mut turns_at = Vec::new();
         let told = |_: &str, first, last, songs: &[u8]| {
+            turns_at.push(turns.get());
+            // The window may take longer to read a part than the file does to give the next one, which then waits here.
+            std::thread::sleep(std::time::Duration::from_millis(20));
             parts.push(String::from_utf8(songs.to_vec()).unwrap());
             ends.push((first, last));
         };
         let saved = tokio::select! { biased; saved = show_saved_to(&shared, &id, told) => saved.unwrap(), () = others => unreachable!() };
         assert_eq!(parts.join(",").as_bytes(), songs);
         assert_eq!(ends, [(true, false), (false, false), (false, false), (false, false), (false, false), (false, true)]);
-        assert!(saved.is_still(&uris) && saved.name == "Long" && turns.get() >= 5, "{}", turns.get());
+        assert!(saved.is_still(&uris) && saved.name == "Long");
+        assert!(turns_at.is_sorted_by(|a, b| a < b), "a part followed another at once: {turns_at:?}");
         assert!(lock(&shared.shown).contains(&id));
         // Asked for again, it is only read.
         assert!(show_saved(&shared, &id).await.unwrap().is_still(&uris));
