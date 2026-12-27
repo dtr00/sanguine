@@ -36,6 +36,8 @@ pub struct Blocked {
     list: Mutex<Vec<Ban>>,
     /// Whether Spotify's own list was read, now or when it was saved.
     here: AtomicBool,
+    /// Held while they are looked up, so that nobody is twice.
+    naming: tokio::sync::Mutex<()>,
     /// When artists were unblocked here, in Unix ms.
     freed: Mutex<HashMap<String, u64>>,
 }
@@ -146,6 +148,7 @@ pub async fn read(shared: &Shared, session: &Session) -> Result<bool, library::F
 /// Looks up who they are, and first the list itself where it never came.
 pub async fn name(shared: Arc<Shared>) {
     let shared = &*shared;
+    let _one = shared.blocked.naming.lock().await;
     let named = async {
         let session = shared.session_soon().await.ok_or("no connection to Spotify")?;
         if !shared.blocked.here.load(SeqCst) {

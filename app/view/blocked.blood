@@ -50,7 +50,7 @@ fn ban_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, b: Ban, last: bool) {
     let blocked = s.is_blocked(b.id)
     let note = s.blocked.notes.lookup(b.id) ?? ""
     let second = if note != "" { note } else if !blocked { "Unblocked" } else if b.at > 0 { "Blocked ${day_text(b.at, s.computer.offset)}" } else { "" }
-    let due = !named && !b.gone && !s.blocked.failed
+    let due = blocked && !named && !b.gone && !s.blocked.failed
     v.col_ix(i, ui.Box { h: .Fixed { pt: if last { BAN_ROW - 1.0 } else { BAN_ROW } } }) { mut v =>
         v.row("line", ui.Box { h: .Fixed { pt: BAN_ROW - 1.0 }, gap: 18.0, align: .Center }) { mut v =>
             v.row("who", ui.Box { h: .Fill, gap: CELL_GAP, align: .Center, style: if named { k.ban } else { ui.StyleId.none() } }) { mut v =>

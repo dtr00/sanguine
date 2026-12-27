@@ -317,8 +317,7 @@ fn App.list_choices(s: App, i: u64) -> Vec<Choice> {
     }
     if s.addable(i) { does.push(choice(.Keep, "Add to library", .KeepList { id: p.id.clone(), on: true })) }
     if s.keepable(i) && !p.visiting { does.push(choice(.Unkeep, "Remove from library", .KeepList { id: p.id.clone(), on: false })) }
-    for c in s.block_choice(p.id, p.name, false) { ends.push(c.clone()) }
-    grouped([does, radio_choice(p.id, p.name), copy_choice(p.id), ends])
+    grouped([does, radio_choice(p.id, p.name), copy_choice(p.id), ends, s.block_choice(p.id, p.name, false)])
 }
 
 fn App.page_choices(s: App, id: str, name: str, cover: str) -> Vec<Choice> {

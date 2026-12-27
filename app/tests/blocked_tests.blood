@@ -17,7 +17,7 @@ priv fn liked_of(on: bool) -> App {
 }
 
 /// The engine is done with the change.
-priv fn answers(mut s: App, blocks: bool, done: bool, offline: bool = false) { on(mut s, .BlockOver { id: BY_ANN.clone(), on: blocks, done, offline }) }
+priv fn answers(mut s: App, blocks: bool, done: bool, offline: bool = false) { s.block_over(BY_ANN, blocks, done, offline) }
 
 priv fn presses_toast(mut s: App) { on(mut s, .TakeToast(s.toasts.list[s.toasts.list.len() - 1].id)) }
 
@@ -308,6 +308,34 @@ test "who they are is asked for once while their list is open, and again when it
     s.asks = []
     s.want_names()
     assert s.asks.len() == 0
+}
+
+test "one who is unblocked before their name came isn't asked about for ever" {
+    let s = liked_of(false)
+    s.set_blocked([Ban { id: BY_ANN.clone(), at: 5 }], true, false)
+    on(mut s, .OpenSettings)
+    on(mut s, .ShowSettings(.Blocked))
+    s.want_names()
+    on(mut s, .Unblock { id: BY_ANN.clone(), then: .Nothing })
+    answers(mut s, false, true)
+    s.asks = []
+    for _ in 0..3 { s.set_blocked([], true, false); s.want_names() }
+    assert s.asks.len() == 0 && s.blocked.list.len() == 1
+}
+
+test "Spotify's answer leaves what the person did meanwhile alone" {
+    let s = liked_of(false)
+    s.library.playlists[1].songs = []
+    s.library.playlists[1].state = .Waiting
+    s.player.track = song("a")
+    s.player.status = .Playing
+    on(mut s, .Block { id: BY_ANN.clone(), name: "Ann" })
+    on(mut s, .PlayList { id: "m", name: "", cover: "" })
+    on(mut s, .OpenMenu { about: .Row(1), x: 1.0, y: 1.0, above: 1.0, by_key: false, from: ui.Id.none() })
+    answers(mut s, true, true)
+    assert s.play_next == "m" && s.menu.open && skips(s) == 1
+    s.add_songs("m", "", [other("z")], true, true)
+    assert s.player.track.uri == "z"
 }
 
 test "of several hundred only those on screen are drawn, and the last can be reached" {

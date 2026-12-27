@@ -108,7 +108,7 @@ fn App.settings_on(s: App, p: SettingsPage) -> Vec<Setting> {
             all.push(Setting { section: "Cache", name: "Space for saved songs", does: "Choose how much space saved songs may take.", control: .Pick(.Room) })
             if s.stored is .Some(n) { all.push(Setting { section: "Cache", name: "Saved now", does: "Songs and pictures take ${size_text(n)}.", control: .Press { words: "Clear cache", does: .AskClear } }) }
         }
-        // `view/blocked.blood` draws the list. This is for a search to find it.
+        // `view/blocked.blood` draws the list. This has the page listed, and a search find it.
         .Blocked => { if s.inside { all.push(Setting { section: "", name: "Blocked artists", does: "Unblock an artist.", control: .Nothing }) } }
         .Account => {
             if !s.inside { return [] }

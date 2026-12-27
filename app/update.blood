@@ -189,6 +189,19 @@ fn App.start_song(mut s: App, song: sanguine.library.Song, ask: sanguine.player.
     if from == "" { s.playing_from = "" } else { s.note_started(from) }
 }
 
+/// Pauses the song in the player, or has it go on, unless its artist is blocked.
+fn App.play_or_pause(mut s: App) {
+    let playing = s.player.busy()
+    // One that plays already goes on to its end.
+    if !playing && !s.explicit_off(s.player.track) && s.holds_back(s.player.track, .Resume) { return }
+    let at = s.player.position_at(s.now_ms)
+    s.player.pin(at, s.now_ms)
+    s.pending = ""
+    s.player.status = if playing { .Paused } else { .Playing }
+    s.presses.play = s.now_ms + BELIEVED_MS
+    s.ask(if playing { .Pause } else { .Resume })
+}
+
 /// Longer lists of songs aren't worth the memory.
 const AGAIN_MOST: u64 = 200
 
@@ -900,7 +913,6 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Unblock { id, then } => s.unblock(id, then)
         .Block { id, name } => s.block(id, name)
-        .BlockOver { id, on, done, offline } => s.block_over(id, on, done, offline, mut cmds)
         .OpenBlocked { id, name, cover } => { s.shut_settings(mut cmds); act(mut s, .Visit { id, name, cover }, mut cmds) }
         .RetryBlocked => s.blocked.asked = false
         .TakeKeys(id) => cmds.focus(id)
@@ -923,19 +935,11 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .HomeLate => s.home_late = true
         .PointerRests => s.guess_link()
         .Toggle => {
-            let playing = s.player.busy()
             if s.player.track.uri == "" {
                 if s.rows.len() > 0 { cmds.send(.PlayRow(s.first_row())) } else if s.showing() == .Home { s.play_list(sanguine.library.LIKED) }
                 return
             }
-            // One that plays already goes on to its end.
-            if !playing && !s.explicit_off(s.player.track) && s.holds_back(s.player.track, .Resume) { return }
-            let at = s.player.position_at(s.now_ms)
-            s.player.pin(at, s.now_ms)
-            s.pending = ""
-            s.player.status = if playing { .Paused } else { .Playing }
-            s.presses.play = s.now_ms + BELIEVED_MS
-            s.ask(if playing { .Pause } else { .Resume })
+            s.play_or_pause()
         }
         .Next => s.next_song()
         .Previous => {

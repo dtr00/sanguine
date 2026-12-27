@@ -91,7 +91,8 @@ pub fn App.want_names(mut s: App) {
     }
     if s.blocked.asked || !s.can_play() { return }
     let nameless = !s.blocked.here
-    for b in s.blocked.list { if b.name == "" && !b.gone { nameless = true } }
+    // The engine no longer knows of those just unblocked.
+    for b in s.blocked.list { if s.is_blocked(b.id) && b.name == "" && !b.gone { nameless = true } }
     if !nameless { return }
     s.blocked.asked = true
     s.blocked.failed = false
@@ -154,15 +155,15 @@ fn App.change_block(mut s: App, ban: Ban, on: bool, then: Then) {
 fn App.drop_then(mut s: App) { for c in mut s.blocked.due { c.then = .Nothing } }
 
 /// The engine made the first change to artist `id`, or couldn't: `offline` when for want of a connection.
-pub fn App.block_over(mut s: App, id: str, on: bool, done: bool, offline: bool, mut cmds: ui.Cmds<Msg>) {
+pub fn App.block_over(mut s: App, id: str, on: bool, done: bool, offline: bool) {
     for i in 0..s.blocked.due.len() {
         let c = s.blocked.due[i].clone()
         if c.ban.id != id || c.on != on { continue }
         let _ = try s.blocked.due.remove(i)
         if done {
-            s.go_ahead(c.then, mut cmds)
+            s.go_ahead(c.then)
             // The player passes over their other songs. One that is paused stays, and says why when it is to go on.
-            if on && s.player.busy() && s.blocks(s.player.track) { act(mut s, .Next, mut cmds) }
+            if on && s.player.busy() && s.blocks(s.player.track) && !s.barred_there("next") { s.next_song() }
             return
         }
         // What was asked for since counts, from where this one began.
@@ -181,11 +182,11 @@ pub fn App.block_over(mut s: App, id: str, on: bool, done: bool, offline: bool, 
 }
 
 /// Does what was asked for before the artist was unblocked.
-fn App.go_ahead(mut s: App, then: Then, mut cmds: ui.Cmds<Msg>) {
+fn App.go_ahead(mut s: App, then: Then) {
     match then {
         .Nothing => ()
         .Play { song, ask, from } => s.start_song(song, ask, from)
-        .Resume => { if !s.player.busy() { act(mut s, .Toggle, mut cmds) } }
+        .Resume => { if !s.player.busy() && s.player.track.uri != "" && !s.barred_there("play") { s.play_or_pause() } }
     }
 }
 

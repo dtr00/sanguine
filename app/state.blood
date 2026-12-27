@@ -193,8 +193,6 @@ pub enum Msg {
     Unblock { id: str, then: Then }
     /// Has the player pass over all songs of artist `id`.
     Block { id: str, name: str }
-    /// The engine did that or its opposite, or couldn't.
-    BlockOver { id: str, on: bool, done: bool, offline: bool }
     /// Opens the page of an artist in the list of those who are blocked, and looks up again who they are.
     OpenBlocked { id: str, name: str, cover: str }
     RetryBlocked
@@ -348,7 +346,7 @@ pub struct Hearted { pub uri: str = "", pub at: u64 = 0, pub by_key: bool = fals
 
 /// Whether this comes with time or from the engine, and not from the person.
 fn Msg.by_itself(m: Msg) -> bool {
-    m is .Wake | .Tick | .BlockOver { .. } | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .CoverLate | .Pace | .DialogDrawn
+    m is .Wake | .Tick | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .CoverLate | .Pace | .DialogDrawn
         | .SearchNow(_) | .SearchRest(_) | .SearchLate(_) | .SongsWaited | .SeamDue(_) | .NameDue(_) | .MenuDue(_)
 }
 

@@ -374,8 +374,9 @@ const made_of = {}, several = (a) => (putting = putting.then(() => new Promise((
 }));
 const among = (a) => say({ t: "among", asked: a.asked, lists: library.filter((l) => l.mine).map((l) => ({ id: l.id, songs: holds(l.id).length, has: new Set(holds(l.id).map((s) => s.uri).filter((u) => a.uris.includes(u))).size })) });
 const queue_song = (uri) => { const last = queue.findLastIndex((s, i) => i > at && s.from === "queue"); queue.splice((last < 0 ? at : last) + 1, 0, { ...placed(known[uri]), from: "queue" }); };
+const names = ["Small Hours", "Everything After", "Blue Room", "Postcards", "Low Light", "Field Notes", "Second Summer", "Paper Lanterns"], artists = ["Mara Vale", "The Low Tides", "Juno Park", "Cassette Club", "Oren & Finch", "Night Bakery"];
 // FAKE_BLOCKED=n artists are blocked, the first of them the one of all lists' songs, and named once that is asked for. FAKE_NO_BLOCKING=1 refuses to change that.
-const people_of = ["Ann Lee", "Mara Vale", "The Low Tides", "Juno Park", "Cassette Club", "Oren & Finch", "Night Bakery"];
+const people_of = ["Ann Lee", ...artists];
 let named = false, bans = Array.from({ length: +process.env.FAKE_BLOCKED || 0 }, (_, i) => ({ id: i ? `spotify:artist:blocked${i}` : "spotify:artist:ann", at: 1790000000 - i * 3333333, who: people_of[i % 7] }));
 const tellBlocked = () => say({ t: "blocked", here: true, failed: false, list: bans.map(({ who, ...b }, i) => (named ? { ...b, name: who, photo: cover(i * 2) } : b)) });
 const block = (a) => {
@@ -385,7 +386,6 @@ const block = (a) => {
   say({ t: "block_over", id: a.id, on: a.on, done, offline: false });
 };
 const freed = {};
-const names = ["Small Hours", "Everything After", "Blue Room", "Postcards", "Low Light", "Field Notes", "Second Summer", "Paper Lanterns"], artists = ["Mara Vale", "The Low Tides", "Juno Park", "Cassette Club", "Oren & Finch", "Night Bakery"];
 const thing = (i) => i % 3 === 1 ? { id: "spotify:artist:made" + i, name: artists[(i / 3 | 0) % 6], by: "Artist" } : i % 3 ? { id: "spotify:playlist:made" + i, name: more[i % 10], by: "Playlist" } : { id: "spotify:album:made" + i, name: names[(i / 3 | 0) % 8], by: artists[i % 6], by_uri: `spotify:artist:${artists[i % 6].replace(/ /g, "")}` };
 let plays = Array.from({ length: +(process.env.FAKE_PLAYS ?? 24) }, (_, i) => ({ ...thing(i), cover: cover(i * 2 + 100), at: Date.now() - i * 3600000, times: 2 + i * 7 % 9, started: i % 2 === 0 }));
 const tellPlays = () => say({ t: "plays", list: plays });
