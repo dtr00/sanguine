@@ -35,7 +35,7 @@ pub fn sanguine.player.Notes.count(n: sanguine.player.Notes) -> u64 { n.added.le
 fn note_groups(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, wide: f32, room: f32) -> Vec<NoteGroup> {
     let (added, changed, fixed) = (NOTES_NEW, NOTES_CHANGED, NOTES_FIXED)
     loop {
-        let all = [note_group("New", n.added, added, "new feature", "new features"), note_group("Changed", n.changed, changed, "change", "changes"), note_group("Fixed", n.fixed, fixed, "fix", "fixes")]
+        let all = [note_group("New", n.added, added, "feature", "features"), note_group("Changed", n.changed, changed, "change", "changes"), note_group("Fixed", n.fixed, fixed, "fix", "fixes")]
         let out: Vec<NoteGroup> = []
         let tall = -NOTES_GAP
         for g in all {

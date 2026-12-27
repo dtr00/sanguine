@@ -233,7 +233,7 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
     } else if kind == "update" {
         let at = c.str_or("step", "")?
         let step: sanguine.player.UpdateStep = if at == "found" { .Found } else if at == "downloading" { .Downloading } else if at == "restarting" { .Restarting } else if at == "failed" { .Failed } else { .None }
-        .Some(.Update { update: sanguine.player.Update { step, version: c.str_or("version", "")?, part: std.num.min(c.u64_or("part", 0)?, 100) } })
+        .Some(.Update { update: sanguine.player.Update { step, version: c.str_or("version", "")?, part: std.num.min(c.u64_or("part", 0)?, 99) } })
     } else if kind == "plays" {
         let out: Vec<sanguine.Play> = []
         let list = c.field("list")?

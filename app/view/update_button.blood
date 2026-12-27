@@ -1,5 +1,6 @@
-/// The button left of the profile picture that is there only when a newer Sanguine is. It keeps its width from one state
-/// to the next, and is only an icon where the bar has no room for its words.
+/// The button left of the profile picture that is there only when a newer Sanguine is. It is as wide as what it says: from
+/// one state to the next the old words go, the new ones come, and its left edge moves along. Where the bar has no room for
+/// words it is only an icon.
 namespace sanguine
 
 /// Whether a click does something: one is there, or the last try failed.
@@ -18,37 +19,96 @@ pub fn sanguine.player.Update.words(u: sanguine.player.Update) -> str {
 /// What a screen reader says, and the button where it is only an icon: with nothing beside it to say what is tried again.
 fn sanguine.player.Update.spoken(u: sanguine.player.Update) -> str { if u.step is .Failed { "Try update again" } else { u.words() } }
 
+/// How long the words that were there still show after a change.
+const UPDATE_HALF_NS: u64 = 60_000_000
+
+/// Takes in how far the newer version is now. What the button said is kept until its words are gone.
+pub fn App.take_update(mut s: App, move next: sanguine.player.Update) {
+    // Before the new words have come the old ones are still what shows, so those go on going.
+    let changes = next.step != s.update.step && !(next.step is .None) && !(s.update.step is .None)
+    if changes && s.clock >= s.update_turned + UPDATE_HALF_NS {
+        s.update_was = sanguine.player.Update { step: s.update.step, part: s.update.part }
+        s.update_turn += 1
+        s.update_turned = s.clock
+    }
+    s.update = move next
+}
+
 /// The room at its ends. An icon looks further from the edge than a word does.
 const UPDATE_LEFT: f32 = 11.0
 const UPDATE_RIGHT: f32 = 12.0
 
-/// How wide the button is with `room` for it, or 0 when there is none.
-fn update_width(mut v: ui.View<Msg>, s: App, k: Look, room: f32) -> f32 {
-    if s.update.step is .None { return 0.0 }
-    // Nothing else it says is longer.
-    let whole = UPDATE_LEFT + ICON + ICON_GAP + snug(mut v, "Update available", k.strong) + UPDATE_RIGHT
-    if whole <= room { whole } else { TITLE_PART }
+/// How wide the button is, or 0 when there is none, whether it is only an icon, and how far it is from what it said to what
+/// it says, from 0 to 1. Below 0 it hadn't finished coming to the first.
+@derive(Copy)
+struct UpdateLook { wide: f32 = 0.0, small: bool = false, way: f32 = 1.0 }
+
+fn update_look(mut v: ui.View<Msg>, s: App, k: Look, room: f32) -> UpdateLook {
+    if s.update.step is .None { return UpdateLook {} }
+    let turn = s.update_turn.to_f32()
+    let at = v.spring("update words", turn, s.pace(ui.motion.LEAD))
+    let way = if s.by_key { 1.0 } else { 1.0 - (turn - at) }
+    // The same in every state, so that it isn't an icon in one and words in another.
+    let most = update_wide(mut v, k, sanguine.player.Update { step: .Found })
+    if most > room { return UpdateLook { wide: TITLE_PART, small: true, way } }
+    let (old, new) = (if s.update_was.step is .None { 0.0 } else { update_wide(mut v, k, s.update_was) }, update_wide(mut v, k, s.update))
+    // Longer words are gone before it gets narrower.
+    let want = if way < 0.5 && old > new { old } else { new }
+    let wide = v.spring("update wide", want, s.pace(ui.motion.LEAD))
+    UpdateLook { wide: std.f32.round(if s.by_key { new } else { wide }), way }
 }
 
-fn update_button(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
-    let (words, waits) = (s.update.words(), s.update.waits_for_click())
-    let (plain, small) = (v.lookup_style(k.outline), width == TITLE_PART)
+fn update_wide(mut v: ui.View<Msg>, k: Look, u: sanguine.player.Update) -> f32 { UPDATE_LEFT + ICON + ICON_GAP + words_wide(mut v, k, u) + UPDATE_RIGHT }
+
+/// Every figure has the same room, so that counting moves nothing.
+fn words_wide(mut v: ui.View<Msg>, k: Look, u: sanguine.player.Update) -> f32 {
+    if !(u.step is .Downloading) { return snug(mut v, u.words(), k.strong) }
+    snug(mut v, "Updating", k.strong) + UPDATE_SPACE + "${u.part}".len().to_f32() * snug(mut v, "0", k.strong) + snug(mut v, "%", k.strong)
+}
+
+const UPDATE_SPACE: f32 = 4.0
+
+fn update_button(mut v: ui.View<Msg>, s: App, k: Look, look: UpdateLook) {
+    let waits = s.update.waits_for_click()
+    let plain = v.lookup_style(k.outline)
     let st = v.style(ui.Style {
-        corners: .Capsule, pad: if small { ui.Insets.zero() } else { ui.Insets { left: UPDATE_LEFT, top: 0.0, right: UPDATE_RIGHT, bottom: 0.0 } }
+        corners: .Capsule, pad: ui.Insets { left: if look.small { 0.0 } else { UPDATE_LEFT }, top: 0.0, right: 0.0, bottom: 0.0 }
         hover_bg: if waits { .Some(k.c.pressed) } else { plain.bg }, pressed_bg: if waits { .Some(k.c.input) } else { plain.bg }
         hover_border: if waits { .Some(k.c.muted_foreground) } else { plain.border }, ..plain
     })
-    v.row("update", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: TITLE_PART }, gap: ICON_GAP, align: .Center, justify: .Center, style: st }) { mut v =>
-        match s.update.step {
-            .Downloading => progress_ring(mut v, k, s.update.part)
+    v.row("update", ui.Box { w: .Fixed { pt: look.wide }, h: .Fixed { pt: TITLE_PART }, align: .Center, justify: if look.small { .Center } else { .Start }, style: st }) { mut v =>
+        if look.way < 0.5 {
+            update_says(mut v, k, s.update_was, look, ui.clamp01(1.0 - 2.0 * std.f32.abs(look.way)))
+        } else {
+            // Not before there is room for them. A figure that is added has it at the end meanwhile.
+            let fits = if look.small || look.way >= 1.0 { 1.0 } else { ui.clamp01((look.wide - update_wide(mut v, k, s.update)) / UPDATE_RIGHT + 1.0) }
+            update_says(mut v, k, s.update, look, ui.clamp01(2.0 * look.way - 1.0) * fits)
+        }
+    }
+    if waits { v.on_click(.UpdateSanguine) }
+    v.describe(if waits { 0 } else { ui.DISABLED }, s.update.spoken())
+}
+
+/// The icon and the words of one state, `ink` of them to be seen.
+fn update_says(mut v: ui.View<Msg>, k: Look, u: sanguine.player.Update, look: UpdateLook, ink: f32) {
+    let words = if u.waits_for_click() { k.strong } else { k.quiet_strong }
+    v.row("says", ui.Box { w: .Hug, h: .Fixed { pt: ONE_LINE }, gap: ICON_GAP, align: .Center, style: v.style(ui.Style { opacity: ink }) }) { mut v =>
+        match u.step {
+            .Downloading => progress_ring(mut v, k, u.part)
             .Restarting => spinner(mut v, "sign", k.c.foreground)
             .Failed => icon(mut v, "sign", .Again, ICON, k.c.destructive)
             _ => icon(mut v, "sign", .Download, ICON, k.c.primary_icon)
         }
-        if !small { v.text_box("t", words, .Fixed { pt: snug(mut v, words, k.strong) }, .Hug, if waits { k.strong } else { k.quiet_strong }) }
+        if look.small { return }
+        if !(u.step is .Downloading) { v.text_box("t", u.words(), .Fixed { pt: snug(mut v, u.words(), k.strong) }, .Hug, words); return }
+        v.row("counts", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.text_box("t", "Updating", .Fixed { pt: snug(mut v, "Updating", k.strong) + UPDATE_SPACE }, .Hug, words)
+            let (part, cell) = ("${u.part}", snug(mut v, "0", k.strong))
+            let figure = v.style(ui.Style { text_align: .Some(.Center), ..v.lookup_style(words) })
+            for i in 0..part.len() { v.row_ix(i, ui.Box { w: .Fixed { pt: cell }, h: .Hug }) { mut v => v.text_box("t", part[i..i + 1], .Fixed { pt: cell }, .Hug, figure) } }
+            v.text_box("of", "%", .Fixed { pt: snug(mut v, "%", k.strong) }, .Hug, words)
+        }
     }
-    if waits { v.on_click(.UpdateSanguine) }
-    v.describe(if waits { 0 } else { ui.DISABLED }, s.update.spoken())
 }
 
 /// A ring that fills as the download comes.

@@ -99,7 +99,7 @@ pub enum UpdateStep { None, Found, Downloading, Restarting, Failed }
 @derive(Eq, Show)
 pub struct Notes { pub added: Vec<str> = [], pub changed: Vec<str> = [], pub fixed: Vec<str> = [] }
 
-/// `part` is how much of it has come, in hundredths, and `notes` all that changed since the version that runs.
+/// `part` is how much of it has come, in hundredths and never all, as that is the next step, and `notes` all that changed since the version that runs.
 @derive(Eq, Show)
 pub struct Update { pub step: UpdateStep = .None, pub version: str = "", pub part: u64 = 0, pub notes: Notes = Notes {} }
 

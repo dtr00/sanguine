@@ -254,10 +254,19 @@ let quality = 0, set = { normalize: true, level: "normal", device: "", device_na
 const sound = () => JSON.stringify([set.normalize && set.level, set.device, set.exclusive, set.full_volume, set.cache_mb]), settings = (applying = false) => say({ t: "settings", settings: set, waiting: !applying && p.status === "playing" && sound() !== heard, applying, volume_fixed: p.status === "playing" ? fixed : set.full_volume });
 const computer = () => say({ t: "computer", version: "0.1.0", look: process.env.FAKE_LOOK || "dark", offset: -new Date().getTimezoneOffset(), at_login: login, notifies: true });
 heard = sound(); settings(); computer();
-// FAKE_UPDATE is how far a newer version is: found, downloading, restarting or failed. Fetching it takes FAKE_UPDATE_MS=n (2000).
+// FAKE_UPDATE is how far a newer version is: found, downloading, restarting or failed. Fetching it takes FAKE_UPDATE_MS=n (2000),
+// and the first FAKE_UPDATE_FAILS=n tries fail while it restarts.
 const newer = (step, part = 0) => say({ t: "update", step, version: "0.1.1", part });
 if (process.env.FAKE_UPDATE) newer(process.env.FAKE_UPDATE, 42);
-const fetch_newer = () => { let n = 0; const go = setInterval(() => { n += 5; if (n < 100) return newer("downloading", n); clearInterval(go); newer("restarting"); }, (+process.env.FAKE_UPDATE_MS || 2000) / 20); };
+let failing = +process.env.FAKE_UPDATE_FAILS || 0;
+const fetch_newer = () => {
+  let n = 0;
+  const go = setInterval(() => {
+    if (++n <= 100) return newer("downloading", n);
+    clearInterval(go); newer("restarting");
+    if (failing-- > 0) setTimeout(() => newer("failed"), 1500);
+  }, (+process.env.FAKE_UPDATE_MS || 2000) / 100);
+};
 const more = ["Late Night Drive", "Focus", "Gym", "Sunday Morning", "Road Trip", "Rainy Day", "Dinner With Friends", "Throwbacks", "New Finds", "Sleep"];
 let library = ["Morning", "Someone Else's Mix", "Discover Weekly", ...Array.from({ length: +process.env.FAKE_LISTS || 0 }, (_, i) => more[i % 10] + (i < 10 ? "" : " " + (i / 10 + 1 | 0)))].map((name, i) => ({ id: "spotify:playlist:" + i, name, cover: cover(i * 2), shown: i > 0, mine: i === 0 || (!!process.env.FAKE_MINE && i > 2), for_you: i === 2, owner: i === 0 || (process.env.FAKE_MINE && i > 2) ? "me" : i === 2 ? "spotify" : "x81k" })).map((l, i) => (l.mine ? { ...l, public: i % 2 === 1 } : l));
 // Whether someone else's playlist is public: yes, no, and not to be had, in turn. Of the account's own the library says it, and of Spotify's nobody.

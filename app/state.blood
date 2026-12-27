@@ -723,6 +723,10 @@ pub struct App {
     pub watches_others: bool = false
     pub computer: sanguine.player.Computer = sanguine.player.Computer {}
     pub update: sanguine.player.Update = sanguine.player.Update {}
+    /// What its button said before, how many times that changed, and when it last did, by the window's clock.
+    pub update_was: sanguine.player.Update = sanguine.player.Update {}
+    pub update_turn: u64 = 0
+    pub update_turned: u64 = 0
     /// Whether what is new in it shows, and what was new in the version that runs.
     pub notes_open: bool = false
     pub notes_here: sanguine.player.Notes = sanguine.player.Notes {}

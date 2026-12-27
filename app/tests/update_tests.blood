@@ -40,3 +40,67 @@ test "a click on the update button asks for the update once, and again only afte
     press(mut w, mut s, b.x + 9.0, b.y + 9.0)
     assert s.asks.len() == 2
 }
+
+/// How wide the button is once all has landed, saying `update`.
+fn landed_wide(update: sanguine.player.Update) -> f32 {
+    let s = real()
+    s.update = update.clone()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(b) = w.rect_of(update_id()) else { return 0.0 }
+    let .Some(face) = w.rect_of(profile_id()) else { return 0.0 }
+    if b.x + b.w + 4.0 != face.x { 0.0 } else { b.w }
+}
+
+fn counting_wide(part: u64) -> f32 { landed_wide(sanguine.player.Update { step: .Downloading, part }) }
+
+test "the update button is as wide as its words, right from the start, and counting doesn't move it" {
+    assert counting_wide(10) > 0.0
+    for part in [11u64, 47, 88, 99] { assert counting_wide(part) == counting_wide(10) }
+    assert counting_wide(1) == counting_wide(9) && counting_wide(1) < counting_wide(10)
+    let found = landed_wide(sanguine.player.Update { step: .Found })
+    assert found > counting_wide(10) && landed_wide(sanguine.player.Update { step: .Failed }) < counting_wide(1)
+}
+
+test "a change that comes while words are going lets those go on, and a later one starts anew" {
+    let s = newer(.Failed)
+    s.clock = 1_000_000_000
+    s.take_update(sanguine.player.Update { step: .Downloading })
+    assert s.update_turn == 1 && s.update_was.step == .Failed
+    // Counting is no change of words.
+    s.take_update(sanguine.player.Update { step: .Downloading, part: 40 })
+    assert s.update_turn == 1 && s.update.part == 40
+    s.clock += 20_000_000
+    s.take_update(sanguine.player.Update { step: .Restarting })
+    assert s.update_turn == 1 && s.update_was.step == .Failed && s.update.step == .Restarting
+    s.clock += 500_000_000
+    s.take_update(sanguine.player.Update { step: .Failed })
+    assert s.update_turn == 2 && s.update_was.step == .Restarting
+}
+
+fn made_lines(n: u64) -> Vec<str> { ["Line $i" for i in 0..n] }
+
+test "what is new shows features before fixes, counts what it leaves out, and fits the window" {
+    let full: ([u64; 3], [str; 3]) = ([5u64, 2, 2], ["2 more features", "1 more change", "4 more fixes"])
+    let low: ([u64; 3], [str; 3]) = ([5u64, 0, 0], ["2 more features", "3 more changes", "6 more fixes"])
+    for (height, (shown, more)) in [(OPEN_H, full), (430.0, low)] {
+        let s = newer(.Found)
+        s.update.notes = sanguine.player.Notes { added: made_lines(7), changed: made_lines(3), fixed: made_lines(6) }
+        s.notes_open = true
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, OPEN_W, height)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        let card = ui.key("root").child("notes").child("window").child("place").child("card")
+        let .Some(r) = w.rect_of(card) else { assert false; return }
+        let .Some(b) = w.rect_of(update_id()) else { assert false; return }
+        assert r.y > b.y + b.h && r.y + r.h <= height
+        let names = ["New", "Changed", "Fixed"]
+        for g in 0..3u64 {
+            let group = card.child("groups").child(names[g])
+            assert w.rect_of(group.child("more")) is .Some(_)
+            for i in 0..6u64 { assert (w.rect_of(group.index(i)) is .Some(_)) == (i < shown[g]) }
+            assert note_group("", made_lines([7u64, 3, 6][g]), shown[g], ["feature", "change", "fix"][g], ["features", "changes", "fixes"][g]).more == more[g]
+        }
+    }
+}

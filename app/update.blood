@@ -627,8 +627,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .OpenReleases => s.ask(.OpenReleases)
         .UpdateSanguine => {
             if !s.update.waits_for_click() { return }
-            s.update.step = .Downloading
-            s.update.part = 0
+            s.take_update(sanguine.player.Update { step: .Downloading, version: s.update.version.clone(), notes: s.update.notes.clone() })
             s.asks.push(.Update)
         }
         .GoHome => { s.bar_held = false; s.go_home() }
