@@ -180,11 +180,18 @@ fn subject(ask: &Ask) -> Option<&str> {
     }
 }
 
-/// Returns once every change to the account that was asked for is made, or couldn't be.
+/// How long what follows a change takes: once an artist is blocked, the window asks for the next song, and that starts.
+const FOLLOWS_WITHIN: Duration = Duration::from_secs(1);
+
+/// Returns once every change to the account that was asked for is made, or couldn't be, and what follows them is done.
 pub async fn changes_made(shared: &Shared) {
+    if !shared.known.busy() {
+        return;
+    }
     while shared.known.busy() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    tokio::time::sleep(FOLLOWS_WITHIN).await;
 }
 
 /// Makes changes to the account as they are asked for, each once the one before is done.
@@ -553,8 +560,13 @@ mod tests {
         // Without a connection it stays on its way.
         answer(&shared, Ask::Block { id: "spotify:artist:ann".into(), on: true, at: 1 });
         assert!(tokio::time::timeout(within, changes_made(&shared)).await.is_err());
-        shared.known.asked.store(0, SeqCst);
-        assert!(tokio::time::timeout(Duration::from_secs(1), changes_made(&shared)).await.is_ok());
+        let began = std::time::Instant::now();
+        let made = async {
+            tokio::time::sleep(within).await;
+            shared.known.asked.store(0, SeqCst);
+        };
+        let (_, waited) = tokio::join!(made, tokio::time::timeout(2 * FOLLOWS_WITHIN, changes_made(&shared)));
+        assert!(waited.is_ok() && began.elapsed() >= FOLLOWS_WITHIN);
     }
 
     #[test]

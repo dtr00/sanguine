@@ -8,10 +8,7 @@ fn blocked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
     let mara = "spotify:artist:Mara Vale"
     for blocked in [false, true] {
         for name in ["list", "menu", "queue", "artist", "artist-hover", "artist-dots", "album", "search", "long", "several", "after"] {
-            let s = sanguine.dev.made_up.app()
-            s.inter = true
-            s.frame.drawn_by_app = true
-            s.set_account("in", "", "")
+            let s = signed_in("", sanguine.OPEN_W, sanguine.OPEN_H)
             for i in 0..60u64 { let song = s.library.song(s.rows[i]); s.library.put(s.rows[i], sanguine.library.Song { artist_uri: "spotify:artist:${song.artist}", album_uri: "spotify:album:${song.album}", ..song }) }
             if blocked { s.set_blocked([sanguine.Ban { id: mara.clone(), name: "Mara Vale" }], true, false) }
             let found = [s.library.song(s.rows[i]) for i in 0..14u64]
@@ -57,10 +54,7 @@ fn blocked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 fn ban_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
     let ok = true
     for name in ["none", "few", "some", "many", "loading", "names", "failed", "unnamed", "gone", "undo"] {
-        let s = sanguine.dev.made_up.app()
-        s.inter = true
-        s.frame.drawn_by_app = true
-        s.set_account("in", "", "")
+        let s = signed_in("", sanguine.OPEN_W, sanguine.OPEN_H)
         s.kept = .Some(sanguine.player.Kept {})
         s.computer.version = "0.1.0"
         let people: Vec<str> = ["Mara Vale", "The Low Tides", "Juno Park", "Cassette Club", "Oren & Finch", "Night Bakery", "Sol Reyes", "Glass Orchard", "Ivy Moreau", "Kite Season", "DJ Pavement", "夜の図書館", "Maximiliana Featherstonehaugh-Cholmondeley and the Bartholomew Fitzgerald Orchestra"]
