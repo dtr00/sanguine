@@ -7,8 +7,7 @@ Sanguine for Windows (64-bit Windows 10 or 11)
 
 Keep all the files together in the same folder.
 
-A black console window may open alongside Sanguine. Leave it open while you use Sanguine: closing it
-closes Sanguine too.
+If Sanguine doesn't open, window.log and engine.log in %LOCALAPPDATA%\Sanguine say why.
 
 This build has been compiled and tested by the project's automated checks but has not yet been run
 by a person on Windows. Media keys are not hooked up on Windows yet.

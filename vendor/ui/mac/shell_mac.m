@@ -1935,12 +1935,18 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
 @end
 
 @implementation UiWinDelegate
+// In full screen a toolbar, though empty, is a strip of its own over the top of what the app draws.
+- (void)windowWillEnterFullScreen:(NSNotification *)n { ((NSWindow *)n.object).toolbar.visible = NO; }
+// Asked for before the window is back, it doesn't come.
+- (void)windowDidExitFullScreen:(NSNotification *)n { ((NSWindow *)n.object).toolbar.visible = YES; }
 - (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
+    window.toolbar.visible = YES;
     notify_fullscreen_transition_failed(
         self.shellHandle, window, @UI_MAC_WINDOW_DID_FAIL_TO_ENTER_FULLSCREEN_NOTIFICATION
     );
 }
 - (void)windowDidFailToExitFullScreen:(NSWindow *)window {
+    window.toolbar.visible = NO;
     notify_fullscreen_transition_failed(
         self.shellHandle, window, @UI_MAC_WINDOW_DID_FAIL_TO_EXIT_FULLSCREEN_NOTIFICATION
     );
@@ -3496,6 +3502,24 @@ uint64_t blood_ui_present_frame(
         if (s->metal_n < BENCH_MAX) s->metal_us[s->metal_n++] = mus;
     }
     return mus;
+}
+
+// `ui.frame_state` and `ui.frame_act`: 16 is the window's three buttons over the top left of what the app draws.
+uint64_t blood_linux_frame(uint64_t host, uint64_t act) {
+    BORROW_SHELL(s, host);
+    if (!s || s->headless || !s->window || s->is_panel) return 0;
+    @autoreleasepool {
+        NSWindow *win = s->window;
+        if (act == 1u) {
+            NSEvent *e = NSApp.currentEvent;
+            if (e && e.window == win && (NSEvent.pressedMouseButtons & 1u) != 0) [win performWindowDragWithEvent:e];
+        } else if (act == 2u) {
+            [win performMiniaturize:nil];
+        } else if (act == 3u) {
+            [win performZoom:nil];
+        }
+        return (win.styleMask & NSWindowStyleMaskFullScreen) != 0 ? 0u : 16u;
+    }
 }
 
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) {

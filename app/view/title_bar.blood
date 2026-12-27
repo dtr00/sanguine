@@ -6,9 +6,18 @@ namespace sanguine
 /// The widest the search gets.
 const FIND_W: f32 = 440.0
 
+/// The least room on each side of the search, for the buttons and the name.
+const TITLE_LEAST: f32 = 246.0
+
 /// The room on each side of the search in a window `w` wide. It is the same on both, so the search is
 /// in the middle of the window, and wider than what is in it, so there is always some bar to drag.
-fn title_side(w: f32) -> f32 { std.f32.max(std.f32.floor((w - FIND_W) / 2.0), 246.0) }
+fn title_side(w: f32) -> f32 { std.f32.max(std.f32.floor((w - FIND_W) / 2.0), TITLE_LEAST) }
+
+/// How far a Mac's three buttons reach into the bar, with the room after them. They don't zoom with it.
+const LIGHTS: f32 = 80.0
+
+/// Room over the bar's buttons, which brings their middle down to that of the Mac's.
+const LIGHTS_DOWN: f32 = 3.0
 
 /// The size of the bar's buttons, and the height of its search.
 const TITLE_PART: f32 = BUTTON
@@ -26,11 +35,14 @@ fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
     let edge = TITLE_EDGE
     let side = title_side(v.width())
     // The library's button is over the middle of its icons, and the logo over the page's edge beside them.
-    let start = (RAIL - TITLE_PART) / 2.0
+    let middle = (RAIL - TITLE_PART) / 2.0
+    let start = if s.frame.lights { std.f32.max(std.f32.round(LIGHTS * 100.0 / s.zoomed.to_f32()), middle) } else { middle }
     let after = start + TITLE_PART + gap
+    // The system's title bar has them already. Beside a Mac's buttons there is only room for them in a wide window.
+    let named = !s.frame.titled && title_side(v.width()) >= TITLE_LEAST + start - middle
     let buttons = (if s.frame.drawn_by_app { 4.0 } else { 1.0 }) * (TITLE_PART + gap)
     let bare = part == .Controls
-    v.row("title", ui.Box { h: .Fixed { pt: TITLE_H }, gap, align: .Center, pad: ui.Insets { left: start, top: 0.0, right: edge, bottom: 0.0 } }) { mut v =>
+    v.row("title", ui.Box { h: .Fixed { pt: TITLE_H }, gap, align: .Center, pad: ui.Insets { left: start, top: if s.frame.lights { LIGHTS_DOWN } else { 0.0 }, right: edge, bottom: 0.0 } }) { mut v =>
         if bare { hole(mut v, "side") } else {
             let shows = s.side_glyph(v.width())
             let open = turned(mut v, s, "side_open", shows == .SidebarOpen)
@@ -38,8 +50,10 @@ fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
             v.describe(0, spoken(shows))
         }
         v.row("left", ui.Box { w: .Fixed { pt: side - gap - after }, h: .Fill, gap, align: .Center }) { mut v =>
-            v.row("grip", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: RAIL - after, top: 0.0, right: gap, bottom: 0.0 } }) { mut v => brand(mut v, s, k, !bare) }
-            grip(mut v)
+            if named {
+                v.row("grip", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: std.f32.max(RAIL - after, 0.0), top: 0.0, right: gap, bottom: 0.0 } }) { mut v => brand(mut v, s, k, !bare) }
+                grip(mut v)
+            }
             if bare {
                 hole(mut v, "back")
                 hole(mut v, "forward")

@@ -38,6 +38,8 @@ rm -rf "$app.new"; mkdir -p "$app.new" "$(dirname "$menu")" "$(dirname "$icon")"
 cp -r "$here/sanguine" "$here/sanguine-engine" "$here/fonts" "$here/licenses.txt" "$app.new/"
 rm -rf "$app"; mv "$app.new" "$app"
 cp "$here/sanguine.svg" "$icon"
+# A desktop trusts its list of icons until this folder's date is newer, and would show a plain icon.
+touch "$share/icons/hicolor"
 ln -sf "$app/sanguine" "$HOME/.local/bin/sanguine"
 cat > "$menu" <<M
 [Desktop Entry]
@@ -48,6 +50,7 @@ Exec="$app/sanguine"
 Icon=sanguine
 Categories=AudioVideo;Audio;Player;
 Terminal=false
+StartupWMClass=sanguine
 M
 command -v update-desktop-database >/dev/null && update-desktop-database "$(dirname "$menu")" 2>/dev/null || true
 say "Sanguine installed. Open it from your app menu."

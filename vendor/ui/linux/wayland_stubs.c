@@ -1,5 +1,6 @@
 // The optional WaylandHost extension remains callable on other desktop hosts
 // and on Linux builds without the desktop development headers.
+#include <stddef.h>
 #include <stdint.h>
 #ifdef __linux__
 #include "ui_linux.h"
@@ -13,8 +14,14 @@ uint64_t blood_linux_layer_active(uint64_t handle) {
     (void)handle;
     return 0;
 }
+#if !defined(_WIN32) && !defined(__APPLE__) // these answer it themselves
 uint64_t blood_linux_frame(uint64_t handle, uint64_t act) {
     (void)handle; (void)act;
+    return 0;
+}
+#endif
+uint64_t blood_linux_icon(uint64_t handle, const uint8_t *rgba, size_t len, uint64_t side) {
+    (void)handle; (void)rgba; (void)len; (void)side;
     return 0;
 }
 #endif

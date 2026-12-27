@@ -3,7 +3,7 @@
 // coalescing event inbox, wake pipe, shared XKB key decoding, scale snapping, headless runner,
 // and public blood_linux_* / blood_ui_* entry points; delegates protocol specifics to
 // wayland_linux.c (Wayland xdg-shell + text-input-v3) and x11_linux.c (XCB + RandR).
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE // memfd_create
 #include "ui_linux.h"
 #include "../ui_ime.h"
 #include "../ui_inbox.h"
@@ -1842,6 +1842,13 @@ uint64_t blood_linux_frame(uint64_t host, uint64_t act) {
     BORROW_SHELL(s, host);
     if (s && s->kind == UI_SURFACE_XCB) return s->x11_unmapped ? 4u : 0u;
     return s && s->kind == UI_SURFACE_WAYLAND ? wayland_frame(s, act) : 0;
+}
+
+uint64_t blood_linux_icon(uint64_t host, const uint8_t *rgba, size_t len, uint64_t side) {
+    BORROW_SHELL(s, host);
+    if (!s || !rgba || side == 0 || side > 1024u || len != side * side * 4u) return 0;
+    if (s->kind == UI_SURFACE_XCB) return x11_set_icon(s, rgba, (uint32_t)side);
+    return s->kind == UI_SURFACE_WAYLAND && wayland_set_icon(s, rgba, (uint32_t)side);
 }
 
 uint64_t blood_linux_font(uint64_t host, uint64_t face, const uint8_t *spec, uint64_t spec_len, uint64_t weight) {

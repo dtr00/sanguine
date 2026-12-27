@@ -221,6 +221,24 @@ fn port_from_netstat(list: &str, pid: u32) -> Option<u16> {
 mod tests {
     use super::*;
 
+    /// On Windows a program started any other way than by `quiet` flashes a terminal.
+    #[test]
+    fn every_program_is_started_out_of_sight() {
+        fn look(folder: &Path, loud: &mut Vec<String>) {
+            for file in std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()) {
+                let name = file.file_name().unwrap().to_string_lossy().into_owned();
+                if file.is_dir() {
+                    if name != "linux" { look(&file, loud); }
+                } else if name != "macos.rs" && !file.ends_with("platform/mod.rs") && std::fs::read_to_string(&file).unwrap().contains("Command::new") {
+                    loud.push(name);
+                }
+            }
+        }
+        let mut loud = Vec::new();
+        look(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut loud);
+        assert_eq!(loud, Vec::<String>::new());
+    }
+
     #[test]
     fn the_open_port_is_read_from_each_systems_list() {
         let lsof = "COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\nsoloist 4242 me   21u  IPv4 0x1 0t0  TCP 127.0.0.1:41369 (LISTEN)\nsoloist 4242 me   23u  IPv4 0x2 0t0  TCP *:53211 (LISTEN)\n";

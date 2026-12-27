@@ -23,8 +23,10 @@
   going. Keep whatever must last between turns in `Live` (`app/main.blood`).
 - Sanguine is meant to run on Linux, macOS and Windows. Keep anything that differs between them in
   `engine/src/platform/` and `app/platform.blood`, never scattered. The only proof for macOS and
-  Windows is the GitHub build (`.github/workflows/build.yml`); it costs the owner's Actions minutes
-  (macOS tenfold, Windows double), so run it for one part and one system when that is enough.
+  Windows is the GitHub build (`.github/workflows/build.yml`); it is free, as the repository is public,
+  but takes 10 minutes, so run it for one part and one system when that is enough.
+- On Windows nothing may open a terminal, not even for a moment. Both programs are of the windowed kind, which
+  `scripts/tests/windows-programs` checks in that build, and the engine starts others only by `platform::quiet`.
 - `vendor/` is someone else's library with a short list of our changes (`vendor/README.md`). Keep that
   list true when you change anything there.
 - The sound is Spotify's Soloist, started and signed in by the engine. Playing through librespot or
