@@ -141,9 +141,17 @@ type Named = (usize, String, String);
 /// A change that can be worked out again on another list.
 enum Change {
     /// With how many of each song are to be left, once that is known: the same one may come again in the next round.
-    Remove { songs: Vec<Named>, first: u64, left: HashMap<Name, usize> },
+    Remove {
+        songs: Vec<Named>,
+        first: u64,
+        left: HashMap<Name, usize>,
+    },
     /// To just before another song, or last, once that is known.
-    Move { song: Named, to: usize, before: Option<Option<Name>> },
+    Move {
+        song: Named,
+        to: usize,
+        before: Option<Option<Name>>,
+    },
     Back(Vec<Taken>),
 }
 
@@ -184,10 +192,25 @@ impl Change {
                     }
                     let Some((_, at)) = place(&after, &seen(&after), song) else { continue };
                     let track = after.remove(at);
-                    taken.push(Taken { asked, device: device.into(), track, before: after.get(at).map(name), behind: at.checked_sub(1).map(|i| name(&after[i])), place: at, left: there - 1 });
+                    taken.push(Taken {
+                        asked,
+                        device: device.into(),
+                        track,
+                        before: after.get(at).map(name),
+                        behind: at.checked_sub(1).map(|i| name(&after[i])),
+                        place: at,
+                        left: there - 1,
+                    });
                 }
                 if left.is_empty() {
-                    *left = songs.iter().map(|(_, uri, uid)| (uri.clone(), uid.clone())).map(|what| { let n = count(&after, &what); (what, n) }).collect();
+                    *left = songs
+                        .iter()
+                        .map(|(_, uri, uid)| (uri.clone(), uid.clone()))
+                        .map(|what| {
+                            let n = count(&after, &what);
+                            (what, n)
+                        })
+                        .collect();
                 }
             }
             Change::Move { song, to, before } => {
@@ -247,7 +270,9 @@ async fn carry_out(shared: &Shared, change: &mut Change) -> Result<Vec<Taken>, F
             return Ok(out);
         }
         // With nothing new of it, it was a no.
-        if now(shared).is_some_and(|(at, now)| at == device && now.revision == theirs.revision && now.playing == theirs.playing && now.songs() == theirs.songs()) {
+        if now(shared)
+            .is_some_and(|(at, now)| at == device && now.revision == theirs.revision && now.playing == theirs.playing && now.songs() == theirs.songs())
+        {
             sent?;
             return Err("the device took the queue and shows the old one".into());
         }
@@ -326,8 +351,12 @@ pub async fn answer(shared: &Shared, ask: &Ask) {
     let named = |n: &u32, uri: &str, uid: &str| (*n as usize, uri.to_string(), uid.to_string());
     let (asked, done) = match ask {
         Ask::RemoveFromQueue { n, uri, uid, asked } => (*asked, remove(shared, vec![named(n, uri, uid)], *asked).await),
-        Ask::RemoveAllFromQueue { songs, asked } => (queue::last(songs, *asked), remove(shared, songs.iter().map(|(n, uri, uid)| named(n, uri, uid)).collect(), *asked).await),
-        Ask::MoveInQueue { n, uri, uid, to, asked } => (*asked, carry_out(shared, &mut Change::Move { song: named(n, uri, uid), to: *to as usize, before: None }).await.map(drop)),
+        Ask::RemoveAllFromQueue { songs, asked } => {
+            (queue::last(songs, *asked), remove(shared, songs.iter().map(|(n, uri, uid)| named(n, uri, uid)).collect(), *asked).await)
+        }
+        Ask::MoveInQueue { n, uri, uid, to, asked } => {
+            (*asked, carry_out(shared, &mut Change::Move { song: named(n, uri, uid), to: *to as usize, before: None }).await.map(drop))
+        }
         Ask::PlayFromQueue { n, uri, uid, asked } => (*asked, play(shared, named(n, uri, uid)).await),
         Ask::PutBack { removed, asked } => (*asked, put_back(shared, &[*removed]).await),
         Ask::PutAllBack { removed, asked } => (queue::last(removed, *asked), put_back(shared, removed).await),
@@ -412,15 +441,20 @@ async fn play(shared: &Shared, song: Named) -> Result<(), Fail> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Stage, cluster};
     use super::super::take_in;
+    use super::super::tests::{Stage, cluster};
     use super::*;
 
     /// `a +b | -x *c`: a plus was queued by hand, a star is a suggestion, a line is the mark between rounds and a minus is hidden.
     fn list(songs: &str) -> Vec<ProvidedTrack> {
         let one = |(i, s): (usize, &str)| {
             let named = s.trim_start_matches(['+', '*', '-']);
-            let mut t = ProvidedTrack { uri: format!("spotify:track:{}", named.trim_end_matches('\'')), uid: format!("u-{named}"), provider: "context".into(), ..Default::default() };
+            let mut t = ProvidedTrack {
+                uri: format!("spotify:track:{}", named.trim_end_matches('\'')),
+                uid: format!("u-{named}"),
+                provider: "context".into(),
+                ..Default::default()
+            };
             t.metadata.insert("title".into(), named.into());
             t.metadata.insert("context_index".into(), i.to_string());
             match s.chars().next() {
@@ -442,7 +476,18 @@ mod tests {
     fn words(next: &[ProvidedTrack]) -> String {
         let one = |t: &ProvidedTrack| match t.uid.strip_prefix("u-") {
             None => "|".to_string(),
-            Some(n) => format!("{}{n}", if t.metadata.contains_key("hidden") { "-" } else if t.provider == "queue" { "+" } else if t.provider == "autoplay" { "*" } else { "" }),
+            Some(n) => format!(
+                "{}{n}",
+                if t.metadata.contains_key("hidden") {
+                    "-"
+                } else if t.provider == "queue" {
+                    "+"
+                } else if t.provider == "autoplay" {
+                    "*"
+                } else {
+                    ""
+                }
+            ),
         };
         next.iter().map(one).collect::<Vec<_>>().join(" ")
     }
@@ -473,7 +518,10 @@ mod tests {
         let theirs = Theirs { next: all.clone(), previous: list("p"), revision: "7".into(), playing: Name::default() };
         let command = theirs.command(&left);
         assert_eq!((command["queue_revision"].as_str(), command["prev_tracks"].as_array().map(Vec::len)), (Some("7"), Some(1)));
-        assert_eq!(command["next_tracks"][1], json!({ "uri": "spotify:track:x", "uid": "u-x", "provider": "context", "metadata": { "title": "x", "context_index": "2", "hidden": "true" }, "removed": ["context/spotify:playlist:p"] }));
+        assert_eq!(
+            command["next_tracks"][1],
+            json!({ "uri": "spotify:track:x", "uid": "u-x", "provider": "context", "metadata": { "title": "x", "context_index": "2", "hidden": "true" }, "removed": ["context/spotify:playlist:p"] })
+        );
         assert_eq!(command["next_tracks"][2]["uri"], "spotify:delimiter");
     }
 
@@ -505,7 +553,9 @@ mod tests {
     fn a_device_took_the_queue_when_it_has_it_from_some_song_on() {
         let sent = list("a b c");
         let out = [name(&list("d")[0])];
-        for (now, yes) in [("a b c", true), ("a b c e f", true), ("b c e", true), ("a b", true), ("a b c d", false), ("a c b", false), ("d a b c", false), ("", false)] {
+        for (now, yes) in
+            [("a b c", true), ("a b c e f", true), ("b c e", true), ("a b", true), ("a b c d", false), ("a c b", false), ("d a b c", false), ("", false)]
+        {
             assert_eq!(took(&list(now), &sent, &out), yes, "{now}");
         }
         assert!(took(&list("e"), &[], &out) && took(&[], &[], &out) && !took(&list("d"), &[], &out));
@@ -527,11 +577,18 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(3)).await;
             let all = s.bodies();
             if !all.is_empty() {
-                return all.iter().map(|(to, body)| {
-                    let command = &body["command"];
-                    let Some(next) = command["next_tracks"].as_array() else { return format!("{to} {}", command["endpoint"].as_str().unwrap()) };
-                    format!("{to} {} [{}]", next.iter().map(|t| t["uid"].as_str().unwrap().trim_start_matches("u-").to_string()).collect::<Vec<_>>().join(" "), command["queue_revision"].as_str().unwrap())
-                }).collect();
+                return all
+                    .iter()
+                    .map(|(to, body)| {
+                        let command = &body["command"];
+                        let Some(next) = command["next_tracks"].as_array() else { return format!("{to} {}", command["endpoint"].as_str().unwrap()) };
+                        format!(
+                            "{to} {} [{}]",
+                            next.iter().map(|t| t["uid"].as_str().unwrap().trim_start_matches("u-").to_string()).collect::<Vec<_>>().join(" "),
+                            command["queue_revision"].as_str().unwrap()
+                        )
+                    })
+                    .collect();
             }
         }
         Vec::new()

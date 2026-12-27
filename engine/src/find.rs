@@ -427,7 +427,8 @@ mod tests {
 
     #[test]
     fn each_kind_can_be_the_best_match() {
-        let thing = |id: &str, name: &str, by: &str, cover: &str| Thing { id: id.into(), name: name.into(), by: by.into(), cover: cover.into(), ..Default::default() };
+        let thing =
+            |id: &str, name: &str, by: &str, cover: &str| Thing { id: id.into(), name: name.into(), by: by.into(), cover: cover.into(), ..Default::default() };
         assert_eq!(on_top(&[artist()]).top, Top { thing: thing("spotify:artist:a", "Ann", "Artist", "right"), ..Default::default() });
         assert_eq!(on_top(&[album()]).top, Top { thing: thing("spotify:album:x", "One", "Ann", "right"), year: 1999, kind: "ep".into() });
         assert_eq!(on_top(&[playlist()]).top, Top { thing: thing("spotify:playlist:p", "Mix", "Bob", "only"), ..Default::default() });
@@ -437,8 +438,15 @@ mod tests {
         assert_eq!(
             found.songs[0],
             Song {
-                uri: "spotify:track:1".into(), title: "Song 1".into(), artist: "Ann, Bob".into(), artist_uri: "spotify:artist:a".into(),
-                album: "One".into(), album_uri: "spotify:album:x".into(), cover: "right".into(), ms: 61_000, explicit: Some(true),
+                uri: "spotify:track:1".into(),
+                title: "Song 1".into(),
+                artist: "Ann, Bob".into(),
+                artist_uri: "spotify:artist:a".into(),
+                album: "One".into(),
+                album_uri: "spotify:album:x".into(),
+                cover: "right".into(),
+                ms: 61_000,
+                explicit: Some(true),
             }
         );
     }
@@ -461,7 +469,10 @@ mod tests {
         let top = json!({ "itemsV2": [{ "item": { "data": song("1") } }] });
         let found = read(&results(json!({ "topResultsV2": top, "tracksV2": songs, "artists": hits(&[artist()]), "albumsV2": hits(&[album(), gone.clone()]), "playlists": hits(&[gone, playlist()]) }))).unwrap();
         assert_eq!(found.songs.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Song 2", "Song 1"]);
-        assert_eq!([&found.artists, &found.albums, &found.playlists].map(|l| l.iter().map(|t| t.name.as_str()).collect::<Vec<_>>()), [["Ann"], ["One"], ["Mix"]]);
+        assert_eq!(
+            [&found.artists, &found.albums, &found.playlists].map(|l| l.iter().map(|t| t.name.as_str()).collect::<Vec<_>>()),
+            [["Ann"], ["One"], ["Mix"]]
+        );
     }
 
     #[test]
@@ -484,12 +495,22 @@ mod tests {
             }
             on_top(&[json!({ "__typename": whole["__typename"] })]);
         }
-        assert_eq!(read(&results(json!({ "topResultsV2": null, "tracksV2": { "items": null }, "artists": {}, "albumsV2": { "items": [{ "data": null }, {}] } }))), Some(Found::default()));
+        assert_eq!(
+            read(&results(json!({ "topResultsV2": null, "tracksV2": { "items": null }, "artists": {}, "albumsV2": { "items": [{ "data": null }, {}] } }))),
+            Some(Found::default())
+        );
     }
 
     #[test]
     fn an_answer_of_another_shape_is_none() {
-        for other in [json!({ "errors": [{ "message": "PersistedQueryNotFound" }] }), json!({ "data": null }), json!({ "data": { "searchV2": null } }), json!([1]), results(json!("words")), results(json!({ "artists": [1, 2] }))] {
+        for other in [
+            json!({ "errors": [{ "message": "PersistedQueryNotFound" }] }),
+            json!({ "data": null }),
+            json!({ "data": { "searchV2": null } }),
+            json!([1]),
+            results(json!("words")),
+            results(json!({ "artists": [1, 2] })),
+        ] {
             assert_eq!(read(&other), None, "{other}");
         }
     }

@@ -111,7 +111,15 @@ pub struct Budget {
 
 impl Budget {
     pub const fn new() -> Budget {
-        Budget { kept: Kept::NEW, lately: VecDeque::new(), troubles: 0, asking: 0, asked_at: 0, seen: false, hour: Counted { since: 0, guesses: 0, pictures: 0, asked: 0, refused: 0, troubles: 0 } }
+        Budget {
+            kept: Kept::NEW,
+            lately: VecDeque::new(),
+            troubles: 0,
+            asking: 0,
+            asked_at: 0,
+            seen: false,
+            hour: Counted { since: 0, guesses: 0, pictures: 0, asked: 0, refused: 0, troubles: 0 },
+        }
     }
 
     fn every(&self) -> f64 {
@@ -208,7 +216,14 @@ impl Budget {
         if now >= self.hour.since + HOUR {
             let h = std::mem::take(&mut self.hour);
             if h.since > 0 {
-                log::warn!("asked of Spotify in an hour: {} ahead of time and {} pictures, {} by the person, {} refused, {} slow or failed", h.guesses, h.pictures, h.asked, h.refused, h.troubles);
+                log::warn!(
+                    "asked of Spotify in an hour: {} ahead of time and {} pictures, {} by the person, {} refused, {} slow or failed",
+                    h.guesses,
+                    h.pictures,
+                    h.asked,
+                    h.refused,
+                    h.troubles
+                );
             }
             self.hour.since = now;
         }

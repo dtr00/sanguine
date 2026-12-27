@@ -150,7 +150,11 @@ async fn hear(mut caller: TcpStream, state: &str) -> Option<Back> {
     );
     let length = page.len();
     // The answer counts even when the browser doesn't stay to read this.
-    let _ = caller.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}").as_bytes()).await;
+    let _ = caller
+        .write_all(
+            format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}").as_bytes(),
+        )
+        .await;
     let _ = caller.shutdown().await;
     Some(back)
 }

@@ -127,9 +127,19 @@ pub async fn exchange(session: &Session, client: &str, what: &str, more: &[(&str
         ("subject_token", &ours),
     ];
     let ask = form(&[&asked[..], more].concat());
-    let (status, body) = net::send(session, "POST", "https://accounts.spotify.com/api/token", &[("Content-Type", "application/x-www-form-urlencoded"), ("User-Agent", AGENT)], ask.into_bytes()).await?;
+    let (status, body) = net::send(
+        session,
+        "POST",
+        "https://accounts.spotify.com/api/token",
+        &[("Content-Type", "application/x-www-form-urlencoded"), ("User-Agent", AGENT)],
+        ask.into_bytes(),
+    )
+    .await?;
     let reply: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    reply["access_token"].as_str().map(str::to_string).ok_or_else(|| format!("Spotify wouldn't give a pairing code ({status}): {} {}", reply["error"], reply["error_description"]).into())
+    reply["access_token"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("Spotify wouldn't give a pairing code ({status}): {} {}", reply["error"], reply["error_description"]).into())
 }
 
 /// What a Soloist takes back for the challenge it offers.

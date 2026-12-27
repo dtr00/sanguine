@@ -47,7 +47,9 @@ pub enum Act {
     /// Go this many songs on.
     Skip(u32),
     /// A suggestion nobody wants started: say nothing of it, and pause it when `tell` is set.
-    Hold { tell: bool },
+    Hold {
+        tell: bool,
+    },
     /// It has been paused. The player rests at the start of this song, the last that was wanted.
     Rest(Song),
     /// The music ended after this song: go on with ones like it.
@@ -259,7 +261,14 @@ mod tests {
 
     /// `a b *c`: a star is a suggestion.
     fn coming(songs: &str) -> Vec<Queued> {
-        songs.split_whitespace().map(|s| Queued { song: song(s.trim_start_matches('*')), from: if s.starts_with('*') { "autoplay" } else { "context" }.into(), ..Default::default() }).collect()
+        songs
+            .split_whitespace()
+            .map(|s| Queued {
+                song: song(s.trim_start_matches('*')),
+                from: if s.starts_with('*') { "autoplay" } else { "context" }.into(),
+                ..Default::default()
+            })
+            .collect()
     }
 
     fn set(autoplay: bool, explicit: bool) -> Rules {
@@ -358,7 +367,13 @@ mod tests {
             w.next(&set(on, true), &before, &at("a", Status::Idle, 0), quiet, 0)
         };
         assert_eq!(end("off", "", LONG - 200, false, true), Act::Alike(song("a")));
-        for (repeat, left, position, quiet, on) in [("off", "", LONG - 200, false, false), ("off", "", LONG - 200, true, true), ("off", "", 90_000, false, true), ("off", "b", LONG, false, true), ("context", "", LONG, false, true)] {
+        for (repeat, left, position, quiet, on) in [
+            ("off", "", LONG - 200, false, false),
+            ("off", "", LONG - 200, true, true),
+            ("off", "", 90_000, false, true),
+            ("off", "b", LONG, false, true),
+            ("context", "", LONG, false, true),
+        ] {
             assert_eq!(end(repeat, left, position, quiet, on), Act::Nothing);
         }
     }
@@ -377,7 +392,12 @@ mod tests {
     #[test]
     fn songs_of_a_blocked_artist_are_passed_over_and_one_that_plays_already_isnt() {
         let by = |uri: &str| Player { track: Song { artist_uri: "ann".into(), ..song(uri) }, ..playing(uri) };
-        let list = |uris: &str| coming(uris).into_iter().map(|q| Queued { song: Song { artist_uri: if q.song.uri.starts_with('n') { "ann" } else { "bob" }.into(), ..q.song }, ..q }).collect::<Vec<_>>();
+        let list = |uris: &str| {
+            coming(uris)
+                .into_iter()
+                .map(|q| Queued { song: Song { artist_uri: if q.song.uri.starts_with('n') { "ann" } else { "bob" }.into(), ..q.song }, ..q })
+                .collect::<Vec<_>>()
+        };
         let blocks = Rules { blocked: ["ann".to_string()].into(), ..set(false, true) };
         let mut w = Watch::default();
         w.listed(&list("n1 n2 b"), "a");

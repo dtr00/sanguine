@@ -115,9 +115,25 @@ fn changed_properties(before: &Player, now: &Player) -> Vec<(&'static str, Value
     changes
 }
 
-const ROOT_NAMES: [&str; 9] = ["CanQuit", "Fullscreen", "CanSetFullscreen", "CanRaise", "HasTrackList", "Identity", "DesktopEntry", "SupportedUriSchemes", "SupportedMimeTypes"];
-const PLAYER_NAMES: [&str; 15] =
-    ["PlaybackStatus", "LoopStatus", "Rate", "Shuffle", "Metadata", "Volume", "Position", "MinimumRate", "MaximumRate", "CanGoNext", "CanGoPrevious", "CanPlay", "CanPause", "CanSeek", "CanControl"];
+const ROOT_NAMES: [&str; 9] =
+    ["CanQuit", "Fullscreen", "CanSetFullscreen", "CanRaise", "HasTrackList", "Identity", "DesktopEntry", "SupportedUriSchemes", "SupportedMimeTypes"];
+const PLAYER_NAMES: [&str; 15] = [
+    "PlaybackStatus",
+    "LoopStatus",
+    "Rate",
+    "Shuffle",
+    "Metadata",
+    "Volume",
+    "Position",
+    "MinimumRate",
+    "MaximumRate",
+    "CanGoNext",
+    "CanGoPrevious",
+    "CanPlay",
+    "CanPause",
+    "CanSeek",
+    "CanControl",
+];
 
 /// One property of the panel as it stands, or nothing for one it doesn't have.
 fn property(interface: &str, name: &str, p: &Player) -> Option<Value> {
@@ -190,7 +206,9 @@ fn answer(bus: &Bus, call: &Message, p: &Player, keys: &UnboundedSender<Ask>) {
         (INTROSPECTABLE, "Introspect", _)
         | (PROPERTIES, "Get" | "GetAll" | "Set", _)
         | (ROOT, "Raise" | "Quit", _)
-        | (PLAYER, "Play" | "Pause" | "Stop" | "PlayPause" | "Next" | "Previous" | "Seek" | "SetPosition" | "OpenUri", _) => bus.error(call, INVALID_ARGS, "Wrong arguments"),
+        | (PLAYER, "Play" | "Pause" | "Stop" | "PlayPause" | "Next" | "Previous" | "Seek" | "SetPosition" | "OpenUri", _) => {
+            bus.error(call, INVALID_ARGS, "Wrong arguments")
+        }
         _ => bus.error(call, UNKNOWN_METHOD, "No such method"),
     }
 }
@@ -206,7 +224,9 @@ fn set(bus: &Bus, call: &Message, keys: &UnboundedSender<Ask>) {
         (PLAYER, "LoopStatus", Some(Value::Str(how))) if ["None", "Track", "Playlist"].contains(&how.as_str()) => None,
         (PLAYER, "Rate", Some(Value::F64(_))) | (ROOT, "Fullscreen", Some(Value::Bool(_))) => None,
         (PLAYER, "Volume" | "Shuffle" | "LoopStatus" | "Rate", _) | (ROOT, "Fullscreen", _) => return bus.error(call, INVALID_ARGS, "Wrong kind of value"),
-        (ROOT | PLAYER, name, _) if ROOT_NAMES.contains(&name) || PLAYER_NAMES.contains(&name) => return bus.error(call, "org.freedesktop.DBus.Error.PropertyReadOnly", "Read-only property"),
+        (ROOT | PLAYER, name, _) if ROOT_NAMES.contains(&name) || PLAYER_NAMES.contains(&name) => {
+            return bus.error(call, "org.freedesktop.DBus.Error.PropertyReadOnly", "Read-only property");
+        }
         (ROOT | PLAYER, _, _) => return bus.error(call, "org.freedesktop.DBus.Error.UnknownProperty", "No such property"),
         _ => return bus.error(call, "org.freedesktop.DBus.Error.UnknownInterface", "No such interface"),
     };
@@ -318,8 +338,25 @@ mod tests {
     }
 
     fn playing() -> Player {
-        let track = Song { uri: "spotify:track:1".into(), title: "One".into(), artist: "Ann & Bob".into(), album: "Al".into(), cover: "https://i.scdn.co/image/ab".into(), ms: 200_000, ..Default::default() };
-        Player { status: Status::Playing, track, position_ms: 1000, at_ms: crate::now_ms(), volume: 60, shuffle: true, repeat: "context".into(), ..Default::default() }
+        let track = Song {
+            uri: "spotify:track:1".into(),
+            title: "One".into(),
+            artist: "Ann & Bob".into(),
+            album: "Al".into(),
+            cover: "https://i.scdn.co/image/ab".into(),
+            ms: 200_000,
+            ..Default::default()
+        };
+        Player {
+            status: Status::Playing,
+            track,
+            position_ms: 1000,
+            at_ms: crate::now_ms(),
+            volume: 60,
+            shuffle: true,
+            repeat: "context".into(),
+            ..Default::default()
+        }
     }
 
     #[tokio::test]
@@ -332,11 +369,18 @@ mod tests {
         let Value::Dict(_, _, all) = &all[0] else { panic!("{all:?}") };
         let read = |name: &str| all.iter().find(|(k, _)| k.as_str() == Some(name)).map(|(_, v)| v.inner().clone());
         assert_eq!(all.len(), 15);
-        assert_eq!((read("PlaybackStatus"), read("LoopStatus"), read("Shuffle"), read("Volume")), (Some(Value::str("Playing")), Some(Value::str("Playlist")), Some(Value::Bool(true)), Some(Value::F64(0.6))));
+        assert_eq!(
+            (read("PlaybackStatus"), read("LoopStatus"), read("Shuffle"), read("Volume")),
+            (Some(Value::str("Playing")), Some(Value::str("Playlist")), Some(Value::Bool(true)), Some(Value::F64(0.6)))
+        );
         assert_eq!((read("CanSeek"), read("CanControl"), read("Rate")), (Some(Value::Bool(true)), Some(Value::Bool(true)), Some(Value::F64(1.0))));
         let Some(Value::Dict(_, _, about)) = read("Metadata") else { panic!() };
         let about: Vec<(&str, Value)> = about.iter().map(|(k, v)| (k.as_str().unwrap(), v.inner().clone())).collect();
-        assert!(about.contains(&("xesam:title", Value::str("One"))) && about.contains(&("mpris:length", Value::I64(200_000_000))) && about.contains(&("mpris:artUrl", Value::str("https://i.scdn.co/image/ab"))));
+        assert!(
+            about.contains(&("xesam:title", Value::str("One")))
+                && about.contains(&("mpris:length", Value::I64(200_000_000)))
+                && about.contains(&("mpris:artUrl", Value::str("https://i.scdn.co/image/ab")))
+        );
         assert!(about.contains(&("xesam:artist", Value::Array("s".into(), vec![Value::str("Ann & Bob")]))));
         // The song plays on while nothing is reported.
         let Value::I64(position) = desktop.call(get("Position")).await.unwrap()[0].inner().clone() else { panic!() };
@@ -463,7 +507,12 @@ mod tests {
         until_owner(&desktop, panel.bus.name()).await;
         let address = format!("--address={}", daemon.address);
         if let Some(all) = outside("busctl", &[&address, "--json=short", "call", NAME, PATH, PROPERTIES, "GetAll", "s", PLAYER]).await {
-            for part in [r#""PlaybackStatus":{"type":"s","data":"Playing"}"#, r#""Volume":{"type":"d","data":5.99999"#, r#""xesam:artist":{"type":"as","data":["Ann & Bob"]}"#, r#""mpris:length":{"type":"x","data":200000000}"#] {
+            for part in [
+                r#""PlaybackStatus":{"type":"s","data":"Playing"}"#,
+                r#""Volume":{"type":"d","data":5.99999"#,
+                r#""xesam:artist":{"type":"as","data":["Ann & Bob"]}"#,
+                r#""mpris:length":{"type":"x","data":200000000}"#,
+            ] {
                 assert!(all.contains(part), "{part} in {all}");
             }
             assert_eq!(outside("busctl", &[&address, "get-property", NAME, PATH, ROOT, "Identity"]).await.unwrap().trim(), r#"s "Sanguine""#);
@@ -477,9 +526,18 @@ mod tests {
         let bus = format!("--bus={}", daemon.address);
         if outside("dbus-send", &[&bus, "--print-reply", &format!("--dest={NAME}"), PATH, "org.mpris.MediaPlayer2.Player.Next"]).await.is_some() {
             assert_eq!(panel.pressed.recv().await.unwrap(), Ask::Next);
-            outside("dbus-send", &[&bus, "--print-reply", &format!("--dest={NAME}"), PATH, "org.mpris.MediaPlayer2.Player.SetPosition", "objpath:/a", "int64:3000000"]).await;
+            outside(
+                "dbus-send",
+                &[&bus, "--print-reply", &format!("--dest={NAME}"), PATH, "org.mpris.MediaPlayer2.Player.SetPosition", "objpath:/a", "int64:3000000"],
+            )
+            .await;
             assert_eq!(panel.pressed.recv().await.unwrap(), Ask::Seek { ms: 3000 });
-            let shuffle = outside("dbus-send", &[&bus, "--print-reply", &format!("--dest={NAME}"), PATH, "org.freedesktop.DBus.Properties.Get", &format!("string:{PLAYER}"), "string:Shuffle"]).await.unwrap();
+            let shuffle = outside(
+                "dbus-send",
+                &[&bus, "--print-reply", &format!("--dest={NAME}"), PATH, "org.freedesktop.DBus.Properties.Get", &format!("string:{PLAYER}"), "string:Shuffle"],
+            )
+            .await
+            .unwrap();
             assert!(shuffle.contains("boolean true"), "{shuffle}");
         }
     }

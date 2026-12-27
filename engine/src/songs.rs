@@ -103,7 +103,8 @@ impl Packed {
         let rests = [(); 7].map(|()| {
             let part = if raw & 1 << i != 0 {
                 let fixed = |n: usize| &b[at..at + n];
-                let part = if i == COVER { Part::Picture(fixed(20).try_into().unwrap_or_default()) } else { Part::Id(fixed(16).try_into().unwrap_or_default()) };
+                let part =
+                    if i == COVER { Part::Picture(fixed(20).try_into().unwrap_or_default()) } else { Part::Id(fixed(16).try_into().unwrap_or_default()) };
                 at += if i == COVER { 20 } else { 16 };
                 part
             } else {
@@ -184,7 +185,17 @@ impl<'a> Kept<'a> {
 
     pub fn song(&self) -> Song {
         let text = |i| self.text(i).to_string();
-        Song { uri: text(0), title: text(1), artist: text(2), artist_uri: text(3), album: text(4), album_uri: text(5), cover: text(6), ms: self.ms, explicit: self.explicit }
+        Song {
+            uri: text(0),
+            title: text(1),
+            artist: text(2),
+            artist_uri: text(3),
+            album: text(4),
+            album_uri: text(5),
+            cover: text(6),
+            ms: self.ms,
+            explicit: self.explicit,
+        }
     }
 }
 
@@ -315,9 +326,22 @@ mod tests {
         let odd = [
             song(7),
             Song::default(),
-            Song { uri: "spotify:local:a:b".into(), title: "Quote \" and \\ and \n and \u{1}".into(), artist: "Sigur Rós, 坂本龍一 🎹".into(), ..Default::default() },
+            Song {
+                uri: "spotify:local:a:b".into(),
+                title: "Quote \" and \\ and \n and \u{1}".into(),
+                artist: "Sigur Rós, 坂本龍一 🎹".into(),
+                ..Default::default()
+            },
             // A start alone, a start in the wrong place, and texts too long for one byte of length.
-            Song { uri: "spotify:track:".into(), artist_uri: "spotify:album:x".into(), cover: "http://i.scdn.co/image/ab".into(), title: "é".repeat(100), album: "a".repeat(20_000), ms: u32::MAX, ..Default::default() },
+            Song {
+                uri: "spotify:track:".into(),
+                artist_uri: "spotify:album:x".into(),
+                cover: "http://i.scdn.co/image/ab".into(),
+                title: "é".repeat(100),
+                album: "a".repeat(20_000),
+                ms: u32::MAX,
+                ..Default::default()
+            },
             // Real ids and a picture, kept as bytes, beside ones that only look like them.
             Song {
                 uri: "spotify:track:0DiWol3AO6WpXZgp0goxAV".into(),
@@ -327,7 +351,12 @@ mod tests {
                 cover: "https://i.scdn.co/image/ab67616d0000b273B33d49d9f22d2f9a8ad6bd59".into(),
                 ..Default::default()
             },
-            Song { uri: "spotify:track:0DiWol3AO6WpXZgp0goxA".into(), artist: "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi".into(), cover: "https://i.scdn.co/image/ab67616d0000b273b33d49d9f22d2f9a8ad6bd59".into(), ..Default::default() },
+            Song {
+                uri: "spotify:track:0DiWol3AO6WpXZgp0goxA".into(),
+                artist: "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi".into(),
+                cover: "https://i.scdn.co/image/ab67616d0000b273b33d49d9f22d2f9a8ad6bd59".into(),
+                ..Default::default()
+            },
         ];
         let mut known = Known::default();
         for s in &odd {
@@ -407,7 +436,20 @@ mod tests {
     fn five_thousand_songs_take_little_room() {
         let songs: Vec<Song> = (0..5000).map(song).collect();
         // A song as eight texts of its own, the address twice: what a table of them holds, before the table's own room.
-        let as_they_were: usize = songs.iter().map(|s| size_of::<Song>() + size_of::<String>() + 2 * s.uri.len() + s.title.len() + s.artist.len() + s.artist_uri.len() + s.album.len() + s.album_uri.len() + s.cover.len()).sum();
+        let as_they_were: usize = songs
+            .iter()
+            .map(|s| {
+                size_of::<Song>()
+                    + size_of::<String>()
+                    + 2 * s.uri.len()
+                    + s.title.len()
+                    + s.artist.len()
+                    + s.artist_uri.len()
+                    + s.album.len()
+                    + s.album_uri.len()
+                    + s.cover.len()
+            })
+            .sum();
         let (known, kept, most) = crate::counted::cost(|| {
             let mut known = Known::default();
             for s in &songs {
