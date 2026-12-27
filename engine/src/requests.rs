@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
+use std::time::Duration;
 
 use librespot_core::Session;
 use serde_json::json;
@@ -149,6 +150,28 @@ fn subject(ask: &Ask) -> Option<&str> {
         | Ask::Restore { id, .. } => Some(id),
         Ask::MovePlaylist { .. } | Ask::NewPlaylist { .. } => Some(ahead::LIBRARY),
         _ => None,
+    }
+}
+
+/// How long it may take until what follows a change is asked for: once a playlist is made, the window puts the song in it.
+const FOLLOWS_WITHIN: Duration = Duration::from_secs(1);
+
+/// Returns once every change to the account that was asked for is made, or couldn't be, and what follows had time to start.
+pub async fn changes_made(shared: &Shared) {
+    const STEP: Duration = Duration::from_millis(50);
+    // The last one may have been made just now.
+    let mut quiet = Duration::ZERO;
+    loop {
+        // The settings that Spotify keeps don't wait their turn among the other changes.
+        if shared.known.busy() || shared.tuning.busy() || shared.quality.try_lock().is_err() {
+            quiet = Duration::ZERO;
+        } else if quiet >= FOLLOWS_WITHIN {
+            return;
+        } else {
+            // More may be asked for meanwhile.
+            quiet += STEP;
+        }
+        tokio::time::sleep(STEP).await;
     }
 }
 
@@ -631,6 +654,56 @@ mod tests {
             true,
         );
         assert_eq!(names(&queue.shown(true)), "cqdb");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_update_waits_for_a_like_that_is_on_its_way_and_what_follows() {
+        let shared = asleep();
+        let began = tokio::time::Instant::now();
+        // Nothing is on its way, but what follows a change made just before may be.
+        let follows = async {
+            tokio::time::sleep(FOLLOWS_WITHIN / 2).await;
+            shared.known.asked.store(1, SeqCst);
+            tokio::time::sleep(FOLLOWS_WITHIN).await;
+            shared.known.asked.store(0, SeqCst);
+        };
+        tokio::join!(follows, changes_made(&shared));
+        assert!(began.elapsed() >= 5 * FOLLOWS_WITHIN / 2, "{:?}", began.elapsed());
+        crate::open_work(&shared);
+        // Without a connection it stays on its way.
+        answer(&shared, Ask::Like { uri: "spotify:track:a".into(), on: true });
+        let changes = async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            shared.known.asked.store(0, SeqCst);
+            // Another one just after, which is over before the time for what follows the first is.
+            tokio::time::sleep(FOLLOWS_WITHIN / 2).await;
+            shared.known.asked.store(1, SeqCst);
+            tokio::time::sleep(FOLLOWS_WITHIN / 4).await;
+            shared.known.asked.store(0, SeqCst);
+            tokio::time::Instant::now()
+        };
+        let (last, ()) = tokio::join!(changes, changes_made(&shared));
+        assert!(last.elapsed() >= FOLLOWS_WITHIN, "{:?}", last.elapsed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_update_waits_for_the_settings_that_spotify_keeps() {
+        let shared = asleep();
+        crate::open_work(&shared);
+        for quality in [true, false] {
+            let account = shared.clone();
+            let change = tokio::spawn(async move {
+                if quality {
+                    crate::quality::choose(&account, 3).await;
+                } else {
+                    crate::tuning::choose(&account, crate::protocol::Tune::Gapless(true)).await;
+                }
+            });
+            tokio::task::yield_now().await;
+            // Without a connection it is given up after 30 seconds.
+            changes_made(&shared).await;
+            assert!(change.is_finished(), "quality: {quality}");
+        }
     }
 
     #[test]
