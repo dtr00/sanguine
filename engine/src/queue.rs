@@ -293,7 +293,9 @@ impl Queue {
         let mut taken = Vec::new();
         self.back.retain(|b| {
             let Some(known) = &b.known else { return true };
-            let Some(q) = all.iter().find(|q| q.song.uri == b.q.song.uri && q.from == "queue" && !known.contains(&q.uid) && !taken.contains(&&q.uid)) else { return true };
+            let Some(q) = all.iter().find(|q| q.song.uri == b.q.song.uri && q.from == "queue" && !known.contains(&q.uid) && !taken.contains(&&q.uid)) else {
+                return true;
+            };
             taken.push(&q.uid);
             moves.push(Move { song: name(q), before: b.before.clone() });
             false
@@ -387,10 +389,13 @@ impl Queue {
             }
         }
         let named = |g: &Gone| (g.n as u32, g.uri.clone(), g.uid.clone());
-        batches.into_iter().map(|(batch, songs)| match songs[..] {
-            [g] if g.asked == batch => Ask::RemoveFromQueue { n: g.n as u32, uri: g.uri.clone(), uid: g.uid.clone(), asked: g.asked },
-            _ => Ask::RemoveAllFromQueue { songs: songs.into_iter().map(named).collect(), asked: batch },
-        }).collect()
+        batches
+            .into_iter()
+            .map(|(batch, songs)| match songs[..] {
+                [g] if g.asked == batch => Ask::RemoveFromQueue { n: g.n as u32, uri: g.uri.clone(), uid: g.uid.clone(), asked: g.asked },
+                _ => Ask::RemoveAllFromQueue { songs: songs.into_iter().map(named).collect(), asked: batch },
+            })
+            .collect()
     }
 
     /// Puts back what the player still has, where it has it.
@@ -437,7 +442,11 @@ pub fn show_known(shared: &Shared) -> Vec<Queued> {
     let songs = lock(&shared.queue).shown(autoplay);
     *lock(&shared.upcoming) = Some(songs.clone());
     // A change that was under way when the music moved may end after that.
-    if others::elsewhere(shared) { others::show_queue_again(shared) } else { show(shared, songs.clone()) }
+    if others::elsewhere(shared) {
+        others::show_queue_again(shared)
+    } else {
+        show(shared, songs.clone())
+    }
     songs
 }
 
@@ -680,7 +689,9 @@ pub fn settle_returned(shared: &Arc<Shared>) {
 
 fn settle_soon(shared: &Arc<Shared>) {
     let account = shared.clone();
-    shared.spawn(async move { let _ = settle(&account).await; });
+    shared.spawn(async move {
+        let _ = settle(&account).await;
+    });
 }
 
 /// Has the player lose the songs that were removed and put the others where they go. Where that fails all is as it was. One
@@ -720,7 +731,9 @@ pub async fn settle(shared: &Shared) -> bool {
         }
         for of in stayed {
             let one = matches!(of, Ask::RemoveFromQueue { .. });
-            let (why, fix) = fix.map_or(("Playing on another device", "Change the queue there"), |fix| (if one { "Couldn’t remove the song" } else { "Couldn’t remove the songs" }, fix));
+            let (why, fix) = fix.map_or(("Playing on another device", "Change the queue there"), |fix| {
+                (if one { "Couldn’t remove the song" } else { "Couldn’t remove the songs" }, fix)
+            });
             tell(Tell::Notice { why, fix, of: Some(of) });
         }
     }
@@ -787,7 +800,13 @@ mod tests {
     /// `a b' +c *d`: a plus was queued by hand, a star is a suggestion, and marks after a name are other copies of the song.
     fn list(songs: &str) -> Vec<Queued> {
         let one = |s: &str| {
-            let from = if s.starts_with('+') { "queue" } else if s.starts_with('*') { "autoplay" } else { "context" };
+            let from = if s.starts_with('+') {
+                "queue"
+            } else if s.starts_with('*') {
+                "autoplay"
+            } else {
+                "context"
+            };
             let uid = s.trim_start_matches(['+', '*']);
             Queued { song: Song { uri: uid.trim_end_matches('\'').into(), ..Default::default() }, from: from.into(), uid: uid.into() }
         };
@@ -1116,7 +1135,12 @@ mod tests {
         assert_eq!(q.requeue(&[4, 5, 6]), ["a", "a"]);
         assert_eq!(shown(&q), "x a b a' y");
         // Queued by hand each has a place of its own, though it is the same song.
-        q.listed([list("+a").remove(0), Queued { uid: "2".into(), ..list("+a").remove(0) }].into_iter().chain(list("x b y")).collect(), Vec::new(), "now", true);
+        q.listed(
+            [list("+a").remove(0), Queued { uid: "2".into(), ..list("+a").remove(0) }].into_iter().chain(list("x b y")).collect(),
+            Vec::new(),
+            "now",
+            true,
+        );
         assert!(q.back.is_empty());
         assert_eq!(shown(&q), "x 2 b a y");
     }
@@ -1124,7 +1148,15 @@ mod tests {
     #[test]
     fn several_leave_a_sleeping_player_and_come_back() {
         let shared = Arc::new(Shared::new(librespot_core::cache::Cache::new(None::<&str>, None, None, None).unwrap(), 50));
-        let nap = |songs: &str| sound::Nap { track: Song::default(), position_ms: 0, shuffle: false, repeat: "off".into(), upcoming: list(songs), seek: None, skips: Vec::new() };
+        let nap = |songs: &str| sound::Nap {
+            track: Song::default(),
+            position_ms: 0,
+            shuffle: false,
+            repeat: "off".into(),
+            upcoming: list(songs),
+            seek: None,
+            skips: Vec::new(),
+        };
         *lock(&shared.nap) = Some(nap("+a b c d"));
         let there = || lock(&shared.nap).as_ref().unwrap().upcoming.clone();
         remove(&shared, &[(3, "d".into(), "d".into()), (1, "b".into(), "b".into()), (0, "a".into(), "a".into())], 5);

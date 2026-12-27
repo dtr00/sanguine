@@ -135,8 +135,7 @@ async fn download(shared: &Shared, url: &str, path: &std::path::Path) -> Result<
 /// Deletes the pictures downloaded longest ago once there are too many. Off to the side.
 pub fn prune() {
     let Ok(entries) = std::fs::read_dir(dir()) else { return };
-    let mut files: Vec<(std::time::SystemTime, PathBuf)> =
-        entries.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
     if files.len() <= MOST {
         return;
     }

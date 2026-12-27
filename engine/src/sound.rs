@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use crate::library::Fail;
 use crate::protocol::{Ask, Player, Queued, Song, Status, Tell};
 use crate::rules::{self, Act, Watch};
-use crate::{Shared, lock, now_ms, others, pair, platform, settings, tell, queue};
+use crate::{Shared, lock, now_ms, others, pair, platform, queue, settings, tell};
 
 /// How many coming songs are asked for: more than the player lists, which is up to 80.
 const QUEUE_ASKED: u32 = 200;
@@ -617,7 +617,15 @@ pub fn nap_of(shared: &Shared, upcoming: &[Queued]) -> Nap {
         *lock(&shared.last_play) = Some(context).filter(|c| !c.is_empty()).map(|c| json!({ "context_uri": c }));
     }
     let p = lock(&shared.player);
-    Nap { track: p.track.clone(), position_ms: place(&p, now_ms()), shuffle: p.shuffle, repeat: p.repeat.clone(), upcoming: there.map_or_else(|| upcoming.to_vec(), |t| t.0), seek: None, skips: Vec::new() }
+    Nap {
+        track: p.track.clone(),
+        position_ms: place(&p, now_ms()),
+        shuffle: p.shuffle,
+        repeat: p.repeat.clone(),
+        upcoming: there.map_or_else(|| upcoming.to_vec(), |t| t.0),
+        seek: None,
+        skips: Vec::new(),
+    }
 }
 
 /// Stops the player, noting what it was doing for when it wakes.
@@ -682,7 +690,8 @@ fn follow_rules(shared: &Arc<Shared>, watch: &mut Watch, said: &mut Player, mut 
         }
         Act::Rest(song) => {
             // As if it slept there: pressing play starts that song again, in the list it was in.
-            let nap = Nap { track: song, position_ms: 0, shuffle: next.shuffle, repeat: next.repeat.clone(), upcoming: Vec::new(), seek: None, skips: Vec::new() };
+            let nap =
+                Nap { track: song, position_ms: 0, shuffle: next.shuffle, repeat: next.repeat.clone(), upcoming: Vec::new(), seek: None, skips: Vec::new() };
             lock(&shared.nap).get_or_insert(nap);
         }
         Act::Alike(song) => {
@@ -786,7 +795,12 @@ pub fn page_of(context: &str) -> String {
 /// The songs in a list of the player's, in its order.
 fn queued(list: &Value) -> Vec<Queued> {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    list.as_array().into_iter().flatten().map(|e| Queued { song: song(&e["item"]), from: text(&e["source"]), uid: text(&e["uid"]) }).filter(|q| !q.song.uri.is_empty()).collect()
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| Queued { song: song(&e["item"]), from: text(&e["source"]), uid: text(&e["uid"]) })
+        .filter(|q| !q.song.uri.is_empty())
+        .collect()
 }
 
 fn song(item: &Value) -> Song {
@@ -817,16 +831,20 @@ mod tests {
     #[test]
     fn soloists_events_move_the_player() {
         let mut p = Player::default();
-        apply(&mut p, &json!({
-            "type": "playback_state", "status": "playing", "volume": 42,
-            "item": { "uri": "spotify:track:1", "decorations": {
-                "identity": { "name": "One" }, "playback": { "duration_ms": 9000 },
-                "creators": [{ "entity": { "uri": "spotify:artist:a", "decorations": { "identity": { "name": "A" } } } }],
-                "parent": { "entity": { "uri": "spotify:album:b", "decorations": { "identity": { "name": "B" } } } },
-                "visual_identity": { "cover": [{ "url": "s", "size": "small" }, { "url": "d", "size": "default" }] } } },
-            "position": { "position_ms": 10, "timestamp_ms": 100, "speed": 1.0 },
-            "options": { "shuffle": true, "repeat": "context" }
-        }), 500);
+        apply(
+            &mut p,
+            &json!({
+                "type": "playback_state", "status": "playing", "volume": 42,
+                "item": { "uri": "spotify:track:1", "decorations": {
+                    "identity": { "name": "One" }, "playback": { "duration_ms": 9000 },
+                    "creators": [{ "entity": { "uri": "spotify:artist:a", "decorations": { "identity": { "name": "A" } } } }],
+                    "parent": { "entity": { "uri": "spotify:album:b", "decorations": { "identity": { "name": "B" } } } },
+                    "visual_identity": { "cover": [{ "url": "s", "size": "small" }, { "url": "d", "size": "default" }] } } },
+                "position": { "position_ms": 10, "timestamp_ms": 100, "speed": 1.0 },
+                "options": { "shuffle": true, "repeat": "context" }
+            }),
+            500,
+        );
         assert_eq!((p.track.title.as_str(), p.track.artist.as_str(), p.track.album.as_str(), p.track.cover.as_str(), p.track.ms), ("One", "A", "B", "d", 9000));
         assert_eq!((p.status, p.volume, p.shuffle, p.repeat.as_str(), p.position_ms, p.at_ms), (Status::Playing, 42, true, "context", 10, 100));
         apply(&mut p, &json!({ "type": "playback_changed", "status": "paused" }), 600);
@@ -838,13 +856,20 @@ mod tests {
     #[test]
     fn coming_songs_keep_their_order_and_reason() {
         let item = |uri: &str| json!({ "uri": uri, "decorations": { "identity": { "name": "N" } } });
-        let q = queued(&json!([{ "uid": "1", "source": "queue", "item": item("a") }, { "uid": "2", "source": "context", "item": item("b") }, { "uid": "3", "source": "context", "item": {} }]));
+        let q = queued(
+            &json!([{ "uid": "1", "source": "queue", "item": item("a") }, { "uid": "2", "source": "context", "item": item("b") }, { "uid": "3", "source": "context", "item": {} }]),
+        );
         assert_eq!(q.iter().map(|q| (q.song.uri.as_str(), q.from.as_str(), q.uid.as_str())).collect::<Vec<_>>(), [("a", "queue", "1"), ("b", "context", "2")]);
     }
 
     #[test]
     fn what_it_plays_from_is_the_windows_page() {
-        for (context, page) in [("spotify:playlist:p", "spotify:playlist:p"), ("spotify:user:me:collection", "liked"), ("spotify:internal:sanguine", ""), ("spotify:album:a", "spotify:album:a")] {
+        for (context, page) in [
+            ("spotify:playlist:p", "spotify:playlist:p"),
+            ("spotify:user:me:collection", "liked"),
+            ("spotify:internal:sanguine", ""),
+            ("spotify:album:a", "spotify:album:a"),
+        ] {
             let mut p = Player { context: "before".into(), ..Default::default() };
             apply(&mut p, &json!({ "status": "playing" }), 1);
             assert_eq!(p.context, "before");
@@ -1335,7 +1360,15 @@ mod tests {
                 let s = queue_of("nap-play", list, ("FAKE_KEEPS", "0")).await;
                 let upcoming = lock(&s.shared.upcoming).clone().unwrap();
                 let (n, uri, uid) = find(&s, "d");
-                *lock(&s.shared.nap) = Some(Nap { track: Song { uri: "spotify:track:a".into(), ..Default::default() }, position_ms: 0, shuffle: false, repeat: "off".into(), upcoming, seek: None, skips: Vec::new() });
+                *lock(&s.shared.nap) = Some(Nap {
+                    track: Song { uri: "spotify:track:a".into(), ..Default::default() },
+                    position_ms: 0,
+                    shuffle: false,
+                    repeat: "off".into(),
+                    upcoming,
+                    seek: None,
+                    skips: Vec::new(),
+                });
                 crate::requests::answer(&s.shared, Ask::PlayFromQueue { n, uri, uid, asked: 1 });
                 // The wake it asked for gives way, as one that is over has let go of its turn by now.
                 s.shared.next_wake();
