@@ -198,7 +198,7 @@ pub fn turn(
     l.s.clock_ahead = wall.saturating_sub(l.s.clock)
     if !l.s.art.contains(LOGO_KEY) {
         show_logo(mut l, LOGO_KEY, LOGO, LOGO_SIDE)
-        let _ = ui.set_icon(l.r.window_handle(ui.app.MAIN), logo_large(), LOGO_LARGE_SIDE)
+        if sanguine.platform.gives_icon() { let _ = ui.set_icon(l.r.window_handle(ui.app.MAIN), logo_large(), LOGO_LARGE_SIDE) }
     }
     let large = l.s.art.lookup(LOGO_LARGE_KEY)
     if l.s.at_login() {

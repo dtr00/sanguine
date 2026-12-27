@@ -61,3 +61,6 @@ pub fn fine_light() -> bool { std.os.target() is .Linux }
 pub fn first_frame() -> ui.FrameState {
     ui.FrameState { titled: std.os.target() is .Windows, lights: std.os.target() is .MacOs }
 }
+
+/// Whether the window has to be given its icon. Elsewhere it is part of the program or the app.
+pub fn gives_icon() -> bool { std.os.target() is .Linux }

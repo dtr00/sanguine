@@ -2,10 +2,10 @@
 """Turns packaging/linux/sanguine.svg into app/view/logo_pixels.blood, for the title bar, logo_large.blood, for the login
 screen, packaging/windows/sanguine.ico and packaging/macos/Sanguine.icns. Run it after changing the icon.
 
-The first two are twice the size they have there, so they are sharp on an ordinary screen and a dense one. The light rim is left out: that
-small, it looks like a white outline. Needs rsvg-convert and magick.
+The first two are twice the size they have there, so they are sharp on an ordinary screen and a dense one. All but the
+Mac's leave out the light rim, which looks like a white outline when small. Needs rsvg-convert and magick.
 
-The large one is packed to a third of its size, because only someone who is logged out sees it, and `logo_large`
+The large one is packed to a third of its size, to keep the program small, and `logo_large`
 (app/view/login.blood) unpacks it: one byte a pixel, two bits for each of its four values, saying how far the value is from
 left + above - above left. 0, 1 and 2 are no step, one up and one down; 3 is a step that follows the last pixel's byte.
 """
@@ -44,6 +44,28 @@ def ico(pictures):
     return struct.pack("<HHH", 0, 1, len(pictures)) + heads + b"".join(png for _, png in pictures)
 
 
+def argb(rgba):
+    """What a Mac wants its two smallest icons in, as PNGs there come out scrambled in an app: opacity, red, green and blue one
+    after another, each with its runs of three or more equal bytes packed."""
+    out = bytearray(b"ARGB")
+    for channel in (rgba[3::4], rgba[0::4], rgba[1::4], rgba[2::4]):
+        at, plain = 0, bytearray()
+        while at < len(channel):
+            run = 1
+            while run < 130 and at + run < len(channel) and channel[at + run] == channel[at]:
+                run += 1
+            if run < 3:
+                plain.append(channel[at])
+                run = 1
+            if plain and (run >= 3 or len(plain) == 128 or at + run == len(channel)):
+                out += bytes([len(plain) - 1]) + plain
+                plain.clear()
+            if run >= 3:
+                out += bytes([run + 125, channel[at]])
+            at += run
+    return bytes(out)
+
+
 def icns(pictures):
     body = b"".join(kind + struct.pack(">I", 8 + len(png)) + png for kind, png in pictures)
     return b"icns" + struct.pack(">I", 8 + len(body)) + body
@@ -55,7 +77,7 @@ svg, rims = re.subn(r'<use href="#tile" fill="none" stroke="url\(#rim\)"[^>]*/>'
 assert rims == 1
 # Without the empty edge, so that its sides are on whole pixels.
 svg = svg.replace('viewBox="0 0 128 128"', 'viewBox="2 2 124 124"')
-# The small one has no shadows, which would only blur its bars.
+# The small ones have no shadows, which would only blur their bars.
 small, shadows = re.subn(r'<use href="#wave"[^>]*color="#080518"[^>]*/>', "", svg)
 assert shadows == 4
 for file, name, side, shape in (("logo_pixels", "LOGO", 42, small), ("logo_large", "LOGO_LARGE", 132, svg)):
@@ -79,7 +101,8 @@ print("packaging/windows/sanguine.ico")
 # On a Mac an icon's tile leaves a tenth of the picture empty on each side: 824 of 1024 points.
 room = 124 * 1024 / 824
 mac = whole.replace('viewBox="0 0 128 128"', f'viewBox="{64 - room / 2} {64 - room / 2} {room} {room}"')
-kinds = ((b"icp4", 16), (b"icp5", 32), (b"ic11", 32), (b"ic12", 64), (b"ic07", 128), (b"ic08", 256), (b"ic13", 256), (b"ic09", 512), (b"ic14", 512))
+kinds = ((b"ic11", 32), (b"ic12", 64), (b"ic07", 128), (b"ic08", 256), (b"ic13", 256), (b"ic09", 512), (b"ic14", 512))
 with open("packaging/macos/Sanguine.icns", "wb") as f:
-    f.write(icns([(kind, drawn(mac, side, "png32:-")) for kind, side in kinds]))
+    least = [(kind, argb(drawn(mac, side, "rgba:-"))) for kind, side in ((b"ic04", 16), (b"ic05", 32))]
+    f.write(icns(least + [(kind, drawn(mac, side, "png32:-")) for kind, side in kinds]))
 print("packaging/macos/Sanguine.icns")

@@ -1937,7 +1937,7 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
 @implementation UiWinDelegate
 // In full screen a toolbar, though empty, is a strip of its own over the top of what the app draws.
 - (void)windowWillEnterFullScreen:(NSNotification *)n { ((NSWindow *)n.object).toolbar.visible = NO; }
-// Asked for before the window is back, it doesn't come.
+// Not in windowWillExitFullScreen: a toolbar shown before the window is back doesn't appear.
 - (void)windowDidExitFullScreen:(NSNotification *)n { ((NSWindow *)n.object).toolbar.visible = YES; }
 - (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
     window.toolbar.visible = YES;

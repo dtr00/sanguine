@@ -185,7 +185,7 @@ static bool                 g_wndclass_ready = false;
 
 static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
-// Shows the program's own icon, the first in its resources, in the size the system wants at `dpi`. Without one the system's
+// Shows the program's own icon, number 1 in its resources, in the size the system wants at `dpi`. Without one the system's
 // plain icon stays. Not LR_SHARED, which hands out the first size loaded for every other.
 static void win_set_icon(HWND hwnd, WPARAM which, UINT dpi) {
     int side = GetSystemMetricsForDpi(which == ICON_SMALL ? SM_CXSMICON : SM_CXICON, dpi);

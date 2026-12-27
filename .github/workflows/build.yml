@@ -2,7 +2,7 @@
 #
 # It runs when asked (Actions > Build > Run workflow, or `gh workflow run build.yml -f part=engine
 # -f system=windows`), for version tags, and for pushes to `ci/...` branches. It does not run on
-# every push: `scripts/test` checks those before they are made.
+# every push: run `scripts/test` before those.
 name: Build
 
 on:
