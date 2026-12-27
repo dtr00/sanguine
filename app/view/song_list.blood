@@ -121,7 +121,6 @@ fn lets_go(s: App, e: ui.InputEvent) -> ui.Reply<Msg> { if s.picks.count > 0 && 
 /// Has the part just closed be such empty room.
 fn room_hears(mut v: ui.View<Msg>, s: App) {
     v.on_input { move e => match lets_go(s, e) { .Pass => shuts_menu(s, e), done => done } }
-    v.passed_by()
 }
 
 /// Style `st` of a row, whose corners are round only where there is room beside the list. From wall to wall they are square.

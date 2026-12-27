@@ -141,8 +141,6 @@ fn area_hears(mut v: ui.View<Msg>, s: App, area: Area) {
             _ => match rolls(area, e) { .Pass => shuts_menu(s, e), done => done }
         }
     }
-    // It hears the wheel and the pointer, and has nothing to do for the keys: Tab goes on to what is in it.
-    v.passed_by()
 }
 
 /// The wheel over the part `area`. It is heard by the innermost part with a handler, so each one in there asks this.

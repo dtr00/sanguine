@@ -328,10 +328,19 @@ fn playlist_row(mut v: ui.View<Msg>, s: App, k: Look, rows: SideRows, i: u64, fu
         playlist_cells(mut v, s, k, rows, p, s.is_open(i), full, row_style(mut v, s, k, rows, p, s.is_open(i)))
         v.on_click(.Open(i))
         if rows.open <= 0.0 { v.describe(0, s.library.playlists[i].name) }
-        carry_drag(mut v, s, i, false)
+        row_carries(mut v, s, i)
     }
-    offers(mut v, s, v.scope_id().index(i), .List(s.library.playlists[i].id.clone())) { e => scrolls_side(e, e.rect.y - TITLE_H - LISTS_TOP) }
+    v.on_input { move e => scrolls_lists(s, e) }
 }
+
+/// What else the row of playlist `i`, just drawn, does: it has a menu and can be dragged.
+fn row_carries(mut v: ui.View<Msg>, s: App, i: u64) {
+    offers(mut v, s, v.scope_id().child("row"), .List(s.library.playlists[i].id.clone())) { e => scrolls_lists(s, e) }
+    carry_drag(mut v, s, i, false)
+}
+
+/// The wheel over a playlist's row, or over the gap beside it.
+fn scrolls_lists(s: App, e: ui.InputEvent) -> ui.Reply<Msg> { match scrolls_side(e, e.rect.y - TITLE_H - LISTS_TOP) { .Pass => shuts_menu(s, e), done => done } }
 
 /// The wheel over a part of the playlists that starts `top` down from theirs.
 fn scrolls_side(e: ui.InputEvent, top: f32) -> ui.Reply<Msg> { if e.kind is .Wheel { dy, .. } { .Send(.SideScroll { dy, y: top + e.y }) } else { .Pass } }

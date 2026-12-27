@@ -35,10 +35,10 @@ fn passed(lift: Option<Lift>, first: u64, step: f32) -> f32 { if lift is .Some(l
 fn carry_handle(mut v: ui.View<Msg>, s: App, i: u64) {
     v.col_ix(i, ui.Box { h: .Fixed { pt: 0.0 } }) { mut v =>
         v.row("row", ui.Box { h: .Fixed { pt: 0.0 } }) { mut v => v.spacer("none", .Fixed { pt: 0.0 }, .Fixed { pt: 0.0 }) }
-        carry_drag(mut v, s, i, false)
+        // To the window it is only the same part, and the drag the same drag, with everything the row had.
+        row_carries(mut v, s, i)
     }
-    // To the window it is only the same part, and the drag the same drag, with everything the row had.
-    offers(mut v, s, v.scope_id().index(i), .List(s.library.playlists[i].id.clone()), nothing_else)
+    v.on_input { move e => scrolls_lists(s, e) }
 }
 
 /// Lets the playlist just drawn be dragged. Liked Songs stays first.

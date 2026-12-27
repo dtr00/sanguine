@@ -42,7 +42,6 @@ fn artist_header(mut v: ui.View<Msg>, s: App, k: Look, d: ArtistPage) {
         }
     }
     offers(mut v, s, v.scope_id().child("header"), .List(p.id.clone())) { e => match lets_go(s, e) { .Pass => scrolls_songs(e), done => done } }
-    v.passed_by()
 }
 
 /// Stands where Play is, as nothing of this artist plays. It says so, and what a press does while the pointer or the keys are on it.

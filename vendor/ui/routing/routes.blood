@@ -301,7 +301,7 @@ fn push_region(mut r: Routing, h: Hit, m: Membership, decl: Decl, laid: Laid, sh
     let lane: ui.authority.Lane = if h.kind is .Scroll { .Scroll } else { .Control }
     add_region(mut r, h.overlay, ui.authority.Region { lane, target: .Some(target), ..area })
     // A decorative one, such as the backdrop of a dialog, can be clicked but Tab passes it by.
-    if h.kind is .Button && !is_decorative_node(decl, h.node.to_u64()) && !is_passed_node(decl, h.node.to_u64()) { r.staged.tabs.push(target) }
+    if h.kind is .Button && answers_keys(decl, h.node.to_u64()) && !is_decorative_node(decl, h.node.to_u64()) && !is_passed_node(decl, h.node.to_u64()) { r.staged.tabs.push(target) }
     if h.kind is .Scroll {
         r.staged.scrolls.push(laid_scroll_range(decl, laid, h.node.to_u64(), h.id))
     } else if target.action == Action.Field.to_u32() {
@@ -315,6 +315,35 @@ fn push_region(mut r: Routing, h: Hit, m: Membership, decl: Decl, laid: Laid, sh
         let i = h.node.to_u64()
         let at = if i < shown.presented.len() { shown.presented[i] } else { h.at }
         r.staged.inputs.push(DisplayedRect { key: target.owner.key, rect: at })
+    }
+}
+
+/// Has the stops in node `node` come right after that of `after`, for `View.follows`. Without that one they stay.
+@budget(max_heap_allocs: 0)
+priv fn move_tabs(mut tabs: Vec<ui.authority.Target>, d: Decl, node: u32, after: ui.Id) {
+    let (from, count, to) = (0u64, 0u64, tabs.len())
+    for i in 0..tabs.len() {
+        let id = ui.Id { bits: tabs[i].owner.key }
+        if id == after { to = i }
+        let .Some(at) = d.find(id) else { continue }
+        if at < node || at >= d.end[node.to_u64()] { continue }
+        if count == 0 { from = i }
+        count += 1
+    }
+    if count == 0 || to == tabs.len() || to >= from && to < from + count { return }
+    // Two neighbouring runs change places when each is turned around, and then both together.
+    let (first, middle, end) = if to < from { (to + 1, from, from + count) } else { (from, from + count, to + 1) }
+    turn_tabs(mut tabs, first, middle)
+    turn_tabs(mut tabs, middle, end)
+    turn_tabs(mut tabs, first, end)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn turn_tabs(mut tabs: Vec<ui.authority.Target>, from: u64, end: u64) {
+    for i in 0..(end - from) / 2 {
+        let other = tabs[end - 1 - i]
+        tabs[end - 1 - i] = tabs[from + i]
+        tabs[from + i] = other
     }
 }
 
@@ -461,6 +490,7 @@ fn Routing.prepare_at(mut r: Routing, mut latch: ui.authority.DisplayedLatch, m:
     r.backdrops.clear()
     let slide: u64 = 0u64
     for h in hits { push_region(mut r, h, m, d, laid, shown, fields, stops, mut slide) }
+    for mark in d.marks { if !mark.follows.is_none() { move_tabs(mut r.staged.tabs, d, mark.node, mark.follows) } }
     // Reserve the maximum number of hover recipients outside pointer dispatch.
     r.hover_path.clear()
     r.published_path.clear()

@@ -53,6 +53,7 @@ fn player_bar(mut v: ui.View<Msg>, s: App, k: Look) {
                 if source is .Some(to) {
                     v.on_click(.VisitSong { id: to.id.clone(), name: s.source_name(to.id), cover: to.cover.clone(), song: track.uri.clone() })
                     v.describe(0, to.words)
+                    offers(mut v, s, v.scope_id().child("cover"), .Playing, nothing_else)
                 }
                 // Named after the song, so a new one's words fade in. The cover stays out of it, or it would
                 // blink between two songs of one album.
@@ -60,18 +61,24 @@ fn player_bar(mut v: ui.View<Msg>, s: App, k: Look) {
                     // Only as wide as its letters, so that a click beside them opens nothing.
                     if album && top == track.title {
                         v.button_box("title", top, .Fixed { pt: std.f32.min(snug(mut v, top, k.link_name), room) }, .Fixed { pt: PAIR_H }, k.link_name, .VisitSong { id: track.album_uri.clone(), name: track.album.clone(), cover: track.cover.clone(), song: track.uri.clone() })
+                        offers(mut v, s, v.scope_id().child("title"), .Playing, nothing_else)
                     } else { v.text_box("title", top, .Fixed { pt: room }, .Fixed { pt: PAIR_H }, k.strong) }
                     if track.artist_uri != "" && under == track.artist {
                         v.button_box("artist", under, .Fixed { pt: std.f32.min(snug(mut v, under, k.link), side - PLAYER_ART - CELL_GAP) }, .Fixed { pt: PAIR_H }, k.link, .Visit { id: track.artist_uri.clone(), name: first_name(track.artist), cover: track.cover.clone() })
+                        offers(mut v, s, v.scope_id().child("artist"), .Playing, nothing_else)
                     } else { v.text_box("artist", under, .Fill, .Fixed { pt: PAIR_H }, k.hint) }
                 }
             }
             if heart {
                 // Right after the title, level with it: that is the upper of two lines in the middle.
                 let end = std.f32.min(std.f32.ceil(v.measure_text(top, v.lookup_style(k.strong).font)), room)
-                v.col("heart", ui.Box { pad: ui.Insets { left: PLAYER_ART + CELL_GAP + end, top: (PLAYER_ART - PAIR_H - BUTTON) / 2.0, right: 0.0, bottom: 0.0 } }) { mut v => heart_button(mut v, k, s, "like", s.player.track.uri, BUTTON) }
+                v.col("heart", ui.Box { pad: ui.Insets { left: PLAYER_ART + CELL_GAP + end, top: (PLAYER_ART - PAIR_H - BUTTON) / 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    heart_button(mut v, k, s, "like", s.player.track.uri, BUTTON)
+                    offers(mut v, s, v.scope_id().child("like"), .Playing, nothing_else)
+                }
             }
         }
+        // For the pointer beside them. The keys are on one of them, and each has the same menu.
         offers(mut v, s, v.scope_id().child("now"), .Playing, nothing_else)
         v.col("middle", ui.Box { align: .Center, gap: 3.0 }) { mut v =>
             controls(mut v, s, k, odd)

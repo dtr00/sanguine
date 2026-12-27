@@ -420,7 +420,7 @@ test "the keyboard works a song's menu and goes back to its row, without any mot
 test "deleting from the keyboard starts on Cancel and goes back to the playlist" {
     let s = real()
     let w = opened(s, OPEN_W, OPEN_H)
-    let list = ui.key("root").child("body").child("side").child("covers").child("lists").index(1)
+    let list = ui.key("root").child("body").child("side").child("covers").child("lists").index(1).child("row")
     w.input_with(mut s, .Focus { id: list }, show, update_into)
     w.input_with(mut s, MENU_KEY, show, update_into)
     drawn(mut w, s)
