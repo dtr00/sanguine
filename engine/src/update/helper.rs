@@ -46,6 +46,10 @@ pub fn start(folder: &Path, place: &Place, version: &str) -> Result<(), Fault> {
     let text = serde_json::to_vec(&Orders { folder: folder.into(), app: place.app.clone(), version: version.into() }).map_err(|e| bad(e.into()))?;
     std::fs::write(&orders, text).map_err(bad)?;
     let mut run = platform::apart(&copy);
+    // Windows moves no folder that a program works in, and this one was perhaps started in the one to be replaced.
+    if let Some(elsewhere) = std::env::home_dir().filter(|d| d.is_dir()) {
+        run.current_dir(elsewhere);
+    }
     let log = std::fs::File::create(folder.join("update.log")).map_err(bad)?;
     let child = run.arg(ARGUMENT).arg(&orders).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log).spawn().map_err(bad)?;
     // Kept open until this program is gone.
