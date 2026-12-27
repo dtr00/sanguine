@@ -1,6 +1,7 @@
 //! Finds a newer version of Sanguine and puts it in this one's place.
 
 mod fetch;
+pub mod handover;
 pub mod notice;
 mod swap;
 

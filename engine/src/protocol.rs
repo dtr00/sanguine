@@ -472,7 +472,7 @@ pub struct Album {
 }
 
 /// A song that is coming up, and why: `queue`, `context` or `autoplay`.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Queued {
     #[serde(flatten)]
     pub song: Song,
