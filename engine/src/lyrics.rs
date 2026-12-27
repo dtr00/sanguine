@@ -171,7 +171,8 @@ mod tests {
 
     #[test]
     fn timed_lines_come_with_their_times_and_one_pause_for_several() {
-        let all = Lyrics { timed: true, rtl: false, by: "Musixmatch".into(), lines: lines(&[(1200, "A boat of paper"), (4000, "♪"), (9000, "sails the sink")]) };
+        let all =
+            Lyrics { timed: true, rtl: false, by: "Musixmatch".into(), lines: lines(&[(1200, "A boat of paper"), (4000, "♪"), (9000, "sails the sink")]) };
         assert_eq!(of(&whole()).unwrap(), all);
     }
 
@@ -218,7 +219,18 @@ mod tests {
 
     #[test]
     fn an_odd_answer_is_a_failure_that_tells_no_words() {
-        for (status, body) in [(404, "<html>gone</html>"), (410, ""), (403, ""), (204, ""), (200, ""), (200, "[1]"), (200, "{}"), (200, r#"{"lyrics":null}"#), (200, r#"{"lyrics":"secret words"}"#), (200, r#"{"lyrics":{"lines":"secret words"}}"#)] {
+        for (status, body) in [
+            (404, "<html>gone</html>"),
+            (410, ""),
+            (403, ""),
+            (204, ""),
+            (200, ""),
+            (200, "[1]"),
+            (200, "{}"),
+            (200, r#"{"lyrics":null}"#),
+            (200, r#"{"lyrics":"secret words"}"#),
+            (200, r#"{"lyrics":{"lines":"secret words"}}"#),
+        ] {
             let why = read(status, body.as_bytes()).unwrap_err();
             assert_eq!(why, if status == 200 { "another shape".to_string() } else { format!("status {status}") }, "{body}");
         }

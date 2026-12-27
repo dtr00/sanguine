@@ -80,11 +80,8 @@ fn value_of(found: &Found, field: u32, kind: u32) -> Option<u64> {
 
 /// Sent as Soloist sends it, which says which app it comes from. librespot's own way was refused.
 async fn ask(session: &Session, call: &str, body: Vec<u8>) -> Result<Vec<u8>, Fail> {
-    let headers = [
-        ("content-type", "application/x-protobuf"),
-        ("spotify-app-version", &librespot_core::version::spotify_semantic_version()),
-        ("app-platform", "Linux"),
-    ];
+    let headers =
+        [("content-type", "application/x-protobuf"), ("spotify-app-version", &librespot_core::version::spotify_semantic_version()), ("app-platform", "Linux")];
     let url = format!("{}{SERVICE}/{call}", in_time(session.spclient().base_url()).await?);
     let (status, reply) = net::signed(session, "POST", &url, &headers, body).await?;
     if status == 200 { Ok(reply.to_vec()) } else { Err(format!("{call}: status {status}").into()) }
@@ -250,7 +247,12 @@ mod tests {
         assert_eq!((count(&mine, 1), on(&mine, 9)), (Some(2), None));
         let account = found_in(&all, Whose::Account).unwrap();
         assert_eq!((on(&account, 9), count(&account, 11), on(&account, 10)), (Some(false), Some(7000), None));
-        assert!(found_in(&all, Whose::Player("nobody")).is_err() && found_in(b"", ME).is_err() && found_in(b"", Whose::Account).is_err() && found_in(b"\xff\xff", ME).is_err());
+        assert!(
+            found_in(&all, Whose::Player("nobody")).is_err()
+                && found_in(b"", ME).is_err()
+                && found_in(b"", Whose::Account).is_err()
+                && found_in(b"\xff\xff", ME).is_err()
+        );
         // A value of another kind is no answer, and one left empty is zero.
         assert_eq!((on(&vec![(9, b"\x12\x00".to_vec())], 9), on(&vec![(9, Vec::new())], 9), count(&vec![(9, Vec::new())], 9)), (None, Some(false), Some(0)));
     }

@@ -143,7 +143,16 @@ async fn notify(bus: &Bus, song: &Song, picture: Option<PathBuf>, last: u32) -> 
     if let Some(p) = picture {
         hints.push(("image-path", Value::Str(p.to_string_lossy().into_owned())));
     }
-    let what = vec![Value::str("Sanguine"), Value::U32(last), Value::str("sanguine"), Value::str(&song.title), Value::Str(plain(&song.artist)), Value::Array("s".into(), Vec::new()), Value::properties(hints), Value::I32(5000)];
+    let what = vec![
+        Value::str("Sanguine"),
+        Value::U32(last),
+        Value::str("sanguine"),
+        Value::str(&song.title),
+        Value::Str(plain(&song.artist)),
+        Value::Array("s".into(), Vec::new()),
+        Value::properties(hints),
+        Value::I32(5000),
+    ];
     let reply = bus.call(Message::call(NOTIFICATIONS, "/org/freedesktop/Notifications", NOTIFICATIONS, "Notify", what)).await?;
     match reply.first() {
         Some(Value::U32(number)) => Ok(*number),
@@ -208,7 +217,10 @@ fn login_entry(program: &Path, minimized: bool) -> String {
             c => path.push(c),
         }
     }
-    format!("[Desktop Entry]\nType=Application\nName=Sanguine\nComment=Play your Spotify music\nExec=\"{path}\"{}\nIcon=sanguine\nTerminal=false\n", if minimized { " --minimized" } else { "" })
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Sanguine\nComment=Play your Spotify music\nExec=\"{path}\"{}\nIcon=sanguine\nTerminal=false\n",
+        if minimized { " --minimized" } else { "" }
+    )
 }
 
 #[cfg(test)]
@@ -324,7 +336,14 @@ mod tests {
             let (said, mut heard) = tokio::sync::mpsc::unbounded_channel();
             let watching = tokio::spawn(async move { follow_look(&sanguine, move |dark| said.send(dark).unwrap()).await });
             assert_eq!(heard.recv().await, Some(first));
-            let change = |setting: &str, v: u32| Message::signal("/org/freedesktop/portal/desktop", PORTAL_SETTINGS, "SettingChanged", vec![Value::str(LOOKS.0), Value::str(setting), Value::variant(Value::U32(v))]);
+            let change = |setting: &str, v: u32| {
+                Message::signal(
+                    "/org/freedesktop/portal/desktop",
+                    PORTAL_SETTINGS,
+                    "SettingChanged",
+                    vec![Value::str(LOOKS.0), Value::str(setting), Value::variant(Value::U32(v))],
+                )
+            };
             portal.send(&change("accent-color", 1)).unwrap();
             portal.send(&change(LOOKS.1, 1)).unwrap();
             portal.send(&change(LOOKS.1, 0)).unwrap();
@@ -353,7 +372,10 @@ mod tests {
         assert_eq!(&call.body[..5], [Value::str("Sanguine"), Value::U32(0), Value::str("sanguine"), Value::str("One"), Value::str("Simon &amp; &lt;b&gt;")]);
         assert_eq!(call.body[7], Value::I32(5000));
         let Value::Dict(_, _, hints) = &call.body[6] else { panic!() };
-        assert!(hints.contains(&(Value::str("image-path"), Value::variant(Value::str("/covers/ab")))) && hints.contains(&(Value::str("transient"), Value::variant(Value::Bool(true)))));
+        assert!(
+            hints.contains(&(Value::str("image-path"), Value::variant(Value::str("/covers/ab"))))
+                && hints.contains(&(Value::str("transient"), Value::variant(Value::Bool(true))))
+        );
         let call = told.recv().await.unwrap();
         assert_eq!((call.body[1].clone(), call.sender.as_deref()), (Value::U32(41), Some(sanguine.name())));
         let Value::Dict(_, _, hints) = &call.body[6] else { panic!() };

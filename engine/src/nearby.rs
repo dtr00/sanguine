@@ -73,8 +73,15 @@ struct Found {
 #[derive(Debug, Clone, PartialEq)]
 enum How {
     /// `called` is its whole name, by which Spotify knows it.
-    Cast { called: String, model: String, group: bool },
-    Connect { path: String, takes: Takes },
+    Cast {
+        called: String,
+        model: String,
+        group: bool,
+    },
+    Connect {
+        path: String,
+        takes: Takes,
+    },
 }
 
 impl Found {
@@ -282,7 +289,14 @@ fn cast_of(answer: &Answer) -> Option<Found> {
         return None;
     }
     let kind = if can & 1 != 0 { "tv" } else { "speaker" };
-    Some(Found { device: cast::device_id(name), name: plain(name), kind, at: answer.at, how: How::Cast { called: name.to_string(), model, group }, fresh: true })
+    Some(Found {
+        device: cast::device_id(name),
+        name: plain(name),
+        kind,
+        at: answer.at,
+        how: How::Cast { called: name.to_string(), model, group },
+        fresh: true,
+    })
 }
 
 async fn speaker_of(answer: &Answer) -> Option<Found> {
@@ -290,7 +304,14 @@ async fn speaker_of(answer: &Answer) -> Option<Found> {
     for wait in [0, 2] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
         if let Ok(info) = connect::info(answer.at, &path).await {
-            return Some(Found { device: info.device, name: info.name, kind: info.kind, at: answer.at, how: How::Connect { path, takes: info.takes }, fresh: true });
+            return Some(Found {
+                device: info.device,
+                name: info.name,
+                kind: info.kind,
+                at: answer.at,
+                how: How::Connect { path, takes: info.takes },
+                fresh: true,
+            });
         }
     }
     None
@@ -314,7 +335,9 @@ fn listed<'a>(found: impl Iterator<Item = &'a Found>, account: &[Other], ours: &
         }
     }
     seen.sort_by_cached_key(|f| (f.name.to_lowercase(), f.id()));
-    seen.into_iter().map(|f| NearOne { id: f.id(), name: f.name.clone(), kind: f.kind, via: f.via(), why: if f.takes() == Takes::Unknown { "closed" } else { "" } }).collect()
+    seen.into_iter()
+        .map(|f| NearOne { id: f.id(), name: f.name.clone(), kind: f.kind, via: f.via(), why: if f.takes() == Takes::Unknown { "closed" } else { "" } })
+        .collect()
 }
 
 /// Why a device can't be logged in: it isn't where it was found.
@@ -511,7 +534,14 @@ mod tests {
         assert_eq!(hex("message digest"), "f96b697d7cb7938d525a2f31aaf161d0");
         assert_eq!(hex("12345678901234567890123456789012345678901234567890123456789012345678901234567890"), "57edf4a22be3c955ac49da2e2107b67a");
         // Around where the length no longer fits into the last block.
-        for (n, sum) in [(55, "ef1772b6dff9a122358552954ad0df65"), (56, "3b0c8ac703f828b04c6c197006d17218"), (63, "b06521f39153d618550606be297466d5"), (64, "014842d480b571495a4a0363793f7367"), (119, "8a7bd0732ed6a28ce75f6dabc90e1613"), (127, "020406e1d05cdc2aa287641f7ae2cc39")] {
+        for (n, sum) in [
+            (55, "ef1772b6dff9a122358552954ad0df65"),
+            (56, "3b0c8ac703f828b04c6c197006d17218"),
+            (63, "b06521f39153d618550606be297466d5"),
+            (64, "014842d480b571495a4a0363793f7367"),
+            (119, "8a7bd0732ed6a28ce75f6dabc90e1613"),
+            (127, "020406e1d05cdc2aa287641f7ae2cc39"),
+        ] {
             assert_eq!(hex(&"a".repeat(n)), sum, "{n}");
         }
     }
@@ -532,7 +562,10 @@ mod tests {
         let account = [other("tv-here", "TV", true), other("x", "Hall", true), other("y", "bath", false)];
         let list = listed(all.iter(), &account, "ours");
         // Of two ways to the kitchen it is the one that hands over less.
-        assert_eq!(list.iter().map(|n| (n.id.as_str(), n.why)).collect::<Vec<_>>(), [("near:connect:odd@192.168.7.7", "closed"), ("near:connect:b@192.168.7.3", ""), ("near:cast:k-cast@192.168.7.2", "")]);
+        assert_eq!(
+            list.iter().map(|n| (n.id.as_str(), n.why)).collect::<Vec<_>>(),
+            [("near:connect:odd@192.168.7.7", "closed"), ("near:connect:b@192.168.7.3", ""), ("near:cast:k-cast@192.168.7.2", "")]
+        );
     }
 
     #[test]
@@ -547,7 +580,13 @@ mod tests {
 
     #[test]
     fn a_cast_device_is_known_by_what_it_says() {
-        let of = |says: &[(&str, &str)]| cast_of(&Answer { service: Service::Cast, at: SocketAddrV4::new([10, 0, 0, 2].into(), 8009), says: says.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() });
+        let of = |says: &[(&str, &str)]| {
+            cast_of(&Answer {
+                service: Service::Cast,
+                at: SocketAddrV4::new([10, 0, 0, 2].into(), 8009),
+                says: says.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            })
+        };
         let tv = of(&[("fn", "Living room"), ("md", "Chromecast"), ("ca", "4101"), ("id", "x")]).unwrap();
         assert_eq!((tv.kind, tv.device.as_str()), ("tv", cast::device_id("Living room").as_str()));
         let group = of(&[("fn", "Everywhere"), ("md", "Google Cast Group"), ("ca", "199172")]).unwrap();
@@ -645,7 +684,9 @@ mod tests {
         let _line = mute.accept().await.unwrap();
         s.ask(Ask::MoveTo { id: hall.clone() });
         for _ in 0..200 {
-            if given.lock().unwrap().len() == 1 { break; }
+            if given.lock().unwrap().len() == 1 {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!((given.lock().unwrap().len(), s.on().1), (1, Some(hall)));
@@ -659,11 +700,14 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 mod on_a_network {
     use super::*;
-    use std::collections::BTreeSet;
-    use crate::others::{self, tests::{Stage, cluster}};
+    use crate::others::{
+        self,
+        tests::{Stage, cluster},
+    };
     use crate::protocol::Ask;
     use librespot_protocol::connect::{Capabilities, DeviceInfo};
     use protobuf::MessageField;
+    use std::collections::BTreeSet;
     use std::net::Ipv4Addr;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
@@ -737,15 +781,28 @@ mod on_a_network {
     async fn devices_are_found_logged_in_and_played_on() {
         assert!(std::env::var_os("SANGUINE_TEST_NETWORK").is_some(), "not on the network of this computer");
         let all = cards().await;
-        assert_eq!(all.iter().map(|c| c.address.to_string()).collect::<BTreeSet<_>>(), BTreeSet::from(["10.9.0.1".into(), "192.168.77.1".into(), "192.168.77.10".into(), "192.168.77.11".into(), "192.168.77.12".into(), "192.168.77.13".into()]), "no tunnel, no loopback");
-        let says = |id: &str, name: &str, takes: &str| json!({ "deviceID": id, "remoteName": name, "tokenType": takes, "clientID": "c1", "deviceType": "SPEAKER" });
+        assert_eq!(
+            all.iter().map(|c| c.address.to_string()).collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                "10.9.0.1".into(),
+                "192.168.77.1".into(),
+                "192.168.77.10".into(),
+                "192.168.77.11".into(),
+                "192.168.77.12".into(),
+                "192.168.77.13".into()
+            ]),
+            "no tunnel, no loopback"
+        );
+        let says =
+            |id: &str, name: &str, takes: &str| json!({ "deviceID": id, "remoteName": name, "tokenType": takes, "clientID": "c1", "deviceType": "SPEAKER" });
         let (kitchen, login) = connect::tests::speaker("192.168.77.10:4070", says("kitchen1", "Kitchen", "default")).await;
         let (hall, pass) = connect::tests::speaker("192.168.77.11:4070", says("hall1", "Hall", "accesstoken")).await;
         let (tv, token) = cast::tests::device("192.168.77.12:8009", "").await;
         let path = || vec!["CPath=/zc".to_string()];
         let (asked, _) = answers(Service::Connect, "speaker-1", [192, 168, 77, 10], kitchen.port(), path());
         let _hall = answers(Service::Connect, "speaker-2", [192, 168, 77, 11], hall.port(), path());
-        let _tv = answers(Service::Cast, "cast-1", [192, 168, 77, 12], tv.port(), ["fn=Living room", "md=Chromecast", "ca=4101", "id=x"].map(String::from).to_vec());
+        let _tv =
+            answers(Service::Cast, "cast-1", [192, 168, 77, 12], tv.port(), ["fn=Living room", "md=Chromecast", "ca=4101", "id=x"].map(String::from).to_vec());
         let (_, bye) = answers(Service::Cast, "cast-2", [192, 168, 77, 13], 8009, ["fn=Bedroom", "md=Nest Mini", "ca=4"].map(String::from).to_vec());
         let _far = answers(Service::Cast, "cast-3", [10, 9, 0, 1], 8009, ["fn=Office", "md=Nest Audio", "ca=4"].map(String::from).to_vec());
 
@@ -762,7 +819,16 @@ mod on_a_network {
         s.ask(Ask::FindNearby);
         until("all of them", || list(&s).list.len() == 5).await;
         let there = list(&s);
-        assert_eq!(there.list.iter().map(|n| (n.name.as_str(), n.via, n.kind)).collect::<Vec<_>>(), [("Bedroom", "cast", "speaker"), ("Hall", "connect", "speaker"), ("Kitchen", "connect", "speaker"), ("Living room", "cast", "tv"), ("Office", "cast", "speaker")]);
+        assert_eq!(
+            there.list.iter().map(|n| (n.name.as_str(), n.via, n.kind)).collect::<Vec<_>>(),
+            [
+                ("Bedroom", "cast", "speaker"),
+                ("Hall", "connect", "speaker"),
+                ("Kitchen", "connect", "speaker"),
+                ("Living room", "cast", "tv"),
+                ("Office", "cast", "speaker")
+            ]
+        );
         assert_eq!(there.looking, Some(Looking::Now));
         bye();
         until("one leaving", || list(&s).list.len() == 4).await;
@@ -857,7 +923,9 @@ mod on_the_real_network {
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for answer in heard.values() {
             let words = match (answer.service, cast_of(answer)) {
-                (Service::Cast, Some(found)) => format!("Google Cast, {}{}", found.kind, if let How::Cast { group: true, .. } = found.how { " group" } else { "" }),
+                (Service::Cast, Some(found)) => {
+                    format!("Google Cast, {}{}", found.kind, if let How::Cast { group: true, .. } = found.how { " group" } else { "" })
+                }
                 (Service::Cast, None) => "Google Cast, without sound".into(),
                 (Service::Connect, _) => match speaker_of(answer).await {
                     Some(found) => format!("Spotify Connect, {}, takes: {:?}", found.kind, found.takes()),

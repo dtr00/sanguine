@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use crate::protocol::{self, Ask, Tell};
 use crate::rules::Jump;
 use crate::sync::known_songs;
-use crate::{Shared, library, lock, now_ms, saved_volume, sound, tell, queue};
+use crate::{Shared, library, lock, now_ms, queue, saved_volume, sound, tell};
 
 /// Notes what is about to be played, so carrying on later goes on from there. A sleeping player
 /// then wakes with this song rather than the one it stopped in.
@@ -151,7 +151,12 @@ pub fn next(shared: &Shared, line: &sound::Line) {
         return;
     }
     let far = lock(&shared.queue).way_to(1).map_or(1, |(_, far)| far);
-    if far > 1 { skip_to(shared, line, 1) } else { lock(&shared.queue).send(1); line.skip(1) }
+    if far > 1 {
+        skip_to(shared, line, 1)
+    } else {
+        lock(&shared.queue).send(1);
+        line.skip(1)
+    }
 }
 
 struct Silent;
@@ -237,7 +242,9 @@ pub fn settle(shared: &Shared, number: u64) -> Option<sound::Nap> {
     }
     // What is in the nap belongs to the newer request. When that was a pause, it may have reached
     // the player before the song did.
-    if wanted.quiet && let Some(line) = lock(&shared.line).clone() {
+    if wanted.quiet
+        && let Some(line) = lock(&shared.line).clone()
+    {
         line.command("pause", json!({}));
     }
     None
@@ -380,7 +387,10 @@ pub fn command(plan: &Value, user: &str) -> Value {
         None => {
             let none = Vec::new();
             let tracks: Vec<Value> = plan["uris"].as_array().unwrap_or(&none).iter().map(|uri| json!({ "uri": uri })).collect();
-            (json!({ "uri": LIST_NAME, "url": "", "pages": [{ "tracks": tracks }], "metadata": {} }), json!({ "track_index": plan["index"].as_u64().unwrap_or(0) }))
+            (
+                json!({ "uri": LIST_NAME, "url": "", "pages": [{ "tracks": tracks }], "metadata": {} }),
+                json!({ "track_index": plan["index"].as_u64().unwrap_or(0) }),
+            )
         }
     };
     let mut options = json!({ "license": "on-demand", "skip_to": skip_to, "player_options_override": {} });
@@ -495,13 +505,17 @@ pub fn missing(wanted: &[String], there: &[String]) -> Vec<String> {
     for uri in there {
         *left.entry(uri).or_default() += 1;
     }
-    wanted.iter().filter(|uri| match left.get_mut(uri.as_str()) {
-        Some(n) if *n > 0 => {
-            *n -= 1;
-            false
-        }
-        _ => true,
-    }).cloned().collect()
+    wanted
+        .iter()
+        .filter(|uri| match left.get_mut(uri.as_str()) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                false
+            }
+            _ => true,
+        })
+        .cloned()
+        .collect()
 }
 
 /// Where a song that is queued goes: after what is already, before the rest of the list.
@@ -643,7 +657,11 @@ mod tests {
         assert_eq!(missing(&list("a b a c"), &list("a c")), list("b a"));
         assert_eq!(missing(&list("a b"), &list("b a x")), list(""));
         assert_eq!(missing(&list("a b"), &list("")), list("a b"));
-        let queued = |uri: &str, from: &str| protocol::Queued { song: protocol::Song { uri: uri.into(), ..Default::default() }, from: from.into(), ..Default::default() };
+        let queued = |uri: &str, from: &str| protocol::Queued {
+            song: protocol::Song { uri: uri.into(), ..Default::default() },
+            from: from.into(),
+            ..Default::default()
+        };
         assert_eq!(by_hand(&[queued("a", "queue"), queued("b", "context"), queued("c", "queue")]), list("a c"));
     }
 

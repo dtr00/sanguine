@@ -72,7 +72,22 @@ pub fn answer_here(shared: &Arc<Shared>, ask: Ask) {
                 }
             });
         }
-        Ask::AddTo { .. } | Ask::RemoveFrom { .. } | Ask::Put { .. } | Ask::InsertIn { .. } | Ask::MoveIn { .. } | Ask::Rename { .. } | Ask::MovePlaylist { .. } | Ask::NewPlaylist { .. } | Ask::Keep { .. } | Ask::DeletePlaylist { .. } | Ask::BringBack { .. } | Ask::Like { .. } | Ask::PutAll { .. } | Ask::RemoveRows { .. } | Ask::LikeAll { .. } | Ask::Restore { .. } => {
+        Ask::AddTo { .. }
+        | Ask::RemoveFrom { .. }
+        | Ask::Put { .. }
+        | Ask::InsertIn { .. }
+        | Ask::MoveIn { .. }
+        | Ask::Rename { .. }
+        | Ask::MovePlaylist { .. }
+        | Ask::NewPlaylist { .. }
+        | Ask::Keep { .. }
+        | Ask::DeletePlaylist { .. }
+        | Ask::BringBack { .. }
+        | Ask::Like { .. }
+        | Ask::PutAll { .. }
+        | Ask::RemoveRows { .. }
+        | Ask::LikeAll { .. }
+        | Ask::Restore { .. } => {
             if let Some(work) = lock(&shared.work).as_ref() {
                 shared.known.asked.fetch_add(1, SeqCst);
                 if let Some(id) = subject(&ask) {
@@ -120,7 +135,18 @@ fn known_row(shared: &Shared, list: &str, uri: &str, copy: u32) -> Option<usize>
 fn subject(ask: &Ask) -> Option<&str> {
     match ask {
         Ask::Like { .. } | Ask::LikeAll { .. } => Some("liked"),
-        Ask::AddTo { id, .. } | Ask::RemoveFrom { id, .. } | Ask::Put { id, .. } | Ask::InsertIn { id, .. } | Ask::MoveIn { id, .. } | Ask::Rename { id, .. } | Ask::Keep { id, .. } | Ask::DeletePlaylist { id } | Ask::BringBack { id, .. } | Ask::PutAll { id, .. } | Ask::RemoveRows { id, .. } | Ask::Restore { id, .. } => Some(id),
+        Ask::AddTo { id, .. }
+        | Ask::RemoveFrom { id, .. }
+        | Ask::Put { id, .. }
+        | Ask::InsertIn { id, .. }
+        | Ask::MoveIn { id, .. }
+        | Ask::Rename { id, .. }
+        | Ask::Keep { id, .. }
+        | Ask::DeletePlaylist { id }
+        | Ask::BringBack { id, .. }
+        | Ask::PutAll { id, .. }
+        | Ask::RemoveRows { id, .. }
+        | Ask::Restore { id, .. } => Some(id),
         Ask::MovePlaylist { .. } | Ask::NewPlaylist { .. } => Some(ahead::LIBRARY),
         _ => None,
     }
@@ -200,7 +226,11 @@ async fn make_change(shared: &Shared, session: &Session, ask: Ask) {
             }
         }
         Ask::Keep { id, on } => {
-            let (done, sorry) = if on { (library::keep(session, &id, false).await, "Couldn’t add the playlist") } else { (library::delete(session, &id).await, "Couldn’t remove the playlist") };
+            let (done, sorry) = if on {
+                (library::keep(session, &id, false).await, "Couldn’t add the playlist")
+            } else {
+                (library::delete(session, &id).await, "Couldn’t remove the playlist")
+            };
             let kept = done.is_ok();
             if !on {
                 note_taken(shared, Taken::Playlist(id.clone()), kept);
@@ -259,13 +289,21 @@ pub enum Taken {
 
 fn note_taken(shared: &Shared, what: Taken, done: bool) {
     let mut stayed = lock(&shared.stayed);
-    if done { stayed.remove(&what) } else { stayed.insert(what) };
+    if done {
+        stayed.remove(&what)
+    } else {
+        stayed.insert(what)
+    };
 }
 
 /// It may have been made private since it was last looked at.
 fn note_public(shared: &Shared, id: &str, public: bool) {
     let mut known = lock(&shared.public);
-    if public { known.insert(id.into()) } else { known.remove(id) };
+    if public {
+        known.insert(id.into())
+    } else {
+        known.remove(id)
+    };
 }
 
 /// Puts a playlist back in the library where it was. It counts once Spotify lists it again.
@@ -575,7 +613,8 @@ mod tests {
         use crate::protocol::Queued;
         let shared = asleep();
         let song = |uri: &str, from: &str, uid: &str| Queued { song: Song { uri: uri.into(), ..Default::default() }, from: from.into(), uid: uid.into() };
-        lock(&shared.nap).as_mut().unwrap().upcoming = vec![song("q", "queue", "q"), song("b", "context", "b"), song("c", "context", "c"), song("d", "context", "d")];
+        lock(&shared.nap).as_mut().unwrap().upcoming =
+            vec![song("q", "queue", "q"), song("b", "context", "b"), song("c", "context", "c"), song("d", "context", "d")];
         let names = |songs: &[Queued]| songs.iter().map(|q| q.song.uri.clone()).collect::<String>();
         answer(&shared, Ask::MoveInQueue { n: 2, uri: "c".into(), uid: "c".into(), to: 0, asked: 1 });
         answer(&shared, Ask::MoveInQueue { n: 3, uri: "d".into(), uid: "d".into(), to: 2, asked: 2 });
@@ -585,7 +624,12 @@ mod tests {
         let mut queue = lock(&shared.queue);
         queue.restarted(true);
         queue.listed(Vec::new(), Vec::new(), "old", true);
-        queue.listed(vec![song("c", "queue", "1"), song("q", "queue", "2"), song("b", "context", "b"), song("c", "context", "c"), song("d", "context", "d")], Vec::new(), "old", true);
+        queue.listed(
+            vec![song("c", "queue", "1"), song("q", "queue", "2"), song("b", "context", "b"), song("c", "context", "c"), song("d", "context", "d")],
+            Vec::new(),
+            "old",
+            true,
+        );
         assert_eq!(names(&queue.shown(true)), "cqdb");
     }
 

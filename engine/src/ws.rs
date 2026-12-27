@@ -37,7 +37,9 @@ pub async fn over(read: Box<dyn AsyncRead + Send + Unpin>, mut write: Box<dyn As
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(io::Error::other)?;
     let key = base64::engine::general_purpose::STANDARD.encode(nonce);
-    let ask = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n");
+    let ask = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
     write.write_all(ask.as_bytes()).await?;
     write.flush().await?;
     let mut heard = Heard { read, held: Vec::with_capacity(HELD), message: Vec::new(), text: None };
@@ -164,7 +166,9 @@ impl Heard {
                 }
                 let whole = std::mem::take(&mut self.message);
                 match self.text.take() {
-                    Some(true) => Taken::Frame(Frame::Text(String::from_utf8(whole).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "text that isn't UTF-8"))?)),
+                    Some(true) => {
+                        Taken::Frame(Frame::Text(String::from_utf8(whole).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "text that isn't UTF-8"))?))
+                    }
                     _ => Taken::Frame(Frame::Other),
                 }
             }
@@ -293,12 +297,16 @@ mod tests {
                 head.push(stream.read_u8().await.unwrap());
             }
             let head = String::from_utf8(head).unwrap();
-            assert!(head.starts_with("GET / HTTP/1.1\r\n") && head.contains("\r\nUpgrade: websocket\r\n") && head.contains("\r\nSec-WebSocket-Version: 13\r\n"), "{head}");
+            assert!(
+                head.starts_with("GET / HTTP/1.1\r\n") && head.contains("\r\nUpgrade: websocket\r\n") && head.contains("\r\nSec-WebSocket-Version: 13\r\n"),
+                "{head}"
+            );
             assert!(head.contains(&format!("\r\nHost: 127.0.0.1:{port}\r\n")));
             let key = head.lines().find_map(|l| l.strip_prefix("Sec-WebSocket-Key: ")).unwrap();
             use sha1::Digest as _;
             let accept = base64::engine::general_purpose::STANDARD.encode(sha1::Sha1::new().chain_update(key).chain_update(ACCEPT_SALT).finalize());
-            let mut answer = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nsec-websocket-accept: {accept}\r\n\r\n").into_bytes();
+            let mut answer =
+                format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nsec-websocket-accept: {accept}\r\n\r\n").into_bytes();
             answer.extend(extra);
             stream.write_all(&answer).await.unwrap();
             then(stream).await
