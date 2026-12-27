@@ -7,18 +7,22 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::protocol::{Ask, Status, Tell};
+use crate::protocol::{Ask, Status};
 use crate::{Shared, lock, others, sound};
 
 /// How old it may be. A start much later is one the person made, who may not want music at once.
 const FRESH_MS: u64 = 5 * 60 * 1000;
 
+/// An older version writes it and a newer one reads it, so whatever is added here or to a `Nap` needs a default.
 #[derive(Serialize, Deserialize)]
 struct Handover {
     /// When it was written, in Unix ms.
     at: u64,
     playing: bool,
     nap: sound::Nap,
+    /// The page it plays from, as the window knows it.
+    #[serde(default)]
+    context: String,
     /// What the song was started from, such as a playlist.
     last_play: Option<Value>,
 }
@@ -35,7 +39,10 @@ pub fn give(shared: &Shared, file: &Path, now_ms: u64) {
     if slept.is_none() && !shared.here.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    let playing = matches!(lock(&shared.player).status, Status::Playing | Status::Loading);
+    let (playing, context) = {
+        let p = lock(&shared.player);
+        (matches!(p.status, Status::Playing | Status::Loading), p.context.clone())
+    };
     let nap = slept.unwrap_or_else(|| {
         let upcoming = lock(&shared.upcoming).clone().unwrap_or_default();
         sound::nap_of(shared, &upcoming)
@@ -43,7 +50,7 @@ pub fn give(shared: &Shared, file: &Path, now_ms: u64) {
     if nap.track.uri.is_empty() {
         return;
     }
-    let all = Handover { at: now_ms, playing, nap, last_play: lock(&shared.last_play).clone() };
+    let all = Handover { at: now_ms, playing, nap, context, last_play: lock(&shared.last_play).clone() };
     if let Err(e) = serde_json::to_vec(&all).map_err(std::io::Error::other).and_then(|text| std::fs::write(file, text)) {
         log::warn!("update: the music can't be handed over: {e}");
     }
@@ -57,16 +64,12 @@ pub fn take(shared: &Arc<Shared>, file: &Path, now_ms: u64) {
     if now_ms.saturating_sub(h.at) > FRESH_MS || h.nap.track.uri.is_empty() {
         return;
     }
-    {
-        let mut p = lock(&shared.player);
-        p.status = Status::Paused;
-        p.track = h.nap.track.clone();
+    // Through this, as the desktop's media panel hears of it, too.
+    shared.change(|p| {
+        (p.status, p.track, p.at_ms) = (Status::Paused, h.nap.track.clone(), now_ms);
         p.position_ms = h.nap.seek.unwrap_or(h.nap.position_ms);
-        p.at_ms = now_ms;
-        p.shuffle = h.nap.shuffle;
-        p.repeat = h.nap.repeat.clone();
-        crate::tell(Tell::Player { player: p.clone() });
-    }
+        (p.shuffle, p.repeat, p.context) = (h.nap.shuffle, h.nap.repeat.clone(), h.context);
+    });
     *lock(&shared.last_play) = h.last_play;
     *lock(&shared.nap) = Some(h.nap);
     shared.asleep.send_replace(true);
@@ -102,7 +105,7 @@ mod tests {
         {
             let mut p = lock(&s.player);
             (p.status, p.track, p.position_ms, p.at_ms) = (status, song("a"), 61_000, crate::now_ms());
-            (p.shuffle, p.repeat) = (true, "context".into());
+            (p.shuffle, p.repeat, p.context) = (true, "context".into(), "spotify:playlist:p".into());
         }
         *lock(&s.upcoming) = Some(vec![Queued { song: song("b"), from: "queue".into(), uid: "u1".into() }]);
         *lock(&s.last_play) = Some(json!({ "context_uri": "spotify:playlist:p" }));
@@ -123,6 +126,8 @@ mod tests {
             assert_eq!(*lock(&new.last_play), Some(json!({ "context_uri": "spotify:playlist:p" })));
             // What was paused stays so; what played is on its way.
             assert_eq!(lock(&new.player).status, if status == Status::Paused { Status::Paused } else { Status::Loading });
+            assert_eq!(lock(&new.player).context, "spotify:playlist:p");
+            assert_eq!(new.news.borrow().track.uri, "a");
             // Only once.
             assert!(!f.exists());
         }

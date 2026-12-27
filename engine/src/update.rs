@@ -132,9 +132,14 @@ static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 pub fn begin(shared: &Arc<Shared>) {
     handover::take(shared, &folder().join(MUSIC), now_ms());
     if let Some(end) = helper::outcome(&folder()) {
-        let step = if end.fault == Fault::Unstarted { "none" } else { "failed" };
-        tell(Tell::Update(State { step, version: end.version, fault: Some(end.fault), ..State::default() }));
+        came_to_nothing(end.version, end.fault);
     }
+}
+
+/// Says why `version` isn't here. One that didn't start isn't offered again.
+fn came_to_nothing(version: String, fault: Fault) {
+    let step = if fault == Fault::Unstarted { "none" } else { "failed" };
+    tell(Tell::Update(State { step, version, fault: Some(fault), ..State::default() }));
 }
 
 /// The window is there, and so this version has started. The helper waits for that.
@@ -215,8 +220,12 @@ async fn look() -> Result<Option<Notice>, Fault> {
     let _ = std::fs::remove_file(&file);
     came?;
     let notice = Notice::read(&text.map_err(|e| fault_of_disk(&e))?, &from.keys)?;
-    let barred = helper::barred(&folder()).is_some_and(|v| v == notice.version.to_string());
-    Ok((notice.version > ours() && !barred && notice.download(platform::SYSTEM).is_some()).then_some(notice))
+    Ok((notice.version > ours() && !barred(&notice) && notice.download(platform::SYSTEM).is_some()).then_some(notice))
+}
+
+/// Whether that version didn't start on this computer.
+fn barred(notice: &Notice) -> bool {
+    helper::barred(&folder()).is_some_and(|v| v == notice.version.to_string())
 }
 
 /// Fetches the newer version and has it take this one's place. The window closes when it hears `leave`.
@@ -239,14 +248,17 @@ pub async fn run(shared: Arc<Shared>) {
         // Held until this program ends.
         Ok(claim) => std::mem::forget(claim),
         Err(fault) => {
-            tell(Tell::Update(State { step: "failed", version, fault: Some(fault), ..State::default() }));
+            came_to_nothing(version, fault);
             BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
         }
     }
 }
 
 async fn go(shared: &Arc<Shared>, notice: &Notice) -> Result<Claim, Fault> {
-    let place = place().ok_or(Fault::Locked)?;
+    let place = place().ok_or_else(|| {
+        log::warn!("update: another window has put a newer version here already");
+        Fault::Unknown
+    })?;
     let want = notice.download(platform::SYSTEM).ok_or(Fault::Unknown)?;
     let version = notice.version.to_string();
     let at = |step, part| tell(Tell::Update(State { step, version: version.clone(), part, ..State::default() }));
@@ -255,6 +267,11 @@ async fn go(shared: &Arc<Shared>, notice: &Notice) -> Result<Claim, Fault> {
         log::warn!("update: another Sanguine is at it");
         Fault::Unknown
     })?;
+    // Another window may have tried it since it was found.
+    if barred(notice) {
+        *lock(&FOUND) = None;
+        return Err(Fault::Unstarted);
+    }
     let file = folder().join(platform::DOWNLOAD);
     let mut last = 0;
     let come = |n: u64| {
@@ -270,7 +287,7 @@ async fn go(shared: &Arc<Shared>, notice: &Notice) -> Result<Claim, Fault> {
     at("restarting", 0);
     let music = folder().join(MUSIC);
     handover::give(shared, &music, now_ms());
-    if let Err(fault) = helper::start(&folder(), &place, &version, &music).await {
+    if let Err(fault) = helper::start(&folder(), &place, &version).await {
         // Opened again, Sanguine would play it.
         let _ = std::fs::remove_file(&music);
         return Err(fault);

@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(get(&url, &dir.join("b"), 100, |_| ()).await, Err(Fault::Broken));
         let (url, _) = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\n\r\nhello".to_vec()).await;
         assert_eq!(get(&url, &dir.join("c"), 100, |_| ()).await, Err(Fault::Untrusted));
-        // The same without a byte, though an earlier try left some.
+        // It stops before the first byte, though an earlier try left some.
         std::fs::write(dir.join("left"), "some").unwrap();
         let (url, _) = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\nConnection: close\r\n\r\n".to_vec()).await;
         assert_eq!(get(&url, &dir.join("left"), 100, |_| ()).await, Err(Fault::Silent));

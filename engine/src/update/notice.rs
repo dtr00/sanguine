@@ -167,17 +167,17 @@ impl PartialOrd for Version {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
-    pub fn key(seed: u8) -> (Ed25519KeyPair, [u8; 32]) {
+    fn key(seed: u8) -> (Ed25519KeyPair, [u8; 32]) {
         let pair = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
         let public = pair.public_key().as_ref().try_into().unwrap();
         (pair, public)
     }
 
-    pub fn signed(body: &str, pair: &Ed25519KeyPair) -> Vec<u8> {
+    fn signed(body: &str, pair: &Ed25519KeyPair) -> Vec<u8> {
         use base64::Engine as _;
         let sign = base64::engine::general_purpose::STANDARD.encode(pair.sign(body.as_bytes()));
         format!("{sign}\n{body}").into_bytes()

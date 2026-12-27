@@ -1,7 +1,8 @@
 //! Puts a new version in the old one's place, and back again when it doesn't start.
 //!
 //! The new version is complete beside the old one before that is touched, and then the two change places in one step where the
-//! disk can do that. So one of them is there whenever Sanguine is opened, whatever happens in between.
+//! disk can do that. So one of them is there whenever Sanguine is opened, whatever happens in between. Where it can't, as on
+//! Windows, there is a moment between two changes of name in which neither is.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

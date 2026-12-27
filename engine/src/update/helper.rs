@@ -34,9 +34,9 @@ pub struct Outcome {
 const COMES_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Starts the helper and waits until it holds its own claim, so that this program may end. The helper waits for that end,
-/// which it learns from the pipe between them. `music` is what this version played, which a version that doesn't start may
-/// have used up when this one comes back.
-pub async fn start(folder: &Path, place: &Place, version: &str, music: &Path) -> Result<(), Fault> {
+/// which it learns from the pipe between them. It keeps a copy of what this version played, as a version that doesn't start
+/// may have used that up when this one comes back.
+pub async fn start(folder: &Path, place: &Place, version: &str) -> Result<(), Fault> {
     let bad = |e: std::io::Error| fetch::fault_of_disk(&e);
     let home = folder.join("helper");
     let _ = std::fs::remove_dir_all(&home);
@@ -48,7 +48,7 @@ pub async fn start(folder: &Path, place: &Place, version: &str, music: &Path) ->
         std::fs::copy(exe.with_file_name(beside), home.join(beside)).map_err(bad)?;
     }
     let _ = std::fs::remove_file(folder.join("started"));
-    let _ = std::fs::copy(music, home.join(MUSIC));
+    let _ = std::fs::copy(folder.join(MUSIC), home.join(MUSIC));
     let orders = home.join("orders.json");
     let text = serde_json::to_vec(&Orders { folder: folder.into(), app: place.app.clone(), version: version.into() }).map_err(|e| bad(e.into()))?;
     std::fs::write(&orders, text).map_err(bad)?;
