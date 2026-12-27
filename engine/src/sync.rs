@@ -104,9 +104,13 @@ pub async fn open_again(shared: Arc<Shared>) {
 /// The file is read on a thread of its own and its songs go to the window a part at a time, so what else is
 /// asked for meanwhile, such as the covers of the first page, doesn't wait for the last of thousands of songs.
 async fn show_saved(shared: &Shared, id: &str) -> Option<cache::List> {
-    show_saved_to(shared, id, |name, first, last, songs| {
-        if last { crate::tell_songs(id, name, first, true, songs) } else { crate::tell_songs_soon(id, name, first, songs) }
-    })
+    show_saved_to(
+        shared,
+        id,
+        |name, first, last, songs| {
+            if last { crate::tell_songs(id, name, first, true, songs) } else { crate::tell_songs_soon(id, name, first, songs) }
+        },
+    )
     .await
 }
 
@@ -362,7 +366,9 @@ pub async fn load(shared: Arc<Shared>, id: String) {
     let songs_here = saved.as_ref().is_some_and(cache::List::is_whole) && fresh(cache::list_read(&id));
     let albums_here = !artist || fresh(cache::albums_read(&id));
     // For changing it, and for telling which copy of a song is played.
-    if songs_here && library::playlist_id(&id).is_ok() && !lock(&shared.rows).contains_key(&id)
+    if songs_here
+        && library::playlist_id(&id).is_ok()
+        && !lock(&shared.rows).contains_key(&id)
         && let Some(rows) = cache::rows(&id)
     {
         lock(&shared.rows).insert(id.clone(), rows);
@@ -629,7 +635,8 @@ pub async fn edit_playlist(shared: &Shared, session: &Session, id: &str, edit: &
             }
         };
         // Which copy of a song was meant is only certain in the rows it was picked from.
-        let again = !fresh && tries == 1 && matches!(edit, library::Edit::Add(_) | library::Edit::Insert { .. } | library::Edit::Rename(_) | library::Edit::Put { .. });
+        let again =
+            !fresh && tries == 1 && matches!(edit, library::Edit::Add(_) | library::Edit::Insert { .. } | library::Edit::Rename(_) | library::Edit::Put { .. });
         let (ops, after) = match library::plan(&before.uris, edit) {
             Ok(Some(planned)) => planned,
             // The window wouldn't have asked, so it is what is remembered that is wrong.
@@ -919,7 +926,10 @@ fn maker_key(id: &str, owner: Option<&str>) -> String {
 
 /// A person's address isn't kept with their name: it is in the key.
 fn with_address(maker: Maker, owner: Option<&str>) -> Maker {
-    match owner { Some(o) => Maker { by_uri: format!("{}{o}", library::USER), ..maker }, None => maker }
+    match owner {
+        Some(o) => Maker { by_uri: format!("{}{o}", library::USER), ..maker },
+        None => maker,
+    }
 }
 
 /// Who made page `id`, if all there is to say of that was asked before.
@@ -1046,7 +1056,11 @@ pub async fn like(shared: &Shared, session: &Session, uri: String, on: bool) {
             log::error!("like: {e}");
             // Says the opposite, which puts the heart back.
             tell(Tell::Liked { uri: uri.clone(), on: !on });
-            tell(Tell::Notice { why: if on { "Couldn’t add to Liked Songs" } else { "Couldn’t remove from Liked Songs" }, fix: "Try again", of: Some(Ask::Like { uri, on }) });
+            tell(Tell::Notice {
+                why: if on { "Couldn’t add to Liked Songs" } else { "Couldn’t remove from Liked Songs" },
+                fix: "Try again",
+                of: Some(Ask::Like { uri, on }),
+            });
         }
     }
 }
@@ -1172,7 +1186,11 @@ mod tests {
             songs.learn(Song { uri: uri.clone(), title: "T".into(), explicit: Some(false), ..Default::default() });
             lock(&shared.songs).learn(Song { uri: uri.clone(), title: "T".into(), explicit: Some(false), ..Default::default() });
         }
-        let listed = || library::Listed { name: "Old".into(), uris: uris.clone(), rows: Some(library::Rows { revision: vec![1], name: "Old".into(), uris: uris.iter().collect() }) };
+        let listed = || library::Listed {
+            name: "Old".into(),
+            uris: uris.clone(),
+            rows: Some(library::Rows { revision: vec![1], name: "Old".into(), uris: uris.iter().collect() }),
+        };
         let count = |id: &str| cache::addresses(id).map(|a| a.len());
         let page = format!("spotify:playlist:guard{}", std::process::id());
         for id in [page.as_str(), "liked"] {
@@ -1211,7 +1229,10 @@ mod tests {
         let thing = |id: &str| Thing { id: id.into(), ..Default::default() };
         let play = |id: &str, at, started| Play { thing: thing(id), at, times: 1, started };
         let plays = [play("p", 9, true), play("q", 8, true), play("p", 7, false)];
-        let shelves = [Shelf { key: "a".into(), title: String::new(), things: ["x", "p", "y"].map(thing).to_vec() }, Shelf { key: "b".into(), title: String::new(), things: vec![thing("p")] }];
+        let shelves = [
+            Shelf { key: "a".into(), title: String::new(), things: ["x", "p", "y"].map(thing).to_vec() },
+            Shelf { key: "b".into(), title: String::new(), things: vec![thing("p")] },
+        ];
         cache::save_plays(&plays);
         cache::save_home(&shelves);
         drop_thing(&shared, "p");

@@ -254,20 +254,30 @@ where
                 let made = made_for(client, device).await?;
                 *lock(step) = "handing it the token";
                 let hashed = hex(&Sha1::digest(user));
-                line.say(&program, TALK, json!({ "type": "addUser", "payload": { "interactionIDs": [turn], "hashedUserName": hashed, "tokenType": "accesstoken", "blob": made } })).await?;
+                line.say(
+                    &program,
+                    TALK,
+                    json!({ "type": "addUser", "payload": { "interactionIDs": [turn], "hashedUserName": hashed, "tokenType": "accesstoken", "blob": made } }),
+                )
+                .await?;
             }
             Some("addUserResponse") => return Ok((device_id(target.name), Held { stream: Box::new(line.stream), program })),
             Some("getInfoError" | "addUserError") => {
                 let number = |name: &str| said[name].as_i64().unwrap_or(0);
                 return Err(format!("refused, {}, status {}, error {}", code_word(&said["statusString"]), number("status"), number("spotifyError")).into());
-            },
+            }
             _ => {}
         }
     }
 }
 
 /// The same with the device at `at`. All of it takes no longer than 25 seconds.
-pub async fn log_in<F: Future<Output = Result<String, Fail>>>(at: SocketAddrV4, target: Target<'_>, user: &str, made_for: impl Fn(String, String) -> F) -> Result<(String, Held), Fail> {
+pub async fn log_in<F: Future<Output = Result<String, Fail>>>(
+    at: SocketAddrV4,
+    target: Target<'_>,
+    user: &str,
+    made_for: impl Fn(String, String) -> F,
+) -> Result<(String, Held), Fail> {
     let step = Step::new(REACHING);
     let all = async {
         let stream = tokio::time::timeout(Duration::from_secs(4), tokio::net::TcpStream::connect(at)).await.map_err(|_| "it didn't answer")??;
@@ -293,21 +303,48 @@ pub async fn log_in<F: Future<Output = Result<String, Fail>>>(at: SocketAddrV4, 
 struct AnyDevice;
 
 impl danger::ServerCertVerifier for AnyDevice {
-    fn verify_server_cert(&self, _: &pki_types::CertificateDer<'_>, _: &[pki_types::CertificateDer<'_>], _: &pki_types::ServerName<'_>, _: &[u8], _: pki_types::UnixTime) -> Result<danger::ServerCertVerified, rustls::Error> {
+    fn verify_server_cert(
+        &self,
+        _: &pki_types::CertificateDer<'_>,
+        _: &[pki_types::CertificateDer<'_>],
+        _: &pki_types::ServerName<'_>,
+        _: &[u8],
+        _: pki_types::UnixTime,
+    ) -> Result<danger::ServerCertVerified, rustls::Error> {
         Ok(danger::ServerCertVerified::assertion())
     }
 
-    fn verify_tls12_signature(&self, _: &[u8], _: &pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct) -> Result<danger::HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &pki_types::CertificateDer<'_>,
+        _: &rustls::DigitallySignedStruct,
+    ) -> Result<danger::HandshakeSignatureValid, rustls::Error> {
         Ok(danger::HandshakeSignatureValid::assertion())
     }
 
-    fn verify_tls13_signature(&self, _: &[u8], _: &pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct) -> Result<danger::HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls13_signature(
+        &self,
+        _: &[u8],
+        _: &pki_types::CertificateDer<'_>,
+        _: &rustls::DigitallySignedStruct,
+    ) -> Result<danger::HandshakeSignatureValid, rustls::Error> {
         Ok(danger::HandshakeSignatureValid::assertion())
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         use rustls::SignatureScheme as Way;
-        vec![Way::RSA_PSS_SHA256, Way::RSA_PSS_SHA384, Way::RSA_PSS_SHA512, Way::RSA_PKCS1_SHA256, Way::RSA_PKCS1_SHA384, Way::RSA_PKCS1_SHA512, Way::ECDSA_NISTP256_SHA256, Way::ECDSA_NISTP384_SHA384, Way::ED25519]
+        vec![
+            Way::RSA_PSS_SHA256,
+            Way::RSA_PSS_SHA384,
+            Way::RSA_PSS_SHA512,
+            Way::RSA_PKCS1_SHA256,
+            Way::RSA_PKCS1_SHA384,
+            Way::RSA_PKCS1_SHA512,
+            Way::ECDSA_NISTP256_SHA256,
+            Way::ECDSA_NISTP384_SHA384,
+            Way::ED25519,
+        ]
     }
 }
 
@@ -334,12 +371,24 @@ pub mod tests {
                 }
                 "getInfo" => {
                     let id = if how == "another" { json!("ffff") } else { heard.said["payload"]["deviceID"].clone() };
-                    line.say_as("t-1", US, TALK, json!({ "type": "getInfoResponse", "payload": { "deviceID": id, "clientID": "d7df0", "tokenType": "accesstoken", "status": 101 } })).await?;
+                    line.say_as(
+                        "t-1",
+                        US,
+                        TALK,
+                        json!({ "type": "getInfoResponse", "payload": { "deviceID": id, "clientID": "d7df0", "tokenType": "accesstoken", "status": 101 } }),
+                    )
+                    .await?;
                 }
                 "addUser" => {
                     log.lock().unwrap().push(heard.said["payload"]["blob"].as_str().unwrap().into());
                     let (kind, status) = if how == "refuses" { ("addUserError", 303) } else { ("addUserResponse", 101) };
-                    line.say_as("t-1", US, TALK, json!({ "type": kind, "payload": { "status": status, "statusString": "ERROR-SPOTIFY-ERROR", "spotifyError": 408 } })).await?;
+                    line.say_as(
+                        "t-1",
+                        US,
+                        TALK,
+                        json!({ "type": kind, "payload": { "status": status, "statusString": "ERROR-SPOTIFY-ERROR", "spotifyError": 408 } }),
+                    )
+                    .await?;
                 }
                 _ => {}
             }
@@ -403,20 +452,27 @@ pub mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_line_is_held_until_it_is_not_needed_or_spotify_ends_there() {
-        for (last, why) in [(None, None), (Some(json!({ "type": "RECEIVER_STATUS", "status": { "applications": [{ "appId": "idle", "transportId": "x" }] } })), Some("Spotify there ended"))] {
+        for (last, why) in [
+            (None, None),
+            (Some(json!({ "type": "RECEIVER_STATUS", "status": { "applications": [{ "appId": "idle", "transportId": "x" }] } })), Some("Spotify there ended")),
+        ] {
             let (mine, theirs) = tokio::io::duplex(1 << 16);
             let signs = Arc::new(Mutex::new(Vec::new()));
             let kept = signs.clone();
             tokio::spawn(async move {
                 let mut line = Line { stream: theirs, left: 1000 };
-                line.say(US, RECEIVER, json!({ "type": "RECEIVER_STATUS", "status": { "applications": [{ "appId": SPOTIFY, "transportId": "t-1" }] } })).await.unwrap();
+                line.say(US, RECEIVER, json!({ "type": "RECEIVER_STATUS", "status": { "applications": [{ "appId": SPOTIFY, "transportId": "t-1" }] } }))
+                    .await
+                    .unwrap();
                 line.say(US, HEARTBEAT, json!({ "type": "PING" })).await.unwrap();
                 while let Ok(heard) = line.next().await {
                     kept.lock().unwrap().push(heard.said["type"].as_str().unwrap().to_string());
                     if heard.said["type"] == "PING" {
                         line.say(US, HEARTBEAT, json!({ "type": "PONG" })).await.unwrap();
                     }
-                    if kept.lock().unwrap().len() == 5 && let Some(last) = &last {
+                    if kept.lock().unwrap().len() == 5
+                        && let Some(last) = &last
+                    {
                         line.say(US, RECEIVER, last.clone()).await.unwrap();
                     }
                 }

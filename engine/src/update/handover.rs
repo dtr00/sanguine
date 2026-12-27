@@ -69,7 +69,15 @@ pub fn take(shared: &Arc<Shared>, file: &Path, now_ms: u64) {
         crate::tell(Tell::Player { player: p.clone() });
     }
     *lock(&shared.last_play) = h.last_play;
-    *lock(&shared.nap) = Some(sound::Nap { track: h.track, position_ms: h.position_ms, shuffle: h.shuffle, repeat: h.repeat, upcoming: h.upcoming, seek: None, skips: Vec::new() });
+    *lock(&shared.nap) = Some(sound::Nap {
+        track: h.track,
+        position_ms: h.position_ms,
+        shuffle: h.shuffle,
+        repeat: h.repeat,
+        upcoming: h.upcoming,
+        seek: None,
+        skips: Vec::new(),
+    });
     shared.asleep.send_replace(true);
     if h.playing {
         crate::requests::answer(shared, Ask::Resume);
@@ -152,7 +160,15 @@ mod tests {
     #[test]
     fn a_sleeping_player_hands_over_what_it_dreams_of() {
         let (old, new, f) = (engine(), engine(), file("nap"));
-        *lock(&old.nap) = Some(sound::Nap { track: song("n"), position_ms: 9_000, shuffle: false, repeat: "off".into(), upcoming: Vec::new(), seek: Some(12_000), skips: Vec::new() });
+        *lock(&old.nap) = Some(sound::Nap {
+            track: song("n"),
+            position_ms: 9_000,
+            shuffle: false,
+            repeat: "off".into(),
+            upcoming: Vec::new(),
+            seek: Some(12_000),
+            skips: Vec::new(),
+        });
         give(&old, &f, NOW);
         take(&new, &f, NOW);
         let nap = lock(&new.nap);

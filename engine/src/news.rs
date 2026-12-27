@@ -523,11 +523,15 @@ mod tests {
         let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         zip.write_all(&list_news(LIST, 3).write_to_bytes().unwrap()).unwrap();
         let zipped = base64::engine::general_purpose::STANDARD.encode(zip.finish().unwrap());
-        let news: Said = serde_json::from_value(json!({ "uri": "hm://playlist/v2/playlist/x", "headers": { "Transfer-Encoding": "gzip" }, "payloads": [zipped] })).unwrap();
+        let news: Said =
+            serde_json::from_value(json!({ "uri": "hm://playlist/v2/playlist/x", "headers": { "Transfer-Encoding": "gzip" }, "payloads": [zipped] })).unwrap();
         assert_eq!(meant(&news), Some(Change::List { id: LIST.into(), revision: vec![3] }));
         assert_eq!(said("spotify:user:attributes:mutated", json!("")), Some(Change::Account));
         assert_eq!(said("hm://connect-state/v1/cluster", json!("")), None);
-        assert_eq!(["hm://connect-state/v1/cluster", "hm://Some.One/x", "spotify:user:some.one", "odd"].map(kind), ["hm:connect-state", "hm:…", "spotify:user", ":odd"]);
+        assert_eq!(
+            ["hm://connect-state/v1/cluster", "hm://Some.One/x", "spotify:user:some.one", "odd"].map(kind),
+            ["hm:connect-state", "hm:…", "spotify:user", ":odd"]
+        );
     }
 
     #[test]
@@ -668,7 +672,11 @@ mod on_the_account {
         while let Ok(Some(Ok(message))) = tokio::time::timeout_at(end, heard.next()).await {
             let Frame::Text(text) = message else { continue };
             let Ok(said) = serde_json::from_str::<Said>(&text) else { continue };
-            let what = if said.uri.starts_with("hm://pusher/v1/connections/") { "listening".into() } else { meant(&said).map_or_else(|| format!("{} passed over", kind(&said.uri)), |c| c.word()) };
+            let what = if said.uri.starts_with("hm://pusher/v1/connections/") {
+                "listening".into()
+            } else {
+                meant(&said).map_or_else(|| format!("{} passed over", kind(&said.uri)), |c| c.word())
+            };
             println!("{:4} s  {what}", began.elapsed().as_secs());
         }
         session.shutdown();

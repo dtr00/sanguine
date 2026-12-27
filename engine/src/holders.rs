@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use librespot_core::Session;
 
+use crate::budget::{self, For};
 use crate::library::{self, Edit, Row, RowList, Standing};
 use crate::protocol::{Holder, Tell};
-use crate::budget::{self, For};
 use crate::{Shared, ahead, cache, lock, news, now_ms, tell};
 
 /// The songs a question is about: one, or several under the window's number for that.
@@ -222,7 +222,9 @@ mod tests {
     #[test]
     fn a_playlist_that_changed_elsewhere_says_only_how_many_songs_it_has() {
         let now = |revision: u8, length| Standing { revision: vec![revision], length };
-        let judged = |saved: Option<Option<u8>>, now: Option<Standing>| judge("p", &Wanted::one("spotify:track:a"), saved.map(|r| (rows(&["a", "b", "a"]), r.map(|r| vec![r]))), now.as_ref());
+        let judged = |saved: Option<Option<u8>>, now: Option<Standing>| {
+            judge("p", &Wanted::one("spotify:track:a"), saved.map(|r| (rows(&["a", "b", "a"]), r.map(|r| vec![r]))), now.as_ref())
+        };
         // Saved, and nothing says otherwise.
         assert_eq!(judged(Some(Some(1)), None), (told(3, Some(2)), false));
         assert_eq!(judged(Some(None), None), (told(3, Some(2)), false));

@@ -620,7 +620,10 @@ mod tests {
             (known, sent - 1)
         });
         let _ = std::fs::remove_file(path);
-        eprintln!("a saved list of 5000 songs, {size} bytes: {} bytes a song kept, {most} at the most while it is read and sent, {most_saving} while it is saved", kept / 5000);
+        eprintln!(
+            "a saved list of 5000 songs, {size} bytes: {} bytes a song kept, {most} at the most while it is read and sent, {most_saving} while it is saved",
+            kept / 5000
+        );
         assert_eq!((known.len(), sent), (5000, library.written(&uris).len()));
         assert!(kept < 5000 * 260 && most < size && most_saving < 2 * size, "{kept} {most} {most_saving}");
     }

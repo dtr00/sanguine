@@ -198,7 +198,24 @@ pub fn takes(shared: &Arc<Shared>, ask: &Ask) -> bool {
             show_queue_again(shared);
             return true;
         }
-        Ask::Play { .. } | Ask::Resume | Ask::Pause | Ask::Next | Ask::Previous | Ask::Seek { .. } | Ask::Volume { .. } | Ask::Shuffle { .. } | Ask::Repeat { .. } | Ask::Queue { .. } | Ask::QueueAll { .. } | Ask::SkipTo { .. } | Ask::RemoveFromQueue { .. } | Ask::RemoveAllFromQueue { .. } | Ask::PutAllBack { .. } | Ask::MoveInQueue { .. } | Ask::PutBack { .. } | Ask::PlayFromQueue { .. } => {
+        Ask::Play { .. }
+        | Ask::Resume
+        | Ask::Pause
+        | Ask::Next
+        | Ask::Previous
+        | Ask::Seek { .. }
+        | Ask::Volume { .. }
+        | Ask::Shuffle { .. }
+        | Ask::Repeat { .. }
+        | Ask::Queue { .. }
+        | Ask::QueueAll { .. }
+        | Ask::SkipTo { .. }
+        | Ask::RemoveFromQueue { .. }
+        | Ask::RemoveAllFromQueue { .. }
+        | Ask::PutAllBack { .. }
+        | Ask::MoveInQueue { .. }
+        | Ask::PutBack { .. }
+        | Ask::PlayFromQueue { .. } => {
             if !lock(&others.line).busy && !elsewhere(shared) {
                 return false;
             }
@@ -360,7 +377,12 @@ async fn there(shared: &Shared, ask: &Ask) -> Result<(), Fail> {
             say(json!({ "endpoint": "skip_next", "track": as_spotify_has_it(track) })).await
         }
         // These say themselves how it went.
-        Ask::RemoveFromQueue { .. } | Ask::RemoveAllFromQueue { .. } | Ask::MoveInQueue { .. } | Ask::PutBack { .. } | Ask::PutAllBack { .. } | Ask::PlayFromQueue { .. } => {
+        Ask::RemoveFromQueue { .. }
+        | Ask::RemoveAllFromQueue { .. }
+        | Ask::MoveInQueue { .. }
+        | Ask::PutBack { .. }
+        | Ask::PutAllBack { .. }
+        | Ask::PlayFromQueue { .. } => {
             their_queue::answer(shared, ask).await;
             Ok(())
         }
@@ -685,7 +707,10 @@ async fn join(session: &Session, line: &str) -> Result<Cluster, Fail> {
         device: MessageField::some(librespot_protocol::connect::Device { device_info: MessageField::some(info), ..Default::default() }),
         ..Default::default()
     };
-    let headers = http::HeaderMap::from_iter([(http::HeaderName::from_static("x-spotify-connection-id"), line.parse()?), (http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/x-protobuf"))]);
+    let headers = http::HeaderMap::from_iter([
+        (http::HeaderName::from_static("x-spotify-connection-id"), line.parse()?),
+        (http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/x-protobuf")),
+    ]);
     // Not by librespot's own way for such messages, which takes a description of every one of them into the program: half a megabyte.
     let body = request.write_to_bytes()?;
     let asked = session.spclient().request(&http::Method::PUT, &path, Some(headers), Some(&body));
@@ -715,7 +740,11 @@ pub fn take_in(shared: &Arc<Shared>, cluster: &Cluster) {
         known.live = true;
         known.at = cluster.active_device_id.clone();
         known.ours_there = !ours.is_empty() && cluster.device.contains_key(&ours);
-        let songs: Vec<String> = away.iter().flat_map(|a| std::iter::once(a.player.track.uri.clone()).chain(a.next.iter().map(|q| q.song.uri.clone()))).filter(|uri| !uri.is_empty()).collect();
+        let songs: Vec<String> = away
+            .iter()
+            .flat_map(|a| std::iter::once(a.player.track.uri.clone()).chain(a.next.iter().map(|q| q.song.uri.clone())))
+            .filter(|uri| !uri.is_empty())
+            .collect();
         known.away = away;
         let new = !songs.is_empty() && songs != known.asked_about;
         if new {
@@ -748,11 +777,22 @@ async fn name_songs(shared: &Shared, songs: Vec<String>) {
 
 /// The devices of `cluster` besides ours, by their names, and the music when one of them has it.
 fn read(cluster: &Cluster, ours: &str, now: u64) -> (Vec<Other>, Option<Away>) {
-    let mut list: Vec<Other> = cluster.device.iter().filter(|(id, _)| *id != ours && !id.starts_with("hobs_")).filter(|(_, d)| !d.capabilities.hidden && d.capabilities.can_be_player).map(|(id, d)| other(id, d)).collect();
+    let mut list: Vec<Other> = cluster
+        .device
+        .iter()
+        .filter(|(id, _)| *id != ours && !id.starts_with("hobs_"))
+        .filter(|(_, d)| !d.capabilities.hidden && d.capabilities.can_be_player)
+        .map(|(id, d)| other(id, d))
+        .collect();
     let away = Some(&cluster.active_device_id).filter(|id| !id.is_empty() && *id != ours).map(|id| {
         // One that keeps itself out of the list still has the music.
         if !list.iter().any(|o| o.id == *id) {
-            list.push(cluster.device.get(id).map_or_else(|| Other { id: id.clone(), name: "Another device".into(), kind: "speaker", why: "", cast: false }, |d| other(id, d)));
+            list.push(
+                cluster
+                    .device
+                    .get(id)
+                    .map_or_else(|| Other { id: id.clone(), name: "Another device".into(), kind: "speaker", why: "", cast: false }, |d| other(id, d)),
+            );
         }
         music(id, cluster.device.get(id), cluster.player_state.get_or_default(), cluster.server_timestamp_ms, now)
     });
@@ -774,12 +814,22 @@ fn other(id: &str, d: &DeviceInfo) -> Other {
     let name = d.name.trim();
     let why = if d.is_offline {
         "offline"
-    } else if !d.capabilities.is_controllable || d.capabilities.connect_disabled || !d.disallow_playback_reasons.is_empty() || !d.disallow_transfer_reasons.is_empty() {
+    } else if !d.capabilities.is_controllable
+        || d.capabilities.connect_disabled
+        || !d.disallow_playback_reasons.is_empty()
+        || !d.disallow_transfer_reasons.is_empty()
+    {
         "closed"
     } else {
         ""
     };
-    Other { id: id.into(), name: if name.is_empty() { "Unnamed device".into() } else { name.into() }, kind, why, cast: matches!(d.device_type.enum_value_or_default(), DeviceType::CAST_AUDIO | DeviceType::CAST_VIDEO) }
+    Other {
+        id: id.into(),
+        name: if name.is_empty() { "Unnamed device".into() } else { name.into() },
+        kind,
+        why,
+        cast: matches!(d.device_type.enum_value_or_default(), DeviceType::CAST_AUDIO | DeviceType::CAST_VIDEO),
+    }
 }
 
 fn music(id: &str, device: Option<&DeviceInfo>, state: &PlayerState, server_now: i64, now: u64) -> Away {
@@ -794,7 +844,11 @@ fn music(id: &str, device: Option<&DeviceInfo>, state: &PlayerState, server_now:
     let since = if server_now > 0 && state.timestamp > 0 { u64::try_from(server_now - state.timestamp).unwrap_or(0) } else { 0 };
     let capabilities = device.map_or(Capabilities::default_instance(), |d| d.capabilities.get_or_default());
     let mut cannot = Vec::new();
-    let mut unless = |able: bool, what: &'static str| if !able { cannot.push(what) };
+    let mut unless = |able: bool, what: &'static str| {
+        if !able {
+            cannot.push(what)
+        }
+    };
     let open = device.is_none_or(|_| capabilities.is_controllable) && limits.disallow_remote_control_reasons.is_empty();
     let (first, seeks) = (!limits.disallow_skipping_prev_reasons.is_empty(), open && limits.disallow_seeking_reasons.is_empty());
     unless(open, "play");
@@ -823,10 +877,23 @@ fn music(id: &str, device: Option<&DeviceInfo>, state: &PlayerState, server_now:
             volume: device.map_or(0, |d| (d.volume.min(65_535) * 100 + 32_767) / 65_535),
             shuffle: options.shuffling_context,
             context: sound::page_of(&state.context_uri),
-            repeat: if options.repeating_track { "track" } else if options.repeating_context { "context" } else { "off" }.into(),
+            repeat: if options.repeating_track {
+                "track"
+            } else if options.repeating_context {
+                "context"
+            } else {
+                "off"
+            }
+            .into(),
             error: String::new(),
         },
-        next: state.next_tracks.iter().filter(|t| is_song(t)).take(SHOWN).map(|t| Queued { song: song(t), from: t.provider.clone(), uid: t.uid.clone() }).collect(),
+        next: state
+            .next_tracks
+            .iter()
+            .filter(|t| is_song(t))
+            .take(SHOWN)
+            .map(|t| Queued { song: song(t), from: t.provider.clone(), uid: t.uid.clone() })
+            .collect(),
         queue: their_queue::Theirs::read(state),
         context: Some(&state.context_uri).filter(|uri| uri.starts_with("spotify:") && !uri.starts_with("spotify:internal:")).cloned().unwrap_or_default(),
         cannot,
@@ -869,7 +936,14 @@ pub mod tests {
 
     fn device(name: &str, kind: DeviceType) -> DeviceInfo {
         let capabilities = Capabilities { can_be_player: true, is_controllable: true, supports_set_options_command: true, ..Default::default() };
-        DeviceInfo { name: name.into(), device_type: kind.into(), volume: 32_768, can_play: true, capabilities: MessageField::some(capabilities), ..Default::default() }
+        DeviceInfo {
+            name: name.into(),
+            device_type: kind.into(),
+            volume: 32_768,
+            can_play: true,
+            capabilities: MessageField::some(capabilities),
+            ..Default::default()
+        }
     }
 
     fn track(name: &str, from: &str) -> ProvidedTrack {
@@ -879,8 +953,17 @@ pub mod tests {
 
     /// Our player, a phone and a speaker, of which `active` has the music.
     pub fn cluster(active: &str) -> Cluster {
-        let mut state = PlayerState { is_playing: true, timestamp: 1_000, position_as_of_timestamp: 42_000, duration: 200_000, context_uri: "spotify:playlist:p".into(), track: MessageField::some(track("now", "context")), ..Default::default() };
-        state.next_tracks = vec![track("a", "queue"), track("b", "context"), ProvidedTrack { uri: "spotify:delimiter".into(), ..Default::default() }, track("c", "autoplay")];
+        let mut state = PlayerState {
+            is_playing: true,
+            timestamp: 1_000,
+            position_as_of_timestamp: 42_000,
+            duration: 200_000,
+            context_uri: "spotify:playlist:p".into(),
+            track: MessageField::some(track("now", "context")),
+            ..Default::default()
+        };
+        state.next_tracks =
+            vec![track("a", "queue"), track("b", "context"), ProvidedTrack { uri: "spotify:delimiter".into(), ..Default::default() }, track("c", "autoplay")];
         state.options.mut_or_insert_default().shuffling_context = true;
         let mut all = Cluster { active_device_id: active.into(), server_timestamp_ms: 3_000, player_state: MessageField::some(state), ..Default::default() };
         all.device.insert(OURS.into(), device("Sanguine", DeviceType::SPEAKER));
@@ -904,7 +987,10 @@ pub mod tests {
         looks.capabilities.mut_or_insert_default().hidden = false;
         all.device.insert("hobs_1".into(), looks);
         let (list, away) = read(&all, OURS, 10_000);
-        assert_eq!(list.iter().map(|o| (o.name.as_str(), o.kind, o.why)).collect::<Vec<_>>(), [("Car", "car", "closed"), ("Kitchen", "speaker", ""), ("phone", "phone", ""), ("Unnamed device", "tv", "offline")]);
+        assert_eq!(
+            list.iter().map(|o| (o.name.as_str(), o.kind, o.why)).collect::<Vec<_>>(),
+            [("Car", "car", "closed"), ("Kitchen", "speaker", ""), ("phone", "phone", ""), ("Unnamed device", "tv", "offline")]
+        );
         assert_eq!(away.unwrap().id, "p");
         for active in ["", OURS] {
             assert!(read(&cluster(active), OURS, 0).1.is_none());
@@ -922,7 +1008,10 @@ pub mod tests {
         assert_eq!((p.status, p.track.title.as_str(), p.track.artist.as_str(), p.track.ms), (Status::Playing, "now", "Ann", 200_000));
         // It was there two seconds ago by Spotify's clock.
         assert_eq!((p.position_ms, p.at_ms, p.volume, p.shuffle, p.repeat.as_str()), (42_000, 8_000, 50, true, "off"));
-        assert_eq!(away.next.iter().map(|q| (q.song.title.as_str(), q.from.as_str())).collect::<Vec<_>>(), [("a", "queue"), ("b", "context"), ("c", "autoplay")]);
+        assert_eq!(
+            away.next.iter().map(|q| (q.song.title.as_str(), q.from.as_str())).collect::<Vec<_>>(),
+            [("a", "queue"), ("b", "context"), ("c", "autoplay")]
+        );
         assert!(away.cannot.is_empty() && away.context == "spotify:playlist:p" && !away.first);
         let state = all.player_state.mut_or_insert_default();
         state.is_paused = true;
@@ -956,7 +1045,9 @@ pub mod tests {
         let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         std::io::Write::write_all(&mut zip, &bytes).unwrap();
         let text = |b: &[u8]| json!([base64::engine::general_purpose::STANDARD.encode(b)]);
-        let said = |headers: Value, payloads: Value| serde_json::from_value::<Said>(json!({ "uri": "hm://connect-state/v1/cluster", "headers": headers, "payloads": payloads })).unwrap();
+        let said = |headers: Value, payloads: Value| {
+            serde_json::from_value::<Said>(json!({ "uri": "hm://connect-state/v1/cluster", "headers": headers, "payloads": payloads })).unwrap()
+        };
         let zipped = said(json!({ "Transfer-Encoding": "gzip" }), text(&zip.finish().unwrap()));
         for news in [zipped, said(json!({}), text(&bytes))] {
             assert_eq!(cluster_in(&news).unwrap().unwrap().active_device_id, "p");
@@ -967,7 +1058,15 @@ pub mod tests {
     #[test]
     fn what_waits_is_only_as_much_as_counts() {
         let mut line = Line::default();
-        for ask in [Ask::Volume { percent: 1 }, Ask::Volume { percent: 2 }, Ask::MoveTo { id: "p".into() }, Ask::Next, Ask::Next, Ask::MoveTo { id: "k".into() }, Ask::Volume { percent: 3 }] {
+        for ask in [
+            Ask::Volume { percent: 1 },
+            Ask::Volume { percent: 2 },
+            Ask::MoveTo { id: "p".into() },
+            Ask::Next,
+            Ask::Next,
+            Ask::MoveTo { id: "k".into() },
+            Ask::Volume { percent: 3 },
+        ] {
             line.add(ask);
         }
         assert_eq!(line.asks, [Ask::Volume { percent: 2 }, Ask::Next, Ask::Next, Ask::MoveTo { id: "k".into() }, Ask::Volume { percent: 3 }]);
@@ -1032,11 +1131,20 @@ pub mod tests {
         /// What Spotify was asked since, each as its device and words.
         pub fn asked(&self) -> Vec<String> {
             let all = std::mem::take(&mut *lock(&self.asked));
-            all.iter().map(|(what, to, body)| {
-                let command = &body["command"];
-                let words = if command.is_null() { body.to_string() } else { format!("{} {}{}{}", command["endpoint"].as_str().unwrap(), command["value"], command["track"]["uid"], command["repeating_track"]).replace("null", "").trim().to_string() };
-                format!("{what} {to} {words}")
-            }).collect()
+            all.iter()
+                .map(|(what, to, body)| {
+                    let command = &body["command"];
+                    let words = if command.is_null() {
+                        body.to_string()
+                    } else {
+                        format!("{} {}{}{}", command["endpoint"].as_str().unwrap(), command["value"], command["track"]["uid"], command["repeating_track"])
+                            .replace("null", "")
+                            .trim()
+                            .to_string()
+                    };
+                    format!("{what} {to} {words}")
+                })
+                .collect()
         }
 
         /// The song the window shows, by `what`, and the volume.
@@ -1080,7 +1188,15 @@ pub mod tests {
         let mut s = Stage::set();
         for active in ["", OURS] {
             take_in(&s.shared, &cluster(active));
-            for ask in [Ask::Resume, Ask::Pause, Ask::Next, Ask::Seek { ms: 5 }, Ask::Volume { percent: 40 }, Ask::Shuffle { on: true }, Ask::Queue { uri: "u".into() }] {
+            for ask in [
+                Ask::Resume,
+                Ask::Pause,
+                Ask::Next,
+                Ask::Seek { ms: 5 },
+                Ask::Volume { percent: 40 },
+                Ask::Shuffle { on: true },
+                Ask::Queue { uri: "u".into() },
+            ] {
                 s.ask(ask);
             }
             assert_eq!(s.ours_told(), ["play", "pause", "skip_next", "seek", "set_volume", "set_shuffle", "add_to_queue"]);
@@ -1096,11 +1212,37 @@ pub mod tests {
         assert_eq!(s.shows(|p| p.track.title.clone()), ("now".into(), 50));
         // Our own player still reports, which the window isn't to hear.
         assert!(keeps_own(&s.shared, &Player { track: Song { uri: "own".into(), ..Default::default() }, ..Default::default() }));
-        for ask in [Ask::Pause, Ask::Resume, Ask::Next, Ask::Previous, Ask::Seek { ms: 9 }, Ask::Volume { percent: 10 }, Ask::Volume { percent: 100 }, Ask::Shuffle { on: false }, Ask::Repeat { mode: "track".into() }, Ask::Queue { uri: "u".into() }, Ask::SkipTo { n: 2 }] {
+        for ask in [
+            Ask::Pause,
+            Ask::Resume,
+            Ask::Next,
+            Ask::Previous,
+            Ask::Seek { ms: 9 },
+            Ask::Volume { percent: 10 },
+            Ask::Volume { percent: 100 },
+            Ask::Shuffle { on: false },
+            Ask::Repeat { mode: "track".into() },
+            Ask::Queue { uri: "u".into() },
+            Ask::SkipTo { n: 2 },
+        ] {
             s.ask(ask);
         }
         s.done().await;
-        assert_eq!(s.asked(), ["player/command k pause", "player/command k resume", "player/command k skip_next", "player/command k skip_prev", "player/command k seek_to 9", r#"connect/volume k {"volume":65535}"#, "player/command k set_shuffling_context false", "player/command k set_options true", "player/command k add_to_queue", r#"player/command k skip_next "u-b""#]);
+        assert_eq!(
+            s.asked(),
+            [
+                "player/command k pause",
+                "player/command k resume",
+                "player/command k skip_next",
+                "player/command k skip_prev",
+                "player/command k seek_to 9",
+                r#"connect/volume k {"volume":65535}"#,
+                "player/command k set_shuffling_context false",
+                "player/command k set_options true",
+                "player/command k add_to_queue",
+                r#"player/command k skip_next "u-b""#
+            ]
+        );
         s.ask(Ask::Play { context: "spotify:playlist:q".into(), uri: "spotify:track:z".into(), uris: Vec::new(), at: 0, copy: 0, found_by: String::new() });
         s.done().await;
         assert_eq!(s.asked(), ["player/command k play"]);
@@ -1127,7 +1269,15 @@ pub mod tests {
         assert_eq!(s.asked(), ["player/command p skip_next"]);
         assert_eq!(s.on(), ("p".into(), None));
         // Back, to a player that slept with another song.
-        let nap = sound::Nap { track: Song { uri: "old".into(), ..Default::default() }, position_ms: 1, shuffle: false, repeat: "off".into(), upcoming: Vec::new(), seek: None, skips: Vec::new() };
+        let nap = sound::Nap {
+            track: Song { uri: "old".into(), ..Default::default() },
+            position_ms: 1,
+            shuffle: false,
+            repeat: "off".into(),
+            upcoming: Vec::new(),
+            seek: None,
+            skips: Vec::new(),
+        };
         *lock(&s.shared.nap) = Some(nap);
         s.ask(Ask::MoveTo { id: String::new() });
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -1144,7 +1294,15 @@ pub mod tests {
     async fn a_queue_that_comes_back_with_the_music_is_not_changed_by_what_was_asked_before() {
         let s = Stage::set();
         let song = |uri: &str| Queued { song: Song { uri: uri.into(), ..Default::default() }, from: "queue".into(), uid: uri.into() };
-        *lock(&s.shared.nap) = Some(sound::Nap { track: song("old").song, position_ms: 1, shuffle: false, repeat: "off".into(), upcoming: ["x", "y", "z"].map(song).to_vec(), seek: None, skips: Vec::new() });
+        *lock(&s.shared.nap) = Some(sound::Nap {
+            track: song("old").song,
+            position_ms: 1,
+            shuffle: false,
+            repeat: "off".into(),
+            upcoming: ["x", "y", "z"].map(song).to_vec(),
+            seek: None,
+            skips: Vec::new(),
+        });
         // The player slept, and starts again as it does for the music that comes.
         s.ask(Ask::MoveInQueue { n: 1, uri: "y".into(), uid: "y".into(), to: 0, asked: 1 });
         s.ask(Ask::RemoveFromQueue { n: 2, uri: "z".into(), uid: "z".into(), asked: 2 });
@@ -1165,7 +1323,15 @@ pub mod tests {
     async fn a_refused_move_leaves_everything_as_it_was() {
         let s = Stage::set();
         take_in(&s.shared, &cluster("p"));
-        *lock(&s.shared.nap) = Some(sound::Nap { track: Song { uri: "old".into(), ..Default::default() }, position_ms: 1, shuffle: false, repeat: "off".into(), upcoming: Vec::new(), seek: None, skips: Vec::new() });
+        *lock(&s.shared.nap) = Some(sound::Nap {
+            track: Song { uri: "old".into(), ..Default::default() },
+            position_ms: 1,
+            shuffle: false,
+            repeat: "off".into(),
+            upcoming: Vec::new(),
+            seek: None,
+            skips: Vec::new(),
+        });
         s.refuses();
         for id in ["k", ""] {
             s.ask(Ask::MoveTo { id: id.into() });
@@ -1186,7 +1352,14 @@ pub mod tests {
         assert!(needed());
         s.ask(Ask::WatchOthers { on: false });
         // Our player at rest and playing is no reason. Another device that takes over is one, until the music is back.
-        for (here, before, plays, reason) in [(false, false, false, false), (true, false, true, false), (false, true, false, true), (true, false, true, false), (false, false, true, true), (true, false, false, false)] {
+        for (here, before, plays, reason) in [
+            (false, false, false, false),
+            (true, false, true, false),
+            (false, true, false, true),
+            (true, false, true, false),
+            (false, false, true, true),
+            (true, false, false, false),
+        ] {
             heard_ours(&s.shared, here, before, plays);
             assert_eq!(needed(), reason, "{here} {before} {plays}");
         }
@@ -1248,7 +1421,9 @@ mod on_the_account {
         fn list(&self) -> Vec<(String, &'static str, &'static str)> {
             let (others, _) = read(&self.last, &self.ours, now_ms());
             let ours = self.last.device.contains_key(&self.ours);
-            std::iter::once((self.ours.clone(), "this computer", if ours { "" } else { "asleep or closed" })).chain(others.into_iter().map(|o| (o.id, o.kind, o.why))).collect()
+            std::iter::once((self.ours.clone(), "this computer", if ours { "" } else { "asleep or closed" }))
+                .chain(others.into_iter().map(|o| (o.id, o.kind, o.why)))
+                .collect()
         }
 
         /// Gives the device that has the music `next` as its queue. Answers whether it shows it then.
@@ -1258,12 +1433,21 @@ mod on_the_account {
             command["logging_params"] = json!({ "command_id": random_name()?, "page_instance_ids": [], "interaction_ids": [] });
             let began = Instant::now();
             ask_spotify(&self.session, "POST", "player/command", &at, &json!({ "command": command })).await?;
-            let there = self.wait(10, |c| {
-                let now = &c.player_state.get_or_default().next_tracks;
-                c.active_device_id == at && *now != had.next && their_queue::took(now, next, out)
-            }).await?;
+            let there = self
+                .wait(10, |c| {
+                    let now = &c.player_state.get_or_default().next_tracks;
+                    c.active_device_id == at && *now != had.next && their_queue::took(now, next, out)
+                })
+                .await?;
             let now = self.last.player_state.get_or_default();
-            println!("it shows that: {there}, after {} ms; songs Spotify names now: {}, another revision: {}, still paused: {}, same song: {}", began.elapsed().as_millis(), now.next_tracks.len(), now.queue_revision != had.revision, now.is_paused, now.track.uri == had.playing.0);
+            println!(
+                "it shows that: {there}, after {} ms; songs Spotify names now: {}, another revision: {}, still paused: {}, same song: {}",
+                began.elapsed().as_millis(),
+                now.next_tracks.len(),
+                now.queue_revision != had.revision,
+                now.is_paused,
+                now.track.uri == had.playing.0
+            );
             Ok(there)
         }
 
@@ -1283,9 +1467,13 @@ mod on_the_account {
                 state.next_tracks.iter().filter(|t| t.provider == "queue").count(),
                 state.next_tracks.iter().filter(|t| t.uri.starts_with("spotify:delimiter")).count(),
                 state.next_tracks.iter().filter(|t| t.metadata.get("hidden").is_some_and(|h| h == "true")).count(),
-                !limits.disallow_set_queue_reasons.is_empty(), !limits.disallow_removing_from_next_tracks_reasons.is_empty(), !limits.disallow_reordering_in_next_tracks_reasons.is_empty()
+                !limits.disallow_set_queue_reasons.is_empty(),
+                !limits.disallow_removing_from_next_tracks_reasons.is_empty(),
+                !limits.disallow_reordering_in_next_tracks_reasons.is_empty()
             );
-            let Some(last) = state.next_tracks.iter().rposition(is_song).filter(|_| state.next_tracks.len() > 1) else { return Err("there are too few songs coming up".into()) };
+            let Some(last) = state.next_tracks.iter().rposition(is_song).filter(|_| state.next_tracks.len() > 1) else {
+                return Err("there are too few songs coming up".into());
+            };
             let mut without = state.next_tracks.clone();
             let gone = without.remove(last);
             println!("removing the last of {}", state.next_tracks.len());
@@ -1315,7 +1503,13 @@ mod on_the_account {
                 println!("{n}: {kind}{has}{}", if why.is_empty() { String::new() } else { format!(", {why}") });
             }
             let state = self.last.player_state.get_or_default();
-            println!("playing: {}, songs coming up that Spotify names: {}, names with them: {}, positions said: {}", state.is_playing && !state.is_paused, state.next_tracks.len(), state.next_tracks.iter().filter(|t| t.metadata.contains_key("title")).count(), state.position_as_of_timestamp > 0);
+            println!(
+                "playing: {}, songs coming up that Spotify names: {}, names with them: {}, positions said: {}",
+                state.is_playing && !state.is_paused,
+                state.next_tracks.len(),
+                state.next_tracks.iter().filter(|t| t.metadata.contains_key("title")).count(),
+                state.position_as_of_timestamp > 0
+            );
         }
 
         async fn go(&mut self, to: &str) -> Result<bool, Fail> {
@@ -1331,7 +1525,12 @@ mod on_the_account {
             let first = |s: &PlayerState| s.next_tracks.iter().filter(|t| is_song(t)).take(5).map(|t| t.uri.clone()).collect::<Vec<_>>();
             println!(
                 "same song: {}, paused as before: {}, shuffle and repeat: {}, queued by hand: {}, next five: {}, place moved by {} ms",
-                now.track.uri == before.track.uri, now.is_paused == before.is_paused, now.options == before.options, queued(now) == queued(&before), first(now) == first(&before), now.position_as_of_timestamp - before.position_as_of_timestamp
+                now.track.uri == before.track.uri,
+                now.is_paused == before.is_paused,
+                now.options == before.options,
+                queued(now) == queued(&before),
+                first(now) == first(&before),
+                now.position_as_of_timestamp - before.position_as_of_timestamp
             );
             Ok(there)
         }

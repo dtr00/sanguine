@@ -58,8 +58,13 @@ pub struct Answer {
 #[derive(Debug)]
 pub enum News {
     /// `name` is there, or somewhere else than before, or says something else.
-    Here { name: String, answer: Answer },
-    Gone { name: String },
+    Here {
+        name: String,
+        answer: Answer,
+    },
+    Gone {
+        name: String,
+    },
 }
 
 /// The parts of a name, as they are compared.
@@ -239,7 +244,12 @@ impl Heard {
 
     /// Those that didn't say all of themselves at once.
     fn unfinished(&self) -> Vec<(Vec<&str>, u16)> {
-        self.0.iter().filter(|(_, one)| one.told.is_none()).take(8).flat_map(|(name, _)| [SRV, TXT].map(|kind| (name.iter().map(String::as_str).collect(), kind))).collect()
+        self.0
+            .iter()
+            .filter(|(_, one)| one.told.is_none())
+            .take(8)
+            .flat_map(|(name, _)| [SRV, TXT].map(|kind| (name.iter().map(String::as_str).collect(), kind)))
+            .collect()
     }
 }
 
@@ -281,7 +291,8 @@ pub async fn search(cards: &[Card], group: SocketAddrV4, mut tell: impl FnMut(Ne
     if sockets.is_empty() {
         return Err(std::io::ErrorKind::AddrNotAvailable.into());
     }
-    let shared = if group.ip().is_multicast() { ear(cards, group).ok().and_then(|s| Some((s.try_clone().ok()?, UdpSocket::from_std(s.into()).ok()?))) } else { None };
+    let shared =
+        if group.ip().is_multicast() { ear(cards, group).ok().and_then(|s| Some((s.try_clone().ok()?, UdpSocket::from_std(s.into()).ok()?))) } else { None };
     let knob = shared.map(|(knob, socket)| {
         sockets.push(socket);
         knob

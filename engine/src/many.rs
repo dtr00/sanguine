@@ -131,7 +131,11 @@ pub async fn change(shared: &Shared, session: &Session, ask: Ask) {
                 Some(what) => restore(shared, session, &id, what).await,
                 // It came to nothing, and the window shows it as taken back all the same.
                 None => {
-                    if id == "liked" { sync::send_list(shared, session, &id).await } else { drop(sync::show_again(shared, &id).await) }
+                    if id == "liked" {
+                        sync::send_list(shared, session, &id).await
+                    } else {
+                        drop(sync::show_again(shared, &id).await)
+                    }
                     true
                 }
             };
@@ -223,8 +227,13 @@ async fn write_likes(session: &Session, items: impl Iterator<Item = CollectionIt
 
 async fn like(shared: &Shared, session: &Session, uris: Vec<String>, on: bool, asked: u64) {
     // When they were liked is where they are in the list, for putting them back. Without it they can still be unliked.
-    let when: HashMap<String, i64> = if on { HashMap::new() } else { library::read(session, || library::liked_when(session)).await.map(|l| l.0.into_iter().collect()).unwrap_or_default() };
-    let made = if on { write_likes(session, uris.iter().zip(times()).map(|(uri, at)| liked(uri, at))).await } else { write_likes(session, uris.iter().map(|uri| unliked(uri))).await };
+    let when: HashMap<String, i64> =
+        if on { HashMap::new() } else { library::read(session, || library::liked_when(session)).await.map(|l| l.0.into_iter().collect()).unwrap_or_default() };
+    let made = if on {
+        write_likes(session, uris.iter().zip(times()).map(|(uri, at)| liked(uri, at))).await
+    } else {
+        write_likes(session, uris.iter().map(|uri| unliked(uri))).await
+    };
     let done = &uris[..made];
     let what = if on { What::Liked(done.to_vec()) } else { What::Unliked(done.iter().map(|uri| (uri.clone(), when.get(uri).copied())).collect()) };
     lock(&shared.made).note(asked, what);
@@ -285,7 +294,8 @@ async fn queue_for_later(shared: &Shared, uris: Vec<String>, asked: u64) {
             }
         }
     }
-    let found: Vec<Queued> = uris.iter().filter_map(|uri| songs.get(uri)).map(|song| Queued { song: song.clone(), from: "queue".into(), uid: String::new() }).collect();
+    let found: Vec<Queued> =
+        uris.iter().filter_map(|uri| songs.get(uri)).map(|song| Queued { song: song.clone(), from: "queue".into(), uid: String::new() }).collect();
     let upcoming = {
         let mut nap = lock(&shared.nap);
         nap.as_mut().map(|nap| {

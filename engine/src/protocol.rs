@@ -24,10 +24,14 @@ pub enum Ask {
     /// Open the page with every version in the browser.
     OpenReleases,
     /// Send the songs of a playlist, album or artist, or of `liked`.
-    Load { id: String },
+    Load {
+        id: String,
+    },
     /// The same for the page behind the link the pointer is on. What is saved of it is sent at once. Tried once, and left alone
     /// when it is long. Ends with `guessed`, also when another one is asked for first.
-    Guess { id: String },
+    Guess {
+        id: String,
+    },
     /// What is on screen that may be opened next, the likeliest first, to be saved as far as Spotify may be asked. It takes the
     /// place of the last such list. Pages are named by their address, `lyrics ` and `radio ` go before the address of a song, and `own` is
     /// the account's own playlists. `seen` is whether anyone sees the window, and `front` whether it is in use. `open` is the page on
@@ -42,23 +46,41 @@ pub enum Ask {
         held: Vec<String>,
     },
     /// Who made a playlist or an album that was opened. Answered as `maker`.
-    Maker { id: String },
+    Maker {
+        id: String,
+    },
     /// Ask for the picture of a person or an artist, by their address. Answered as `face`.
-    Face { id: String },
+    Face {
+        id: String,
+    },
     /// How many people listen to an artist. Answered as `listeners`, or not at all.
-    Listeners { id: String },
+    Listeners {
+        id: String,
+    },
     /// The lyrics of a song. Answered as `lyrics` or `lyrics_failed`.
-    Lyrics { uri: String },
+    Lyrics {
+        uri: String,
+    },
     /// Someone's profile. `spotify:user:me` is the account's own. Answered as `person`.
-    Person { id: String },
+    Person {
+        id: String,
+    },
     /// Find the playlist Spotify makes to go with `of`: a song, an artist or an album. It has none for a playlist.
     /// Answered as `radio` or `no_radio`. Its songs are asked for with `load`.
-    Radio { of: String },
+    Radio {
+        of: String,
+    },
     /// Search all of Spotify. `songs` is answered as the first songs under the id `search`, `rest` as `found`. A search for
     /// other words gives up the last one of its `part`, which then has no answer.
-    Search { q: String, part: Part },
+    Search {
+        q: String,
+        part: Part,
+    },
     /// The rest of what a search found. `songs` is answered as more songs under the id `search`, `rest` as `found_more`.
-    SearchMore { q: String, part: Part },
+    SearchMore {
+        q: String,
+        part: Part,
+    },
     /// Have what a search needs beside its words ready. No answer.
     WarmSearch,
     /// Play `context` from `uri` on, or the plain list `uris` from `at` on.
@@ -82,14 +104,27 @@ pub enum Ask {
     Pause,
     Next,
     Previous,
-    Seek { ms: u32 },
+    Seek {
+        ms: u32,
+    },
     /// 0 to 100.
-    Volume { percent: u32 },
-    Shuffle { on: bool },
+    Volume {
+        percent: u32,
+    },
+    Shuffle {
+        on: bool,
+    },
     /// `off`, `context` or `track`.
-    Repeat { mode: String },
-    Queue { uri: String },
-    Like { uri: String, on: bool },
+    Repeat {
+        mode: String,
+    },
+    Queue {
+        uri: String,
+    },
+    Like {
+        uri: String,
+        on: bool,
+    },
     /// Ask for the songs coming up. Answered, and kept up to date, as `queue`.
     ShowQueue,
     /// Take the song at `n`, counted from 0, out of what is coming up. It is named too, as the queue may have moved on.
@@ -111,12 +146,21 @@ pub enum Ask {
         asked: u64,
     },
     /// Has the song that the removal numbered `removed` took out come up again, where it was. The rest is as for that.
-    PutBack { removed: u64, asked: u64 },
+    PutBack {
+        removed: u64,
+        asked: u64,
+    },
     /// Takes several songs out in one change. Each is named as in `remove_from_queue`, as it is once those before it in `songs` are
     /// out, and they are numbered from `asked` on.
-    RemoveAllFromQueue { songs: Vec<(u32, String, String)>, asked: u64 },
+    RemoveAllFromQueue {
+        songs: Vec<(u32, String, String)>,
+        asked: u64,
+    },
     /// The same as `put_back` for the removals numbered `removed`, one after another, in one change and numbered from `asked` on.
-    PutAllBack { removed: Vec<u64>, asked: u64 },
+    PutAllBack {
+        removed: Vec<u64>,
+        asked: u64,
+    },
     /// Plays a song coming up now, and leaves all others coming up.
     PlayFromQueue {
         n: u32,
@@ -126,16 +170,31 @@ pub enum Ask {
         asked: u64,
     },
     /// Jump `n` songs ahead.
-    SkipTo { n: u32 },
-    NewPlaylist { name: String },
+    SkipTo {
+        n: u32,
+    },
+    NewPlaylist {
+        name: String,
+    },
     /// Puts someone else's playlist first in the library, or takes it out again.
-    Keep { id: String, on: bool },
+    Keep {
+        id: String,
+        on: bool,
+    },
     /// Takes a playlist out of the library.
-    DeletePlaylist { id: String },
+    DeletePlaylist {
+        id: String,
+    },
     /// Puts a playlist that was just taken out, or deleted, back in the library: before another, or last when `before` is
     /// empty. Answered as `moved`.
-    BringBack { id: String, before: String },
-    AddTo { id: String, uris: Vec<String> },
+    BringBack {
+        id: String,
+        before: String,
+    },
+    AddTo {
+        id: String,
+        uris: Vec<String>,
+    },
     /// Removes one row: the `copy`-th row holding `uri`, counted from 0. `asked` is the window's number for this.
     RemoveFrom {
         id: String,
@@ -147,24 +206,52 @@ pub enum Ask {
     },
     /// Which of the account's own playlists the song `uri` is in, and how many songs each has, from what is known without
     /// asking. Answered as `holders`, and again for a playlist when more is known of it.
-    Holders { uri: String },
+    Holders {
+        uri: String,
+    },
     /// Has the song `uri` in a playlist or not: added at the end unless it is there, or every copy of it taken out.
     /// Answered as `put` once it is done or couldn't be, after what `holders` then says of the playlist.
-    Put { id: String, uri: String, on: bool },
+    Put {
+        id: String,
+        uri: String,
+        on: bool,
+    },
     /// Which of the account's own playlists hold the songs `uris`, as `holders` for one. Answered as `among`, with the same `asked`.
-    HoldersOf { uris: Vec<String>, asked: u64 },
+    HoldersOf {
+        uris: Vec<String>,
+        asked: u64,
+    },
     /// Has all of `uris` in a playlist, those that aren't in it added at its end in their order, or takes every copy of them out.
     /// This and the next four are answered as `many`. `asked` is the window's number for each, for `restore`.
-    PutAll { id: String, uris: Vec<String>, on: bool, asked: u64 },
+    PutAll {
+        id: String,
+        uris: Vec<String>,
+        on: bool,
+        asked: u64,
+    },
     /// Removes several rows, named as in `RemoveFrom`.
-    RemoveRows { id: String, rows: Vec<(String, u32)>, asked: u64 },
+    RemoveRows {
+        id: String,
+        rows: Vec<(String, u32)>,
+        asked: u64,
+    },
     /// Likes all of `uris`, the first of them the newest, or none.
-    LikeAll { uris: Vec<String>, on: bool, asked: u64 },
+    LikeAll {
+        uris: Vec<String>,
+        on: bool,
+        asked: u64,
+    },
     /// Queues songs in their order.
-    QueueAll { uris: Vec<String>, asked: u64 },
+    QueueAll {
+        uris: Vec<String>,
+        asked: u64,
+    },
     /// Takes back what the one of the first three numbered `asked` did to page `id`, and no more than it did. Answered only when
     /// that fails.
-    Restore { id: String, asked: u64 },
+    Restore {
+        id: String,
+        asked: u64,
+    },
     /// Moves one row to just before another, or to the end when `before` is empty. Rows are named
     /// as in `RemoveFrom`.
     MoveIn {
@@ -189,23 +276,41 @@ pub enum Ask {
         #[serde(default)]
         removed: u64,
     },
-    Rename { id: String, name: String },
+    Rename {
+        id: String,
+        name: String,
+    },
     /// Moves a playlist to just before another in the library, or to the end when `before` is empty.
     /// Answered as `moved`.
-    MovePlaylist { id: String, before: String },
+    MovePlaylist {
+        id: String,
+        before: String,
+    },
     /// Find the picture at `url`. Answered with the same `key` as `cover`, or as `cover_away` when it isn't on disk and
     /// `download` doesn't say to get it.
-    Cover { key: String, url: String, download: bool },
+    Cover {
+        key: String,
+        url: String,
+        download: bool,
+    },
     /// Saves the person's Soloist key and starts the sound.
-    SoloistKey { key: String },
+    SoloistKey {
+        key: String,
+    },
     /// Opens the page where a Soloist key is made.
     OpenKeyPage,
     /// Opens the page of Spotify's website where something about the account is set.
-    OpenAccountPage { page: AccountPage },
+    OpenAccountPage {
+        page: AccountPage,
+    },
     /// Everything set that the engine keeps, at once.
-    Set { settings: Settings },
+    Set {
+        settings: Settings,
+    },
     /// How well songs are streamed, from 0, which leaves it to Spotify, to 5, lossless. Answered as `quality`.
-    Quality { value: u32 },
+    Quality {
+        value: u32,
+    },
     /// Something about the sound that Spotify keeps. Answered as `tuned`.
     Tune {
         #[serde(flatten)]
@@ -214,11 +319,15 @@ pub enum Ask {
     /// Start the player again at once for what is waiting, and bring the music back.
     ApplyNow,
     /// Keep the list of the account's other devices up to date, for as long as someone looks at it. Answered as `others`.
-    WatchOthers { on: bool },
+    WatchOthers {
+        on: bool,
+    },
     /// Search the home network once for speakers and TVs. Answered as `others`.
     FindNearby,
     /// Move the music, as it is, to the device `id`, or to this computer when that is empty. Answered as `others`.
-    MoveTo { id: String },
+    MoveTo {
+        id: String,
+    },
     /// Look up what the settings show: where the sound can go, and how much room everything takes.
     LookAround,
     /// Throw away the saved songs and pictures, and what was played.
@@ -233,16 +342,24 @@ pub enum Ask {
     /// Home was opened.
     Home,
     /// The person came back to the window. Looks whether anything changed elsewhere, on page `open` too.
-    CatchUp { open: String },
+    CatchUp {
+        open: String,
+    },
     /// A playlist that was loaded before is open again. Looks whether it changed.
-    LookAt { id: String },
+    LookAt {
+        id: String,
+    },
     /// Something changed elsewhere. Never sent by the window.
     #[serde(skip)]
     Changed(crate::news::Change),
     /// Open Sanguine when the person logs in: `no`, `yes` or `minimized`.
-    AtLogin { how: String },
+    AtLogin {
+        how: String,
+    },
     /// Show a text file that came with Sanguine.
-    OpenText { path: String },
+    OpenText {
+        path: String,
+    },
 }
 
 /// Something about the sound that Spotify keeps, and what it is set to. See `tuning`.
@@ -524,52 +641,134 @@ pub enum Tell {
         #[serde(skip_serializing_if = "String::is_empty")]
         link: String,
     },
-    Playlists { list: Vec<Playlist> },
-    Songs { id: String, name: String, songs: Vec<Song>, first: bool, done: bool },
-    SongsFailed { id: String, why: String },
+    Playlists {
+        list: Vec<Playlist>,
+    },
+    Songs {
+        id: String,
+        name: String,
+        songs: Vec<Song>,
+        first: bool,
+        done: bool,
+    },
+    SongsFailed {
+        id: String,
+        why: String,
+    },
     /// What the search for `q` found: the best match, and some of each kind. `by` is who made it.
-    Found { q: String, top: Top, songs: Vec<Song>, artists: Vec<Thing>, albums: Vec<Thing>, playlists: Vec<Thing> },
+    Found {
+        q: String,
+        top: Top,
+        songs: Vec<Song>,
+        artists: Vec<Thing>,
+        albums: Vec<Thing>,
+        playlists: Vec<Thing>,
+    },
     /// More of each kind, after those in `found`. All empty, and not `done`, when they couldn't be had.
-    FoundMore { q: String, artists: Vec<Thing>, albums: Vec<Thing>, playlists: Vec<Thing>, done: bool },
+    FoundMore {
+        q: String,
+        artists: Vec<Thing>,
+        albums: Vec<Thing>,
+        playlists: Vec<Thing>,
+        done: bool,
+    },
     /// One part of the search for `q` couldn't be had. `why` is for the person.
-    SearchFailed { q: String, part: Part, why: &'static str },
+    SearchFailed {
+        q: String,
+        part: Part,
+        why: &'static str,
+    },
     /// The radio of `of`. When only its address could be had, the rest of it is empty.
-    Radio { of: String, list: Playlist },
+    Radio {
+        of: String,
+        list: Playlist,
+    },
     /// There is no radio of `of`, or it couldn't be had now. The two say so as in `notice`.
-    NoRadio { of: String, why: &'static str, fix: &'static str },
+    NoRadio {
+        of: String,
+        why: &'static str,
+        fix: &'static str,
+    },
     /// A guess is over. `done` when what was sent is all of the page as Spotify has it.
-    Guessed { id: String, done: bool },
-    Player { player: Player },
+    Guessed {
+        id: String,
+        done: bool,
+    },
+    Player {
+        player: Player,
+    },
     /// The song asked for with `play_from_queue` doesn't play. What does comes next.
     NotPlayed {},
-    Liked { uri: String, on: bool },
+    Liked {
+        uri: String,
+        on: bool,
+    },
     /// A playlist was just made; the list of playlists that holds it came first.
-    Created { id: String },
+    Created {
+        id: String,
+    },
     /// The playlist asked for as `name` wasn't made.
-    NotCreated { name: String, why: String },
+    NotCreated {
+        name: String,
+        why: String,
+    },
     /// What is known of some of the account's own playlists and the song `uri`.
-    Holders { uri: String, lists: Vec<Holder> },
+    Holders {
+        uri: String,
+        lists: Vec<Holder>,
+    },
     /// The same for several songs: `has` is how many of them are in the playlist, each counted once.
-    Among { asked: u64, lists: Vec<Holder> },
+    Among {
+        asked: u64,
+        lists: Vec<Holder>,
+    },
     /// A change of many songs is over: `made` of them were changed and `left` couldn't be, which are the last ones. `offline`
     /// when that is for want of a connection.
-    Many { asked: u64, made: usize, left: usize, offline: bool },
+    Many {
+        asked: u64,
+        made: usize,
+        left: usize,
+        offline: bool,
+    },
     /// One `put` is over. There is one of these for each, in their order.
-    Put { id: String, uri: String },
+    Put {
+        id: String,
+        uri: String,
+    },
     /// A playlist was moved, or couldn't be. The list of playlists as it now stands comes next.
-    Moved { id: String },
+    Moved {
+        id: String,
+    },
     /// Playlist `id` was renamed, or else taken out of the library, or couldn't be. The list that follows has it so.
-    Settled { id: String, renamed: bool },
+    Settled {
+        id: String,
+        renamed: bool,
+    },
     /// `removed` is the number of the last change to the queue that this knows of.
-    Queue { songs: Vec<Queued>, removed: u64 },
+    Queue {
+        songs: Vec<Queued>,
+        removed: u64,
+    },
     /// An artist's photo, if there is one, and what they released, the newest first.
-    Albums { id: String, photo: String, albums: Vec<Album> },
+    Albums {
+        id: String,
+        photo: String,
+        albums: Vec<Album>,
+    },
     /// They couldn't be had. The window keeps room for them until it hears.
-    AlbumsFailed { id: String },
+    AlbumsFailed {
+        id: String,
+    },
     /// The picture of a person or an artist, or "" for one who has none.
-    Face { id: String, photo: String },
+    Face {
+        id: String,
+        photo: String,
+    },
     /// How many people listened to an artist in the last month.
-    Listeners { id: String, count: u64 },
+    Listeners {
+        id: String,
+        count: u64,
+    },
     /// The lyrics of the song `uri`, without lines when it has none.
     Lyrics {
         uri: String,
@@ -577,18 +776,36 @@ pub enum Tell {
         lyrics: Lyrics,
     },
     /// They couldn't be had.
-    LyricsFailed { uri: String },
+    LyricsFailed {
+        uri: String,
+    },
     /// What someone shows on their profile: their name, their picture and their public playlists. Of very many only
     /// some come, and `total` is how many there are.
-    Person { id: String, name: String, cover: String, lists: Vec<Thing>, total: u64 },
+    Person {
+        id: String,
+        name: String,
+        cover: String,
+        lists: Vec<Thing>,
+        total: u64,
+    },
     /// A picture is in the file at `path`.
-    Cover { key: String, path: String },
+    Cover {
+        key: String,
+        path: String,
+    },
     /// The picture asked for as `key` isn't on disk.
-    CoverAway { key: String },
+    CoverAway {
+        key: String,
+    },
     /// The picture asked for as `key` couldn't be had.
-    CoverLost { key: String },
+    CoverLost {
+        key: String,
+    },
     /// Whether the sound is waiting for the person's Soloist key, and what was wrong with the last one.
-    Sound { needs_key: bool, why: &'static str },
+    Sound {
+        needs_key: bool,
+        why: &'static str,
+    },
     /// Something went wrong, and `fix` says what to do about it. `of` is the request it went wrong with, when it was one that
     /// can be made again, or whose outcome the window already showed. The window says itself what went well.
     Notice {
@@ -599,7 +816,9 @@ pub enum Tell {
     },
     Me(Me),
     /// The photos known of artists: the address of each artist, and of their photo.
-    Photos { list: Vec<(String, String)> },
+    Photos {
+        list: Vec<(String, String)>,
+    },
     Maker {
         id: String,
         #[serde(flatten)]
@@ -608,20 +827,40 @@ pub enum Tell {
     /// What is set. `waiting` while the running player has yet to be started again for it, and `applying`
     /// from being told to do so at once until the music is back.
     /// `volume_fixed` while the player takes no volume from here.
-    Settings { settings: Settings, waiting: bool, applying: bool, volume_fixed: bool },
+    Settings {
+        settings: Settings,
+        waiting: bool,
+        applying: bool,
+        volume_fixed: bool,
+    },
     /// The computer: whether its desktop is `dark` or `light`, how Sanguine opens at login, and whether it can
     /// say which song plays. Empty for what it doesn't say or can't do. `offset` is how many minutes its clock is
     /// ahead of UTC. `updates` is whether this copy can replace itself with a newer one.
-    Computer { version: String, offset: i32, look: &'static str, at_login: &'static str, notifies: bool, updates: bool },
+    Computer {
+        version: String,
+        offset: i32,
+        look: &'static str,
+        at_login: &'static str,
+        notifies: bool,
+        updates: bool,
+    },
     /// What was played on this computer, as far back as `plays` remembers.
-    Plays { list: Vec<Play> },
+    Plays {
+        list: Vec<Play>,
+    },
     /// The shelves of Spotify's own home.
-    Home { shelves: Vec<Shelf> },
+    Home {
+        shelves: Vec<Shelf>,
+    },
     /// Where the sound can go.
-    Devices { list: Vec<Device> },
+    Devices {
+        list: Vec<Device>,
+    },
     Others(Others),
     /// How well songs are streamed, as in the request. Not told when Spotify doesn't say.
-    Quality { value: u32 },
+    Quality {
+        value: u32,
+    },
     /// What one of these is now, and whether Spotify kept it so when something else was asked for.
     Tuned {
         #[serde(flatten)]
@@ -631,11 +870,16 @@ pub enum Tell {
     /// How far a newer version is.
     Update(crate::update::State),
     /// What came of looking for a newer version when the person asked: nothing newer, or why it can't be said.
-    UpdateChecked { fault: Option<crate::update::Fault> },
+    UpdateChecked {
+        fault: Option<crate::update::Fault>,
+    },
     /// The window is to close: a newer version waits to take its place.
     Leave,
     /// How much room the saved songs and pictures take, in bytes.
-    Storage { songs: u64, pictures: u64 },
+    Storage {
+        songs: u64,
+        pictures: u64,
+    },
 }
 
 #[cfg(test)]
@@ -656,25 +900,40 @@ mod tests {
         assert_eq!(ask(r#"{"do":"holders","uri":"u"}"#), Ask::Holders { uri: "u".into() });
         assert_eq!(ask(r#"{"do":"put","id":"p","uri":"u","on":true}"#), Ask::Put { id: "p".into(), uri: "u".into(), on: true });
         assert_eq!(ask(r#"{"do":"holders_of","uris":["u"],"asked":4}"#), Ask::HoldersOf { uris: vec!["u".into()], asked: 4 });
-        assert_eq!(ask(r#"{"do":"put_all","id":"p","uris":["u","v"],"on":true,"asked":4}"#), Ask::PutAll { id: "p".into(), uris: vec!["u".into(), "v".into()], on: true, asked: 4 });
-        assert_eq!(ask(r#"{"do":"remove_rows","id":"p","rows":[["u",0],["u",1]],"asked":5}"#), Ask::RemoveRows { id: "p".into(), rows: vec![("u".into(), 0), ("u".into(), 1)], asked: 5 });
+        assert_eq!(
+            ask(r#"{"do":"put_all","id":"p","uris":["u","v"],"on":true,"asked":4}"#),
+            Ask::PutAll { id: "p".into(), uris: vec!["u".into(), "v".into()], on: true, asked: 4 }
+        );
+        assert_eq!(
+            ask(r#"{"do":"remove_rows","id":"p","rows":[["u",0],["u",1]],"asked":5}"#),
+            Ask::RemoveRows { id: "p".into(), rows: vec![("u".into(), 0), ("u".into(), 1)], asked: 5 }
+        );
         assert_eq!(ask(r#"{"do":"like_all","uris":["u"],"on":false,"asked":6}"#), Ask::LikeAll { uris: vec!["u".into()], on: false, asked: 6 });
         assert_eq!(ask(r#"{"do":"queue_all","uris":["u"],"asked":7}"#), Ask::QueueAll { uris: vec!["u".into()], asked: 7 });
         assert_eq!(ask(r#"{"do":"restore","id":"p","asked":5}"#), Ask::Restore { id: "p".into(), asked: 5 });
         assert_eq!(ask(r#"{"do":"show_queue"}"#), Ask::ShowQueue);
-        assert_eq!(ask(r#"{"do":"remove_from_queue","n":2,"uri":"u","uid":"71","asked":3}"#), Ask::RemoveFromQueue { n: 2, uri: "u".into(), uid: "71".into(), asked: 3 });
+        assert_eq!(
+            ask(r#"{"do":"remove_from_queue","n":2,"uri":"u","uid":"71","asked":3}"#),
+            Ask::RemoveFromQueue { n: 2, uri: "u".into(), uid: "71".into(), asked: 3 }
+        );
         assert_eq!(ask(r#"{"do":"put_back","removed":2,"asked":3}"#), Ask::PutBack { removed: 2, asked: 3 });
         let songs = vec![(4, "u".to_string(), "71".to_string()), (2, "v".into(), "72".into())];
         assert_eq!(ask(r#"{"do":"remove_all_from_queue","songs":[[4,"u","71"],[2,"v","72"]],"asked":3}"#), Ask::RemoveAllFromQueue { songs, asked: 3 });
         assert_eq!(ask(r#"{"do":"put_all_back","removed":[4,3],"asked":5}"#), Ask::PutAllBack { removed: vec![4, 3], asked: 5 });
         assert_eq!(ask(r#"{"do":"bring_back","id":"p","before":"q"}"#), Ask::BringBack { id: "p".into(), before: "q".into() });
-        assert_eq!(ask(r#"{"do":"insert_in","id":"p","uri":"u","before":"b","before_copy":1,"removed":5}"#), Ask::InsertIn { id: "p".into(), uri: "u".into(), before: "b".into(), before_copy: 1, removed: 5 });
+        assert_eq!(
+            ask(r#"{"do":"insert_in","id":"p","uri":"u","before":"b","before_copy":1,"removed":5}"#),
+            Ask::InsertIn { id: "p".into(), uri: "u".into(), before: "b".into(), before_copy: 1, removed: 5 }
+        );
         assert_eq!(ask(r#"{"do":"guess","id":"p"}"#), Ask::Guess { id: "p".into() });
         assert_eq!(ask(r#"{"do":"home"}"#), Ask::Home);
         assert_eq!(ask(r#"{"do":"search","q":"w","part":"songs"}"#), Ask::Search { q: "w".into(), part: Part::Songs });
         assert_eq!(ask(r#"{"do":"search_more","q":"w","part":"rest"}"#), Ask::SearchMore { q: "w".into(), part: Part::Rest });
         assert_eq!(ask(r#"{"do":"warm_search"}"#), Ask::WarmSearch);
-        assert_eq!(ask(r#"{"do":"warm","ids":["own"],"seen":true,"front":false}"#), Ask::Warm { ids: vec!["own".into()], seen: true, front: false, open: String::new(), held: Vec::new() });
+        assert_eq!(
+            ask(r#"{"do":"warm","ids":["own"],"seen":true,"front":false}"#),
+            Ask::Warm { ids: vec!["own".into()], seen: true, front: false, open: String::new(), held: Vec::new() }
+        );
         let thing = Thing { id: "p".into(), name: "P".into(), by: "b".into(), cover: "c".into(), ..Default::default() };
         assert_eq!(ask(r#"{"do":"played","id":"p","name":"P","by":"b","cover":"c","started":true}"#), Ask::Played { thing: thing.clone(), started: true });
         let line = serde_json::to_string(&Tell::Plays { list: vec![Play { thing, at: 5, times: 2, started: true }] }).unwrap();
@@ -692,7 +951,10 @@ mod tests {
         assert_eq!(ask(r#"{"do":"at_login","how":"yes"}"#), Ask::AtLogin { how: "yes".into() });
         assert_eq!(ask(r#"{"do":"quality","value":3}"#), Ask::Quality { value: 3 });
         assert_eq!(ask(r#"{"do":"tune","what":"crossfade_for","to":7}"#), Ask::Tune { tune: Tune::CrossfadeFor(7) });
-        assert_eq!(serde_json::to_string(&Tell::Tuned { tune: Tune::Gapless(true), refused: false }).unwrap(), r#"{"t":"tuned","what":"gapless","to":true,"refused":false}"#);
+        assert_eq!(
+            serde_json::to_string(&Tell::Tuned { tune: Tune::Gapless(true), refused: false }).unwrap(),
+            r#"{"t":"tuned","what":"gapless","to":true,"refused":false}"#
+        );
         assert_eq!(ask(r#"{"do":"open_account_page","page":"login_methods"}"#), Ask::OpenAccountPage { page: AccountPage::LoginMethods });
         // The window can only name a page, never an address.
         assert!(serde_json::from_str::<Ask>(r#"{"do":"open_account_page","page":"https://example.com"}"#).is_err());
@@ -715,30 +977,60 @@ mod tests {
         assert_eq!(line, r#"{"t":"me","name":"A","cover":"c","premium":true}"#);
         let line = serde_json::to_string(&Tell::Photos { list: vec![("a".into(), "p".into())] }).unwrap();
         assert_eq!(line, r#"{"t":"photos","list":[["a","p"]]}"#);
-        let line = serde_json::to_string(&Tell::Maker { id: "p".into(), maker: Maker { by: "A".into(), by_uri: "u".into(), year: 1999, kind: "ep".into(), public: None } }).unwrap();
+        let line = serde_json::to_string(&Tell::Maker {
+            id: "p".into(),
+            maker: Maker { by: "A".into(), by_uri: "u".into(), year: 1999, kind: "ep".into(), public: None },
+        })
+        .unwrap();
         assert_eq!(line, r#"{"t":"maker","id":"p","by":"A","by_uri":"u","year":1999,"kind":"ep"}"#);
         let line = serde_json::to_string(&Tell::Maker { id: "p".into(), maker: Maker { public: Some(false), ..Default::default() } }).unwrap();
         assert_eq!(line, r#"{"t":"maker","id":"p","by":"","by_uri":"","year":0,"kind":"","public":false}"#);
         let line = serde_json::to_string(&Tell::Settings { settings: Settings::default(), waiting: false, applying: false, volume_fixed: false }).unwrap();
-        assert_eq!(line, r#"{"t":"settings","settings":{"normalize":true,"level":"normal","device":"","device_name":"","exclusive":false,"full_volume":false,"cache_mb":1024,"notify":false,"autoplay":true,"explicit":true,"publish":false,"updates":true},"waiting":false,"applying":false,"volume_fixed":false}"#);
+        assert_eq!(
+            line,
+            r#"{"t":"settings","settings":{"normalize":true,"level":"normal","device":"","device_name":"","exclusive":false,"full_volume":false,"cache_mb":1024,"notify":false,"autoplay":true,"explicit":true,"publish":false,"updates":true},"waiting":false,"applying":false,"volume_fixed":false}"#
+        );
         let lyrics = Lyrics { timed: true, rtl: false, by: "M".into(), lines: vec![(5, "w".into())] };
-        assert_eq!(serde_json::to_string(&Tell::Lyrics { uri: "u".into(), lyrics }).unwrap(), r#"{"t":"lyrics","uri":"u","timed":true,"rtl":false,"by":"M","lines":[[5,"w"]]}"#);
+        assert_eq!(
+            serde_json::to_string(&Tell::Lyrics { uri: "u".into(), lyrics }).unwrap(),
+            r#"{"t":"lyrics","uri":"u","timed":true,"rtl":false,"by":"M","lines":[[5,"w"]]}"#
+        );
         assert_eq!(serde_json::to_string(&Tell::LyricsFailed { uri: "u".into() }).unwrap(), r#"{"t":"lyrics_failed","uri":"u"}"#);
         let line = serde_json::to_string(&Tell::Radio { of: "u".into(), list: Playlist { id: "p".into(), name: "n".into(), ..Default::default() } }).unwrap();
         assert_eq!(line, r#"{"t":"radio","of":"u","list":{"id":"p","name":"n","cover":"","mine":false,"owner":"","for_you":false}}"#);
         let line = serde_json::to_string(&Tell::NoRadio { of: "u".into(), why: "w", fix: "f" }).unwrap();
         assert_eq!(line, r#"{"t":"no_radio","of":"u","why":"w","fix":"f"}"#);
         let top = Top { thing: Thing { id: "a".into(), ..Default::default() }, year: 1999, kind: "ep".into() };
-        let line = serde_json::to_string(&Tell::Found { q: "w".into(), top, songs: Vec::new(), artists: Vec::new(), albums: Vec::new(), playlists: Vec::new() }).unwrap();
-        assert_eq!(line, r#"{"t":"found","q":"w","top":{"id":"a","name":"","by":"","cover":"","year":1999,"kind":"ep"},"songs":[],"artists":[],"albums":[],"playlists":[]}"#);
-        assert_eq!(serde_json::to_string(&Tell::SearchFailed { q: "w".into(), part: Part::Rest, why: "" }).unwrap(), r#"{"t":"search_failed","q":"w","part":"rest","why":""}"#);
+        let line =
+            serde_json::to_string(&Tell::Found { q: "w".into(), top, songs: Vec::new(), artists: Vec::new(), albums: Vec::new(), playlists: Vec::new() })
+                .unwrap();
+        assert_eq!(
+            line,
+            r#"{"t":"found","q":"w","top":{"id":"a","name":"","by":"","cover":"","year":1999,"kind":"ep"},"songs":[],"artists":[],"albums":[],"playlists":[]}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Tell::SearchFailed { q: "w".into(), part: Part::Rest, why: "" }).unwrap(),
+            r#"{"t":"search_failed","q":"w","part":"rest","why":""}"#
+        );
         let lists = vec![Holder { id: "p".into(), songs: 3, has: Some(0) }, Holder { id: "q".into(), songs: 9, has: None }];
-        assert_eq!(serde_json::to_string(&Tell::Holders { uri: "u".into(), lists }).unwrap(), r#"{"t":"holders","uri":"u","lists":[{"id":"p","songs":3,"has":0},{"id":"q","songs":9}]}"#);
-        assert_eq!(serde_json::to_string(&Tell::Among { asked: 4, lists: vec![Holder { id: "p".into(), songs: 3, has: Some(2) }] }).unwrap(), r#"{"t":"among","asked":4,"lists":[{"id":"p","songs":3,"has":2}]}"#);
-        assert_eq!(serde_json::to_string(&Tell::Many { asked: 4, made: 100, left: 20, offline: false }).unwrap(), r#"{"t":"many","asked":4,"made":100,"left":20,"offline":false}"#);
+        assert_eq!(
+            serde_json::to_string(&Tell::Holders { uri: "u".into(), lists }).unwrap(),
+            r#"{"t":"holders","uri":"u","lists":[{"id":"p","songs":3,"has":0},{"id":"q","songs":9}]}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Tell::Among { asked: 4, lists: vec![Holder { id: "p".into(), songs: 3, has: Some(2) }] }).unwrap(),
+            r#"{"t":"among","asked":4,"lists":[{"id":"p","songs":3,"has":2}]}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Tell::Many { asked: 4, made: 100, left: 20, offline: false }).unwrap(),
+            r#"{"t":"many","asked":4,"made":100,"left":20,"offline":false}"#
+        );
         assert_eq!(serde_json::to_string(&Tell::Put { id: "p".into(), uri: "u".into() }).unwrap(), r#"{"t":"put","id":"p","uri":"u"}"#);
         assert_eq!(serde_json::to_string(&Tell::Settled { id: "p".into(), renamed: true }).unwrap(), r#"{"t":"settled","id":"p","renamed":true}"#);
-        assert_eq!([r#"{"do":"catch_up","open":"p"}"#, r#"{"do":"look_at","id":"p"}"#].map(|line| serde_json::from_str::<Ask>(line).unwrap()), [Ask::CatchUp { open: "p".into() }, Ask::LookAt { id: "p".into() }]);
+        assert_eq!(
+            [r#"{"do":"catch_up","open":"p"}"#, r#"{"do":"look_at","id":"p"}"#].map(|line| serde_json::from_str::<Ask>(line).unwrap()),
+            [Ask::CatchUp { open: "p".into() }, Ask::LookAt { id: "p".into() }]
+        );
         assert_eq!(serde_json::to_string(&Tell::Moved { id: "p".into() }).unwrap(), r#"{"t":"moved","id":"p"}"#);
         let line = serde_json::to_string(&Tell::Guessed { id: "p".into(), done: true }).unwrap();
         assert_eq!(line, r#"{"t":"guessed","id":"p","done":true}"#);

@@ -62,7 +62,9 @@ fn fault_of_writing(to: &Path) -> Fault {
     let may = std::fs::write(&probe, b"");
     let _ = std::fs::remove_file(&probe);
     match may {
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem | std::io::ErrorKind::NotFound) => Fault::Locked,
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem | std::io::ErrorKind::NotFound) => {
+            Fault::Locked
+        }
         _ => Fault::Full,
     }
 }

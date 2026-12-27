@@ -33,6 +33,7 @@ mod playback;
 mod plays;
 mod protocol;
 mod quality;
+mod queue;
 mod requests;
 mod rules;
 mod settings;
@@ -42,7 +43,6 @@ mod sound;
 mod sync;
 mod tuning;
 mod update;
-mod queue;
 mod ws;
 
 use std::collections::HashMap;
@@ -84,7 +84,11 @@ fn tell_songs_soon(id: &str, name: &str, first: bool, songs: &[u8]) {
 
 fn write_songs(id: &str, name: &str, songs: &[u8], end: &str) {
     let mut out = std::io::BufWriter::with_capacity(1 << 15, std::io::stdout().lock());
-    let _ = out.write_all(songs::start(id, name).as_bytes()).and_then(|_| out.write_all(songs)).and_then(|_| out.write_all(end.as_bytes())).and_then(|_| out.flush());
+    let _ = out
+        .write_all(songs::start(id, name).as_bytes())
+        .and_then(|_| out.write_all(songs))
+        .and_then(|_| out.write_all(end.as_bytes()))
+        .and_then(|_| out.flush());
 }
 
 fn account(state: &'static str, why: impl Into<String>) {
@@ -428,15 +432,15 @@ async fn main() {
     let log = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).build();
     log::set_max_level(log.filter());
     let _ = log::set_boxed_logger(Box::new(budget::Listening(log)));
-    if let [_, what, orders] = args.as_slice() && what == update::helper::ARGUMENT {
+    if let [_, what, orders] = args.as_slice()
+        && what == update::helper::ARGUMENT
+    {
         return update::helper::finish(std::path::Path::new(orders)).await;
     }
     let dir = data_dir();
     // Only this user may read the folder, because the saved sign-in is in it.
     let private = platform::make_private(&dir);
-    let cache = match private.map_err(|e| e.to_string()).and_then(|_| {
-        Cache::new(Some(&dir), None, None, None).map_err(|e| e.to_string())
-    }) {
+    let cache = match private.map_err(|e| e.to_string()).and_then(|_| Cache::new(Some(&dir), None, None, None).map_err(|e| e.to_string())) {
         Ok(c) => c,
         Err(e) => {
             log::error!("can't write to {}: {e}", dir.display());
@@ -681,7 +685,14 @@ fn tell_computer(dark: Option<bool>) {
         }
         *look
     };
-    tell(Tell::Computer { version: update::ours().to_string(), offset: chrono::Local::now().offset().local_minus_utc() / 60, look, at_login: platform::desktop::at_login().unwrap_or_default(), notifies: cfg!(target_os = "linux"), updates: update::able() });
+    tell(Tell::Computer {
+        version: update::ours().to_string(),
+        offset: chrono::Local::now().offset().local_minus_utc() / 60,
+        look,
+        at_login: platform::desktop::at_login().unwrap_or_default(),
+        notifies: cfg!(target_os = "linux"),
+        updates: update::able(),
+    });
 }
 
 async fn watch_desktop() {
@@ -828,7 +839,9 @@ async fn keep_connection(shared: &Arc<Shared>, first: Credentials, connected: &t
                     // Once for each login. From then on there is a saved answer to show until the settings are opened.
                     if cache::quality().is_none() || cache::tunes().is_none() {
                         let shared = shared.clone();
-                        shared.clone().spawn(async move { tokio::join!(quality::show(&shared), tuning::show(&shared)); });
+                        shared.clone().spawn(async move {
+                            tokio::join!(quality::show(&shared), tuning::show(&shared));
+                        });
                     }
                     connected.notify_one();
                 }
