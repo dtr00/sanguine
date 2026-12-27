@@ -105,6 +105,7 @@ Function ${un}CloseSanguine
     ${EndIf}
   ${Next}
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Sanguine is still open. Close it, then try again." /SD IDCANCEL IDRETRY again
+  RMDir /r "$INSTDIR.new"
   SetErrorLevel 2
   Quit
 FunctionEnd
