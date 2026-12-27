@@ -105,6 +105,8 @@ test "a song that stays silent as its artist was blocked elsewhere says that ins
     assert s.asks.len() == 0 && said(s) == "Ann is blocked [Unblock]"
 }
 
+priv fn skips(s: App) -> u64 { [a.clone() for a in s.asks if a is .Next | .SkipTo(_)].len() }
+
 test "blocking acts at once, goes on to the next song, and can be undone" {
     let s = liked_of(false)
     s.library.photos.insert(BY_ANN.clone(), "photo")
@@ -117,6 +119,19 @@ test "blocking acts at once, goes on to the next song, and can be undone" {
     s.asks = []
     answers(mut s, true, true)
     assert wants(s) == [sanguine.player.Ask.Next]
+    // The player hears of it later. By then another song plays, and nothing more is sent.
+    s.heard(sanguine.player.Player { track: other("bob1"), ..playing("a", .Playing) })
+    s.set_blocked(s.blocked.list.clone(), true, false)
+    assert skips(s) == 1
+    // Where the player went on first, none is.
+    let first = liked_of(false)
+    first.player.track = song("a")
+    first.player.status = .Playing
+    on(mut first, .Block { id: BY_ANN.clone(), name: "Ann" })
+    first.heard(sanguine.player.Player { track: other("bob1"), ..playing("a", .Playing) })
+    first.asks = []
+    answers(mut first, true, true)
+    assert skips(first) == 0
     // Asked for again, nothing happens.
     s.asks = []
     on(mut s, .Block { id: BY_ANN.clone(), name: "Ann" })

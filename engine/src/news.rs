@@ -152,7 +152,7 @@ fn meant(said: &Said) -> Option<Change> {
             // Albums are in it too.
             if read.as_ref().is_some_and(Vec::is_empty) { None } else { Some(Change::Likes(read)) }
         }
-        // Which ones is looked up: what this news looks like was never seen.
+        // Each change is told of twice, once with `json` at the end. Who it is about is looked up.
         ["collection", "artistban", ..] => Some(Change::Blocked),
         _ => None,
     }
@@ -546,6 +546,11 @@ mod tests {
             gather(&mut due, change);
         }
         assert_eq!(due, [list("a", 2), Change::Library(vec![2]), list("b", 1)]);
+        let mut twice = Vec::new();
+        for at in ["hm://collection/artistban/some.one/json", "hm://collection/artistban/some.one"] {
+            gather(&mut twice, said(at, json!("")).unwrap());
+        }
+        assert_eq!(twice, [Change::Blocked]);
         let songs = |id: &str| Change::Likes(Some(vec![(id.into(), true)]));
         let mut due = vec![songs("a")];
         gather(&mut due, songs("b"));

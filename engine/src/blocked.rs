@@ -15,8 +15,8 @@ use crate::{Shared, ahead, cache, library, lock, now_ms, tell};
 /// What Spotify calls its list of them.
 const SET: &str = "artistban";
 
-/// How long after an artist was unblocked the player may not have heard of it, in ms.
-const HEARD_IN: u64 = 30_000;
+/// How long after an artist was unblocked the player may not have heard of it, in ms. It takes some 3 seconds.
+const HEARD_IN: u64 = 10_000;
 
 /// A blocked artist, since `at` in Unix seconds. `gone` when Spotify has nobody at that address.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

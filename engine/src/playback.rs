@@ -40,7 +40,8 @@ pub async fn begin(shared: &Shared, session: &Session, number: u64, plan: Value)
     // Until the player hears that the artist was unblocked, it plays another song of the list in place of this one. On its own the
     // song is silent until then.
     if artist_of(shared, &song).is_some_and(|artist| shared.blocked.just_freed(&artist)) {
-        heard = make_sound(shared, session, number, &vec![resume(None, &song, 0); TRIES_FREED], &mut turn).await;
+        let alone = resume(None, &song, 0);
+        heard = make_sound(shared, session, number, &[alone.clone(), alone], &mut turn).await;
     }
     if let Ok(nap) = heard {
         heard = make_sound(shared, session, number, &[plan], &mut turn).await.map(|later| nap.or(later));
@@ -49,7 +50,15 @@ pub async fn begin(shared: &Shared, session: &Session, number: u64, plan: Value)
     match heard {
         Ok(Some(nap)) => catch_up(shared, nap).await,
         Ok(None) => {}
-        Err(Silent) => stopped(shared, number, why_silent(shared, &song, "Couldn’t play that. Try again.")),
+        Err(Silent) => {
+            // What played before goes on when the player passes over all that it was asked for.
+            if shared.is_latest_play(number)
+                && let Some(line) = lock(&shared.line).clone()
+            {
+                line.command("pause", json!({}));
+            }
+            stopped(shared, number, why_silent(shared, &song, "Couldn’t play that. Try again."));
+        }
     }
 }
 
@@ -196,12 +205,7 @@ async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Va
             return Ok(None);
         }
         // Spotify takes the request whether or not the player can do it, so listen for sound.
-        let wait = match plans.get(i + 1) {
-            Some(next) if next == plan => 3,
-            Some(_) => 6,
-            None => 10,
-        };
-        let until = Instant::now() + Duration::from_secs(wait);
+        let until = Instant::now() + Duration::from_secs(if i + 1 < plans.len() { 6 } else { 10 });
         let heard = async || {
             tokio::select! {
                 heard = playing_by(shared, number, asked, until, &older) => heard,
@@ -226,9 +230,6 @@ async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Va
     }
     Err(Silent)
 }
-
-/// How often a song is asked for whose artist was just unblocked.
-const TRIES_FREED: usize = 4;
 
 /// How long a song may take to be heard before it is looked up whether its artist was blocked elsewhere.
 const HEARD_BY: Duration = Duration::from_millis(1_500);
