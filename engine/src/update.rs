@@ -248,7 +248,14 @@ async fn find(asked: bool) -> Result<bool, Fault> {
         Known::Offered => offered,
         Known::No => look().await?,
     };
-    let Some(notice) = notice else { return Ok(false) };
+    let Some(notice) = notice else {
+        // What was offered was withdrawn, or didn't start in another window.
+        if (was.is_some() || asked) && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+            *lock(&FOUND) = None;
+            tell(Tell::Update(State { step: "none", ..State::default() }));
+        }
+        return Ok(false);
+    };
     if (was.as_ref() != Some(&notice.version) || asked) && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
         let (version, notes) = (notice.version.to_string(), Some(notice.since(&ours())));
         tell(Tell::Update(State { step: "found", version, notes, ..State::default() }));
@@ -266,8 +273,8 @@ enum Known {
     No,
 }
 
-/// Nothing signed says that `newest` is the newest, but all that follows from it is that nothing is fetched. One that is older
-/// than the one `offered` takes its place, as that one was withdrawn.
+/// Nothing signed says that `newest` is the newest, but all that follows from it is that nothing is fetched or offered. When it
+/// is older than the one `offered`, that one was withdrawn.
 fn known(newest: &Version, offered: Option<&Version>, barred: Option<&str>) -> Known {
     if *newest <= ours() || barred == Some(newest.to_string().as_str()) {
         Known::Useless
