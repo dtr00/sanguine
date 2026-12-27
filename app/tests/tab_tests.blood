@@ -92,7 +92,7 @@ priv fn wrong_stops(s: App) -> str {
     if s.update.has_card() { return out }
     let back = [p.id for p in stops(mut s.clone(), true)]
     if back.len() != all.len() { out.push(" ${all.len()} stops, and ${back.len()} the other way.") } else {
-            for i in 0..all.len() { if back[i] != all[all.len() - 1 - i].id { out.push(" Another way back at ${all[all.len() - 1 - i].name}."); break } }
+        for i in 0..all.len() { if back[i] != all[all.len() - 1 - i].id { out.push(" Another way back at ${all[all.len() - 1 - i].name}."); break } }
     }
     out
 }
