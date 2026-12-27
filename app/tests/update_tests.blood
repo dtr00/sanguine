@@ -299,3 +299,23 @@ test "the keyboard stays on the line it unfolded in the settings, whatever the c
     let _ = s.point_notes(none, line ?? none, false)
     assert s.notes_here.first == line && s.notes_here.groups == 4 && !s.notes.open
 }
+
+test "an engine that stops takes a check or a download with it, and both can be asked for again" {
+    for inside in [true, false] {
+        let s = real()
+        s.update.version = "0.1.1"
+        if !inside { s.inside = false; s.set_account("connecting", "", "") }
+        on(mut s, .CheckUpdates)
+        s.engine_down("The player stopped.")
+        assert s.update_check == .None
+        for step in [sanguine.player.UpdateStep.Downloading, .Restarting] {
+            s.take_update(sanguine.player.Update { step, version: "0.1.1", part: 40 })
+            s.engine_down("The player stopped.")
+            assert s.update.step == .Found && s.update.version == "0.1.1"
+        }
+        s.asks = []
+        on(mut s, .CheckUpdates)
+        on(mut s, .UpdateSanguine)
+        assert s.asks == [sanguine.player.Ask.CheckUpdates, .Update]
+    }
+}
