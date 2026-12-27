@@ -227,7 +227,8 @@ fn dots(mut c: ui.canvas.Ctx, o: f32, scale: f32, ink: ui.Color) {
 /// share, which then still has the soft ones, and it is moved a little for that to be rare: not as far down as across, or an
 /// even slope would stay there. The line of the icon goes over the outer edges.
 fn seamless(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, d: ui.canvas.Pt, ink: ui.Color) {
-    c.tri_solid(a, b, d, ink, 0)
+    // On its way in or out, both would show through each other.
+    if c.alpha >= 1.0 { c.tri_solid(a, b, d, ink, 0) }
     let (x, y) = (0.017f32, 0.011f32)
     c.tri_solid(ui.canvas.Pt.new(a.x + x, a.y + y), ui.canvas.Pt.new(b.x + x, b.y + y), ui.canvas.Pt.new(d.x + x, d.y + y), ink, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA)
 }
