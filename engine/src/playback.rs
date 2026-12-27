@@ -41,15 +41,7 @@ pub async fn begin(shared: &Shared, session: &Session, number: u64, plan: Value)
     match heard {
         Ok(Some(nap)) => catch_up(shared, nap).await,
         Ok(None) => {}
-        Err(Silent) => {
-            // What played before goes on when the player passes over all that it was asked for.
-            if shared.is_latest_play(number)
-                && let Some(line) = lock(&shared.line).clone()
-            {
-                line.command("pause", json!({}));
-            }
-            stopped(shared, number, why_silent(shared, &song, "Couldn’t play that. Try again."));
-        }
+        Err(Silent) => stopped(shared, number, why_silent(shared, &song, "Couldn’t play that. Try again.")),
     }
 }
 
@@ -165,23 +157,36 @@ pub fn next(shared: &Shared, line: &sound::Line) {
 
 struct Silent;
 
-/// The same as `make_sound`, for `plans` that begin with `song` at `at` ms, whose artist may have been unblocked just now.
+/// Has `plans` make sound, which begin with `song` at `at` ms. Its artist may have been unblocked just now. Answers what the player
+/// was doing before it slept, if it did, for `catch_up`.
 async fn make_sound_of(shared: &Shared, session: &Session, number: u64, song: &str, at: u32, plans: &[Value], songs: &mut Asked) -> Result<Option<sound::Nap>, Silent> {
+    if sound::rehearsing() {
+        let nap = lock(&shared.nap).take();
+        log::info!("would play: {}", plans[0].to_string().chars().take(160).collect::<String>());
+        if let Some(nap) = nap {
+            log::info!("would give back: shuffle {}, repeat {}, {} queued", nap.shuffle, nap.repeat, by_hand(&nap.upcoming).len());
+        }
+        return Ok(None);
+    }
     let freed = artist_of(shared, song).is_some_and(|artist| shared.blocked.just_freed(&artist));
-    let mut nap = None;
+    // The nap stays where newer requests reach it until the last stage is heard.
     for plans in stages(freed, song, at, plans) {
         match make_sound(shared, session, number, &plans, songs).await {
-            Ok(later) => nap = nap.or(later),
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
             Err(Silent) => {
-                // What it holds is still to be given back.
-                if let Some(nap) = nap {
-                    lock(&shared.nap).get_or_insert(nap);
+                // An earlier stage may be heard, and so may what played before: that goes on when the player passes over all that
+                // it was asked for.
+                if shared.is_latest_play(number)
+                    && let Some(line) = lock(&shared.line).clone()
+                {
+                    line.command("pause", json!({}));
                 }
                 return Err(Silent);
             }
         }
     }
-    Ok(nap)
+    Ok(settle(shared, number))
 }
 
 /// What is tried one after the other, each once the one before was heard. Until the player hears that the artist of `song` was
@@ -198,17 +203,9 @@ fn stages(freed: bool, song: &str, at: u32, plans: &[Value]) -> Vec<Vec<Value>> 
     all
 }
 
-/// Tries each plan until one is heard, and answers what the player was doing before it slept, if it
-/// did. Gives way, without counting as a failure, when something newer is asked for.
-async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Value], songs: &mut Asked) -> Result<Option<sound::Nap>, Silent> {
-    if sound::rehearsing() {
-        let nap = lock(&shared.nap).take();
-        log::info!("would play: {}", plans[0].to_string().chars().take(160).collect::<String>());
-        if let Some(nap) = nap {
-            log::info!("would give back: shuffle {}, repeat {}, {} queued", nap.shuffle, nap.repeat, by_hand(&nap.upcoming).len());
-        }
-        return Ok(None);
-    }
+/// Tries each plan until one is heard, and answers whether one was. Gives way, without counting as a failure, when something
+/// newer is asked for.
+async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Value], songs: &mut Asked) -> Result<bool, Silent> {
     for (i, plan) in plans.iter().enumerate() {
         hold_volume(shared);
         expect_sound(shared, number);
@@ -219,14 +216,14 @@ async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Va
         let asked = now_ms();
         match start(shared, session, number, plan).await {
             Ok(true) => {}
-            Ok(false) => return Ok(None),
+            Ok(false) => return Ok(false),
             Err(e) => {
                 log::error!("play: {e}");
                 continue;
             }
         }
         if std::env::var_os("SANGUINE_REMOTE_DEVICE").is_some() {
-            return Ok(None);
+            return Ok(false);
         }
         // Spotify takes the request whether or not the player can do it, so listen for sound.
         let until = Instant::now() + Duration::from_secs(if i + 1 < plans.len() { 6 } else { 10 });
@@ -239,7 +236,7 @@ async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Va
         while heard().await {
             if shared.is_latest_play(number) {
                 songs.0 = vec![song.into()];
-                return Ok(settle(shared, number));
+                return Ok(true);
             }
             settle(shared, number);
             pause_taken(shared).await;
@@ -248,7 +245,7 @@ async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Va
             }
         }
         if !shared.is_latest_play(number) {
-            return Ok(None);
+            return Ok(false);
         }
         log::error!("play: the player took the request and stayed silent");
     }
