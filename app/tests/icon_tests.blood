@@ -180,7 +180,7 @@ test "a filled icon has no specks where its triangles meet" {
                 let all = pixels(Drawing { t: .Pause, at: 0.0, plain: .Some(g) }, scale)
                 assert all.len() > 0
                 let ink = (all[((8 + 7) * by * side + (8 + 6) * by) * 4], all[((8 + 7) * by * side + (8 + 6) * by) * 4 + 1])
-                // Well inside all of them, where several of their triangles meet.
+                // Inside all of them, where several of their triangles meet.
                 for y in (8 + 6) * by..(8 + 9) * by {
                     for x in (8 + 5) * by..(8 + 7) * by {
                         let i = (y * side + x) * 4
