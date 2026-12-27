@@ -422,9 +422,13 @@ fn elsewhere() -> Option<PathBuf> {
 // pool of memory of its own.
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    let args: Vec<_> = std::env::args_os().collect();
     let log = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).build();
     log::set_max_level(log.filter());
     let _ = log::set_boxed_logger(Box::new(budget::Listening(log)));
+    if let [_, what, orders] = args.as_slice() && what == update::helper::ARGUMENT {
+        return update::helper::finish(std::path::Path::new(orders)).await;
+    }
     let dir = data_dir();
     // Only this user may read the folder, because the saved sign-in is in it.
     let private = platform::make_private(&dir);
@@ -452,6 +456,8 @@ async fn main() {
         tell(Tell::Devices { list: platform::desktop::devices().await });
     });
     tell(Tell::Player { player: lock(&shared.player).clone() });
+    update::begin(&shared);
+    tokio::spawn(update::watch());
     settings::show(&shared);
     tokio::spawn(watch_desktop());
     tokio::spawn(announce_songs(shared.clone()));
@@ -511,6 +517,7 @@ async fn main() {
                 continue;
             }
         };
+        update::started();
         let ask = match serde_json::from_str::<Ask>(&line) {
             Ok(a) => a,
             Err(e) => {
@@ -601,6 +608,12 @@ async fn main() {
             }
             Ask::OpenText { path } => {
                 tokio::spawn(async move { platform::open_in_browser(&path).await });
+            }
+            Ask::Update => {
+                tokio::spawn(update::run(shared.clone()));
+            }
+            Ask::OpenReleases => {
+                tokio::spawn(platform::open_in_browser(update::RELEASES));
             }
             ask => requests::answer(&shared, ask),
         }

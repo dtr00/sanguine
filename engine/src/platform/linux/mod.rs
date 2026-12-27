@@ -67,3 +67,42 @@ mod tests {
         assert_eq!(listening(table, &["11".to_string()].into()), None);
     }
 }
+
+/// This system's name in the notice of a release, its download there, the folder in that, and the programs in the folder.
+pub const SYSTEM: &str = "linux-x64";
+pub const DOWNLOAD: &str = "sanguine-linux-x64.tar.gz";
+pub const UNPACKED: &str = "Sanguine";
+pub const PROGRAMS: [&str; 2] = ["sanguine", "sanguine-engine"];
+/// What the engine needs in its own folder to run.
+pub const NEEDED_BESIDE: [&str; 0] = [];
+
+/// The folder of the copy that `exe` belongs to, if `packaging/linux/install` made it.
+pub fn updatable(exe: &Path) -> Option<PathBuf> {
+    let app = data_home().join("app");
+    (exe.parent()? == app && cfg!(target_arch = "x86_64")).then_some(app)
+}
+
+pub fn window_in(app: &Path) -> PathBuf {
+    app.join("sanguine")
+}
+
+pub fn unpacks(file: &Path, into: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("tar");
+    command.arg("-xzf").arg(file).arg("-C").arg(into);
+    command
+}
+
+/// A command for a program that goes on by itself when this one ends, also when whoever started that ends its group.
+pub fn apart(program: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    command.process_group(0);
+    command
+}
+
+pub async fn replace(place: &crate::update::Place, _download: &Path) -> Result<(), crate::update::Fault> {
+    place.swap()
+}
+
+pub async fn restore(place: &crate::update::Place) -> Result<(), crate::update::Fault> {
+    place.back()
+}

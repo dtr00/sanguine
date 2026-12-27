@@ -17,6 +17,10 @@ pub enum Part {
 pub enum Ask {
     Connect,
     SignOut,
+    /// Fetch the newer version that was found and put it in this one's place.
+    Update,
+    /// Open the page with every version in the browser.
+    OpenReleases,
     /// Send the songs of a playlist, album or artist, or of `liked`.
     Load { id: String },
     /// The same for the page behind the link the pointer is on. What is saved of it is sent at once. Tried once, and left alone
@@ -622,6 +626,10 @@ pub enum Tell {
         tune: Tune,
         refused: bool,
     },
+    /// How far a newer version is.
+    Update(crate::update::State),
+    /// The window is to close: a newer version waits to take its place.
+    Leave,
     /// How much room the saved songs and pictures take, in bytes.
     Storage { songs: u64, pictures: u64 },
 }

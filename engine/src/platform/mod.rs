@@ -22,6 +22,7 @@ mod input;
 pub use input::stdin;
 #[cfg(target_os = "linux")]
 pub use linux::desktop;
+pub use os::{DOWNLOAD, NEEDED_BESIDE, PROGRAMS, SYSTEM, UNPACKED, apart, replace, restore, unpacks, updatable, window_in};
 pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_left_over, tied_to_us};
 
 /// The same for a desktop Sanguine can't ask or tell anything yet. The settings leave out what these can't do.
