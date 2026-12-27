@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::protocol::{self, Ask, Tell};
-use crate::rules::Jump;
+use crate::rules::{Jump, Rules};
 use crate::sync::known_songs;
-use crate::{Shared, library, lock, now_ms, saved_volume, sound, tell, queue};
+use crate::{Shared, blocked, library, lock, now_ms, saved_volume, sound, tell, queue};
 
 /// Notes what is about to be played, so carrying on later goes on from there. A sleeping player
 /// then wakes with this song rather than the one it stopped in.
@@ -35,12 +35,16 @@ pub async fn begin(shared: &Shared, session: &Session, number: u64, plan: Value)
         Some(false) => return stopped(shared, number, "The sound isn’t ready yet. Try again in a moment."),
         None => return,
     }
-    let heard = make_sound(shared, session, number, &[plan], &mut turn).await;
+    // The player may not have heard yet that the artist was unblocked.
+    let freed = artist_of(shared, song_of(&plan)).is_some_and(|artist| shared.blocked.just_freed(&artist));
+    let song = song_of(&plan).to_string();
+    let plans = vec![plan; if freed { TRIES_FREED } else { 1 }];
+    let heard = make_sound(shared, session, number, &plans, &mut turn).await;
     drop(turn);
     match heard {
         Ok(Some(nap)) => catch_up(shared, nap).await,
         Ok(None) => {}
-        Err(Silent) => stopped(shared, number, "Couldn’t play that. Try again."),
+        Err(Silent) => stopped(shared, number, why_silent(shared, &song, "Couldn’t play that. Try again.")),
     }
 }
 
@@ -82,7 +86,7 @@ pub async fn carry_on(shared: &Shared, number: u64) {
     match heard {
         Ok(Some(nap)) => catch_up(shared, nap).await,
         Ok(None) => {}
-        Err(Silent) => stopped(shared, number, "Couldn’t resume the music. Pick a song to play."),
+        Err(Silent) => stopped(shared, number, why_silent(shared, &track, "Couldn’t resume the music. Pick a song to play.")),
     }
 }
 
@@ -150,8 +154,11 @@ pub fn next(shared: &Shared, line: &sound::Line) {
     if not_there_yet(shared, 1) {
         return;
     }
-    let far = lock(&shared.queue).way_to(1).map_or(1, |(_, far)| far);
-    if far > 1 { skip_to(shared, line, 1) } else { lock(&shared.queue).send(1); line.skip(1) }
+    // Those that may not play are passed over in the same go, as far as is known what comes.
+    let rules = Rules::of(shared);
+    let first = lock(&shared.queue).shown(rules.autoplay).iter().position(|q| rules.allows(&q.song)).map_or(1, |i| i as u32 + 1);
+    let far = lock(&shared.queue).way_to(first).map_or(first, |(_, far)| far);
+    if far > 1 { skip_to(shared, line, first) } else { lock(&shared.queue).send(1); line.skip(1) }
 }
 
 struct Silent;
@@ -187,8 +194,19 @@ async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Va
             return Ok(None);
         }
         // Spotify takes the request whether or not the player can do it, so listen for sound.
-        let until = Instant::now() + Duration::from_secs(if i + 1 < plans.len() { 6 } else { 10 });
-        while playing_by(shared, number, asked, until, &older).await {
+        let wait = match plans.get(i + 1) {
+            Some(next) if next == plan => 3,
+            Some(_) => 6,
+            None => 10,
+        };
+        let until = Instant::now() + Duration::from_secs(wait);
+        let heard = async || {
+            tokio::select! {
+                heard = playing_by(shared, number, asked, until, &older) => heard,
+                () = found_blocked(shared, session, song) => false,
+            }
+        };
+        while heard().await {
             if shared.is_latest_play(number) {
                 songs.0 = vec![song.into()];
                 return Ok(settle(shared, number));
@@ -205,6 +223,37 @@ async fn make_sound(shared: &Shared, session: &Session, number: u64, plans: &[Va
         log::error!("play: the player took the request and stayed silent");
     }
     Err(Silent)
+}
+
+/// How often a song is asked for whose artist was just unblocked.
+const TRIES_FREED: usize = 4;
+
+/// How long a song may take to be heard before it is looked up whether its artist was blocked elsewhere.
+const HEARD_BY: Duration = Duration::from_millis(1_500);
+
+/// Returns once `song` turns out to be by a blocked artist, for which the player stays silent. Otherwise never.
+async fn found_blocked(shared: &Shared, session: &Session, song: &str) {
+    if let Some(artist) = artist_of(shared, song).filter(|a| !shared.blocked.just_freed(a)) {
+        tokio::time::sleep(HEARD_BY).await;
+        if !shared.blocked.has(&artist)
+            && let Err(e) = blocked::read(shared, session).await
+        {
+            log::warn!("who is blocked: {e}");
+        }
+        if shared.blocked.has(&artist) {
+            return;
+        }
+    }
+    std::future::pending().await
+}
+
+fn artist_of(shared: &Shared, song: &str) -> Option<String> {
+    lock(&shared.songs).get(song).map(|s| s.song().artist_uri).filter(|a| !a.is_empty())
+}
+
+/// Why `song` stayed silent: its artist is blocked, or else `other`.
+fn why_silent(shared: &Shared, song: &str, other: &'static str) -> &'static str {
+    if artist_of(shared, song).is_some_and(|a| shared.blocked.has(&a)) { "This artist is blocked." } else { other }
 }
 
 /// The song a plan starts with.

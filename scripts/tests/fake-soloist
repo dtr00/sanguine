@@ -4,7 +4,7 @@
 It plays from the first start on. Each start adds its options to `starts` beside this program's data folder. FAKE_STATUS is what it does then
 (playing). FAKE_ELSEWHERE=1 has another device playing. FAKE_FAIL=n makes every start after the n-th stop at once.
 FAKE_LIST="a *b !c" is what it plays: a star is a suggestion, an exclamation mark an explicit song,
-and a plus one queued by hand. FAKE_KEEPS=1 has it deaf to `set_queue`, which the real one hears from Spotify.
+a plus one queued by hand, and a tilde one by the artist `blocked`. FAKE_KEEPS=1 has it deaf to `set_queue`, which the real one hears from Spotify.
 It can be given back a song it lost, or leaves it out without a word with FAKE_FORGETS=1.
 """
 import base64, hashlib, json, os, signal, socket, struct, sys, threading, time
@@ -25,11 +25,15 @@ listed, at = os.environ.get("FAKE_LIST", "0 1 2 3 4").split(), 0
 uids = [f"{n:04x}" for n in range(len(listed))]
 as_read = listed, uids
 known = {}
-songs = ["spotify:track:" + s.strip("*!+") for s in listed]
+songs = ["spotify:track:" + s.strip("*!+~") for s in listed]
 # Started again it is silent, unless another device plays.
 first = os.environ.get("FAKE_STATUS", "playing")
 state = {"status": first if times == 1 or elsewhere else "paused", "position": 42_000, "since": time.time()}
 lock, clients = threading.RLock(), []
+
+
+def makers(mark):
+    return [{"entity": {"uri": "spotify:artist:" + ("blocked" if "~" in mark else "other"), "decorations": {"identity": {"name": "Ann"}}}}]
 
 
 def place():
@@ -37,7 +41,7 @@ def place():
 
 
 def full():
-    item = {"uri": songs[at], "entity_type": "track", "decorations": {"identity": {"name": f"Song {at}"}, "playback": {"duration_ms": 200_000, "content_ratings": ["explicit"] * ("!" in listed[at])}}}
+    item = {"uri": songs[at], "entity_type": "track", "decorations": {"identity": {"name": f"Song {at}"}, "creators": makers(listed[at]), "playback": {"duration_ms": 200_000, "content_ratings": ["explicit"] * ("!" in listed[at])}}}
     return {"type": "playback_state", "status": state["status"], "item": item, "position": {"position_ms": place(), "timestamp_ms": int(time.time() * 1000), "speed": 1.0},
             "volume": volume, "is_active": not elsewhere, "options": {"shuffle": True, "repeat": "context"}}
 
@@ -67,12 +71,12 @@ def do(c, m):
         elif what == "set_volume":
             volume = m["volume"]
         elif what == "get_queue":
-            coming = [{"uid": u, "source": "autoplay" if "*" in l else "queue" if "+" in l else "context", "item": {"uri": s, "decorations": {"identity": {"name": s}, "playback": {"content_ratings": ["explicit"] * ("!" in l)}}}} for s, l, u in zip(songs, listed, uids)]
+            coming = [{"uid": u, "source": "autoplay" if "*" in l else "queue" if "+" in l else "context", "item": {"uri": s, "decorations": {"identity": {"name": s}, "creators": makers(l), "playback": {"content_ratings": ["explicit"] * ("!" in l)}}}} for s, l, u in zip(songs, listed, uids)]
             return tell({"type": "queue_changed", "previous": coming[:at], "upcoming": coming[at + 1:][:m.get("limit", 10)]}, c)
         elif what == "set_shuffle":
             # It reads its list again, though always in the same order.
             here, (listed, uids) = uids[at], as_read
-            at, songs = uids.index(here), ["spotify:track:" + s.strip("*!+") for s in listed]
+            at, songs = uids.index(here), ["spotify:track:" + s.strip("*!+~") for s in listed]
         elif what == "set_queue" and os.environ.get("FAKE_KEEPS") != "1":
             # Exactly the songs it is given, each known by its uid.
             has = {u: (l, s) for u, l, s in zip(uids, listed, songs)}

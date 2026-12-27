@@ -934,9 +934,16 @@ pub async fn liked(session: &Session) -> Result<(Vec<String>, String), Fail> {
 
 /// The same with when each was liked, in Unix seconds.
 pub async fn liked_when(session: &Session) -> Result<(Vec<(String, i64)>, String), Fail> {
+    let (mut items, mark) = collection(session, "collection").await?;
+    items.retain(|(uri, _)| uri.starts_with(SONG));
+    Ok((items, mark))
+}
+
+/// What is in one of the sets Spotify keeps for the account, the newest first, with the mark it was read at.
+pub async fn collection(session: &Session, set: &str) -> Result<(Vec<(String, i64)>, String), Fail> {
     let (mut items, mut token, mut mark) = (Vec::new(), String::new(), String::new());
     loop {
-        let page = asked(session.spclient().get_collection_page("collection", &token, 1000)).await?;
+        let page = asked(session.spclient().get_collection_page(set, &token, 1000)).await?;
         if items.is_empty() {
             mark = page.sync_token;
         }
@@ -947,7 +954,7 @@ pub async fn liked_when(session: &Session) -> Result<(Vec<(String, i64)>, String
         }
         token = page.next_page_token;
     }
-    items.retain(|i| !i.is_removed && i.uri.starts_with("spotify:track:"));
+    items.retain(|i| !i.is_removed);
     items.sort_by_key(|i| std::cmp::Reverse(i.added_at));
     Ok((items.into_iter().map(|i| (i.uri, i.added_at)).collect(), mark))
 }
@@ -1076,6 +1083,32 @@ pub async fn songs(session: &Session, uris: &[String]) -> Result<(Vec<Song>, Has
     Ok((uris.iter().filter_map(read).filter(|s| !s.title.is_empty()).collect(), failed))
 }
 
+/// Who some artists are.
+#[derive(Default)]
+pub struct Artists {
+    /// The name and photo of each, by address.
+    pub found: HashMap<String, (String, String)>,
+    /// Those Spotify doesn't have. One it had trouble with is in neither.
+    pub gone: HashSet<String>,
+}
+
+/// Who the artists `uris` are, in one request.
+pub async fn artists(session: &Session, uris: &[String]) -> Result<Artists, Fail> {
+    Ok(read_artists(uris, details(session, uris, ExtensionKind::ARTIST_V4).await?))
+}
+
+fn read_artists(uris: &[String], answer: Details) -> Artists {
+    let mut out = Artists::default();
+    for uri in uris.iter().filter(|u| !answer.failed.contains(*u)) {
+        let artist = answer.found.get(uri).and_then(|bytes| metadata::Artist::parse_from_bytes(bytes).ok()).filter(|a| !a.name().is_empty());
+        match artist {
+            Some(a) => drop(out.found.insert(uri.clone(), (a.name().into(), photo(&a)))),
+            None => drop(out.gone.insert(uri.clone())),
+        }
+    }
+    out
+}
+
 /// Most albums shown for one artist, and most singles.
 const MOST_ALBUMS: usize = 60;
 
@@ -1171,6 +1204,17 @@ mod tests {
         let fail = |code: u16| Fail::from(librespot_core::Error::from(HttpClientError::StatusCode(http::StatusCode::from_u16(code).unwrap())));
         assert_eq!([404, 403, 429, 401, 500, 503].map(|c| said_no(&fail(c))), [true, true, false, false, false, false]);
         assert!(!said_no(&"no connection".into()));
+    }
+
+    #[test]
+    fn an_artist_spotify_has_trouble_with_isnt_taken_for_gone() {
+        use protobuf::Message as _;
+        let mut ann = metadata::Artist::new();
+        ann.set_name("Ann".into());
+        let uris = ["a", "b", "c"].map(String::from);
+        let known = read_artists(&uris, Details { found: [("a".into(), ann.write_to_bytes().unwrap())].into(), failed: ["b".into()].into() });
+        assert_eq!((known.found["a"].0.as_str(), known.found.len()), ("Ann", 1));
+        assert_eq!(known.gone, ["c".to_string()].into());
     }
 
     fn resolved(json: &str) -> Vec<String> {

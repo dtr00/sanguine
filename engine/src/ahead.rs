@@ -24,12 +24,13 @@ const LYRICS: &str = "lyrics ";
 const RADIO: &str = "radio ";
 
 /// What news has read again: the list of playlists, the liked songs, whether these changed at all, the settings the account keeps, and
-/// its name. A page is read again by its address, and `LOOK` before one asks only whether it changed.
+/// its name, and who is blocked. A page is read again by its address, and `LOOK` before one asks only whether it changed.
 pub const LIBRARY: &str = "library";
 pub const LIKED: &str = "liked";
 pub const LIKES: &str = "likes";
 pub const SETTINGS: &str = "settings";
 pub const ME: &str = "me";
+pub const BLOCKED: &str = "blocked";
 pub const LOOK: &str = "look ";
 
 /// How long after something was read for news it may be again, in ms: twice as long each time while news of it goes on. Someone who

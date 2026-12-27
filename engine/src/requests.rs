@@ -11,7 +11,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::playback::{self, begin, carry_on, stopped};
 use crate::protocol::{Ask, Part, Status, Tell};
 use crate::sync::{self, change, like, send_playlists};
-use crate::{Shared, ahead, cache, cover, failed, find, holders, library, lock, lyrics, many, news, now_ms, others, queue, save_volume, settings, tell};
+use crate::{Shared, ahead, blocked, cache, cover, failed, find, holders, library, lock, lyrics, many, news, now_ms, others, queue, save_volume, settings, tell};
 
 pub const UNREACHED: (&str, &str) = ("No connection", "Check your internet");
 
@@ -51,6 +51,10 @@ pub fn answer_here(shared: &Arc<Shared>, ask: Ask) {
         Ask::Search { q, part: Part::Rest } => shared.spawn(find::find(shared.clone(), q, shared.searches.rest.take())),
         Ask::SearchMore { q, part: Part::Songs } => shared.spawn(sync::search_more(shared.clone(), q)),
         Ask::SearchMore { q, part: Part::Rest } => shared.spawn(find::more(shared.clone(), q)),
+        Ask::NameBlocked => {
+            let account = shared.clone();
+            shared.spawn(async move { blocked::name(&account).await });
+        }
         Ask::WarmSearch => shared.spawn(find::warm(shared.clone())),
         Ask::RemoveFromQueue { n, uri, uid, asked } => queue::remove(shared, &[(n, uri, uid)], asked),
         Ask::RemoveAllFromQueue { songs, asked } => queue::remove(shared, &songs, asked),
@@ -72,7 +76,7 @@ pub fn answer_here(shared: &Arc<Shared>, ask: Ask) {
                 }
             });
         }
-        Ask::AddTo { .. } | Ask::RemoveFrom { .. } | Ask::Put { .. } | Ask::InsertIn { .. } | Ask::MoveIn { .. } | Ask::Rename { .. } | Ask::MovePlaylist { .. } | Ask::NewPlaylist { .. } | Ask::Keep { .. } | Ask::DeletePlaylist { .. } | Ask::BringBack { .. } | Ask::Like { .. } | Ask::PutAll { .. } | Ask::RemoveRows { .. } | Ask::LikeAll { .. } | Ask::Restore { .. } => {
+        Ask::AddTo { .. } | Ask::RemoveFrom { .. } | Ask::Put { .. } | Ask::InsertIn { .. } | Ask::MoveIn { .. } | Ask::Rename { .. } | Ask::MovePlaylist { .. } | Ask::NewPlaylist { .. } | Ask::Keep { .. } | Ask::DeletePlaylist { .. } | Ask::BringBack { .. } | Ask::Like { .. } | Ask::PutAll { .. } | Ask::RemoveRows { .. } | Ask::LikeAll { .. } | Ask::Restore { .. } | Ask::Block { .. } => {
             if let Some(work) = lock(&shared.work).as_ref() {
                 shared.known.asked.fetch_add(1, SeqCst);
                 if let Some(id) = subject(&ask) {
@@ -122,6 +126,7 @@ fn subject(ask: &Ask) -> Option<&str> {
         Ask::Like { .. } | Ask::LikeAll { .. } => Some("liked"),
         Ask::AddTo { id, .. } | Ask::RemoveFrom { id, .. } | Ask::Put { id, .. } | Ask::InsertIn { id, .. } | Ask::MoveIn { id, .. } | Ask::Rename { id, .. } | Ask::Keep { id, .. } | Ask::DeletePlaylist { id } | Ask::BringBack { id, .. } | Ask::PutAll { id, .. } | Ask::RemoveRows { id, .. } | Ask::Restore { id, .. } => Some(id),
         Ask::MovePlaylist { .. } | Ask::NewPlaylist { .. } => Some(ahead::LIBRARY),
+        Ask::Block { .. } => Some(ahead::BLOCKED),
         _ => None,
     }
 }
@@ -241,6 +246,7 @@ async fn make_change(shared: &Shared, session: &Session, ask: Ask) {
             show_playlists(shared, session, back).await;
         }
         Ask::Like { uri, on } => like(shared, session, uri, on).await,
+        Ask::Block { id, on, at } => blocked::change(shared, session, id, on, at).await,
         _ => {}
     }
 }
@@ -324,6 +330,8 @@ async fn refuse(shared: &Shared, ask: Ask) {
             tell(Tell::Settled { id, renamed: false });
             show_saved_playlists();
         }
+        // The window says why itself.
+        Ask::Block { id, on, .. } => return tell(Tell::BlockOver { id, on, done: false, offline: true }),
         // The window says why where the name is typed.
         Ask::NewPlaylist { name } => return tell(Tell::NotCreated { name, why: unreached() }),
         _ => {}

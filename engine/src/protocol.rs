@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::blocked::Ban;
 use crate::settings::Settings;
 
 /// The two requests a search is made of: its songs, and the best match with some of every kind.
@@ -84,6 +85,10 @@ pub enum Ask {
     Repeat { mode: String },
     Queue { uri: String },
     Like { uri: String, on: bool },
+    /// Unblock an artist, or have them blocked again as they were, since `at` in Unix seconds. Answered as `block_over`.
+    Block { id: String, on: bool, at: i64 },
+    /// Look up who the blocked artists are. Answered as `blocked`.
+    NameBlocked,
     /// Ask for the songs coming up. Answered, and kept up to date, as `queue`.
     ShowQueue,
     /// Take the song at `n`, counted from 0, out of what is coming up. It is named too, as the queue may have moved on.
@@ -537,6 +542,10 @@ pub enum Tell {
     /// The song asked for with `play_from_queue` doesn't play. What does comes next.
     NotPlayed {},
     Liked { uri: String, on: bool },
+    /// Who is blocked, the last one first. `here` once Spotify's list is known, and `failed` when that or some names couldn't be had.
+    Blocked { list: Vec<Ban>, here: bool, failed: bool },
+    /// A `block` is over, and whether it was done. `offline` when it wasn't for want of a connection.
+    BlockOver { id: String, on: bool, done: bool, offline: bool },
     /// A playlist was just made; the list of playlists that holds it came first.
     Created { id: String },
     /// The playlist asked for as `name` wasn't made.

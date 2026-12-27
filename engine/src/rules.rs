@@ -1,12 +1,11 @@
 //! What may play by itself: whether music goes on with suggestions once it ends, and whether explicit
-//! songs are passed over. Soloist can be told neither, so its reports are watched and it is corrected.
+//! songs and those of blocked artists are passed over. Soloist can be told neither, so its reports are watched and it is corrected.
 
 use std::collections::HashSet;
 use std::sync::atomic::Ordering::SeqCst;
 
 use crate::playback::{self, begin, stopped};
 use crate::protocol::{Player, Queued, Song, Status};
-use crate::settings::Settings;
 use crate::{Shared, library, lock, sync};
 
 /// Songs passed over in a row before giving up on a list whose end isn't known.
@@ -17,6 +16,28 @@ const PATIENCE: u64 = 3_000;
 
 /// How close to its end a song has to be for the music to have ended rather than been paused, in ms.
 const NEAR_END: u32 = 1_500;
+
+/// What counts now.
+#[derive(Clone, Default)]
+pub struct Rules {
+    pub autoplay: bool,
+    pub explicit: bool,
+    /// The addresses of artists. Soloist wouldn't play their songs anyway.
+    pub blocked: HashSet<String>,
+}
+
+impl Rules {
+    pub fn of(shared: &Shared) -> Rules {
+        let blocked = shared.blocked.ids();
+        let set = lock(&shared.settings);
+        Rules { autoplay: set.autoplay, explicit: set.explicit, blocked }
+    }
+
+    /// Whether `song` may play. One not known to be explicit may.
+    pub fn allows(&self, song: &Song) -> bool {
+        (self.explicit || song.explicit != Some(true)) && !self.blocked.contains(&song.artist_uri)
+    }
+}
 
 /// What to do about something the player reported.
 #[derive(Debug, PartialEq)]
@@ -30,7 +51,7 @@ pub enum Act {
     Rest(Song),
     /// The music ended after this song: go on with ones like it.
     Alike(Song),
-    /// Only explicit songs are left.
+    /// Only songs that may not play are left.
     Stop,
 }
 
@@ -123,7 +144,7 @@ impl Watch {
     }
 
     /// What to do now that the player went from `before` to `now`. `quiet` is whether a pause was asked for.
-    pub fn next(&mut self, set: &Settings, before: &Player, now: &Player, quiet: bool, clock: u64) -> Act {
+    pub fn next(&mut self, set: &Rules, before: &Player, now: &Player, quiet: bool, clock: u64) -> Act {
         let uri = &now.track.uri;
         if !matches!(now.status, Status::Playing | Status::Loading) {
             if std::mem::take(&mut self.holding) {
@@ -212,7 +233,7 @@ async fn find_alike(shared: &Shared, song: &Song) -> Result<Option<(librespot_co
     let Some(list) = library::read(&session, || library::radio(&session, &song.uri)).await? else { return Ok(None) };
     let uris = library::read(&session, || library::list(&session, &list)).await?.uris;
     let (songs, _) = sync::known_songs(shared, &session, &uris[..uris.len().min(library::BATCH)]).await?;
-    let set = lock(&shared.settings).clone();
+    let set = Rules::of(shared);
     let first = songs.into_iter().find(|s| s.uri != song.uri && set.allows(s));
     Ok(first.map(|s| (session, list, s.uri)))
 }
@@ -240,8 +261,8 @@ mod tests {
         songs.split_whitespace().map(|s| Queued { song: song(s.trim_start_matches('*')), from: if s.starts_with('*') { "autoplay" } else { "context" }.into(), ..Default::default() }).collect()
     }
 
-    fn set(autoplay: bool, explicit: bool) -> Settings {
-        Settings { autoplay, explicit, ..Default::default() }
+    fn set(autoplay: bool, explicit: bool) -> Rules {
+        Rules { autoplay, explicit, ..Default::default() }
     }
 
     #[test]
@@ -300,7 +321,7 @@ mod tests {
 
     #[test]
     fn an_explicit_song_it_rests_at_plays_again_only_while_those_may() {
-        let rested = |before: &Settings| {
+        let rested = |before: &Rules| {
             let mut w = Watch::default();
             w.listed(&coming("*c"), "x");
             assert_eq!(w.next(&set(false, true), &playing("a"), &playing("x"), false, 0), Act::Nothing);
@@ -350,6 +371,24 @@ mod tests {
         assert_eq!(w.next(&off, &playing("x1"), &playing("x2"), false, 90), Act::Skip(1));
         assert_eq!(w.next(&off, &playing("x2"), &playing("b"), false, 200), Act::Nothing);
         assert_eq!(Watch::default().next(&set(true, true), &playing("a"), &playing("x1"), false, 0), Act::Nothing);
+    }
+
+    #[test]
+    fn songs_of_a_blocked_artist_are_passed_over_and_one_that_plays_already_isnt() {
+        let by = |uri: &str| Player { track: Song { artist_uri: "ann".into(), ..song(uri) }, ..playing(uri) };
+        let list = |uris: &str| coming(uris).into_iter().map(|q| Queued { song: Song { artist_uri: if q.song.uri.starts_with('n') { "ann" } else { "bob" }.into(), ..q.song }, ..q }).collect::<Vec<_>>();
+        let blocks = Rules { blocked: ["ann".to_string()].into(), ..set(false, true) };
+        let mut w = Watch::default();
+        w.listed(&list("n1 n2 b"), "a");
+        assert_eq!(w.next(&blocks, &playing("a"), &by("n1"), false, 0), Act::Skip(1));
+        assert_eq!(w.next(&blocks, &by("n1"), &by("n2"), false, 50), Act::Skip(1));
+        assert_eq!(w.next(&blocks, &by("n2"), &playing("b"), false, 90), Act::Nothing);
+        let mut w = Watch::default();
+        w.listed(&list("n2"), "n1");
+        assert_eq!(w.next(&blocks, &playing("a"), &by("n1"), false, 0), Act::Stop);
+        let mut w = Watch::default();
+        assert_eq!(w.next(&set(false, true), &playing("a"), &by("n1"), false, 0), Act::Nothing);
+        assert_eq!(w.next(&blocks, &by("n1"), &by("n1"), false, 50), Act::Nothing);
     }
 
     #[test]

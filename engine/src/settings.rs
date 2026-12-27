@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::SeqCst;
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::{Device, Song, Tell};
+use crate::protocol::{Device, Tell};
 use crate::{Shared, cache, cover, data_dir, lock, platform, rules, tell};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -73,11 +73,6 @@ impl Settings {
             out.push("--volume-passthrough".into());
         }
         out
-    }
-
-    /// Whether `song` may play. One not known to be explicit may.
-    pub fn allows(&self, song: &Song) -> bool {
-        self.explicit || song.explicit != Some(true)
     }
 
     /// Whether Soloist would do the same with either.
