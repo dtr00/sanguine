@@ -464,17 +464,17 @@ priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>
         let _ = try std.sys.Poll.close(mut p)
     }
     if move said is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
-    // Closing its input asks the engine to finish up.
-    child.close_stdin()
     if leaving {
-        // What puts the new version in place was started by the engine. Windows would end it with the engine's group.
-        let _ = try child.wait_within(5_000 * MS)
+        // What puts the new version in place was started by the engine, and Windows ends it with the engine's group. That is let go
+        // of while the engine still runs: once it has ended, so has its group. The engine ends as its input closes with this.
         match std.sys.IoChild.detach(move child) {
             .Ok(_) => ()
             .Err(e) => { let std.sys.IoDetachError { child: kept, .. } = move e; std.sys.IoChild.abort(move kept) }
         }
         return why
     }
+    // Closing its input asks the engine to finish up.
+    child.close_stdin()
     let rest = std.bytes.Bytes.new()
     let _ = try child.read_stdout_within(mut rest, 800 * MS)
     std.sys.IoChild.abort(move child)
