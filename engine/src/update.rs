@@ -241,14 +241,15 @@ static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 async fn find(asked: bool) -> Result<bool, Fault> {
     let _turn = LOOKING.lock().await;
     let offered = lock(&FOUND).clone();
-    let least = offered.as_ref().map_or_else(ours, |n| n.version.clone());
-    let notice = match newest().await? {
-        // Nothing signed says this, but all that follows from it is that nothing is fetched.
-        Some(version) if settled(&version, &least, helper::barred(&folder()).as_deref()) => offered,
-        _ => look().await?,
+    let was = offered.as_ref().map(|n| n.version.clone());
+    let known = newest().await?.map_or(Known::No, |newest| known(&newest, was.as_ref(), helper::barred(&folder()).as_deref()));
+    let notice = match known {
+        Known::Useless => None,
+        Known::Offered => offered,
+        Known::No => look().await?,
     };
     let Some(notice) = notice else { return Ok(false) };
-    if (notice.version > least || asked) && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+    if (was.as_ref() != Some(&notice.version) || asked) && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
         let (version, notes) = (notice.version.to_string(), Some(notice.since(&ours())));
         tell(Tell::Update(State { step: "found", version, notes, ..State::default() }));
         *lock(&FOUND) = Some(notice);
@@ -256,10 +257,25 @@ async fn find(asked: bool) -> Result<bool, Fault> {
     Ok(true)
 }
 
-/// Whether nothing new comes of fetching the notice of `version`: it isn't newer than `least`, which runs or is offered, or it is
-/// the one that didn't start here.
-fn settled(version: &Version, least: &Version, barred: Option<&str>) -> bool {
-    version <= least || barred == Some(version.to_string().as_str())
+/// What is known of the newest version before its notice is fetched.
+#[derive(Debug, PartialEq)]
+enum Known {
+    /// It isn't newer than this one, or didn't start here.
+    Useless,
+    Offered,
+    No,
+}
+
+/// Nothing signed says that `newest` is the newest, but all that follows from it is that nothing is fetched. One that is older
+/// than the one `offered` takes its place, as that one was withdrawn.
+fn known(newest: &Version, offered: Option<&Version>, barred: Option<&str>) -> Known {
+    if *newest <= ours() || barred == Some(newest.to_string().as_str()) {
+        Known::Useless
+    } else if offered == Some(newest) {
+        Known::Offered
+    } else {
+        Known::No
+    }
 }
 
 /// The version of the newest release, from where its files are said to be. Nothing where that isn't said.
@@ -384,12 +400,16 @@ mod tests {
     }
 
     #[test]
-    fn a_version_that_did_not_start_hides_no_other() {
-        let settled = |version: &str, least: &str, barred| settled(&version.parse().unwrap(), &least.parse().unwrap(), barred);
-        assert!(settled("1.0.0", "1.0.0", None) && settled("0.9.0", "1.0.0", None) && !settled("1.1.0", "1.0.0", None));
-        assert!(settled("1.2.0", "1.0.0", Some("1.2.0")));
-        // It was taken back, and an earlier one is the newest again.
-        assert!(!settled("1.1.0", "1.0.0", Some("1.2.0")) && !settled("1.3.0", "1.0.0", Some("1.2.0")));
+    fn only_the_notice_of_a_version_that_may_be_news_is_fetched() {
+        let version = |v: &str| v.parse::<Version>().unwrap();
+        let known = |newest: &str, offered: Option<&str>, barred| known(&version(newest), offered.map(version).as_ref(), barred);
+        assert_eq!((known(&ours().to_string(), None, None), known("0.0.1", None, None)), (Known::Useless, Known::Useless));
+        assert_eq!((known("9.1.0", None, None), known("9.1.0", Some("9.1.0"), None)), (Known::No, Known::Offered));
+        // One that didn't start here hides no other.
+        assert_eq!(known("9.2.0", None, Some("9.2.0")), Known::Useless);
+        assert_eq!((known("9.1.0", None, Some("9.2.0")), known("9.3.0", None, Some("9.2.0"))), (Known::No, Known::No));
+        // A newer one takes the place of the one that is offered, and so does an older one when that was withdrawn.
+        assert_eq!((known("9.3.0", Some("9.2.0"), None), known("9.1.0", Some("9.2.0"), None)), (Known::No, Known::No));
     }
 
     #[test]

@@ -64,7 +64,7 @@ pub struct Menu {
     pub held: Option<u64> = .None
     pub tall: Option<f32> = .None
     pub glide: Glide<Choice> = Glide {}
-    /// When the pointer last had the network searched.
+    /// When the pointer last had the network or a newer version looked for.
     pub sought_ms: Option<u64> = .None
     /// What it is for, which stays marked while it is open.
     pub about: Option<About> = .None
@@ -531,8 +531,10 @@ fn App.take_choice(mut s: App, more: bool, at: u64, by_key: bool, mut cmds: ui.C
         return
     }
     let does = if more { s.menu.more[at].does.clone() } else { s.menu.items[at].does.clone() }
-    // The second half of a double click is not for a device that came under the pointer meanwhile.
-    if !by_key && (does is .MoveTo(_)) && s.menu.at is .None && s.menu.sought_ms is .Some(then) && s.now_ms < then + STRAY_MS { return }
+    // The second half of a double click is not for what came under the pointer meanwhile: a device, or logging out where the
+    // reason was that a look for a newer version failed.
+    if !by_key && ((does is .MoveTo(_)) && s.menu.at is .None || does is .AskSignOut) && s.menu.sought_ms is .Some(then) && s.now_ms < then + STRAY_MS { return }
+    if !by_key && does is .CheckUpdates { s.menu.sought_ms = .Some(s.now_ms) }
     // Where the keys go on from here depends on it.
     if does is .Unqueue { n, uri, uid, .. } { does = .Unqueue { n, uri: uri.clone(), uid: uid.clone(), by_key } }
     // One song can go into several playlists, one click after another.

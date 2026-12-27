@@ -203,7 +203,7 @@ fn menu_sheet(mut v: ui.View<Msg>, s: App, k: Look, key: str, items: Vec<Choice>
                     rows_at(mut v, places, first, end, k.c.card, { mut v, i, style =>
                         v.col_ix(i, ui.Box { h: .Fixed { pt: items[i].tall() }, style }) { mut v =>
                             menu_line(mut v, s, k, items[i], marked == .Some(i), more, if live { i } else { NO_ROW })
-                            if live && items[i].kind == .Pick && items[i].dead { v.describe(ui.DISABLED, "${items[i].words}, ${items[i].hint}") } else if live && items[i].kind == .Pick { v.on_click(.TakeChoice { more, at: i }); if items[i].under != "" { v.describe(0, "${items[i].words}, ${items[i].under}") } }
+                            if live && items[i].kind == .Pick && items[i].dead { v.describe(ui.DISABLED, if items[i].hint == "" { items[i].words } else { "${items[i].words}, ${items[i].hint}" }) } else if live && items[i].kind == .Pick { v.on_click(.TakeChoice { more, at: i }); if items[i].under != "" { v.describe(0, "${items[i].words}, ${items[i].under}") } }
                         }
                     }) { mut v, n => menu_line(mut v, s, k, s.menu.glide.gone[n].what, false, false, NO_ROW) }
                 }

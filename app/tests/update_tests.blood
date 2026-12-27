@@ -355,3 +355,16 @@ test "the profile's menu looks for a newer version, stays open for it, and says 
     s.renew_menu()
     assert s.menu.items[2].words == "See all versions" && s.menu.items[2].does == Msg.OpenReleases
 }
+
+test "a double click on a look that failed doesn't ask about logging out, which comes to be under it" {
+    let s = real()
+    s.computer = sanguine.player.Computer { version: "0.1.0", updates: true }
+    s.now_ms = 10_000
+    on(mut s, .ToggleMenu)
+    s.checked(.Failed { fault: .Offline })
+    for at in 2..4 { on(mut s, .TakeChoice { more: false, at }) }
+    assert s.menu.open && !s.has_dialog()
+    s.now_ms += STRAY_MS
+    on(mut s, .TakeChoice { more: false, at: 3 })
+    assert s.has_dialog()
+}
