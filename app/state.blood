@@ -1020,7 +1020,7 @@ pub fn App.engine_down(mut s: App, why: str) {
     s.others = Others {}
     s.watches_others = false
     // The next engine knows nothing of what this one was at.
-    if s.update_check == .Looking { s.update_check = .None }
+    if s.update_check == .Looking { s.checked(.None) }
     if s.update.step is .Downloading | .Restarting { s.take_update(sanguine.player.Update { step: .Found, version: s.update.version.clone() }) }
     if !s.inside { s.login_cut_short(why); return }
     s.faces = Set.new()

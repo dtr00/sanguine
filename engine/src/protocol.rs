@@ -352,7 +352,8 @@ pub enum Ask {
     },
     /// Home was opened.
     Home,
-    /// The person came back to the window. Looks whether anything changed elsewhere, on page `open` too.
+    /// The person came back to the window. Looks whether anything changed elsewhere, on page `open` too, and
+    /// for a newer version if it is time.
     CatchUp {
         open: String,
     },

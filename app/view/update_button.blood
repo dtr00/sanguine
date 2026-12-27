@@ -49,12 +49,12 @@ pub fn App.take_update(mut s: App, move next: sanguine.player.Update) {
     // The lines are said once for a version.
     if next.version == s.update.version && next.notes.count() == 0 { next.notes = s.update.notes.clone() }
     // Asked for or not, there is one now, and the button says how far it is.
-    let check = if next.step is .None { s.update_check } else { sanguine.player.UpdateCheck.None }
+    if !(next.step is .None) { s.update_check = .None }
     let failed = next.step is .Failed && !(s.update.step is .Failed)
     // It started again as the old version. The new one isn't offered any more, so nothing else says so but the settings.
     let back = next.step is .None && next.fault is .Unstarted
     s.update = move next
-    s.checked(check)
+    if s.menu.account { s.renew_menu() }
     if back { s.update_back = s.update.version.clone() }
     if failed || back { s.say_words(s.update.fault.words(s.update.version), .None) }
 }

@@ -31,8 +31,8 @@ pub enum About {
 /// One line of a menu. `parted` from the one before it by a thin line, where another group begins.
 /// `on` when it is the one chosen now, in a list where one always is.
 /// `dead` when it can't be taken now, and `hint` is a quiet word at its end, such as why not.
-/// `under` is a quiet text under its words, `rows` of them. `busy` when the hint, or a note, says what is awaited, or with
-/// neither the words themselves.
+/// `under` is a quiet text under its words, `rows` of them. `busy` puts a spinner by the hint or the note, or in the
+/// place of the icon where there is no hint.
 @derive(Eq, Show)
 pub struct Choice { pub glyph: Glyph, pub words: str, pub does: Msg, pub on: bool = false, pub parted: bool = false, pub dead: bool = false, pub hint: str = "", pub busy: bool = false, pub under: str = "", pub rows: u64 = 1, pub kind: LineKind = .Pick }
 

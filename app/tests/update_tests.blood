@@ -305,9 +305,11 @@ test "an engine that stops takes a check or a download with it, and both can be 
         let s = real()
         s.update.version = "0.1.1"
         if !inside { s.inside = false; s.set_account("connecting", "", "") }
+        s.computer.updates = true
+        if inside { on(mut s, .ToggleMenu) }
         on(mut s, .CheckUpdates)
         s.engine_down("The player stopped.")
-        assert s.update_check == .None
+        assert s.update_check == .None && (!inside || !s.menu.items[2].busy)
         for step in [sanguine.player.UpdateStep.Downloading, .Restarting] {
             s.take_update(sanguine.player.Update { step, version: "0.1.1", part: 40 })
             s.engine_down("The player stopped.")
@@ -333,6 +335,11 @@ test "the profile's menu looks for a newer version, stays open for it, and says 
     assert s.menu.items[2].words == "You have the newest version" && !s.menu.items[2].busy
     s.checked(.Failed { fault: .Offline })
     assert s.menu.items[2].words == "Check for updates" && s.menu.items[2].under == sanguine.player.UpdateFault.Offline.words("") && !s.menu.items[2].dead
+    // Every reason has the lines it needs, of which each holds some 38 letters.
+    for fault in [sanguine.player.UpdateFault.Offline, .Silent, .Broken, .Untrusted, .Full, .Locked, .Installer, .Unknown] {
+        s.checked(.Failed { fault })
+        assert letters(s.menu.items[2].under) <= s.menu.items[2].rows * 38
+    }
     // It is at rest the next time.
     on(mut s, .CloseMenu)
     on(mut s, .ToggleMenu)

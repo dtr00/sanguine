@@ -192,17 +192,18 @@ pub async fn watch(shared: Arc<Shared>) {
     let mut last = None;
     let mut back = false;
     loop {
-        let wanted = lock(&shared.settings).updates && !BUSY.load(std::sync::atomic::Ordering::SeqCst);
-        if wanted && due(last, back, now_ms()) {
+        if due_in(last, back, now_ms()).is_zero() && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
             // Not while the helper of an update is still about.
             if let Ok(Some(_claim)) = Claim::take(&folder()) {
                 place.tidy();
                 let _ = std::fs::remove_file(folder().join(platform::DOWNLOAD));
                 helper::tidy(&folder());
             }
-            last = find(false).await.is_ok().then(now_ms);
+            last = if lock(&shared.settings).updates { find(false).await.is_ok().then(now_ms) } else { None };
         }
-        back = tokio::time::timeout(STEP, BACK.notified()).await.is_ok();
+        // Tried again a step later where it is still due.
+        let left = Some(due_in(last, false, now_ms())).filter(|left| !left.is_zero());
+        back = tokio::time::timeout(left.map_or(STEP, |left| left.min(STEP)), BACK.notified()).await.is_ok();
     }
 }
 
@@ -213,13 +214,13 @@ pub fn came_back() {
     BACK.notify_one();
 }
 
-/// Whether it is time to look again, `back` when the person just came back. Which part of the spread is a copy's own comes from
-/// the moment it looked.
-fn due(last: Option<u64>, back: bool, now: u64) -> bool {
-    let Some(last) = last else { return true };
-    let after = LOOK_EVERY + if back { 0 } else { last % SPREAD };
+/// How long it is until the next look, `back` when the person just came back. Which part of the spread is a copy's own comes
+/// from the moment it looked.
+fn due_in(last: Option<u64>, back: bool, now: u64) -> Duration {
     // A clock that was set back would otherwise make it wait until then.
-    now < last || now - last >= after
+    let Some(last) = last.filter(|last| *last <= now) else { return Duration::ZERO };
+    let at = last + LOOK_EVERY + if back { 0 } else { last % SPREAD };
+    Duration::from_millis(at.saturating_sub(now))
 }
 
 /// Looks for a newer version because the person asked, also when it isn't looked for otherwise.
@@ -232,34 +233,33 @@ pub async fn check() {
     tell(Tell::UpdateChecked { fault });
 }
 
+/// Held while the notice is read, as it is always saved in the same place.
+static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Looks for a newer version and offers it. Answers whether there is one. One that is offered already is offered once more
 /// only when the person `asked`.
 async fn find(asked: bool) -> Result<bool, Fault> {
-    // One after the other, as they save the notice in the same place, and the second may have nothing left to do.
-    static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _turn = LOOKING.lock().await;
     let offered = lock(&FOUND).clone();
-    // The newest one that needn't be fetched to know what comes of it: it runs, is offered, or didn't start here.
-    let failed = helper::barred(&folder()).and_then(|v| v.parse().ok());
-    let known = [Some(ours()), offered.as_ref().map(|n| n.version.clone()), failed].into_iter().flatten().max().unwrap_or_else(ours);
-    let (notice, news) = match newest().await? {
+    let least = offered.as_ref().map_or_else(ours, |n| n.version.clone());
+    let notice = match newest().await? {
         // Nothing signed says this, but all that follows from it is that nothing is fetched.
-        Some(version) if version <= known => (offered, false),
-        _ => match look().await? {
-            Some(notice) => {
-                let news = notice.version > known;
-                (Some(notice), news)
-            }
-            None => (None, false),
-        },
+        Some(version) if settled(&version, &least, helper::barred(&folder()).as_deref()) => offered,
+        _ => look().await?,
     };
     let Some(notice) = notice else { return Ok(false) };
-    if (news || asked) && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+    if (notice.version > least || asked) && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
         let (version, notes) = (notice.version.to_string(), Some(notice.since(&ours())));
         tell(Tell::Update(State { step: "found", version, notes, ..State::default() }));
         *lock(&FOUND) = Some(notice);
     }
     Ok(true)
+}
+
+/// Whether nothing new comes of fetching the notice of `version`: it isn't newer than `least`, which runs or is offered, or it is
+/// the one that didn't start here.
+fn settled(version: &Version, least: &Version, barred: Option<&str>) -> bool {
+    version <= least || barred == Some(version.to_string().as_str())
 }
 
 /// The version of the newest release, from where its files are said to be. Nothing where that isn't said.
@@ -302,7 +302,10 @@ pub async fn run(shared: Arc<Shared>) {
         let notice = match found {
             Some(notice) => notice,
             // The last try failed in the helper, and this program has started since.
-            None => look().await?.ok_or(Fault::Unknown)?,
+            None => {
+                let _turn = LOOKING.lock().await;
+                look().await?.ok_or(Fault::Unknown)?
+            }
         };
         version = notice.version.to_string();
         go(&shared, &notice).await
@@ -369,13 +372,24 @@ mod tests {
     fn it_is_looked_for_every_hour_or_so_by_the_time_of_day() {
         const HOUR: u64 = 60 * 60 * 1000;
         let last = 1_000 * SPREAD + 3 * 60 * 1000;
+        let due = |last, back, now| due_in(last, back, now).is_zero();
         // At the start, and again after a look that failed.
         assert!(due(None, false, last) && due(None, true, last));
         // By itself a little after an hour, this one by three minutes, and at once for someone who comes back.
+        assert_eq!(due_in(Some(last), false, last + HOUR - 60 * 1000), Duration::from_secs(4 * 60));
         assert!(!due(Some(last), false, last + HOUR) && due(Some(last), false, last + HOUR + 3 * 60 * 1000));
         assert!(!due(Some(last), true, last + HOUR - 1) && due(Some(last), true, last + HOUR));
         // After a night asleep, and with a clock that was set back.
         assert!(due(Some(last), false, last + 9 * HOUR) && due(Some(last), false, last - HOUR));
+    }
+
+    #[test]
+    fn a_version_that_did_not_start_hides_no_other() {
+        let settled = |version: &str, least: &str, barred| settled(&version.parse().unwrap(), &least.parse().unwrap(), barred);
+        assert!(settled("1.0.0", "1.0.0", None) && settled("0.9.0", "1.0.0", None) && !settled("1.1.0", "1.0.0", None));
+        assert!(settled("1.2.0", "1.0.0", Some("1.2.0")));
+        // It was taken back, and an earlier one is the newest again.
+        assert!(!settled("1.1.0", "1.0.0", Some("1.2.0")) && !settled("1.3.0", "1.0.0", Some("1.2.0")));
     }
 
     #[test]

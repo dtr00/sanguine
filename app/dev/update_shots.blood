@@ -130,8 +130,7 @@ fn update_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
     ok
 }
 
-/// Looking for a newer version from the menu under the profile button: at rest, looking, nothing newer, every reason it can
-/// fail for, a newer one, and in a copy that can't update itself.
+/// The line for updates in the menu under the profile button, in each of its states.
 fn check_menu_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
     let ok = true
     for (name, how, able) in [("rest", sanguine.player.UpdateCheck.None, true), ("looking", .Looking, true), ("newest", .Newest, true), ("offline", .Failed { fault: .Offline }, true), ("silent", .Failed { fault: .Silent }, true), ("broken", .Failed { fault: .Broken }, true), ("untrusted", .Failed { fault: .Untrusted }, true), ("full", .Failed { fault: .Full }, true), ("locked", .Failed { fault: .Locked }, true), ("unknown", .Failed { fault: .Unknown }, true), ("found", .None, true), ("other-copy", .None, false)] {
