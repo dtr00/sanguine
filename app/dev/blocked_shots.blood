@@ -25,7 +25,7 @@ fn blocked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
             } else if name == "album" {
                 sanguine.update(mut s, .Visit { id: "spotify:album:x", name: "Small Hours", cover: "" }, mut cmds)
                 s.add_songs("spotify:album:x", "", hers, true, true)
-                s.set_maker("spotify:album:x", "Mara Vale", mara.clone(), 2026, "album")
+                s.set_maker("spotify:album:x", "Mara Vale", mara, 2026, "album")
             } else if name == "search" {
                 sanguine.update(mut s, .Search("paper"), mut cmds)
                 s.take_found_songs("paper", found, false)

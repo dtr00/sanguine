@@ -729,8 +729,8 @@ mod tests {
         let both = [list.clone(), alone.clone()];
         assert_eq!(stages(false, "a", 5, &both), [both.to_vec()]);
         assert_eq!(stages(true, "a", 5, &both), [vec![alone.clone(), alone.clone()], both.to_vec()]);
-        assert_eq!(stages(true, "a", 5, &[alone.clone()]), [vec![alone.clone(), alone.clone()]]);
-        assert_eq!(stages(false, "a", 5, &[alone.clone()]), [vec![alone]]);
+        assert_eq!(stages(true, "a", 5, std::slice::from_ref(&alone)), [vec![alone.clone(), alone.clone()]]);
+        assert_eq!(stages(false, "a", 5, std::slice::from_ref(&alone)), [vec![alone]]);
     }
 
     #[test]
