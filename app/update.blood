@@ -504,6 +504,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.name_at(id) { cmds.after(std.time.millis(NAME_WAIT_MS), .NameDue(s.name_waits)) }
         }
         .SideLeft => s.leave_side()
+        .NotesDue => s.turn_notes()
         .NameDue(wait) => { if s.names is .Waiting && wait == s.name_waits { s.names = .First } }
         .ToggleSide => s.toggle_side()
         .DragSide { dx, x, y, stage } => s.drag_side(dx, x, y, stage)
@@ -627,7 +628,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .OpenReleases => s.ask(.OpenReleases)
         .UpdateSanguine => {
             if !s.update.waits_for_click() { return }
-            s.take_update(sanguine.player.Update { step: .Downloading, version: s.update.version.clone(), notes: s.update.notes.clone() })
+            s.take_update(sanguine.player.Update { step: .Downloading, version: s.update.version.clone() })
             s.asks.push(.Update)
         }
         .GoHome => { s.bar_held = false; s.go_home() }
@@ -652,6 +653,9 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClearSearch => {
             if s.undo_side() {
                 return
+            } else if s.notes_open {
+                s.shut_notes()
+                s.notes_hidden = true
             } else if s.toast_in_focus() is .Some(_) {
                 let _ = s.shut_toast()
             } else if s.queue_drag is .Some(_) {

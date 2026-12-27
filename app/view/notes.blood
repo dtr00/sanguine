@@ -19,33 +19,49 @@ const NOTE_TWO: f32 = 37.0
 const NOTE_GAP: f32 = 5.0
 const NOTES_GAP: f32 = 13.0
 
+/// Whether there is something to say under the button: what went wrong, or else what is new.
+pub fn sanguine.player.Update.has_card(u: sanguine.player.Update) -> bool { u.step is .Failed || !(u.step is .None) && u.notes.count() > 0 }
+
 /// Some of a version's lines under their heading, and how many more there are.
 @derive(Eq, Show)
 struct NoteGroup { name: str, lines: Vec<str>, more: str }
 
-fn note_group(name: str, all: Vec<str>, most: u64, one: str, many: str) -> NoteGroup {
-    let left = all.len().saturating_sub(most)
-    NoteGroup { name: name.clone(), lines: [all[i].clone() for i in 0..std.num.min(all.len(), most)], more: if left == 0 { "" } else if left == 1 { "1 more $one" } else { "$left more $many" } }
+/// What a card has room for: the groups with lines, and in one line what the others hold.
+@derive(Eq, Show)
+struct NotesShown { groups: Vec<NoteGroup> = [], also: str = "" }
+
+/// The first of each group's lines, as many as `most` says of it.
+fn notes_shown(n: sanguine.player.Notes, most: [u64; 3]) -> NotesShown {
+    let out = NotesShown {}
+    let rest: Vec<str> = []
+    for g in 0..3u64 {
+        let (name, one, many) = [("New", "feature", "features"), ("Changed", "change", "changes"), ("Fixed", "fix", "fixes")][g]
+        let all = match g { 0 => n.added.clone(), 1 => n.changed.clone(), _ => n.fixed.clone() }
+        let left = all.len().saturating_sub(most[g])
+        // "More" says nothing where there is no line over it.
+        if most[g] == 0 { if left > 0 { rest.push(counted(left, one, many)) }; continue }
+        if all.len() == 0 { continue }
+        out.groups.push(NoteGroup { name: name.clone(), lines: [all[i].clone() for i in 0..std.num.min(all.len(), most[g])], more: if left == 0 { "" } else { "$left more ${if left == 1 { one } else { many }}" } })
+    }
+    if rest.len() > 0 { out.also = "Also ${rest[0]}${if rest.len() > 1 { " and ${rest[1]}" } else { "" }}" }
+    out
 }
 
 pub fn sanguine.player.Notes.count(n: sanguine.player.Notes) -> u64 { n.added.len() + n.changed.len() + n.fixed.len() }
 
-/// The groups that have lines, with as many as fit in `room` when each is `wide`. Where not all do, fixes go first, then
-/// changes, and what is new last.
-fn note_groups(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, wide: f32, room: f32) -> Vec<NoteGroup> {
-    let (added, changed, fixed) = (NOTES_NEW, NOTES_CHANGED, NOTES_FIXED)
+/// As much as fits in `room` when each line is `wide`. Where not all does, fixes go first, then changes, and what is new last.
+fn notes_fit(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, wide: f32, room: f32) -> NotesShown {
+    let most: [u64; 3] = [NOTES_NEW, NOTES_CHANGED, NOTES_FIXED]
     loop {
-        let all = [note_group("New", n.added, added, "feature", "features"), note_group("Changed", n.changed, changed, "change", "changes"), note_group("Fixed", n.fixed, fixed, "fix", "fixes")]
-        let out: Vec<NoteGroup> = []
-        let tall = -NOTES_GAP
-        for g in all {
-            if g.lines.len() == 0 && g.more == "" { continue }
+        let shown = notes_shown(n, most)
+        let tall = if shown.also == "" { -NOTES_GAP } else { ONE_LINE }
+        for g in shown.groups {
             tall += NOTES_GAP + ONE_LINE + (if g.more == "" { 0.0 } else { NOTE_GAP + ONE_LINE })
             for line in g.lines { tall += NOTE_GAP + note_tall(mut v, k, line, wide) }
-            out.push(g.clone())
         }
-        if tall <= room || added + changed + fixed <= 1 { return out }
-        if fixed > 0 { fixed -= 1 } else if changed > 0 { changed -= 1 } else { added -= 1 }
+        if tall <= room || most[0] + most[1] + most[2] <= 1 { return shown }
+        let g: u64 = if most[2] > 0 { 2 } else if most[1] > 0 { 1 } else { 0 }
+        most[g] -= 1
     }
 }
 
@@ -54,9 +70,9 @@ fn note_tall(mut v: ui.View<Msg>, k: Look, line: str, wide: f32) -> f32 { if snu
 /// These lines, under their headings, in a card `inside` wide between its edges.
 fn notes_lines(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, inside: f32, room: f32) {
     let wide = inside - NOTES_DOT - ICON_GAP
-    let groups = note_groups(mut v, k, n, wide, room)
+    let shown = notes_fit(mut v, k, n, wide, room)
     v.col("groups", ui.Box { h: .Hug, gap: NOTES_GAP }) { mut v =>
-        for g in groups {
+        for g in shown.groups {
             v.col(g.name, ui.Box { h: .Hug, gap: NOTE_GAP }) { mut v =>
                 v.text_box("head", g.name, .Fill, .Fixed { pt: ONE_LINE }, k.tag)
                 for i in 0..g.lines.len() {
@@ -70,13 +86,15 @@ fn notes_lines(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, inside: f
                 if g.more != "" { v.row("more", ui.Box { h: .Fixed { pt: ONE_LINE }, pad: ui.Insets { left: NOTES_DOT + ICON_GAP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => v.text_box("t", g.more, .Fill, .Fixed { pt: ONE_LINE }, k.quiet) } }
             }
         }
+        if shown.also != "" { v.text_box("also", shown.also, .Fill, .Fixed { pt: ONE_LINE }, k.quiet) }
     }
 }
 
 const NOTES_DOT: f32 = 3.0
 
 fn notes_card(mut v: ui.View<Msg>, s: App, k: Look) {
-    if !s.notes_open || s.update.step is .None || s.update.notes.count() == 0 { return }
+    if !s.notes_open || !s.update.has_card() { return }
+    let (failed, by_hand) = (s.update.step is .Failed, s.update.fault is .Locked | .Installer)
     let left = std.f32.max(update_end(s, v.width()) - NOTES_W, TIP_EDGE)
     let (edge, high) = (CARD_PAD + 2.0, v.height())
     // Its name, the way to all changes, and the room around and between them.
@@ -86,10 +104,17 @@ fn notes_card(mut v: ui.View<Msg>, s: App, k: Look) {
         // What is as tall as its words needs room around it.
         v.stack("window", ui.Box { w: .Fixed { pt: v.width() }, h: .Fixed { pt: v.height() }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
             v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: NOTES_TOP, right: 0.0, bottom: 0.0 } }) { mut v =>
-                v.col("card", ui.Box { w: .Fixed { pt: NOTES_W }, h: .Hug, gap: NOTES_GAP, style: sheet }) { mut v =>
-                    v.text_box("name", "What’s new in ${s.update.version}", .Fill, .Fixed { pt: ONE_LINE }, k.strong)
-                    notes_lines(mut v, k, s.update.notes, NOTES_W - 2.0 * edge, room)
-                    v.row("foot", ui.Box { h: .Hug }) { mut v => word_button(mut v, "all", "See all changes", ONE_LINE, k.link, .OpenReleases) }
+                v.stack("whole", ui.Box { w: .Fixed { pt: NOTES_W }, h: .Hug, style: if s.notes_still { ui.StyleId.none() } else { k.arrive } }) { mut v =>
+                    // What is under the card hears nothing of the pointer.
+                    v.rect("ground", ui.Box { h: .Fill })
+                    v.on_click(.Wake)
+                    v.decorative()
+                    v.col("card", ui.Box { h: .Hug, gap: NOTES_GAP, style: sheet }) { mut v =>
+                        v.text_box("name", if failed { "Couldn’t update" } else { "What’s new in ${s.update.version}" }, .Fill, .Fixed { pt: ONE_LINE }, k.strong)
+                        if failed { v.text_box("why", s.update.fault.words(s.update.version), .Fill, .Hug, k.note) } else { notes_lines(mut v, k, s.update.notes, NOTES_W - 2.0 * edge, room) }
+                        // Where it has to be done by hand, there is the way to it.
+                        if !failed || by_hand { v.row("foot", ui.Box { h: .Hug }) { mut v => word_button(mut v, "all", if failed { "Open downloads" } else { "See all changes" }, ONE_LINE, k.link, .OpenReleases) } }
+                    }
                 }
             }
         }
@@ -107,3 +132,10 @@ fn notes_group(mut v: ui.View<Msg>, s: App, k: Look, inside: f32) {
         }
     }
 }
+
+fn notes_whole_id() -> ui.Id { ui.key("root").child("notes").child("window").child("place").child("whole") }
+
+/// The card itself, for the pointer, and the way to all changes in it.
+fn notes_ground_id() -> ui.Id { notes_whole_id().child("ground") }
+
+fn notes_all_id() -> ui.Id { notes_whole_id().child("card").child("foot").child("all") }

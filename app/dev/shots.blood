@@ -666,6 +666,7 @@ pub fn main() -> u8 {
         ok = toast_shots(dir) && ok
         ok = update_shots(dir) && ok
         ok = notes_shots(dir) && ok
+        ok = fault_shots(dir) && ok
         ok = login_shots(dir) && ok
         ok = compact_shots(dir) && ok
         ok = barred_shots(dir) && ok
@@ -755,6 +756,40 @@ fn notes_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
                 s.by_key = true
                 ok = shot_at(s, std.path.join(dir, "notes-settings-$name$size$look.png"), w, h, .Scale1x) && ok
             }
+        }
+    }
+    ok
+}
+
+/// Why an update failed, on the card under the button and as a toast, and after a version that didn't start in the settings.
+fn fault_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    for (name, fault) in [("offline", sanguine.player.UpdateFault.Offline), ("untrusted", .Untrusted), ("locked", .Locked), ("unstarted", .Unstarted)] {
+        for look in ["", "-light"] {
+            let s = sanguine.dev.made_up.app()
+            s.inter = true
+            s.dark = look == ""
+            s.set_account("in", "", "")
+            s.me_name = "Ann Lee"
+            s.frame.drawn_by_app = true
+            s.view_w = sanguine.OPEN_W
+            s.view_h = sanguine.OPEN_H
+            s.computer.version = "0.1.0"
+            let back = fault == .Unstarted
+            s.take_update(sanguine.player.Update { step: if back { .None } else { .Failed }, version: "0.1.1", fault })
+            s.update_turned = 0
+            let _ = s.tend_toasts()
+            s.by_key = true
+            ok = shot_at(s, std.path.join(dir, "fault-$name-toast$look.png"), sanguine.OPEN_W, sanguine.OPEN_H, .Scale1x) && ok
+            s.toasts = sanguine.Toasts {}
+            if back {
+                let cmds = ui.Cmds.new<sanguine.Msg>()
+                sanguine.update(mut s, .ByKey(.OpenSettings), mut cmds)
+                sanguine.update(mut s, .ShowSettings(.About), mut cmds)
+                s.by_key = true
+            } else { s.notes_open = true; s.notes_still = true }
+            let over: Vec<ui.Input> = if back { [] } else { [.Move { x: sanguine.OPEN_W - 175.0, y: 24.0 }] }
+            ok = shot_after(s, std.path.join(dir, "fault-$name$look.png"), sanguine.OPEN_W, sanguine.OPEN_H, .Scale1x, over) && ok
         }
     }
     ok

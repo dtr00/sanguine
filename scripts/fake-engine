@@ -254,9 +254,10 @@ let quality = 0, set = { normalize: true, level: "normal", device: "", device_na
 const sound = () => JSON.stringify([set.normalize && set.level, set.device, set.exclusive, set.full_volume, set.cache_mb]), settings = (applying = false) => say({ t: "settings", settings: set, waiting: !applying && p.status === "playing" && sound() !== heard, applying, volume_fixed: p.status === "playing" ? fixed : set.full_volume });
 const computer = () => say({ t: "computer", version: "0.1.0", look: process.env.FAKE_LOOK || "dark", offset: -new Date().getTimezoneOffset(), at_login: login, notifies: true });
 heard = sound(); settings(); computer();
-// FAKE_UPDATE is how far a newer version is: found, downloading, restarting or failed. Fetching it takes FAKE_UPDATE_MS=n (2000),
+// FAKE_UPDATE is how far a newer version is: found, downloading, restarting or failed, or unstarted. FAKE_FAULT is why it failed: offline (as without it), silent, broken, untrusted, full, locked or installer. Fetching it takes FAKE_UPDATE_MS=n (2000),
 // and the first FAKE_UPDATE_FAILS=n tries fail while it restarts.
-const newer = (step, part = 0) => say({ t: "update", step, version: "0.1.1", part });
+const news = { added: ["Block artists you don’t want to hear", "See the lyrics of any song in the queue"], changed: ["Search finds songs faster"], fixed: ["Covers no longer flicker while you scroll", "Songs start again after your computer sleeps", "Three"] };
+const newer = (step, part = 0) => say({ t: "update", step, version: "0.1.1", part, notes: news, fault: step === "failed" ? process.env.FAKE_FAULT || "offline" : step === "unstarted" ? step : "" });
 if (process.env.FAKE_UPDATE) newer(process.env.FAKE_UPDATE, 42);
 let failing = +process.env.FAKE_UPDATE_FAILS || 0;
 const fetch_newer = () => {

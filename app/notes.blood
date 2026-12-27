@@ -1,0 +1,44 @@
+/// When the card with what is new in a newer version is there. It comes once the pointer has rested on the update button,
+/// or at once with the keyboard, stays while either is on the button or on the card, and goes with Escape.
+namespace sanguine
+
+/// How long the pointer rests on the button first, as on a link, and how long it may take from there to the card.
+const NOTES_OPEN_NS: u64 = 500_000_000
+const NOTES_SHUT_NS: u64 = 200_000_000
+
+/// Notes what the pointer and the keyboard are on now. Answers whether anything looks different.
+pub fn App.point_notes(mut s: App, under: ui.Id, focus: ui.Id) -> bool {
+    let was = s.notes_open
+    if !s.update.has_card() || s.has_dialog() || s.menu.open || s.hands_full() { s.shut_notes(); return was }
+    let (pointed, keyed) = (s.on_notes(under), s.on_notes(focus))
+    if !pointed && !keyed { s.notes_hidden = false }
+    if s.notes_hidden { return false }
+    if keyed || pointed && s.notes_open {
+        // What the keyboard asks for has no motion.
+        if !s.notes_open { s.notes_still = true }
+        s.notes_open = true
+        s.notes_due = .None
+    } else if pointed == s.notes_open {
+        s.notes_due = .None
+    } else if s.notes_due is .None {
+        s.notes_due = .Some(s.clock + if pointed { NOTES_OPEN_NS } else { NOTES_SHUT_NS })
+    }
+    s.notes_open != was
+}
+
+/// Whether `id` is the button, or a part of the card while that is there.
+fn App.on_notes(s: App, id: ui.Id) -> bool { !id.is_none() && (id == update_id() || s.notes_open && (id == notes_ground_id() || id == notes_all_id())) }
+
+/// The time that was waited for has come.
+fn App.turn_notes(mut s: App) {
+    let .Some(due) = s.notes_due else { return }
+    if s.clock < due { return }
+    s.notes_open = !s.notes_open
+    s.notes_still = false
+    s.notes_due = .None
+}
+
+fn App.shut_notes(mut s: App) {
+    s.notes_open = false
+    s.notes_due = .None
+}

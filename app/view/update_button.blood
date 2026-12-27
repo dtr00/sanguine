@@ -19,6 +19,21 @@ pub fn sanguine.player.Update.words(u: sanguine.player.Update) -> str {
 /// What a screen reader says, and the button where it is only an icon: with nothing beside it to say what is tried again.
 fn sanguine.player.Update.spoken(u: sanguine.player.Update) -> str { if u.step is .Failed { "Try update again" } else { u.words() } }
 
+/// What went wrong with version `version`, and what helps where something does. The log says it in detail.
+pub fn sanguine.player.UpdateFault.words(f: sanguine.player.UpdateFault, version: str) -> str {
+    match f {
+        .Offline => "You’re offline. Connect to the internet, then try again."
+        .Silent => "The update can’t be reached right now. Try again later."
+        .Broken => "The download stopped early. Check your internet, then try again."
+        .Untrusted => "Sanguine couldn’t confirm that the update is genuine, so it wasn’t installed."
+        .Full => "Your disk doesn’t have enough space. Free some up, then try again."
+        .Locked => "Sanguine can’t write to its own folder. Install the new version yourself."
+        .Installer => "The installer didn’t finish. Try again, or install the new version yourself."
+        .Unstarted => "Version $version didn’t start, so the old one is back."
+        .Unknown => "Something went wrong with the update. Try again later."
+    }
+}
+
 /// How long the words that were there still show after a change.
 const UPDATE_HALF_NS: u64 = 60_000_000
 
@@ -31,12 +46,22 @@ pub fn App.take_update(mut s: App, move next: sanguine.player.Update) {
         s.update_turn += 1
         s.update_turned = s.clock
     }
+    // The lines are said once for a version.
+    if next.version == s.update.version && next.notes.count() == 0 { next.notes = s.update.notes.clone() }
+    let failed = next.step is .Failed && !(s.update.step is .Failed)
+    // It started again as the old version. The new one isn't offered any more, so nothing else says so but the settings.
+    let back = next.step is .None && next.fault is .Unstarted
     s.update = move next
+    if back { s.update_back = s.update.version.clone() }
+    if failed || back { s.say_words(s.update.fault.words(s.update.version), .None) }
 }
 
 /// The room at its ends. An icon looks further from the edge than a word does.
 const UPDATE_LEFT: f32 = 11.0
 const UPDATE_RIGHT: f32 = 12.0
+
+/// Between the icon and the words. The spinner has more empty room around it than the icons, so that all look as far away.
+fn sanguine.player.Update.gap(u: sanguine.player.Update) -> f32 { if u.step is .Restarting { SPINNER_GAP - 1.0 } else { SPINNER_GAP } }
 
 /// How wide the button is, or 0 when there is none, whether it is only an icon, and how far it is from what it said to what
 /// it says, from 0 to 1. Below 0 it hadn't finished coming to the first.
@@ -58,7 +83,7 @@ fn update_look(mut v: ui.View<Msg>, s: App, k: Look, room: f32) -> UpdateLook {
     UpdateLook { wide: std.f32.round(if s.by_key { new } else { wide }), way }
 }
 
-fn update_wide(mut v: ui.View<Msg>, k: Look, u: sanguine.player.Update) -> f32 { UPDATE_LEFT + ICON + ICON_GAP + words_wide(mut v, k, u) + UPDATE_RIGHT }
+fn update_wide(mut v: ui.View<Msg>, k: Look, u: sanguine.player.Update) -> f32 { UPDATE_LEFT + ICON + u.gap() + words_wide(mut v, k, u) + UPDATE_RIGHT }
 
 /// Every figure has the same room, so that counting moves nothing.
 fn words_wide(mut v: ui.View<Msg>, k: Look, u: sanguine.player.Update) -> f32 {
@@ -92,7 +117,7 @@ fn update_button(mut v: ui.View<Msg>, s: App, k: Look, look: UpdateLook) {
 /// The icon and the words of one state, `ink` of them to be seen.
 fn update_says(mut v: ui.View<Msg>, k: Look, u: sanguine.player.Update, look: UpdateLook, ink: f32) {
     let words = if u.waits_for_click() { k.strong } else { k.quiet_strong }
-    v.row("says", ui.Box { w: .Hug, h: .Fixed { pt: ONE_LINE }, gap: ICON_GAP, align: .Center, style: v.style(ui.Style { opacity: ink }) }) { mut v =>
+    v.row("says", ui.Box { w: .Hug, h: .Fixed { pt: ONE_LINE }, gap: u.gap(), align: .Center, style: v.style(ui.Style { opacity: ink }) }) { mut v =>
         match u.step {
             .Downloading => progress_ring(mut v, k, u.part)
             .Restarting => spinner(mut v, "sign", k.c.foreground)

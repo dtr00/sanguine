@@ -121,6 +121,7 @@ fn App.settings_on(s: App, p: SettingsPage) -> Vec<Setting> {
         }
         .About => {
             if s.computer.version != "" { all.push(Setting { section: "Sanguine", name: "Version", does: s.computer.version.clone(), control: .Nothing }) }
+            if s.update_back != "" { all.push(Setting { section: "Sanguine", name: "Last update", does: sanguine.player.UpdateFault.Unstarted.words(s.update_back), control: .Press { words: "See all versions", does: .OpenReleases } }) }
             if s.licenses != "" { all.push(Setting { section: "Sanguine", name: "Licenses", does: "Read the licenses of everything in Sanguine.", control: .Press { words: "Read licenses", does: .ShowLicenses } }) }
         }
     }

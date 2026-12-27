@@ -233,7 +233,7 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
     } else if kind == "update" {
         let at = c.str_or("step", "")?
         let step: sanguine.player.UpdateStep = if at == "found" { .Found } else if at == "downloading" { .Downloading } else if at == "restarting" { .Restarting } else if at == "failed" { .Failed } else { .None }
-        .Some(.Update { update: sanguine.player.Update { step, version: c.str_or("version", "")?, part: std.num.min(c.u64_or("part", 0)?, 99) } })
+        .Some(.Update { update: sanguine.player.Update { step, version: c.str_or("version", "")?, part: std.num.min(c.u64_or("part", 0)?, 99), notes: read_notes(c)?, fault: sanguine.player.UpdateFault.from(c.str_or("fault", "")?) } })
     } else if kind == "plays" {
         let out: Vec<sanguine.Play> = []
         let list = c.field("list")?
@@ -310,6 +310,19 @@ priv fn read_things(move list: std.json.Cursor) -> Vec<sanguine.Thing> fails { s
 
 priv fn read_list(p: std.json.Cursor) -> sanguine.library.Playlist fails { std.json.Bad } {
     sanguine.library.Playlist { id: p.str_or("id", "")?, name: p.str_or("name", "")?, cover: p.str_or("cover", "")?, state: .Waiting, mine: p.bool_or("mine", false)?, for_you: p.bool_or("for_you", false)?, public: read_public(p)?, shown: p.bool_or("shown", false)? }
+}
+
+/// What is new in a version, where that is said.
+priv fn read_notes(c: std.json.Cursor) -> sanguine.player.Notes fails { std.json.Bad } {
+    let .Some(n) = c.opt_field("notes")? else { return sanguine.player.Notes {} }
+    sanguine.player.Notes { added: read_words(n.opt_field("added")?)?, changed: read_words(n.opt_field("changed")?)?, fixed: read_words(n.opt_field("fixed")?)? }
+}
+
+priv fn read_words(move list: Option<std.json.Cursor>) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let .Some(each) = move list else { return out }
+    while each.next_elem()? is .Some(w) { out.push(w.as_str()?) }
+    out
 }
 
 /// Whether a playlist is public, where the engine knows.

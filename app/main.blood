@@ -148,6 +148,7 @@ pub fn turn(
     let searched = if l.s.searching() { Option<str>.Some(l.s.query.clone()) } else { Option<str>.None }
     let aimed = l.s.aimed()
     let tipping = if l.s.tip_waits() { Option<str>.Some("tip ${l.s.name_waits}") } else { Option<str>.None }
+    let noting = l.s.notes_due
     let easing = l.pics.rest_due(ui.WindowHost.now_ns())
     let forgetting: Option<u64> = if l.s.guesses_due() is .Some(ms) { .Some(ui.WindowHost.now_ns() + ms.saturating_sub(l.s.now_ms) * 1_000_000) } else { .None }
     let seeking = l.s.key_looks > 0 && l.s.seeks_key()
@@ -172,6 +173,7 @@ pub fn turn(
             // Named after the link, so that each one is rested on anew.
             if aimed is .Some(id) { sh.every("aim $id", std.time.millis(sanguine.REST_MS), .PointerRests) }
             if tipping is .Some(name) { sh.every(name, std.time.millis(sanguine.TIP_WAIT_MS), .NameDue(s.name_waits)) }
+            if noting is .Some(due) { sh.at("notes", due, .NotesDue) }
             if seeking { sh.every("key", std.time.millis(sanguine.KEY_LOOK_MS), .KeyLook) }
             if waiting { sh.every("cover", std.time.millis(1_000), .CoverLate) }
             // The clock shows whole seconds.
@@ -526,6 +528,7 @@ fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
     // Which keys the window takes depends on it.
     if searching != l.s.in_search { l.s.in_search = searching; grew = true }
     if grew { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    if l.s.point_notes(under, l.s.focus) { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
     // What a link's tip is beside can move under a pointer that stays still.
     if under == l.under && down == l.down && !l.s.tip_astray(place) { return }
     l.under = under

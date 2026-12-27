@@ -95,13 +95,24 @@ pub struct Computer { pub version: str = "", pub offset: i64 = 0, pub at_login: 
 @derive(Copy, Eq, Show)
 pub enum UpdateStep { None, Found, Downloading, Restarting, Failed }
 
+/// Why a newer version isn't here: no internet, no answer from where it is kept, a download that broke off or that isn't
+/// ours, no room for it, a folder that can't be written to, an installer that gave up, or that it didn't start and the old
+/// one is back.
+@derive(Copy, Eq, Show)
+pub enum UpdateFault { Unknown, Offline, Silent, Broken, Untrusted, Full, Locked, Installer, Unstarted }
+
+pub fn UpdateFault.from(word: str) -> UpdateFault {
+    for (name, fault) in [("offline", UpdateFault.Offline), ("silent", .Silent), ("broken", .Broken), ("untrusted", .Untrusted), ("full", .Full), ("locked", .Locked), ("installer", .Installer), ("unstarted", .Unstarted)] { if word == name { return fault } }
+    .Unknown
+}
+
 /// What listeners notice of a version, a plain line each.
 @derive(Eq, Show)
 pub struct Notes { pub added: Vec<str> = [], pub changed: Vec<str> = [], pub fixed: Vec<str> = [] }
 
 /// `part` is how much of it has come, in hundredths and never all, as that is the next step, and `notes` all that changed since the version that runs.
 @derive(Eq, Show)
-pub struct Update { pub step: UpdateStep = .None, pub version: str = "", pub part: u64 = 0, pub notes: Notes = Notes {} }
+pub struct Update { pub step: UpdateStep = .None, pub version: str = "", pub part: u64 = 0, pub notes: Notes = Notes {}, pub fault: UpdateFault = .Unknown }
 
 /// What the window asks the engine to do.
 @derive(Eq, Show)

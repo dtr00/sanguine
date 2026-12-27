@@ -82,25 +82,108 @@ test "a change that comes while words are going lets those go on, and a later on
 fn made_lines(n: u64) -> Vec<str> { ["Line $i" for i in 0..n] }
 
 test "what is new shows features before fixes, counts what it leaves out, and fits the window" {
-    let full: ([u64; 3], [str; 3]) = ([5u64, 2, 2], ["2 more features", "1 more change", "4 more fixes"])
-    let low: ([u64; 3], [str; 3]) = ([5u64, 0, 0], ["2 more features", "3 more changes", "6 more fixes"])
-    for (height, (shown, more)) in [(OPEN_H, full), (430.0, low)] {
+    let notes = sanguine.player.Notes { added: made_lines(7), changed: made_lines(3), fixed: made_lines(6) }
+    // As many as each group may have, and in a low window the features first.
+    for (height, shown) in [(OPEN_H, [5u64, 2, 2]), (430.0, [5u64, 1, 0]), (400.0, [5u64, 0, 0])] {
         let s = newer(.Found)
-        s.update.notes = sanguine.player.Notes { added: made_lines(7), changed: made_lines(3), fixed: made_lines(6) }
+        s.update.notes = notes.clone()
         s.notes_open = true
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(256, OPEN_W, height)
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
-        let card = ui.key("root").child("notes").child("window").child("place").child("card")
+        let card = notes_whole_id().child("card")
         let .Some(r) = w.rect_of(card) else { assert false; return }
         let .Some(b) = w.rect_of(update_id()) else { assert false; return }
         assert r.y > b.y + b.h && r.y + r.h <= height
         let names = ["New", "Changed", "Fixed"]
         for g in 0..3u64 {
             let group = card.child("groups").child(names[g])
-            assert w.rect_of(group.child("more")) is .Some(_)
             for i in 0..6u64 { assert (w.rect_of(group.index(i)) is .Some(_)) == (i < shown[g]) }
-            assert note_group("", made_lines([7u64, 3, 6][g]), shown[g], ["feature", "change", "fix"][g], ["features", "changes", "fixes"][g]).more == more[g]
+            // Neither a heading nor "more" without a line.
+            assert (w.rect_of(group.child("more")) is .Some(_)) == (shown[g] > 0) && (w.rect_of(group) is .Some(_)) == (shown[g] > 0)
         }
+        assert (w.rect_of(card.child("groups").child("also")) is .Some(_)) == (shown[2] == 0)
     }
+}
+
+test "groups without a line that shows are named together, one or many" {
+    let notes = sanguine.player.Notes { added: made_lines(6), changed: made_lines(3), fixed: made_lines(6) }
+    let all = notes_shown(notes, [5, 2, 2])
+    assert all.also == "" && [g.more.clone() for g in all.groups] == ["1 more feature", "1 more change", "4 more fixes"]
+    let few = notes_shown(notes, [5, 0, 0])
+    assert few.also == "Also 3 changes and 6 fixes" && [g.name.clone() for g in few.groups] == ["New"]
+    assert notes_shown(notes, [5, 2, 0]).also == "Also 6 fixes"
+    let ones = notes_shown(sanguine.player.Notes { added: made_lines(1), changed: made_lines(1), fixed: made_lines(1) }, [1, 0, 0])
+    assert ones.also == "Also 1 change and 1 fix" && ones.groups[0].more == ""
+    // What isn't there at all isn't named.
+    assert notes_shown(sanguine.player.Notes { added: made_lines(1) }, [1, 0, 0]).also == ""
+}
+
+test "the card comes after a rest on the button, stays on the way to it, and goes with Escape until the pointer has left" {
+    let s = newer(.Found)
+    s.update.notes = sanguine.player.Notes { fixed: made_lines(1) }
+    let (none, button) = (ui.Id.none(), update_id())
+    s.clock = 1_000_000_000
+    assert !s.point_notes(button, none) && !s.notes_open
+    s.clock += 400_000_000
+    on(mut s, .NotesDue)
+    assert !s.notes_open
+    s.clock += 100_000_000
+    on(mut s, .NotesDue)
+    assert s.notes_open && !s.notes_still
+    // Between the button and the card for a moment, and then on the card.
+    assert !s.point_notes(none, none) && s.notes_due is .Some(_)
+    s.clock += 100_000_000
+    let _ = s.point_notes(notes_ground_id(), none)
+    assert s.notes_open && s.notes_due is .None
+    on(mut s, .ByKey(.ClearSearch))
+    assert !s.notes_open && !s.point_notes(button, none) && s.notes_due is .None
+    let _ = s.point_notes(none, none)
+    let _ = s.point_notes(button, none)
+    assert s.notes_due is .Some(_)
+    // The pointer passes on before it is there.
+    let _ = s.point_notes(none, none)
+    assert s.notes_due is .None && !s.notes_open
+    // The keyboard has it at once, and it goes with it.
+    assert s.point_notes(none, button) && s.notes_open && s.notes_still
+    let _ = s.point_notes(none, none)
+    s.clock += 200_000_000
+    on(mut s, .NotesDue)
+    assert !s.notes_open
+    // Without lines there is no card.
+    s.update.notes = sanguine.player.Notes {}
+    let _ = s.point_notes(none, button)
+    assert !s.notes_open
+}
+
+test "a failed update says why, in a toast and on the card, and one that didn't start is told of without a button" {
+    let s = newer(.Downloading)
+    s.clock = 1_000_000_000
+    s.update.notes = sanguine.player.Notes { fixed: made_lines(1) }
+    s.take_update(sanguine.player.Update { step: .Failed, version: "0.1.1", fault: .Full })
+    let why = sanguine.player.UpdateFault.Full.words("0.1.1")
+    assert s.toasts.list.len() == 1 && s.toasts.list[0].words == why && s.update.has_card()
+    // Said again it is no news.
+    s.take_update(sanguine.player.Update { step: .Failed, version: "0.1.1", fault: .Full })
+    assert s.toasts.list.len() == 1
+    s.notes_open = true
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let card = notes_whole_id().child("card")
+    assert (w.rect_of(card.child("why")) is .Some(_)) && (w.rect_of(card.child("groups")) is .None)
+    let back = real()
+    back.take_update(sanguine.player.Update { version: "0.1.1", fault: .Unstarted })
+    assert back.toasts.list.len() == 1 && back.update_back == "0.1.1" && !back.update.has_card()
+    assert [one.name.clone() for one in back.settings_on(.About)].contains("Last update")
+}
+
+test "every reason is short, plain and its own" {
+    let all: [sanguine.player.UpdateFault; 9] = [.Unknown, .Offline, .Silent, .Broken, .Untrusted, .Full, .Locked, .Installer, .Unstarted]
+    for i in 0..9u64 {
+        let words = all[i].words("0.1.1")
+        assert words.len() <= 140 && words.ends_with(".")
+        for j in 0..i { assert words != all[j].words("0.1.1") }
+    }
+    assert sanguine.player.UpdateFault.from("untrusted") == .Untrusted && sanguine.player.UpdateFault.from("something new") == .Unknown
 }
