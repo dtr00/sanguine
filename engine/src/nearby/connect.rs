@@ -67,7 +67,10 @@ pub fn path(says: Option<&String>) -> Option<String> {
 async fn ask(at: SocketAddrV4, head: &str, body: &str, seconds: u64) -> Result<Value, Fail> {
     let talk = async {
         let mut stream = tokio::time::timeout(Duration::from_secs(4), TcpStream::connect(at)).await.map_err(|_| "it didn't answer")??;
-        let ask = format!("{head} HTTP/1.1\r\nHost: {at}\r\nUser-Agent: Sanguine\r\nAccept: application/json\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        let ask = format!(
+            "{head} HTTP/1.1\r\nHost: {at}\r\nUser-Agent: Sanguine\r\nAccept: application/json\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
         stream.write_all(ask.as_bytes()).await?;
         let mut held = Vec::new();
         loop {
@@ -127,7 +130,10 @@ fn read(said: &Value) -> Option<Info> {
     let text = |name: &str| said[name].as_str().unwrap_or_default();
     let device = safe_id(text("deviceID"))?;
     // One that stands for several rooms has their names instead of its own.
-    let name = [text("remoteName"), said["aliases"][0]["name"].as_str().unwrap_or_default(), text("modelDisplayName"), text("brandDisplayName")].into_iter().find(|n| !n.trim().is_empty()).unwrap_or_default();
+    let name = [text("remoteName"), said["aliases"][0]["name"].as_str().unwrap_or_default(), text("modelDisplayName"), text("brandDisplayName")]
+        .into_iter()
+        .find(|n| !n.trim().is_empty())
+        .unwrap_or_default();
     let kind = match text("deviceType").to_ascii_uppercase().as_str() {
         "COMPUTER" => "computer",
         "SMARTPHONE" => "phone",
@@ -160,7 +166,17 @@ async fn add(at: SocketAddrV4, path: &str, user: &str, us: &str, takes: Takes, k
         Takes::Soloist => ("auth_token", "2.13.0"),
         _ => ("default", VERSION),
     };
-    let fields = [("action", "addUser"), ("version", version), ("tokenType", kind), ("clientKey", key), ("loginId", user), ("userName", user), ("blob", blob), ("deviceName", "Sanguine"), ("deviceId", us)];
+    let fields = [
+        ("action", "addUser"),
+        ("version", version),
+        ("tokenType", kind),
+        ("clientKey", key),
+        ("loginId", user),
+        ("userName", user),
+        ("blob", blob),
+        ("deviceName", "Sanguine"),
+        ("deviceId", us),
+    ];
     let body = fields.map(|(name, value)| format!("{name}={}", percent(value))).join("&");
     // Its answer comes once it has logged in, which takes it a while.
     let said = ask(at, &format!("POST {path}"), &body, 30).await?;
@@ -300,16 +316,31 @@ pub mod tests {
                     all["publicKey"] = json!(BASE64.encode(keys.public_key()));
                     all.to_string()
                 } else if head.starts_with("POST /zc ") {
-                    let field = |name: &str| body.split('&').find_map(|p| p.strip_prefix(&format!("{name}="))).map(|v| {
-                        let mut out = Vec::new();
-                        let mut b = v.bytes();
-                        while let Some(c) = b.next() {
-                            out.push(if c == b'%' { u8::from_str_radix(&[b.next().unwrap() as char, b.next().unwrap() as char].iter().collect::<String>(), 16).unwrap() } else { c });
-                        }
-                        String::from_utf8(out).unwrap()
-                    }).unwrap_or_default();
+                    let field = |name: &str| {
+                        body.split('&')
+                            .find_map(|p| p.strip_prefix(&format!("{name}=")))
+                            .map(|v| {
+                                let mut out = Vec::new();
+                                let mut b = v.bytes();
+                                while let Some(c) = b.next() {
+                                    out.push(if c == b'%' {
+                                        u8::from_str_radix(&[b.next().unwrap() as char, b.next().unwrap() as char].iter().collect::<String>(), 16).unwrap()
+                                    } else {
+                                        c
+                                    });
+                                }
+                                String::from_utf8(out).unwrap()
+                            })
+                            .unwrap_or_default()
+                    };
                     let (kind, blob) = (field("tokenType"), field("blob"));
-                    let read = if kind == "default" { opened(&field("userName"), &blob, &field("clientKey"), &keys, &device).map(|l| String::from_utf8_lossy(&l.auth_data).into_owned()).unwrap_or_default() } else { blob };
+                    let read = if kind == "default" {
+                        opened(&field("userName"), &blob, &field("clientKey"), &keys, &device)
+                            .map(|l| String::from_utf8_lossy(&l.auth_data).into_owned())
+                            .unwrap_or_default()
+                    } else {
+                        blob
+                    };
                     kept.lock().unwrap().push((kind, read.clone()));
                     json!({ "status": if read.is_empty() { 102 } else { 101 } }).to_string()
                 } else {
@@ -317,14 +348,22 @@ pub mod tests {
                 };
                 // In pieces, as some do.
                 let (a, b) = answer.split_at(answer.len() / 2);
-                let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n", a.len(), b.len()).as_bytes()).await;
+                let _ = c
+                    .write_all(
+                        format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n", a.len(), b.len()).as_bytes(),
+                    )
+                    .await;
             }
         });
         (at, log)
     }
 
     pub fn login() -> Credentials {
-        Credentials { username: Some("ann".into()), auth_type: librespot_protocol::authentication::AuthenticationType::AUTHENTICATION_STORED_SPOTIFY_CREDENTIALS, auth_data: b"the-kept-login-".repeat(12) }
+        Credentials {
+            username: Some("ann".into()),
+            auth_type: librespot_protocol::authentication::AuthenticationType::AUTHENTICATION_STORED_SPOTIFY_CREDENTIALS,
+            auth_data: b"the-kept-login-".repeat(12),
+        }
     }
 
     #[tokio::test]
@@ -340,12 +379,18 @@ pub mod tests {
             assert_eq!(Credentials::with_blob("ann", kept_for(&one, "ann", "abc123"), "abc123").unwrap().auth_data, vec![7; n]);
         }
         let blob = kept_for(&login(), "ann", "abc123");
-        assert!(std::panic::catch_unwind(|| Credentials::with_blob("ann", blob, "another").ok().map(|l| l.auth_data)).ok().flatten() != Some(login().auth_data));
+        assert!(
+            std::panic::catch_unwind(|| Credentials::with_blob("ann", blob, "another").ok().map(|l| l.auth_data)).ok().flatten() != Some(login().auth_data)
+        );
     }
 
     #[tokio::test]
     async fn a_newer_speaker_gets_only_what_was_made_for_it() {
-        let (at, log) = speaker("127.0.0.1:0", json!({ "deviceID": "abc", "remoteName": "", "aliases": [{ "name": "Hall" }], "tokenType": "accesstoken", "clientID": "c1", "deviceType": "AVR" })).await;
+        let (at, log) = speaker(
+            "127.0.0.1:0",
+            json!({ "deviceID": "abc", "remoteName": "", "aliases": [{ "name": "Hall" }], "tokenType": "accesstoken", "clientID": "c1", "deviceType": "AVR" }),
+        )
+        .await;
         let info = info(at, "/zc").await.unwrap();
         assert_eq!((info.name.as_str(), info.takes, info.client.as_str()), ("Hall", Takes::Token, "c1"));
         hand_over(at, "/zc", &info, "ann", "us", "made for c1 & only+it").await.unwrap();

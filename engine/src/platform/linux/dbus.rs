@@ -398,11 +398,30 @@ pub struct Message {
 
 impl Message {
     fn new(kind: Kind) -> Message {
-        Message { kind, flags: 0, serial: 0, path: None, interface: None, member: None, error: None, reply_to: None, destination: None, sender: None, body: Vec::new() }
+        Message {
+            kind,
+            flags: 0,
+            serial: 0,
+            path: None,
+            interface: None,
+            member: None,
+            error: None,
+            reply_to: None,
+            destination: None,
+            sender: None,
+            body: Vec::new(),
+        }
     }
 
     pub fn call(destination: &str, path: &str, interface: &str, member: &str, body: Vec<Value>) -> Message {
-        Message { destination: Some(destination.into()), path: Some(path.into()), interface: Some(interface.into()), member: Some(member.into()), body, ..Message::new(Kind::Call) }
+        Message {
+            destination: Some(destination.into()),
+            path: Some(path.into()),
+            interface: Some(interface.into()),
+            member: Some(member.into()),
+            body,
+            ..Message::new(Kind::Call)
+        }
     }
 
     pub fn signal(path: &str, interface: &str, member: &str, body: Vec<Value>) -> Message {
@@ -825,7 +844,8 @@ fn answer_call(inner: &Inner, m: Message) {
     reply(Kind::Error, Some("org.freedesktop.DBus.Error.UnknownObject"), vec![Value::Str(format!("No object at {path}"))]);
 }
 
-pub const INTROSPECTION_HEAD: &str = "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n";
+pub const INTROSPECTION_HEAD: &str =
+    "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\"\n \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n";
 
 /// The session bus, connected the first time it is wanted and again after it closed. Everything shares it.
 pub async fn session() -> io::Result<Bus> {
@@ -925,7 +945,10 @@ mod tests {
         // A variant: its signature, then its value.
         assert_eq!(written(&Value::variant(Value::U32(1))), [1, b'u', 0, 0, 1, 0, 0, 0]);
         // A dictionary entry starts at a multiple of 8, its value's signature right after its key.
-        assert_eq!(written(&Value::properties(vec![("a", Value::Bool(false))])), [16, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, b'a', 0, 1, b'b', 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            written(&Value::properties(vec![("a", Value::Bool(false))])),
+            [16, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, b'a', 0, 1, b'b', 0, 0, 0, 0, 0, 0, 0, 0]
+        );
         assert_eq!(written(&Value::I16(-1)), [0xff, 0xff]);
         assert_eq!(written(&Value::F64(1.0)), 1.0f64.to_le_bytes());
         assert_eq!(Value::properties(vec![]).signature(), "a{sv}");
@@ -955,8 +978,17 @@ mod tests {
             ("rate", Value::F64(1.0)),
             ("nested", Value::variant(Value::variant(Value::U32(1)))),
         ]);
-        round_trip(vec![Value::Byte(1), metadata, Value::Array("s".into(), vec![]), Value::Byte(2), Value::Struct(vec![Value::Byte(1), Value::I64(5), Value::Array("(yv)".into(), vec![])])]);
-        round_trip(vec![Value::Dict("u".into(), "as".into(), vec![(Value::U32(1), Value::Array("s".into(), vec![Value::str("x")]))]), Value::Array("ay".into(), vec![Value::Array("y".into(), vec![Value::Byte(9)])])]);
+        round_trip(vec![
+            Value::Byte(1),
+            metadata,
+            Value::Array("s".into(), vec![]),
+            Value::Byte(2),
+            Value::Struct(vec![Value::Byte(1), Value::I64(5), Value::Array("(yv)".into(), vec![])]),
+        ]);
+        round_trip(vec![
+            Value::Dict("u".into(), "as".into(), vec![(Value::U32(1), Value::Array("s".into(), vec![Value::str("x")]))]),
+            Value::Array("ay".into(), vec![Value::Array("y".into(), vec![Value::Byte(9)])]),
+        ]);
         // As read from the other byte order.
         let big = [0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
         assert_eq!(super::values(&big, true, "ut").unwrap(), [Value::U32(5), Value::U64(1)]);
@@ -1014,7 +1046,10 @@ mod tests {
         assert_eq!(Message { serial: 0, ..back.clone() }, call);
         let answer = Message::answer(&back, Kind::Error, Some("org.example.Error"), vec![Value::str("no")]);
         let answer = Message::decode(&answer.encode(43)).unwrap();
-        assert_eq!((answer.kind, answer.reply_to, answer.destination.as_deref(), answer.error.as_deref(), answer.text(0)), (Kind::Error, Some(42), Some(":1.7"), Some("org.example.Error"), Some("no")));
+        assert_eq!(
+            (answer.kind, answer.reply_to, answer.destination.as_deref(), answer.error.as_deref(), answer.text(0)),
+            (Kind::Error, Some(42), Some(":1.7"), Some("org.example.Error"), Some("no"))
+        );
         assert!(!answer.wants_reply() && back.wants_reply());
         // A signal without a body.
         let signal = Message::signal("/a", "org.example", "Ping", vec![]);

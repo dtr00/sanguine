@@ -229,7 +229,11 @@ pub fn change_ends(shared: &Shared, id: &str) {
     w.note_change(id, true);
     w.note_change(LIBRARY, true);
     let left = w.pending.get(id).map_or(0, |n| n.saturating_sub(1));
-    if left == 0 { w.pending.remove(id) } else { w.pending.insert(id.into(), left) };
+    if left == 0 {
+        w.pending.remove(id)
+    } else {
+        w.pending.insert(id.into(), left)
+    };
     drop(w);
     shared.ahead.news.notify_one();
 }
@@ -302,7 +306,13 @@ pub fn life(id: &str) -> u64 {
 /// minutes, or for one while the line is there: then nothing else is behind for longer.
 pub fn is_fresh(shared: &Shared, id: &str, read: Option<u64>) -> bool {
     let Some(read) = read else { return false };
-    let least = if library::playlist_id(id).is_err() && !id.starts_with(library::USER) { life(id).min(6 * 60 * MINUTE) } else if shared.known.since.load(SeqCst) > 0 { MINUTE } else { 10 * MINUTE };
+    let least = if library::playlist_id(id).is_err() && !id.starts_with(library::USER) {
+        life(id).min(6 * 60 * MINUTE)
+    } else if shared.known.since.load(SeqCst) > 0 {
+        MINUTE
+    } else {
+        10 * MINUTE
+    };
     told_of(shared, id, read) || now_ms() < read + least
 }
 
@@ -375,7 +385,15 @@ pub async fn stay(shared: Arc<Shared>) {
         let connected = shared.session().is_some_and(|s| !s.is_invalid());
         let starting = lock(&shared.player).status == Status::Loading;
         let changing = shared.known.busy();
-        let may = |what| if starting || changing && what == For::News { Err(Not::Busy(500)) } else if connected { budget::may(what) } else { Err(Not::Unseen) };
+        let may = |what| {
+            if starting || changing && what == For::News {
+                Err(Not::Busy(500))
+            } else if connected {
+                budget::may(what)
+            } else {
+                Err(Not::Unseen)
+            }
+        };
         let step = lock(&shared.ahead.wishes).next(now_ms(), |id| good_until(&shared, id), may);
         let wait = match step {
             Step::Read(id, what) => {
@@ -450,7 +468,17 @@ async fn read(shared: &Shared, id: String, what: For) {
     {
         let mut w = lock(&shared.ahead.wishes);
         w.out.retain(|o| *o != id);
-        let until = if stopped || changed { 0 } else if id == OWN && !done { now + PACE } else if !done { now + LEFT_ALONE } else if id.starts_with(LYRICS) { u64::MAX } else { now + good_for(shared, &id, now) };
+        let until = if stopped || changed {
+            0
+        } else if id == OWN && !done {
+            now + PACE
+        } else if !done {
+            now + LEFT_ALONE
+        } else if id.starts_with(LYRICS) {
+            u64::MAX
+        } else {
+            now + good_for(shared, &id, now)
+        };
         if what != For::News {
             w.note(&id, until, now);
         } else if changed || !done && !got.as_ref().is_err_and(library::said_no) {
@@ -522,7 +550,13 @@ async fn covers(id: &str) -> Vec<String> {
             urls.push(photo);
             urls.extend(albums.into_iter().take(RELEASE_COVERS).map(|a| a.cover));
         }
-        let rows = if id.starts_with("spotify:artist:") { 5 } else if id.starts_with("spotify:album:") { 1 } else { ROW_COVERS };
+        let rows = if id.starts_with("spotify:artist:") {
+            5
+        } else if id.starts_with("spotify:album:") {
+            1
+        } else {
+            ROW_COVERS
+        };
         let mut n = 0;
         cache::list(&id, |_, song| {
             if n < rows {
@@ -626,7 +660,13 @@ mod tests {
             _ if id.starts_with(RADIO) => 4,
             _ if id.contains("album") => 3,
             _ if id.contains("artist") => 5,
-            _ => if had { 1 } else { 3 },
+            _ => {
+                if had {
+                    1
+                } else {
+                    3
+                }
+            }
         }
     }
 
@@ -645,15 +685,30 @@ mod tests {
         let mut minutes = vec![0; hours as usize * 60];
         let mut had = std::collections::HashSet::new();
         let mut under_way: Vec<(u64, String)> = Vec::new();
-        let until = |id: &str| if !who.all_new && (id.contains("album") || id.starts_with(RADIO) || id.contains("artist") && id.len().is_multiple_of(2)) { T + 24 * 60 * MINUTE } else { 0 };
+        let until = |id: &str| {
+            if !who.all_new && (id.contains("album") || id.starts_with(RADIO) || id.contains("artist") && id.len().is_multiple_of(2)) {
+                T + 24 * 60 * MINUTE
+            } else {
+                0
+            }
+        };
         for at in (0..hours * 60 * MINUTE).step_by(500) {
             let now = T + at;
             if at % who.opens == 0 {
                 let (page, song) = (at / who.opens, at / 210_000);
                 let songs = if who.all_new { song } else { song % 40 };
-                let mut ids = vec![format!("{LYRICS}{songs}"), format!("{LYRICS}{}", songs + 1), format!("spotify:artist:{}", songs / 3), format!("spotify:album:{}", songs / 2)];
+                let mut ids = vec![
+                    format!("{LYRICS}{songs}"),
+                    format!("{LYRICS}{}", songs + 1),
+                    format!("spotify:artist:{}", songs / 3),
+                    format!("spotify:album:{}", songs / 2),
+                ];
                 let first = if who.all_new { page * who.links } else { page % 5 * who.links };
-                ids.extend((0..who.links).map(|i| match i % 6 { 0 | 3 => format!("spotify:album:s{}", first + i), 1 => format!("spotify:artist:s{}", first + i), _ => format!("spotify:playlist:{}", first + i) }));
+                ids.extend((0..who.links).map(|i| match i % 6 {
+                    0 | 3 => format!("spotify:album:s{}", first + i),
+                    1 => format!("spotify:artist:s{}", first + i),
+                    _ => format!("spotify:playlist:{}", first + i),
+                }));
                 ids.extend([OWN.into(), format!("{RADIO}{songs}")]);
                 w.ids = ids;
             }
@@ -857,7 +912,10 @@ mod on_the_account {
             songs
         };
         let pick = |mine: bool, spotify: bool| lists.iter().find(|p| p.mine == mine && (p.owner == library::SPOTIFY) == spotify).map(|p| p.id.clone());
-        let picked: Vec<_> = [("own playlist", pick(true, false)), ("someone else's playlist", pick(false, false)), ("playlist by Spotify", pick(false, true))].into_iter().filter_map(|(kind, id)| Some((kind, id?))).collect();
+        let picked: Vec<_> = [("own playlist", pick(true, false)), ("someone else's playlist", pick(false, false)), ("playlist by Spotify", pick(false, true))]
+            .into_iter()
+            .filter_map(|(kind, id)| Some((kind, id?)))
+            .collect();
         for (kind, id) in &picked {
             step(kind, id, For::Screen).await;
         }
@@ -871,7 +929,13 @@ mod on_the_account {
             step("album", &song.album_uri, For::Screen).await;
             step("lyrics", &format!("{LYRICS}{}", song.uri), For::Screen).await;
             step("artist", &song.artist_uri, For::Screen).await;
-            println!("{:32} {} songs, {} popular, {} releases", "on the album and the artist", songs_of(&song.album_uri).len(), songs_of(&song.artist_uri).len(), cache::albums(&song.artist_uri).map_or(0, |(_, a)| a.len()));
+            println!(
+                "{:32} {} songs, {} popular, {} releases",
+                "on the album and the artist",
+                songs_of(&song.album_uri).len(),
+                songs_of(&song.artist_uri).len(),
+                cache::albums(&song.artist_uri).map_or(0, |(_, a)| a.len())
+            );
             println!("{:32} {} lines", "in the lyrics", known_lyrics(&shared, &song.uri).map_or(0, |l| l.lines.len()));
         }
         if let Some(them) = lists.iter().find(|p| !p.mine && p.owner != library::SPOTIFY) {
