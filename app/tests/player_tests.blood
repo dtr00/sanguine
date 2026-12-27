@@ -36,7 +36,7 @@ test "asks match what the engine reads" {
     assert Ask.MoveIn { id: "p", uri: "u", copy: 1, before: "", before_copy: 0 }.encode() == r#"{"do":"move_in","id":"p","uri":"u","copy":1,"before":"","before_copy":0}"#
     assert Ask.Rename { id: "p", name: "N" }.encode() == r#"{"do":"rename","id":"p","name":"N"}"#
     assert Ask.Cover { key: "small u", url: "u", download: true }.encode() == r#"{"do":"cover","key":"small u","url":"u","download":true}"#
-    assert Ask.Set(Kept { level: .Quiet, device: "a\"b", device_name: "Desk", room: 0, notify: true }).encode() == r#"{"do":"set","settings":{"normalize":true,"level":"quiet","device":"a\"b","device_name":"Desk","exclusive":false,"full_volume":false,"cache_mb":0,"notify":true,"autoplay":true,"explicit":true,"publish":false}}"#
+    assert Ask.Set(Kept { level: .Quiet, device: "a\"b", device_name: "Desk", room: 0, notify: true }).encode() == r#"{"do":"set","settings":{"normalize":true,"level":"quiet","device":"a\"b","device_name":"Desk","exclusive":false,"full_volume":false,"cache_mb":0,"notify":true,"autoplay":true,"explicit":true,"publish":false,"updates":true}}"#
     assert Ask.OpenAccountPage(.LoginMethods).encode() == r#"{"do":"open_account_page","page":"login_methods"}"#
     assert Ask.OpenAtLogin(.Minimized).encode() == r#"{"do":"at_login","how":"minimized"}"#
     assert Ask.Quality(5).encode() == r#"{"do":"quality","value":5}"#

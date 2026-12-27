@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs every check: how everything is written, the window's types and tests, the engine's tests, the graphics-driver
-# chooser's, the finding of letters in every script, the moving of what scrolls, and the search of a network.
+# chooser's, the finding of letters in every script, the moving of what scrolls, the search of a network, what the
+# window says, and the form of the changelog. A whole update is rehearsed apart from these, with `scripts/tests/update`.
 #   scripts/test [engine|window]     (only the tests of that part, as GitHub does, which checks the writing before)
 set -e
 here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -10,11 +11,13 @@ window() {
   "$here/scripts/tests/gpu-pick"
   "$here/scripts/tests/letters"
   "$here/scripts/tests/scroll"
+  "$here/scripts/tests/words"
 }
 
 engine() {
   (cd "$here/engine" && cargo test --locked)
   "$here/scripts/tests/nearby"
+  "$here/scripts/tests/changelog"
 }
 
 case "$1" in

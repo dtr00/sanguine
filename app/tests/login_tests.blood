@@ -374,6 +374,9 @@ test "logging out clears what the account brought, and keeps what was chosen for
         s.me_name = "Ann"
         s.kept = .Some(sanguine.player.Kept { level: .Loud, room: 500, full_volume: true })
         s.computer.version = "1"
+        s.update = sanguine.player.Update { step: .Found, version: "2" }
+        s.update_back = "1.5"
+        s.update_check = .Newest
         s.stored = .Some(5)
         on(mut s, .SetTheme(.Light))
         on(mut s, .SetZoom(110))
@@ -393,7 +396,7 @@ test "logging out clears what the account brought, and keeps what was chosen for
         assert s.card.playlists is .None && s.card.liked is .None && !s.lists_here
         assert s.player.track.uri == "" && s.library.playlists.len() == 2
         assert choices(s) == look && s.zoomed == 110 && s.kept is .Some(k) && k.level == .Loud && k.room == 500 && k.full_volume && s.compact
-        assert s.settings_page == .Playback && s.computer.version == "1" && s.stored == .Some(5) && s.player.volume == 35
+        assert s.settings_page == .Playback && s.computer.version == "1" && s.update.step == .Found && s.update.version == "2" && s.update_back == "1.5" && s.update_check == .Newest && s.stored == .Some(5) && s.player.volume == 35
         // The next account starts with none of the last one's numbers.
         if !ends { s.set_account("out", "", "") }
         s.set_account("in", "", "")

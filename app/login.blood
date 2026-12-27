@@ -77,6 +77,9 @@ fn App.forget(mut s: App) {
     fresh.applying = s.applying
     fresh.volume_fixed = s.volume_fixed
     fresh.computer = s.computer.clone()
+    fresh.update = s.update.clone()
+    fresh.update_check = s.update_check
+    fresh.update_back = s.update_back.clone()
     fresh.devices = s.devices.clone()
     fresh.stored = s.stored
     fresh.licenses = s.licenses.clone()

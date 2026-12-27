@@ -111,6 +111,12 @@ impl Known {
     }
 }
 
+/// Has another device play, for tests elsewhere.
+#[cfg(test)]
+pub fn move_away(shared: &Shared) {
+    lock(&shared.others.known).away = Some(Away::default());
+}
+
 /// Whether another device has the music, so that it is the one to be told what to do.
 pub fn elsewhere(shared: &Shared) -> bool {
     lock(&shared.others.known).away.is_some()

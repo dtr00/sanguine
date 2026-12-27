@@ -18,11 +18,18 @@ mod windows;
 use windows as os;
 
 mod input;
+#[cfg(unix)]
+mod unpacked;
 
 pub use input::stdin;
 #[cfg(target_os = "linux")]
 pub use linux::desktop;
+pub use os::{DOWNLOAD, NEEDED_BESIDE, OLD, SYSTEM, updatable, window_in};
+#[cfg(windows)]
+pub use os::{apart, exchange, prepare, replace, restore};
 pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_left_over, tied_to_us};
+#[cfg(unix)]
+pub use unpacked::{apart, exchange, prepare, replace, restore};
 
 /// The same for a desktop Sanguine can't ask or tell anything yet. The settings leave out what these can't do.
 #[cfg(not(target_os = "linux"))]
@@ -160,6 +167,12 @@ pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     command
+}
+
+/// Whether both are the same folder, however they are written: a home folder may be reached through a link.
+#[cfg(not(target_os = "macos"))]
+fn same_folder(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Opens a web page. Answers whether that seems to have worked: a command still running after a few

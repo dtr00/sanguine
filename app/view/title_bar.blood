@@ -26,13 +26,21 @@ const TITLE_PART: f32 = BUTTON
 /// The room after the last of them.
 const TITLE_EDGE: f32 = 9.0
 
+const TITLE_GAP: f32 = 4.0
+
+/// How wide the profile's button and the window's own are, with the room before each.
+fn title_buttons(s: App) -> f32 { (if s.frame.drawn_by_app { 4.0 } else { 1.0 }) * (TITLE_PART + TITLE_GAP) }
+
+/// Where the update button ends in a window `w` wide.
+fn update_end(s: App, w: f32) -> f32 { w - TITLE_EDGE - title_buttons(s) }
+
 /// How much of the bar is drawn. A dialog over the window leaves the window's own controls working: it
 /// draws `Controls`, in their places and with nothing else, and the bar behind it is `Behind`, without them.
 @derive(Copy, Eq)
 enum TitlePart { Whole, Behind, Controls }
 
 fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
-    let gap: f32 = 4.0
+    let gap = TITLE_GAP
     let edge = TITLE_EDGE
     let side = title_side(v.width())
     // The library's button is over the middle of its icons, and the logo over the page's edge beside them,
@@ -42,7 +50,7 @@ fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
     let after = start + TITLE_PART + gap
     // The system's title bar already has the logo and the name. Beside a Mac's buttons they only fit in a wide window.
     let named = !s.frame.titled && side >= TITLE_LEAST + start - middle
-    let buttons = (if s.frame.drawn_by_app { 4.0 } else { 1.0 }) * (TITLE_PART + gap)
+    let buttons = title_buttons(s)
     let bare = part == .Controls
     v.row("title", ui.Box { h: .Fixed { pt: TITLE_H }, gap, align: .Center, pad: ui.Insets { left: start, top: if s.frame.lights { LIGHTS_DOWN } else { 0.0 }, right: edge, bottom: 0.0 } }) { mut v =>
         if bare { hole(mut v, "side") } else {
@@ -67,8 +75,11 @@ fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
             grip(mut v)
         }
         if bare { v.spacer("find", .Fill, .Fixed { pt: TITLE_PART }) } else { find(mut v, s, k) }
-        v.row("grip_right", ui.Box { w: .Fixed { pt: side - edge - gap - buttons }, h: .Fill }) { _ => }
+        let room = side - edge - gap - buttons
+        let update = update_look(mut v, s, k, room - gap)
+        v.row("grip_right", ui.Box { w: .Fixed { pt: if update.wide > 0.0 { room - gap - update.wide } else { room } }, h: .Fill }) { _ => }
         grip(mut v)
+        if update.wide > 0.0 { if bare { v.spacer("update", .Fixed { pt: update.wide }, .Fixed { pt: TITLE_PART }) } else { update_button(mut v, s, k, update) } }
         if bare { hole(mut v, "profile") } else { profile_button(mut v, s, k) }
         if !s.frame.drawn_by_app { return }
         if part == .Behind {

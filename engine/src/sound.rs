@@ -71,6 +71,7 @@ impl Line {
 }
 
 /// What the player was doing when it was put to sleep, to give back when it wakes.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Nap {
     pub track: Song,
     pub position_ms: u32,

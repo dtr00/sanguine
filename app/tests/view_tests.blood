@@ -2559,7 +2559,7 @@ test "the title bar shows the account's picture as soon as either copy of it is 
     s.me_name = "ann"
     s.me_cover = "https://i/x"
     s.art.insert("https://i/x", ui.ImageId.none())
-    let ring = ui.key("root").child("title").child("profile").child("ring")
+    let ring = ui.key("root").child("title").child("profile")
     let sh = ui.FakeShell {}
     let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
