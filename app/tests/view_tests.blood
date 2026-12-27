@@ -1580,7 +1580,7 @@ test "a Mac's buttons have nothing under them, at every zoom" {
             let .Some(ahead) = w.rect_of(title.child("left").child("forward")) else { assert false; return }
             let .Some(find) = w.rect_of(search_id()) else { assert false; return }
             assert side.x * zoomed.to_f32() / 100.0 > LIGHTS - 1.0
-            assert side.y + side.h / 2.0 == 26.0
+            assert side.y == 10.0
             assert ahead.x + ahead.w < find.x && find.x == title_side(width)
         }
     }

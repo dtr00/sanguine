@@ -16,8 +16,9 @@ fn title_side(w: f32) -> f32 { std.f32.max(std.f32.floor((w - FIND_W) / 2.0), TI
 /// How far a Mac's three buttons reach into the bar, with the room after them. They don't zoom with it.
 const LIGHTS: f32 = 80.0
 
-/// Room over the bar's buttons, which brings their middle down to that of the Mac's.
-const LIGHTS_DOWN: f32 = 3.0
+/// Room over the bar's buttons, which brings their middle down to that of the Mac's, but for half a point: they are odd
+/// in height, and stay on whole pixels.
+const LIGHTS_DOWN: f32 = 2.0
 
 /// The size of the bar's buttons, and the height of its search.
 const TITLE_PART: f32 = BUTTON
