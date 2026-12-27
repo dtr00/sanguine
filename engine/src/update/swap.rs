@@ -23,7 +23,7 @@ impl Place {
     }
 
     /// The new version, while it is being unpacked.
-    pub fn new(&self) -> PathBuf {
+    pub fn coming(&self) -> PathBuf {
         self.beside(".new")
     }
 
@@ -58,7 +58,7 @@ impl Place {
         if !self.app.exists() {
             std::fs::rename(self.old(), &self.app).map_err(|e| fault_of_disk(&e))?;
         }
-        let _ = std::fs::remove_dir_all(self.new());
+        let _ = std::fs::remove_dir_all(self.coming());
         self.forget();
         Ok(())
     }
@@ -73,7 +73,7 @@ impl Place {
         if !self.app.exists() && self.old().exists() {
             let _ = std::fs::rename(self.old(), &self.app);
         }
-        let _ = std::fs::remove_dir_all(self.new());
+        let _ = std::fs::remove_dir_all(self.coming());
         self.forget();
     }
 
@@ -82,7 +82,7 @@ impl Place {
     pub fn swap(&self) -> Result<(), Fault> {
         self.forget();
         std::fs::rename(&self.app, self.old()).map_err(|e| fault_of_disk(&e))?;
-        std::fs::rename(self.new(), &self.app).map_err(|e| {
+        std::fs::rename(self.coming(), &self.app).map_err(|e| {
             let _ = std::fs::rename(self.old(), &self.app);
             fault_of_disk(&e)
         })
@@ -91,12 +91,12 @@ impl Place {
     /// Puts the old version back.
     pub fn back(&self) -> Result<(), Fault> {
         // Where the new one was, so that this too is only two names that change.
-        std::fs::rename(&self.app, self.new()).map_err(|e| fault_of_disk(&e))?;
+        std::fs::rename(&self.app, self.coming()).map_err(|e| fault_of_disk(&e))?;
         std::fs::rename(self.old(), &self.app).map_err(|e| {
-            let _ = std::fs::rename(self.new(), &self.app);
+            let _ = std::fs::rename(self.coming(), &self.app);
             fault_of_disk(&e)
         })?;
-        let _ = std::fs::remove_dir_all(self.new());
+        let _ = std::fs::remove_dir_all(self.coming());
         Ok(())
     }
 }
@@ -136,7 +136,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sanguine-swap-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let p = Place { app: dir.join("app") };
-        for (folder, what) in [(p.app.clone(), "old"), (p.new(), "new")] {
+        for (folder, what) in [(p.app.clone(), "old"), (p.coming(), "new")] {
             if what == "old" || new {
                 std::fs::create_dir_all(folder.join("fonts")).unwrap();
                 std::fs::write(folder.join("version"), what).unwrap();
@@ -153,9 +153,9 @@ mod tests {
     fn a_new_version_takes_the_place_and_gives_it_back() {
         let p = place("both", true);
         assert_eq!(p.swap(), Ok(()));
-        assert_eq!((is(&p.app), is(&p.old()), p.new().exists()), ("new".into(), "old".into(), false));
+        assert_eq!((is(&p.app), is(&p.old()), p.coming().exists()), ("new".into(), "old".into(), false));
         assert_eq!(p.back(), Ok(()));
-        assert_eq!((is(&p.app), p.old().exists(), p.new().exists()), ("old".into(), false, false));
+        assert_eq!((is(&p.app), p.old().exists(), p.coming().exists()), ("old".into(), false, false));
     }
 
     #[test]
@@ -176,7 +176,7 @@ mod tests {
                 std::fs::remove_dir_all(&p.app).unwrap();
             }
             assert_eq!(p.untouched(), Ok(()));
-            assert_eq!((is(&p.app), p.new().exists(), p.old().exists()), ("old".into(), false, false));
+            assert_eq!((is(&p.app), p.coming().exists(), p.old().exists()), ("old".into(), false, false));
         }
     }
 
@@ -200,7 +200,7 @@ mod tests {
         after.swap().unwrap();
         for (p, left) in [(unpacking, "old"), (between, "old"), (after, "new")] {
             p.tidy();
-            assert_eq!((is(&p.app), p.old().exists(), p.new().exists()), (left.into(), false, false));
+            assert_eq!((is(&p.app), p.old().exists(), p.coming().exists()), (left.into(), false, false));
         }
     }
 

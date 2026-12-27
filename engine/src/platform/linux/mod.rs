@@ -56,18 +56,6 @@ fn listening(table: &str, mine: &std::collections::HashSet<String>) -> Option<u1
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_the_open_port_of_its_own_process_only() {
-        let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11 1\n   1: 00000000:1F91 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 99 1\n   2: 00000000:1F92 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12 1\n";
-        assert_eq!(listening(table, &["11".to_string(), "12".to_string()].into()), Some(0x1F92));
-        assert_eq!(listening(table, &["11".to_string()].into()), None);
-    }
-}
-
 /// This system's name in the notice of a release, its download there, the folder in that, and the programs in the folder.
 pub const SYSTEM: &str = "linux-x64";
 pub const DOWNLOAD: &str = "sanguine-linux-x64.tar.gz";
@@ -105,4 +93,16 @@ pub async fn replace(place: &crate::update::Place, _download: &Path) -> Result<(
 
 pub async fn restore(place: &crate::update::Place) -> Result<(), crate::update::Fault> {
     place.back()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_open_port_of_its_own_process_only() {
+        let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11 1\n   1: 00000000:1F91 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 99 1\n   2: 00000000:1F92 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12 1\n";
+        assert_eq!(listening(table, &["11".to_string(), "12".to_string()].into()), Some(0x1F92));
+        assert_eq!(listening(table, &["11".to_string()].into()), None);
+    }
 }

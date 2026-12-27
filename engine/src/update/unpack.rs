@@ -14,9 +14,9 @@ pub async fn beside(place: &Place, file: &Path) -> Result<(), Fault> {
     if cfg!(windows) {
         return Ok(());
     }
-    let _ = std::fs::remove_dir_all(place.new());
+    let _ = std::fs::remove_dir_all(place.coming());
     // On the same disk as the program, so that moving it there is only a change of name.
-    let part = place.new().with_extension("part");
+    let part = place.coming().with_extension("part");
     let _ = std::fs::remove_dir_all(&part);
     std::fs::create_dir(&part).map_err(|e| fault_of_disk(&e))?;
     let done = opened(place, file, &part).await;
@@ -35,5 +35,5 @@ async fn opened(place: &Place, file: &Path, part: &Path) -> Result<(), Fault> {
         // It was proven to be ours, so what is missing is most likely room.
         return Err(if said.contains("ermission") { Fault::Locked } else { Fault::Full });
     }
-    std::fs::rename(app, place.new()).map_err(|e| fault_of_disk(&e))
+    std::fs::rename(app, place.coming()).map_err(|e| fault_of_disk(&e))
 }

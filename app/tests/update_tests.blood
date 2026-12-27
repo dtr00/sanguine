@@ -134,7 +134,7 @@ test "the card comes after a rest on the button, stays on the way to it, and goe
     // Between the button and the card for a moment, and then on the card.
     assert !s.point_notes(none, none, false) && s.notes_due is .Some(_)
     s.clock += 100_000_000
-    let _ = s.point_notes(notes_ground_id(), none, true)
+    let _ = s.point_notes(notes_whole_id().child("ground"), none, true)
     assert s.notes_open && s.notes_due is .None
     on(mut s, .ByKey(.ClearSearch))
     assert !s.notes_open && !s.point_notes(button, none, false) && s.notes_due is .None

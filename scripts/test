@@ -11,12 +11,12 @@ window() {
   "$here/scripts/tests/gpu-pick"
   "$here/scripts/tests/letters"
   "$here/scripts/tests/scroll"
+  "$here/scripts/tests/words"
 }
 
 engine() {
   (cd "$here/engine" && cargo test --locked)
   "$here/scripts/tests/nearby"
-  "$here/scripts/tests/words"
 }
 
 case "$1" in

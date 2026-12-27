@@ -180,9 +180,7 @@ fn notes_group(mut v: ui.View<Msg>, s: App, k: Look, inside: f32) {
 
 fn notes_whole_id() -> ui.Id { ui.key("root").child("notes").child("window").child("place").child("whole") }
 
-/// The card itself, for the pointer, and the way to all changes in it.
-fn notes_ground_id() -> ui.Id { notes_whole_id().child("ground") }
-
+/// The way to all changes, on the card.
 fn notes_all_id() -> ui.Id { notes_whole_id().child("card").child("foot").child("all") }
 
 fn notes_area_id() -> ui.Id { notes_whole_id().child("card").child("area") }
