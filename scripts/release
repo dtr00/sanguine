@@ -98,6 +98,8 @@ def words():
 | macOS 15 or newer, Apple silicon | `sanguine-macos-arm64.zip` | Unpack it and drag Sanguine into Applications |
 | Windows 10 or 11, 64-bit | `sanguine-windows-x64-setup.exe` | Open it |
 
+From alpha 3 on, Sanguine updates itself. With alpha 1 or 2, install this version once as above. Your login stays.
+
 macOS and Windows warn about Sanguine, because it isn't signed with a certificate they know. The
 [README](https://github.com/dtr00/sanguine#install) says how to open it anyway. `sanguine-update.txt` is for Sanguine's own
 updates.
