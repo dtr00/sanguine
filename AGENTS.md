@@ -35,6 +35,9 @@
 - A change that people notice gets a line under `## Unreleased` in `CHANGELOG.md`, in the same pull request: what they can do or
   what is better now, in their words, 80 characters at most. The settings, the update button and the releases show it.
   `scripts/tests/changelog` checks the form.
+- A release is a tag `v*` on `main`, made only by the owner: `release.yml` builds, waits until they allow the signing, and
+  publishes. Its pull request before that sets the version in `engine/Cargo.toml` and turns `## Unreleased` into that version
+  with its day. "Run workflow" of `Release` tries it all without publishing. Every installed Sanguine updates to what is published.
 - `vendor/` is someone else's library with a short list of our changes (`vendor/README.md`). Keep that
   list true when you change anything there.
 - The sound is Spotify's Soloist, started and signed in by the engine. Playing through librespot or

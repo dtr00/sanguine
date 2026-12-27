@@ -1,0 +1,20 @@
+#!/bin/sh
+# Builds the macOS download from programs that are built already, on Linux too.
+#   scripts/package-macos <folder with sanguine and sanguine-engine> <download.zip>
+set -e
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+[ $# = 2 ] || { sed -n '2,3s/^# *//p' "$0" >&2; exit 1; }
+programs=$(CDPATH='' cd -- "$1" && pwd)
+case $2 in /*) out=$2 ;; *) out=$PWD/$2 ;; esac
+all=$(mktemp -d); trap 'rm -rf "$all"' EXIT
+app="$all/Sanguine/Sanguine.app/Contents"
+mkdir -p "$app/MacOS" "$app/Resources"
+cp "$programs/sanguine" "$programs/sanguine-engine" "$app/MacOS/"
+chmod +x "$app/MacOS/sanguine" "$app/MacOS/sanguine-engine"
+cp -r "$here/packaging/fonts" "$app/MacOS/"
+"$here/scripts/licenses" "$app/MacOS/licenses.txt" aarch64-apple-darwin
+sed "s/VERSION/$("$here/scripts/release" version)/" "$here/packaging/macos/Info.plist" > "$app/Info.plist"
+cp "$here/packaging/macos/Sanguine.icns" "$here/packaging/LICENSE-lucide.txt" "$app/Resources/"
+cp "$here/packaging/macos/README.txt" "$all/Sanguine/"
+rm -f "$out"
+(cd "$all" && zip -qry "$out" Sanguine)

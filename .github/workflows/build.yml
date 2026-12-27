@@ -1,8 +1,8 @@
 # Builds and tests both programs on Linux, macOS and Windows.
 #
 # It runs when asked (Actions > Build > Run workflow, or `gh workflow run build.yml -f part=engine
-# -f system=windows`), for version tags, and for pushes to `ci/...` branches. It does not run on
-# every push: run `scripts/test` before those.
+# -f system=windows`), for a release (release.yml), and for pushes to `ci/...` branches. It does not run on
+# every push: run `scripts/test` before those. The actions, Rust and Blood are pinned, as releases are made of this.
 name: Build
 
 on:
@@ -14,8 +14,8 @@ on:
       system:
         type: choice
         options: [all, linux, macos, windows]
+  workflow_call:
   push:
-    tags: ["v*"]
     branches: ["ci/**"]
 
 permissions:
@@ -23,6 +23,9 @@ permissions:
 
 env:
   BLOOD_VERSION: "0.0.23"
+  BLOOD_INSTALLER_SHA256: efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
+  BLOOD_WINDOWS_INSTALLER_SHA256: 68054b2c7d02595580bd62ad697130fba586b082cade2b52a941c9aac8bab69a
+  RUSTUP_TOOLCHAIN: "1.99.0"
 
 jobs:
   plan:
@@ -55,20 +58,22 @@ jobs:
       run:
         working-directory: engine
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: engine
       - name: Test
-        run: cargo test --release
+        run: cargo test --release --locked
       - name: Build
-        run: cargo build --release
+        run: cargo build --release --locked
       - name: Icon, name and version (Windows)
         if: matrix.name == 'windows'
         shell: pwsh
         working-directory: .
         run: packaging/windows/label.ps1 engine/target/release/sanguine-engine.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sanguine-engine-${{ matrix.name }}
           path: |
@@ -86,7 +91,9 @@ jobs:
     name: window (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Libraries the window needs (Linux)
         if: matrix.name == 'linux'
         run: |
@@ -96,7 +103,8 @@ jobs:
       - name: Blood (Linux, macOS)
         if: matrix.name != 'windows'
         run: |
-          curl -fsSLO "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          curl -fsSLO --retry 5 --retry-all-errors "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          echo "$BLOOD_INSTALLER_SHA256  install.sh" | shasum -a 256 --check
           sh install.sh --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Blood (Windows)
@@ -106,7 +114,8 @@ jobs:
           $llvm = Join-Path $env:ProgramFiles "LLVM\bin"
           & "$llvm\clang.exe" --version
           $llvm | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          Invoke-WebRequest "https://github.com/anomalyco/blood/raw/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile install.ps1
+          Invoke-WebRequest "https://github.com/anomalyco/blood/raw/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile install.ps1 -MaximumRetryCount 5 -RetryIntervalSec 5
+          if ((Get-FileHash install.ps1).Hash -ne $env:BLOOD_WINDOWS_INSTALLER_SHA256) { throw "install.ps1 isn't the one that was looked at" }
           $root = Join-Path $env:RUNNER_TEMP "blood"
           pwsh -File install.ps1 -Version $env:BLOOD_VERSION -InstallRoot $root -NoPathUpdate
           Join-Path $root "bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
@@ -136,7 +145,7 @@ jobs:
           $dll = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll" | Select-Object -Last 1
           if (-not $dll) { throw "vcruntime140.dll not found" }
           Copy-Item $dll build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sanguine-window-${{ matrix.name }}
           path: |
@@ -150,8 +159,10 @@ jobs:
     if: ${{ needs.plan.outputs.part == 'all' }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: parts
       - name: Put the downloads together
@@ -164,17 +175,9 @@ jobs:
             cp build/dist/sanguine-linux-x64.tar.gz out/
           fi
           if [ -d parts/sanguine-window-macos ]; then
-            app=macos/Sanguine/Sanguine.app/Contents
-            mkdir -p "$app/MacOS" "$app/Resources"
-            cp parts/sanguine-window-macos/sanguine parts/sanguine-engine-macos/sanguine-engine "$app/MacOS/"
-            chmod +x "$app/MacOS/sanguine" "$app/MacOS/sanguine-engine"
-            cp -r packaging/fonts "$app/MacOS/"
-            scripts/licenses "$app/MacOS/licenses.txt" aarch64-apple-darwin
-            cp packaging/macos/Info.plist "$app/"
-            cp packaging/macos/Sanguine.icns "$app/Resources/"
-            cp packaging/LICENSE-lucide.txt "$app/Resources/"
-            cp packaging/macos/README.txt macos/Sanguine/
-            (cd macos && zip -qry ../out/sanguine-macos-arm64.zip Sanguine)
+            mkdir macos
+            cp parts/sanguine-window-macos/sanguine parts/sanguine-engine-macos/sanguine-engine macos/
+            scripts/package-macos macos out/sanguine-macos-arm64.zip
           fi
           if [ -d parts/sanguine-window-windows ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq nsis
@@ -183,7 +186,7 @@ jobs:
             scripts/package-windows windows out/sanguine-windows-x64-setup.exe
           fi
           ls -la out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sanguine-downloads
           path: out/*
@@ -196,8 +199,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sanguine-downloads
       - name: Install, update and remove

@@ -17,7 +17,7 @@ OutFile "${OUT}"
 BrandingText " "
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${NUMBERS}"
 VIAddVersionKey ProductName "Sanguine"
 VIAddVersionKey CompanyName "Sanguine"
 VIAddVersionKey FileDescription "Sanguine installer"
