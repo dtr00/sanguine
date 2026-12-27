@@ -7,7 +7,7 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 programs=$(CDPATH='' cd -- "$1" && pwd)
 case $2 in /*) out=$2 ;; *) out=$PWD/$2 ;; esac
 "$here/scripts/tests/windows-programs" "$programs/sanguine.exe" "$programs/sanguine-engine.exe"
-version=${SANGUINE_VERSION:-$(sed -n 's/^version = "\([0-9.]*\).*/\1/p' "$here/engine/Cargo.toml" | head -1)}
+version=$(sed -n 's/^version = "\([0-9.]*\).*/\1/p' "$here/engine/Cargo.toml" | head -1)
 all=$(mktemp -d); trap 'rm -rf "$all"' EXIT
 cp "$programs/sanguine.exe" "$programs/sanguine-engine.exe" "$programs/vcruntime140.dll" "$here/packaging/LICENSE-lucide.txt" "$all/"
 cp -r "$here/packaging/fonts" "$all/"

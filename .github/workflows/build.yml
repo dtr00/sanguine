@@ -188,3 +188,18 @@ jobs:
           name: sanguine-downloads
           path: out/*
           if-no-files-found: error
+
+  installer:
+    needs: [plan, package]
+    if: ${{ contains(needs.plan.outputs.systems, 'windows') }}
+    name: installer (windows)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sanguine-downloads
+      - name: Install, update and remove
+        shell: pwsh
+        run: scripts/tests/windows-installer.ps1 ./sanguine-windows-x64-setup.exe

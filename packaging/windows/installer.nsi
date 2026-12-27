@@ -1,5 +1,5 @@
 ; The Windows installer, made by scripts/package-windows. It installs for this person alone, so it never asks for an
-; administrator. `/S` runs it unseen, as the updater does.
+; administrator. `/S` runs it unseen.
 Unicode true
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
@@ -40,11 +40,35 @@ VIAddVersionKey LegalCopyright ""
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-; What a failed run leaves is the version that was there. Unseen, the exit code says so.
+; Ends a run that failed, and leaves the version that was there. Unseen, the exit code says so.
 !macro Refuse words
   MessageBox MB_OK|MB_ICONEXCLAMATION "${words}" /SD IDOK
   SetErrorLevel 2
   Quit
+!macroend
+
+!macro GiveUp words
+  RMDir /r "$INSTDIR.new"
+  !insertmacro Refuse "${words}"
+!macroend
+
+; Two runs at once would delete each other's files.
+!macro OnlyRun
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\SanguineInstaller") p .r9 ?e'
+  Pop $0
+  ${If} $0 <> 0
+    !insertmacro Refuse "Sanguine is being installed or removed already. Wait until that is done, then try again."
+  ${EndIf}
+!macroend
+
+; Puts the folder aside, which Windows allows only while nothing in it is in use.
+!macro PutAside
+  RMDir /r "$INSTDIR.old"
+  ClearErrors
+  Rename "$INSTDIR" "$INSTDIR.old"
+  ${If} ${Errors}
+    !insertmacro GiveUp "Sanguine's folder is in use. Close other windows that show it, then try again."
+  ${EndIf}
 !macroend
 
 ; Says this over the bar, and not each file and folder.
@@ -54,25 +78,25 @@ VIAddVersionKey LegalCopyright ""
   SetDetailsPrint none
 !macroend
 
-; Answers in $0 whether a program in the folder still runs, as Windows lets nobody write to it then.
-!macro Running un
+; Sets $0 to 1 if this program still runs, as Windows lets nobody write to it then.
+!macro IfRuns program
+  ${If} ${FileExists} "$INSTDIR\${program}"
+    ClearErrors
+    FileOpen $3 "$INSTDIR\${program}" a
+    ${If} ${Errors}
+      StrCpy $0 1
+    ${Else}
+      FileClose $3
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro Closing un
+; Answers in $0 whether anything in the folder still runs.
 Function ${un}Running
   StrCpy $0 0
-  ${For} $1 1 2
-    StrCpy $2 "$INSTDIR\sanguine.exe"
-    ${If} $1 = 2
-      StrCpy $2 "$INSTDIR\sanguine-engine.exe"
-    ${EndIf}
-    ${If} ${FileExists} $2
-      ClearErrors
-      FileOpen $3 $2 a
-      ${If} ${Errors}
-        StrCpy $0 1
-      ${Else}
-        FileClose $3
-      ${EndIf}
-    ${EndIf}
-  ${Next}
+  !insertmacro IfRuns "sanguine.exe"
+  !insertmacro IfRuns "sanguine-engine.exe"
 FunctionEnd
 
 ; Closes the Sanguine of this folder as its close button does, and waits for it and its engine to end.
@@ -110,8 +134,8 @@ Function ${un}CloseSanguine
   Quit
 FunctionEnd
 !macroend
-!insertmacro Running ""
-!insertmacro Running "un."
+!insertmacro Closing ""
+!insertmacro Closing "un."
 
 Function .onInit
   ; Always here, whatever the command line says: all of it is replaced by an update and removed at the end.
@@ -120,6 +144,12 @@ Function .onInit
   ${OrIfNot} ${AtLeastWin10}
     !insertmacro Refuse "Sanguine needs 64-bit Windows 10 or 11."
   ${EndIf}
+  !insertmacro OnlyRun
+FunctionEnd
+
+; When Windows can't write a file, NSIS ends the run by itself.
+Function .onInstFailed
+  RMDir /r "$INSTDIR.new"
 FunctionEnd
 
 Section
@@ -130,27 +160,20 @@ Section
   ClearErrors
   File /r "${SOURCE}/*"
   WriteUninstaller "$INSTDIR.new\uninstall.exe"
-  SetOutPath "$TEMP"
+  ; Not a folder that has to be moved. Sanguine starts here, too, and what it opens would keep its own folder in use.
+  SetOutPath "$PROFILE"
   ${If} ${Errors}
-    RMDir /r "$INSTDIR.new"
-    !insertmacro Refuse "Sanguine couldn't be installed. Free up some disk space, then try again."
+    !insertmacro GiveUp "Sanguine couldn't be installed. Free up some disk space, then try again."
   ${EndIf}
   Call CloseSanguine
-  RMDir /r "$INSTDIR.old"
-  ClearErrors
   ${If} ${FileExists} "$INSTDIR\*"
-    Rename "$INSTDIR" "$INSTDIR.old"
+    !insertmacro PutAside
   ${EndIf}
-  ${IfNot} ${Errors}
-    Rename "$INSTDIR.new" "$INSTDIR"
-    ${If} ${Errors}
-      Rename "$INSTDIR.old" "$INSTDIR"
-      SetErrors
-    ${EndIf}
-  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR.new" "$INSTDIR"
   ${If} ${Errors}
-    RMDir /r "$INSTDIR.new"
-    !insertmacro Refuse "Sanguine's folder is in use. Close other windows that show it, then try again."
+    Rename "$INSTDIR.old" "$INSTDIR"
+    !insertmacro GiveUp "Sanguine couldn't be installed. Try again."
   ${EndIf}
   RMDir /r "$INSTDIR.old"
 
@@ -167,12 +190,15 @@ Section
   WriteRegDWORD HKCU "${ENTRY}" EstimatedSize $0
   WriteRegDWORD HKCU "${ENTRY}" NoModify 1
   WriteRegDWORD HKCU "${ENTRY}" NoRepair 1
+  ; The last page may stay open for long.
+  System::Call 'kernel32::CloseHandle(p r9)'
 SectionEnd
 
 Var Everything
 
 Function un.onInit
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Sanguine"
+  !insertmacro OnlyRun
   StrCpy $Everything 0
   MessageBox MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON2 "Also delete your login, settings and saved songs from this computer?" /SD IDNO IDNO keep IDYES all
   Quit
@@ -184,15 +210,19 @@ FunctionEnd
 Section Uninstall
   !insertmacro Only "Uninstalling Sanguine"
   Call un.CloseSanguine
-  SetOutPath "$TEMP"
-  Delete "$SMPROGRAMS\Sanguine.lnk"
-  RMDir /r "$INSTDIR"
-  RMDir /r "$INSTDIR.old"
-  RMDir /r "$INSTDIR.new"
-  ; Spotify's player is downloaded again when it is needed. The login stays unless the person said otherwise.
-  RMDir /r "$LOCALAPPDATA\Sanguine\soloist\bin"
+  SetOutPath "$PROFILE"
+  ; The programs go last, so that what couldn't be deleted can be tried again.
   ${If} $Everything = 1
     RMDir /r "$LOCALAPPDATA\Sanguine"
+    ${If} ${FileExists} "$LOCALAPPDATA\Sanguine\*"
+      !insertmacro GiveUp "Some of your files are in use. Close what shows them, then try again."
+    ${EndIf}
   ${EndIf}
+  !insertmacro PutAside
+  RMDir /r "$INSTDIR.old"
+  RMDir /r "$INSTDIR.new"
+  Delete "$SMPROGRAMS\Sanguine.lnk"
+  ; Spotify's player is downloaded again when it is needed.
+  RMDir /r "$LOCALAPPDATA\Sanguine\soloist\bin"
   DeleteRegKey HKCU "${ENTRY}"
 SectionEnd
