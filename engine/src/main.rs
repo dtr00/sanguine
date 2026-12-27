@@ -41,6 +41,7 @@ mod songs;
 mod sound;
 mod sync;
 mod tuning;
+mod update;
 mod queue;
 mod ws;
 

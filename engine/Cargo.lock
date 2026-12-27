@@ -1890,6 +1890,7 @@ dependencies = [
  "pbkdf2",
  "protobuf",
  "rand 0.9.5",
+ "ring",
  "rustls-native-certs",
  "serde",
  "serde_json",
