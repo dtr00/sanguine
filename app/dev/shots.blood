@@ -722,7 +722,13 @@ fn notes_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
     }
     let fixes = sanguine.player.Notes { fixed: ["Covers no longer flicker while you scroll", "Songs start again after your computer sleeps"] }
     let long = sanguine.player.Notes { added: ["Block artists you don’t want to hear, in every playlist, radio and search on this computer and all your others"], fixed: ["Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeichen no longer leaves its button", "夜に駆ける and other titles in Japanese are cut where they should be"] }
-    for (name, notes) in [("all", all), ("fixes", fixes), ("long", long)] {
+    // More than there is room for, some of it on two rows.
+    let full = sanguine.player.Notes {
+        added: ["Block artists you don’t want to hear", "See the lyrics of any song in the queue", "Sort a playlist by title, artist, album or the day a song was added", "Move songs between playlists by dragging them", "Play your music on speakers and TVs in your home", "Six", "Seven"]
+        changed: ["Search finds songs faster", "The volume stays where you left it when you open Sanguine", "Three"]
+        fixed: ["Covers no longer flicker while you scroll", "Songs start again after your computer sleeps", "Three", "Four", "Five", "Six"]
+    }
+    for (name, notes) in [("all", all), ("full", full), ("fixes", fixes), ("long", long)] {
         for look in ["", "-light"] {
             for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
                 let s = sanguine.dev.made_up.app()

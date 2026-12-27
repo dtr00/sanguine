@@ -168,7 +168,7 @@ fn all_settings(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
             section_of(mut v, s, k, all, from, to, roomy)
             from = to
         }
-        if page == .About { notes_group(mut v, s, k) }
+        if page == .About { let w = settings_size(v.width(), v.height()).0; notes_group(mut v, s, k, w - sheet_side(w) - 1.0 - 2.0 * side - 2.0 * GROUP_PAD) }
     }
 }
 

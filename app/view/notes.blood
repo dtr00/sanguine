@@ -7,37 +7,67 @@ const NOTES_W: f32 = 340.0
 /// Under the bar's buttons, which it never covers.
 const NOTES_TOP: f32 = 45.0
 
-/// The most lines on the card, whatever the engine sends.
-const NOTES_MOST: u64 = 6
+/// The most lines of each group. What is new is what people come for, so it gets the most.
+const NOTES_NEW: u64 = 5
+const NOTES_CHANGED: u64 = 2
+const NOTES_FIXED: u64 = 2
 
-/// The lines under the three headings, in the order they are shown. A heading without any isn't.
-fn sanguine.player.Notes.groups(n: sanguine.player.Notes) -> Vec<(str, Vec<str>)> {
-    let out: Vec<(str, Vec<str>)> = []
-    if n.added.len() > 0 { out.push(("New", n.added.clone())) }
-    if n.changed.len() > 0 { out.push(("Changed", n.changed.clone())) }
-    if n.fixed.len() > 0 { out.push(("Fixed", n.fixed.clone())) }
-    out
+/// A line that goes on in a second row, which is as far as one goes.
+const NOTE_TWO: f32 = 37.0
+
+/// Between the lines of a group, and between groups.
+const NOTE_GAP: f32 = 5.0
+const NOTES_GAP: f32 = 13.0
+
+/// Some of a version's lines under their heading, and how many more there are.
+@derive(Eq, Show)
+struct NoteGroup { name: str, lines: Vec<str>, more: str }
+
+fn note_group(name: str, all: Vec<str>, most: u64, one: str, many: str) -> NoteGroup {
+    let left = all.len().saturating_sub(most)
+    NoteGroup { name: name.clone(), lines: [all[i].clone() for i in 0..std.num.min(all.len(), most)], more: if left == 0 { "" } else if left == 1 { "1 more $one" } else { "$left more $many" } }
 }
 
 pub fn sanguine.player.Notes.count(n: sanguine.player.Notes) -> u64 { n.added.len() + n.changed.len() + n.fixed.len() }
 
-/// The first `most` of all the lines, under their headings.
-fn notes_lines(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, most: u64) {
-    let left = most
-    v.col("groups", ui.Box { gap: 13.0 }) { mut v =>
-        for (name, lines) in n.groups() {
-            if left == 0 { break }
-            v.col(name, ui.Box { gap: 5.0 }) { mut v =>
-                v.text_box("head", name, .Fill, .Fixed { pt: ONE_LINE }, k.tag)
-                for i in 0..std.num.min(lines.len(), left) {
-                    v.row_ix(i, ui.Box { gap: ICON_GAP }) { mut v =>
-                        // In the middle of the first line, however many there are.
+/// The groups that have lines, with as many as fit in `room` when each is `wide`. Where not all do, fixes go first, then
+/// changes, and what is new last.
+fn note_groups(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, wide: f32, room: f32) -> Vec<NoteGroup> {
+    let (added, changed, fixed) = (NOTES_NEW, NOTES_CHANGED, NOTES_FIXED)
+    loop {
+        let all = [note_group("New", n.added, added, "new feature", "new features"), note_group("Changed", n.changed, changed, "change", "changes"), note_group("Fixed", n.fixed, fixed, "fix", "fixes")]
+        let out: Vec<NoteGroup> = []
+        let tall = -NOTES_GAP
+        for g in all {
+            if g.lines.len() == 0 && g.more == "" { continue }
+            tall += NOTES_GAP + ONE_LINE + (if g.more == "" { 0.0 } else { NOTE_GAP + ONE_LINE })
+            for line in g.lines { tall += NOTE_GAP + note_tall(mut v, k, line, wide) }
+            out.push(g.clone())
+        }
+        if tall <= room || added + changed + fixed <= 1 { return out }
+        if fixed > 0 { fixed -= 1 } else if changed > 0 { changed -= 1 } else { added -= 1 }
+    }
+}
+
+fn note_tall(mut v: ui.View<Msg>, k: Look, line: str, wide: f32) -> f32 { if snug(mut v, line, k.note) <= wide { ONE_LINE } else { NOTE_TWO } }
+
+/// These lines, under their headings, in a card `inside` wide between its edges.
+fn notes_lines(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, inside: f32, room: f32) {
+    let wide = inside - NOTES_DOT - ICON_GAP
+    let groups = note_groups(mut v, k, n, wide, room)
+    v.col("groups", ui.Box { h: .Hug, gap: NOTES_GAP }) { mut v =>
+        for g in groups {
+            v.col(g.name, ui.Box { h: .Hug, gap: NOTE_GAP }) { mut v =>
+                v.text_box("head", g.name, .Fill, .Fixed { pt: ONE_LINE }, k.tag)
+                for i in 0..g.lines.len() {
+                    v.row_ix(i, ui.Box { h: .Hug, gap: ICON_GAP }) { mut v =>
+                        // In the middle of the first row.
                         v.row("dot", ui.Box { w: .Fixed { pt: NOTES_DOT }, h: .Fixed { pt: ONE_LINE }, align: .Center }) { mut v => v.rect("it", ui.Box { h: .Fixed { pt: NOTES_DOT }, style: v.style(ui.Style { bg: .Some(k.c.muted_foreground), corners: .Circle }) }) }
                         v.decorative()
-                        v.text_box("t", lines[i], .Fill, .Hug, k.note)
+                        v.text_box("t", g.lines[i], .Fixed { pt: wide }, .Fixed { pt: note_tall(mut v, k, g.lines[i], wide) }, k.note)
                     }
                 }
-                left -= std.num.min(lines.len(), left)
+                if g.more != "" { v.row("more", ui.Box { h: .Fixed { pt: ONE_LINE }, pad: ui.Insets { left: NOTES_DOT + ICON_GAP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => v.text_box("t", g.more, .Fill, .Fixed { pt: ONE_LINE }, k.quiet) } }
             }
         }
     }
@@ -48,14 +78,17 @@ const NOTES_DOT: f32 = 3.0
 fn notes_card(mut v: ui.View<Msg>, s: App, k: Look) {
     if !s.notes_open || s.update.step is .None || s.update.notes.count() == 0 { return }
     let left = std.f32.max(update_end(s, v.width()) - NOTES_W, TIP_EDGE)
-    let sheet = v.style(ui.Style { pad: ui.Insets { left: CARD_PAD + 2.0, top: CARD_PAD - WORDS_TOP, right: CARD_PAD + 2.0, bottom: CARD_PAD - WORDS_END }, ..v.lookup_style(k.menu) })
+    let (edge, high) = (CARD_PAD + 2.0, v.height())
+    // Its name, the way to all changes, and the room around and between them.
+    let room = high - NOTES_TOP - TIP_EDGE - 2.0 * (ONE_LINE + NOTES_GAP + CARD_PAD)
+    let sheet = v.style(ui.Style { pad: ui.Insets { left: edge, top: CARD_PAD - WORDS_TOP, right: edge, bottom: CARD_PAD - WORDS_END }, ..v.lookup_style(k.menu) })
     v.stack("notes", ui.Box { h: .Fixed { pt: 0.0 } }) { mut v =>
         // What is as tall as its words needs room around it.
         v.stack("window", ui.Box { w: .Fixed { pt: v.width() }, h: .Fixed { pt: v.height() }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
             v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: NOTES_TOP, right: 0.0, bottom: 0.0 } }) { mut v =>
-                v.col("card", ui.Box { w: .Fixed { pt: NOTES_W }, h: .Hug, gap: 13.0, style: sheet }) { mut v =>
+                v.col("card", ui.Box { w: .Fixed { pt: NOTES_W }, h: .Hug, gap: NOTES_GAP, style: sheet }) { mut v =>
                     v.text_box("name", "What’s new in ${s.update.version}", .Fill, .Fixed { pt: ONE_LINE }, k.strong)
-                    notes_lines(mut v, k, s.update.notes, NOTES_MOST)
+                    notes_lines(mut v, k, s.update.notes, NOTES_W - 2.0 * edge, room)
                     v.row("foot", ui.Box { h: .Hug }) { mut v => word_button(mut v, "all", "See all changes", ONE_LINE, k.link, .OpenReleases) }
                 }
             }
@@ -64,12 +97,12 @@ fn notes_card(mut v: ui.View<Msg>, s: App, k: Look) {
 }
 
 /// The same for the version that runs, on the settings' last page.
-fn notes_group(mut v: ui.View<Msg>, s: App, k: Look) {
+fn notes_group(mut v: ui.View<Msg>, s: App, k: Look, inside: f32) {
     if s.notes_here.count() == 0 { return }
     v.col("notes", ui.Box { gap: 9.0 }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v => v.text("t", "What’s new", k.strong) }
-        v.col("card", ui.Box { gap: 13.0, style: v.style(ui.Style { pad: ui.Insets { left: GROUP_PAD, top: GROUP_PAD - WORDS_TOP, right: GROUP_PAD, bottom: GROUP_PAD - WORDS_END }, ..v.lookup_style(k.group) }) }) { mut v =>
-            notes_lines(mut v, k, s.notes_here, std.u64.MAX)
+        v.col("card", ui.Box { gap: NOTES_GAP, style: v.style(ui.Style { pad: ui.Insets { left: GROUP_PAD, top: GROUP_PAD - WORDS_TOP, right: GROUP_PAD, bottom: GROUP_PAD - WORDS_END }, ..v.lookup_style(k.group) }) }) { mut v =>
+            notes_lines(mut v, k, s.notes_here, inside, std.f32.MAX)
             v.row("foot", ui.Box {}) { mut v => word_button(mut v, "all", "See all changes", ONE_LINE, k.link, .OpenReleases) }
         }
     }
