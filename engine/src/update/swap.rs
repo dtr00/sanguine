@@ -1,0 +1,175 @@
+//! Puts a new version in the old one's place, and back again when it doesn't start.
+//!
+//! The new version is complete beside the old one before that is touched, and the old one is only renamed. So whatever
+//! happens in between, one of the two is whole.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::Fault;
+use super::fetch::fault_of_disk;
+
+/// Where the program is, with what lies beside it for as long as an update takes.
+#[derive(Debug, Clone)]
+pub struct Place {
+    pub app: PathBuf,
+}
+
+impl Place {
+    fn beside(&self, end: &str) -> PathBuf {
+        let mut name = self.app.file_name().unwrap_or_default().to_os_string();
+        name.push(end);
+        self.app.with_file_name(name)
+    }
+
+    /// The new version, while it is being unpacked.
+    pub fn new(&self) -> PathBuf {
+        self.beside(".new")
+    }
+
+    /// The old one, until the new one has started.
+    pub fn old(&self) -> PathBuf {
+        self.beside(".old")
+    }
+
+    /// Clears away what an update that was cut short left. Without the program itself, that is the old version, which goes back.
+    pub fn tidy(&self) {
+        if !self.app.exists() && self.old().exists() {
+            let _ = std::fs::rename(self.old(), &self.app);
+        }
+        let _ = std::fs::remove_dir_all(self.new());
+        let _ = std::fs::remove_dir_all(self.old());
+    }
+
+    /// Puts the new version in the old one's place.
+    pub fn swap(&self) -> Result<(), Fault> {
+        let _ = std::fs::remove_dir_all(self.old());
+        std::fs::rename(&self.app, self.old()).map_err(|e| fault_of_disk(&e))?;
+        std::fs::rename(self.new(), &self.app).map_err(|e| {
+            let _ = std::fs::rename(self.old(), &self.app);
+            fault_of_disk(&e)
+        })
+    }
+
+    /// Puts the old version back.
+    pub fn back(&self) -> Result<(), Fault> {
+        // Where the new one was, so that this too is only two names that change.
+        std::fs::rename(&self.app, self.new()).map_err(|e| fault_of_disk(&e))?;
+        std::fs::rename(self.old(), &self.app).map_err(|e| {
+            let _ = std::fs::rename(self.new(), &self.app);
+            fault_of_disk(&e)
+        })?;
+        let _ = std::fs::remove_dir_all(self.new());
+        Ok(())
+    }
+}
+
+/// How long a new version may take to show its window and hear from its engine.
+pub const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Whether the new version, just started as `window`, says within `patience` that it is there, by writing `version` to
+/// `sign`. One that ends before is given up at once, and one that says nothing is stopped.
+pub async fn starts(mut window: tokio::process::Child, sign: &Path, version: &str, patience: Duration) -> bool {
+    let end = tokio::time::Instant::now() + patience;
+    let there = || std::fs::read_to_string(sign).is_ok_and(|said| said.trim() == version);
+    loop {
+        if there() {
+            return true;
+        }
+        let ended = !matches!(window.try_wait(), Ok(None));
+        if ended || tokio::time::Instant::now() >= end {
+            // It may have said so and been closed by the person in the same moment.
+            let there = there();
+            if !there {
+                log::warn!("update: {version} didn't start: {}", if ended { "it ended" } else { "it said nothing" });
+                let _ = window.kill().await;
+            }
+            return there;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A place of its own with an old version, and with a new one beside it if `new`.
+    fn place(name: &str, new: bool) -> Place {
+        let dir = std::env::temp_dir().join(format!("sanguine-swap-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = Place { app: dir.join("app") };
+        for (folder, what) in [(p.app.clone(), "old"), (p.new(), "new")] {
+            if what == "old" || new {
+                std::fs::create_dir_all(folder.join("fonts")).unwrap();
+                std::fs::write(folder.join("version"), what).unwrap();
+            }
+        }
+        p
+    }
+
+    fn is(p: &Path) -> String {
+        std::fs::read_to_string(p.join("version")).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_new_version_takes_the_place_and_gives_it_back() {
+        let p = place("both", true);
+        assert_eq!(p.swap(), Ok(()));
+        assert_eq!((is(&p.app), is(&p.old()), p.new().exists()), ("new".into(), "old".into(), false));
+        assert_eq!(p.back(), Ok(()));
+        assert_eq!((is(&p.app), p.old().exists(), p.new().exists()), ("old".into(), false, false));
+    }
+
+    #[test]
+    fn without_a_new_version_the_old_one_stays() {
+        let p = place("none", false);
+        assert!(p.swap().is_err());
+        assert_eq!((is(&p.app), p.old().exists()), ("old".into(), false));
+        // Nothing to go back to leaves what is there.
+        assert!(p.back().is_err());
+        assert_eq!(is(&p.app), "old");
+    }
+
+    #[test]
+    fn an_update_that_was_cut_short_is_tidied_up_wherever_it_stopped() {
+        // While it was unpacked, between the two names, and after them.
+        let unpacking = place("a", true);
+        let between = place("b", true);
+        std::fs::rename(&between.app, between.old()).unwrap();
+        let after = place("c", true);
+        after.swap().unwrap();
+        for (p, left) in [(unpacking, "old"), (between, "old"), (after, "new")] {
+            p.tidy();
+            assert_eq!((is(&p.app), p.old().exists(), p.new().exists()), (left.into(), false, false));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_version_has_started_when_it_says_so_and_only_then() {
+        let dir = place("start", false).app;
+        let sign = dir.join("sign");
+        let run = |does: String| crate::platform::quiet("sh").args(["-c", &does]).kill_on_drop(true).spawn().unwrap();
+        let soon = Duration::from_millis(1500);
+        let says = |what: &str| format!("sleep 0.2; echo {what} > '{}'; sleep 5", sign.display());
+        assert!(starts(run(says("0.2.0")), &sign, "0.2.0", soon).await);
+        // What an earlier one said doesn't count for this one.
+        assert!(!starts(run("sleep 5".into()), &sign, "0.3.0", Duration::from_millis(300)).await);
+        let begun = std::time::Instant::now();
+        assert!(!starts(run("exit 3".into()), &sign, "0.3.0", PATIENCE).await);
+        assert!(begun.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn one_that_says_nothing_is_stopped() {
+        let dir = place("stop", false).app;
+        let mark = dir.join("alive");
+        let does = format!("sleep 1; touch '{}'", mark.display());
+        let window = crate::platform::quiet("sh").args(["-c", &does]).spawn().unwrap();
+        assert!(!starts(window, &dir.join("sign"), "1.0.0", Duration::from_millis(200)).await);
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        assert!(!mark.exists());
+    }
+}

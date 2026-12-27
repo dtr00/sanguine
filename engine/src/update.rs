@@ -2,6 +2,7 @@
 
 mod fetch;
 pub mod notice;
+mod swap;
 
 /// Why a newer version isn't here, in the words the window knows. The log says more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
