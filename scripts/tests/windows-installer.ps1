@@ -17,12 +17,12 @@ function Install {
     if (-not $process.WaitForExit(60000)) { $process.Kill(); return -1 }
     $process.ExitCode
 }
-# It goes on in a copy of itself, Un_A.exe, as Windows lets no program delete itself.
+# It goes on in a copy of itself, Un.exe (Un_A.exe before NSIS 3.09), as Windows lets no program delete itself.
 function Remove($meanwhile = {}) {
     $process = Start-Process "$app\uninstall.exe" "/S" -PassThru
     & $meanwhile
     $process.WaitForExit()
-    foreach ($i in 1..240) { if (-not (Get-Process Un_* -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 250 }
+    foreach ($i in 1..240) { if (-not (Get-Process Un, Un_* -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 250 }
 }
 function Whole { (Test-Path "$app\sanguine.exe") -and (Test-Path "$app\sanguine-engine.exe") -and (Test-Path "$app\fonts") -and (Test-Path "$app\uninstall.exe") }
 function Alone { -not (Test-Path "$app.new") -and -not (Test-Path "$app.old") }

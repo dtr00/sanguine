@@ -61,6 +61,11 @@ VIAddVersionKey LegalCopyright ""
   ${EndIf}
 !macroend
 
+; For when the work is done, as the last page may stay open for long.
+!macro LetOthersRun
+  System::Call 'kernel32::CloseHandle(p r9)'
+!macroend
+
 ; Puts the folder aside, which Windows allows only while nothing in it is in use.
 !macro PutAside
   RMDir /r "$INSTDIR.old"
@@ -190,8 +195,7 @@ Section
   WriteRegDWORD HKCU "${ENTRY}" EstimatedSize $0
   WriteRegDWORD HKCU "${ENTRY}" NoModify 1
   WriteRegDWORD HKCU "${ENTRY}" NoRepair 1
-  ; The last page may stay open for long.
-  System::Call 'kernel32::CloseHandle(p r9)'
+  !insertmacro LetOthersRun
 SectionEnd
 
 ; What is deleted besides the programs.
@@ -230,4 +234,5 @@ Section Uninstall
   RMDir /r "$INSTDIR.new"
   Delete "$SMPROGRAMS\Sanguine.lnk"
   DeleteRegKey HKCU "${ENTRY}"
+  !insertmacro LetOthersRun
 SectionEnd

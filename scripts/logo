@@ -4,7 +4,8 @@ screen, packaging/windows/sanguine.ico, the installer's picture beside it, and p
 changing the icon.
 
 The first two are twice the size they have there, so they are sharp on an ordinary screen and a dense one. All but the
-Mac's leave out the light rim, which looks like a white outline when small. Needs rsvg-convert and magick.
+Mac's and the installer's leave out the light rim, which looks like a white outline when small. Needs rsvg-convert and
+magick.
 
 The large one is packed to a third of its size, to keep the program small, and `logo_large`
 (app/view/login.blood) unpacks it: one byte a pixel, two bits for each of its four values, saying how far the value is from
