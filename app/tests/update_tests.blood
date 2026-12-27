@@ -20,7 +20,7 @@ test "the update button is there only for a newer version, beside the profile, a
                 let .Some(b) = at else { assert false; return }
                 let .Some(face) = w.rect_of(profile_id()) else { assert false; return }
                 let .Some(find) = w.rect_of(search_id()) else { assert false; return }
-                assert b.x + b.w + 4.0 == face.x && b.x >= find.x + find.w
+                assert b.x + b.w + 4.0 == face.x && b.x >= find.x + find.w && (b.y, b.h) == (find.y, find.h) && (face.y, face.h) == (find.y, find.h)
             }
         }
     }
