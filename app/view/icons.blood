@@ -222,10 +222,18 @@ fn dots(mut c: ui.canvas.Ctx, o: f32, scale: f32, ink: ui.Color) {
     for x in DOTS_AT { c.line(ui.canvas.Pt.new(o + x * scale - 0.01, y), ui.canvas.Pt.new(o + x * scale + 0.01, y), ui.canvas.StrokeStyle { width: DOT * scale, ink, caps: ui.CAP_ROUND }) }
 }
 
+/// A triangle among others, with no seam between them: on Windows and macOS the soft edges of two would let a little through.
+/// Its outer edges are hard then, too, and the line of the icon goes over those. It is moved a little, as Windows leaves out
+/// the pixels whose middle is right on an edge that two share, and not as far down as across, or an even slope would stay there.
+fn seamless(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, d: ui.canvas.Pt, ink: ui.Color) {
+    let (x, y) = (0.017f32, 0.011f32)
+    c.tri_solid(ui.canvas.Pt.new(a.x + x, a.y + y), ui.canvas.Pt.new(b.x + x, b.y + y), ui.canvas.Pt.new(d.x + x, d.y + y), ink, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA)
+}
+
 fn triangles(mut c: ui.canvas.Ctx, o: f32, k: f32, at: [f32], ink: ui.Color) {
     for i in 0..at.len() / 6 {
         let n = i * 6
-        c.tri_solid(pt(o, k, at[n], at[n + 1]), pt(o, k, at[n + 2], at[n + 3]), pt(o, k, at[n + 4], at[n + 5]), ink, 0)
+        seamless(mut c, pt(o, k, at[n], at[n + 1]), pt(o, k, at[n + 2], at[n + 3]), pt(o, k, at[n + 4], at[n + 5]), ink)
     }
 }
 
@@ -252,7 +260,7 @@ fn between(mut c: ui.canvas.Ctx, o: f32, at: f32, from: [f32], to: [f32], line: 
             let t = step.to_f32() / 4.0
             let (h, w) = (1.0 - t, 3.0 * t * (1.0 - t))
             let next = ui.canvas.Pt.new(h * h * h * a.x + w * h * b.x + w * t * d.x + t * t * t * e.x, h * h * h * a.y + w * h * b.y + w * t * d.y + t * t * t * e.y)
-            c.tri_solid(ui.canvas.Pt.new(x, y), last, next, line.ink, 0)
+            seamless(mut c, ui.canvas.Pt.new(x, y), last, next, line.ink)
             last = next
         }
     }

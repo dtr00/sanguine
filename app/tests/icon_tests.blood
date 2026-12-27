@@ -170,3 +170,25 @@ test "a click turns an icon while the search has the keys, and a heart pops then
     b.after(40)
     assert b.going() > 0.0 && b.going() < 1.0 && !b.s.hearted.by_key
 }
+
+// Only the graphics cards of Windows and macOS can get this wrong, so the builds there are what it is for.
+test "a filled icon has no specks where its triangles meet" {
+    provide { ui.WindowHost } {
+        for scale in [ui.BackingScale.Scale1x, .Retina2x] {
+            let (side, by): (u64, u64) = if scale is .Scale1x { (31, 1) } else { (62, 2) }
+            for g in [Glyph.Play, .Next, .Previous, .WidthFull] {
+                let all = pixels(Drawing { t: .Pause, at: 0.0, plain: .Some(g) }, scale)
+                assert all.len() > 0
+                let ink = (all[((8 + 7) * by * side + (8 + 6) * by) * 4], all[((8 + 7) * by * side + (8 + 6) * by) * 4 + 1])
+                // Inside all of them, where several of their triangles meet.
+                for y in (8 + 6) * by..(8 + 9) * by {
+                    for x in (8 + 5) * by..(8 + 7) * by {
+                        let i = (y * side + x) * 4
+                        assert (all[i], all[i + 1]) == ink
+                    }
+                }
+                assert ink.0 > 200
+            }
+        }
+    }
+}
