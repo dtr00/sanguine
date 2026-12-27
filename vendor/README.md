@@ -128,12 +128,12 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   and no longer looks pressed; a field keeps showing it by its `pressed_border`.
 - Tab stops only where a key does something (`answers_keys` in `ui/routing/projection.blood`): at a field, at what takes a
   click, and at what has a key of its own by `View.on_key`. Blood's copy also stops at all that hears the pointer or can be
-  dragged, so a button inside such a part had two stops. From such a part, which a press still gives the focus, Tab goes to the
-  stop nearest to it (`tab_beside` in `ui/step.blood`).
+  dragged, so a button inside such a part had two stops. A press still gives such a part the focus, and from there Tab goes to
+  the stop before or after it (`stop_before` in `ui/step.blood`).
 - `View.passed_by` has Tab go past a part that takes a click but whose keys are those of the row it is in (`ui/view.blood`,
   `ui/routing/routes.blood`), which `View.decorative` would hide from screen readers.
 - `View.follows` has Tab come to what is in a part right after another one, wherever it is declared (`move_tabs` in
-  `ui/routing/routes.blood`), for the card under the update button.
+  `ui/routing/routes.blood`, and `followed` in `ui/step.blood` for a press in that part), for the card under the update button.
 - `Style.inherit_focus` shows a part as under the pointer while the row it is in has the keyboard's focus
   (`resolve_hover_node` in `ui/routing/projection.blood`). In Blood's copy `inherit_hover` never does.
 - What is under a still pointer is looked up again whenever the window's contents change, not only when they

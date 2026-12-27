@@ -160,14 +160,21 @@ test "Tab goes on from what was pressed, also where it doesn't stop itself" {
     }
 }
 
-test "after a press on the update button's card, Tab goes into it and Shift+Tab back to the button" {
-    for (shift, want) in [(false, note_more_id(.Some(0))), (true, update_id())] {
-        let (s, w) = with_card(OPEN_H)
-        let .Some(r) = w.rect_of(notes_whole_id()) else { assert false; return }
-        click(mut s, mut w, r.x + 20.0, r.y + 12.0)
-        draw_card(mut s, mut w)
-        assert s.notes.open && !w.focused().is_none() && w.focused() != update_id()
-        w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift } }, show, update_into)
-        assert w.focused() == want
+test "from a press on the update button's card Tab goes on into it, or past it when it has only words, and Shift+Tab to the button" {
+    for failed in [false, true] {
+        for (shift, want) in [(false, if failed { profile_id() } else { note_more_id(.Some(0)) }), (true, update_id())] {
+            let (s, w) = with_card(OPEN_H)
+            if failed {
+                s.update.step = .Failed
+                s.update.fault = .Offline
+                draw_card(mut s, mut w)
+            }
+            let .Some(r) = w.rect_of(notes_whole_id()) else { assert false; return }
+            click(mut s, mut w, r.x + 20.0, r.y + 12.0)
+            draw_card(mut s, mut w)
+            assert s.notes.open && !w.focused().is_none() && w.focused() != update_id()
+            w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift } }, show, update_into)
+            assert w.focused() == want
+        }
     }
 }

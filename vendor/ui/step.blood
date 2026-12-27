@@ -3728,52 +3728,62 @@ pub fn Scene.edit_field<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app:
     drv.edited()
 }
 
-/// Cycle confirmed, still-admitted controls, wrapping in either direction.
+/// The stop Tab goes to. From what is no stop, which a press gives the focus too, it is the one after the stop before that part.
 @budget(max_heap_allocs: 0)
 fn tab_focus<Msg>(w: Scene<Msg>, reverse: bool) -> ui.Id {
-    let table = w.latch.routes()
+    if w.eph.focus.is_none() || is_stop(w, w.eph.focus) { return tab_after(w, w.eph.focus, reverse) }
+    let before = stop_before(w, w.eph.focus) ?? ui.Id.none()
+    if reverse && !before.is_none() { before } else { tab_after(w, before, reverse) }
+}
+
+/// Cycle confirmed, still-admitted controls from `from`, wrapping in either direction.
+@budget(max_heap_allocs: 0)
+priv fn tab_after<Msg>(w: Scene<Msg>, from: ui.Id, reverse: bool) -> ui.Id {
     let n = w.routing.displayed.tabs.len()
     let first = ui.Id.none()
-    let seen = w.eph.focus.is_none()
+    let seen = from.is_none()
     for k in 0..n {
-        let i = if reverse { n - k - 1 } else { k }
-        let target = w.routing.displayed.tabs[i]
-        let p = ui.authority.Pick { stamp: table.stamp, target }
-        if ui.authority.admit(w.authority, p) is .None { continue }
+        let target = w.routing.displayed.tabs[if reverse { n - k - 1 } else { k }]
+        if !stop_admitted(w, target) { continue }
         let id = ui.Id { bits: target.owner.key }
         if first.is_none() { first = id }
         if seen { return id }
-        if id == w.eph.focus { seen = true }
+        if id == from { seen = true }
     }
-    if seen { first } else { tab_beside(w, reverse) ?? first }
+    first
 }
 
-/// The stop declared nearest after what has the focus, or before it, when that is no stop itself: a press gives the focus to what
-/// can only be dragged too.
 @budget(max_heap_allocs: 0)
-priv fn tab_beside<Msg>(w: Scene<Msg>, reverse: bool) -> Option<ui.Id> {
+priv fn stop_admitted<Msg>(w: Scene<Msg>, target: ui.authority.Target) -> bool {
+    ui.authority.admit(w.authority, ui.authority.Pick { stamp: w.latch.routes().stamp, target }) is .Some(_)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn is_stop<Msg>(w: Scene<Msg>, id: ui.Id) -> bool {
+    for target in w.routing.displayed.tabs { if target.owner.key == id.bits { return stop_admitted(w, target) } }
+    false
+}
+
+/// The stop before `id`, which is none itself, in the order Tab goes: in a part that follows another one, that one comes before
+/// its first stop, and elsewhere the stops of such a part don't count.
+@budget(max_heap_allocs: 0)
+priv fn stop_before<Msg>(w: Scene<Msg>, id: ui.Id) -> Option<ui.Id> {
     let d = w.slab.v.decl
-    let at = d.find(w.eph.focus)?.to_u64()
-    let stamp = w.latch.routes().stamp
-    // Before the first stop of a part that follows another one comes that one, and not what is declared before the part.
-    let (from, before) = (0u64, Option<ui.Id>.None)
-    if reverse {
-        for mark in d.marks {
-            let node = mark.node.to_u64()
-            if !mark.follows.is_none() && node <= at && at < d.end[node].to_u64() && w.control(mark.follows) is .Some(_) {
-                from = node
-                before = .Some(mark.follows)
-            }
-        }
+    let at = d.find(id)?
+    let (part, after) = followed(d, at)
+    let i = at
+    while i > 0 {
+        i -= 1
+        if is_stop(w, d.id[i.to_u64()]) && followed(d, i).0 == part { return .Some(d.id[i.to_u64()]) }
     }
-    for k in 0..(if reverse { at - from } else { d.len() - at - 1 }) {
-        let id = d.id[if reverse { at - k - 1 } else { at + k + 1 }]
-        if id.is_none() { continue }
-        for target in w.routing.displayed.tabs {
-            if target.owner.key == id.bits && ui.authority.admit(w.authority, ui.authority.Pick { stamp, target }) is .Some(_) { return .Some(id) }
-        }
-    }
-    before
+    if is_stop(w, after) { .Some(after) } else { .None }
+}
+
+/// The part marked by `View.follows` that node `i` is in, and what it follows.
+@budget(max_heap_allocs: 0)
+priv fn followed(d: ui.engine.Decl, i: u32) -> (u32, ui.Id) {
+    for m in d.marks { if !m.follows.is_none() && m.node <= i && i < d.end[m.node.to_u64()] { return (m.node, m.follows) } }
+    (ui.NO_NODE, ui.Id.none())
 }
 
 /// Initial pose for an `Effect.Animate` track that has no prior motion track yet: reads the
