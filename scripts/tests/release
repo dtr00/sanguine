@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as work:
     work = pathlib.Path(work)
     # A copy whose version, changelog and keys can be changed.
     root = work / "copy"
-    for file in ("scripts/release", "engine/Cargo.toml", "engine/src/update.rs", "engine/src/update/notice.rs", "CHANGELOG.md"):
+    for file in ("scripts/release", "app/package.blood", "engine/Cargo.toml", "engine/src/update.rs", "engine/src/update/notice.rs", "CHANGELOG.md"):
         (root / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / file, root / file)
 
@@ -43,6 +43,9 @@ with tempfile.TemporaryDirectory() as work:
     know("")
     check("without keys in the app nothing is released", release(root, "check", "v9.1.0-alpha.3").returncode)
     know(lines)
+    check("a window of another version is refused", release(root, "check", "v9.1.0-alpha.3").returncode)
+    window = root / "app/package.blood"
+    window.write_text(re.sub(r'^    version: .*$', '    version: "9.1.0-alpha.3"', window.read_text(), count=1, flags=re.M))
     check("its own tag is right", release(root, "check", "v9.1.0-alpha.3").returncode == 0 and release(root, "version").stdout == "9.1.0-alpha.3\n")
     check("another tag is wrong", release(root, "check", "v9.1.0").returncode)
 

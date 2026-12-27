@@ -14,6 +14,7 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 
 - Windows no longer opens a terminal beside Sanguine
 - Sanguine has its own icon and name on Linux, macOS and Windows
+- The library button is no longer under the window’s own buttons on macOS
 - Play, hearts and other filled icons have no specks on Windows and macOS
 - Covers and clicks no longer wait while a long playlist is loading
 
