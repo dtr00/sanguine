@@ -65,14 +65,7 @@ def shell():
     return run("shellcheck", "--severity=warning", "--exclude=SC2046", *(path for path, data in files().items() if re.match(rb"#!/bin/(ba)?sh\b", data)))
 
 
-# The engine is formatted all at once when no other work on it is open. From then on this file is there.
-FORMATTED = os.path.exists("engine/rustfmt.toml")
-
-
 def rust_format():
-    if not FORMATTED:
-        print("skipped: the engine hasn't been formatted yet")
-        return True
     return run("cargo", "fmt", "--check", folder="engine")
 
 
@@ -99,8 +92,7 @@ def repair():
     """Repairs what it can. The checks come after all of it, so they judge what is left, a repair that failed too."""
     subprocess.run(["scripts/dev", "lint", "app", "--fix"], stdout=subprocess.DEVNULL)
     run(*CLIPPY, "--fix", "--allow-dirty", "--allow-staged", folder="engine")
-    if FORMATTED:
-        run("cargo", "fmt", folder="engine")
+    run("cargo", "fmt", folder="engine")
     for path, data in files().items():
         if tidied(data) != data:
             with open(path, "wb") as file:

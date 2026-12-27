@@ -10,8 +10,8 @@
   that press everywhere in the window, which take nine tenths of the time. The engine's tests are
   `cargo test` in `engine/`; `--release` is for what is shipped and takes many times as long to build.
   `scripts/test window` and `scripts/test engine` run one part's tests, without the linting. Run `scripts/test` before a commit.
-- `scripts/lint` checks how everything is written: `blood check`, `blood lint`, Clippy, `shellcheck` where it is
-  installed, and spaces and indentation. `scripts/lint --fix` repairs what it can. A lint warning is an error, advice is
+- `scripts/lint` checks how everything is written: `blood check`, `blood lint`, Clippy, `cargo fmt`, `shellcheck`
+  where it is installed, and spaces and indentation. `scripts/lint --fix` repairs what it can. A lint warning is an error, advice is
   not. GitHub runs the same on every pull request (`.github/workflows/checks.yml`), and starts the tests only if it passes.
 - `scripts/shots <folder> 1x menu card-` draws only the pictures with one of those parts in their names,
   as a 1x screen shows them, in a second instead of half a minute.
