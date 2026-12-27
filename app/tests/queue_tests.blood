@@ -90,7 +90,7 @@ test "every song coming up can be removed from its menu, and only there" {
     s.up_next[2].from = "autoplay"
     for i in 0..3u64 {
         on(mut s, .OpenMenu { about: .Coming(i), x: 400.0, y: 200.0, above: 200.0, by_key: false, from: ui.Id.none() })
-        assert offered(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Remove from queue", "Add to queue", "Go to artist", "Go to album"]
+        assert offered(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Remove from queue", "Add to queue", "Go to artist", "Go to album", "Block Ann"]
     }
     on(mut s, .TakeChoice { more: false, at: 2 })
     assert left(s) == "0 1" && !s.menu.open

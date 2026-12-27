@@ -110,7 +110,7 @@ fn App.shut_panel(mut s: App) {
 }
 
 /// Says why an explicit song doesn't play, in the engine's words.
-fn App.say_barred(mut s: App) { s.toast(Toast { id: 0, tone: .Told, words: BARRED_WORDS, button: "Open settings", deeds: [Deed { does: .Some(.GoToSettings(.Playback)) }], kind: "barred" }) }
+fn App.say_explicit_off(mut s: App) { s.toast(Toast { id: 0, tone: .Told, words: BARRED_WORDS, button: "Open settings", deeds: [Deed { does: .Some(.GoToSettings(.Playback)) }], kind: "barred" }) }
 
 /// Takes row `row` out of playlist `i`.
 fn App.remove_row(mut s: App, i: u64, row: u64, mut cmds: ui.Cmds<Msg>) {
@@ -165,8 +165,10 @@ fn App.delete_list(mut s: App, id: str) {
 }
 
 /// Shows song `spot` of the library in the player at once, before the engine answers.
-fn App.load(mut s: App, spot: u64) {
-    s.player.track = s.library.song(spot)
+fn App.load(mut s: App, spot: u64) { s.show_loading(s.library.song(spot)) }
+
+fn App.show_loading(mut s: App, song: sanguine.library.Song) {
+    s.player.track = song.clone()
     s.player.status = .Playing
     s.player.error = ""
     s.player.pin(0, s.now_ms)
@@ -399,9 +401,11 @@ fn App.play_list(mut s: App, id: str) {
         return
     }
     let songs = s.library.playlists[i].songs.clone()
-    let .Some(first) = s.first_allowed(songs) else { s.say_barred(); return }
+    let first = s.first_allowed(songs) ?? s.held_song(songs)
+    let ask = s.play_ask(id, songs, first)
+    if s.holds_back(s.library.song(songs[first]), .Play { song: s.library.song(songs[first]), ask: ask.clone(), from: id.clone() }) { return }
     s.load(songs[first])
-    s.ask_play(s.play_ask(id, songs, first))
+    s.ask_play(move ask)
     s.note_started(id)
 }
 
@@ -451,6 +455,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg.turns() { s.turned = if s.with_keys() { 0 } else { s.clock } }
     // Whatever else is played or stopped, a list still on its way doesn't cut in.
     if msg is .Toggle | .Next | .Previous | .PlayRow(_) | .SkipTo(_) { s.play_next = "" }
+    if msg is .Toggle | .Next | .Previous | .PlayRow(_) | .SkipTo(_) | .PlayList { .. } | .PlayAgain { s.drop_then() }
     // A menu shuts for anything done beside it, such as scrolling the list or a shortcut.
     if !msg.leaves_menu() { s.menu.open = false; s.hide_tip() }
     s.leave_gone()
@@ -690,7 +695,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClosePanel => s.shut_panel()
         .SkipTo(n) => {
             if n == 0 || n > s.coming() { return }
-            if s.barred(s.up_next[n - 1].song) { s.say_barred(); return }
+            let next = s.up_next[n - 1].clone()
+            if s.holds_back(next.song, .Coming { n: n - 1, uri: next.song.uri.clone(), uid: next.uid.clone() }) { return }
             // With the keys on it, it was the keyboard, and they stay in the list.
             if s.focus == s.queue_row_id(n - 1) { s.by_key = true }
             s.set_off(n - 1, PLAYS_IN, .None)
@@ -878,10 +884,12 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PlayRow(row) => {
             if row >= s.rows.len() { return }
             let spot = s.rows[row]
-            if s.barred(s.library.song(spot)) { s.say_barred(); return }
+            let from = if s.query == "" { s.open_id() } else { "" }
+            let ask = s.play_ask(from, s.rows, row)
+            if s.holds_back(s.library.song(spot), .Play { song: s.library.song(spot), ask: ask.clone(), from: from.clone() }) { return }
             s.load(spot)
-            s.ask_play(s.play_ask(if s.query == "" { s.open_id() } else { "" }, s.rows, row))
-            if s.query == "" { s.note_started(s.open_id()) } else { s.playing_from = "" }
+            s.ask_play(move ask)
+            if from != "" { s.note_started(from) } else { s.playing_from = "" }
         }
         .Like(uri) => {
             let on = !s.library.is_liked(uri)
@@ -891,6 +899,11 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.liked(uri, on)
             s.ask(.Like { uri, on })
         }
+        .Unblock { id, then } => s.unblock(id, then)
+        .Block { id, name } => s.block(id, name)
+        .BlockOver { id, on, done, offline } => s.block_over(id, on, done, offline, mut cmds)
+        .OpenBlocked { id, name, cover } => { s.shut_settings(mut cmds); act(mut s, .Visit { id, name, cover }, mut cmds) }
+        .RetryBlocked => s.blocked.asked = false
         .TakeKeys(id) => cmds.focus(id)
         .ToastsDue => s.end_toasts()
         .DropToast(id) => s.drop_toast(id)
@@ -916,6 +929,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 if s.rows.len() > 0 { cmds.send(.PlayRow(s.first_row())) } else if s.showing() == .Home { s.play_list(sanguine.library.LIKED) }
                 return
             }
+            // One that plays already goes on to its end.
+            if !playing && !s.explicit_off(s.player.track) && s.holds_back(s.player.track, .Resume) { return }
             let at = s.player.position_at(s.now_ms)
             s.player.pin(at, s.now_ms)
             s.pending = ""

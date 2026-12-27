@@ -167,7 +167,7 @@ fn song_cells(mut v: ui.View<Msg>, s: App, k: Look, spot: u64, i: u64, at: u64, 
     let (over, under) = (picked && still && at > 0 && s.is_picked(at - 1), picked && still && s.is_picked(at + 1))
     let look = if come < 1.0 { part_seen(mut v, k.table_row, come) } else if at == NO_ROW { unlit(mut v, k.table_row) } else if carried { k.table_row_carried } else if picked { picked_look(mut v, k, k.table_row, over, under) } else if open { if s.marks_open() { picked_look(mut v, k, k.table_row, false, false) } else { k.table_row_open } } else { k.table_row }
     v.row("cells", ui.Box { h: .Fixed { pt: ROW_H - 1.0 }, gap: CELL_GAP, align: .Center, style: s.row_shape(mut v, look) }) { mut v =>
-        number_cell(mut v, s, k, i, song.uri, on, barred, at)
+        number_cell(mut v, s, k, i, song, on, at)
         // One cell, so the album beside it stays under its heading with or without covers.
         v.row("what", ui.Box { gap: CELL_GAP, align: .Center, style: faded }) { mut v =>
             if covers { landing_picture(mut v, "art", s, .Songs, i, song.cover, seed_of(song.album), ROW_ART, ROW_ART_R, false) }
@@ -200,13 +200,17 @@ fn first_name(names: str) -> str {
 
 /// The number of row `row`, or the level meter for the current song. While the pointer is over the row it is an icon that
 /// plays its song when it is pressed, or pauses the current one and lets it go on from here.
-fn number_cell(mut v: ui.View<Msg>, s: App, k: Look, i: u64, uri: str, on: bool, barred: bool, row: u64) {
-    // One that is passed over keeps its number: there is nothing to play.
+fn number_cell(mut v: ui.View<Msg>, s: App, k: Look, i: u64, song: sanguine.library.Song, on: bool, row: u64) {
+    let (uri, barred, blocked) = (song.uri.clone(), s.barred(song), s.blocks(song))
+    // One that is passed over has nothing to play, so its number stays, or the sign that its artist is blocked.
     let still = row == NO_ROW || (s.drag is .Some(d) && d.moved) || barred && !on
-    v.stack("n", ui.Box { w: .Fixed { pt: NUM_W }, h: .Fixed { pt: NUM_W }, style: k.faded_if(barred) }) { mut v =>
+    v.stack("n", ui.Box { w: .Fixed { pt: NUM_W }, h: .Fixed { pt: NUM_W }, style: k.faded_if(barred && !blocked) }) { mut v =>
         v.row("rest", ui.Box { h: .Fixed { pt: NUM_W }, align: .Center, justify: .Center, style: if still { ui.StyleId.none() } else { k.until_hover } }) { mut v =>
             if on {
                 meter(mut v, s, NUM_W, k.c.primary_icon)
+            } else if blocked {
+                icon(mut v, "blocked", .Blocked, ICON, k.c.muted_foreground)
+                v.describe(0, "Artist blocked")
             } else {
                 // From four digits up a number reaches into the room on both sides of its column.
                 v.row("room", ui.Box { w: .Fixed { pt: NUM_W + 22.0 }, justify: .Center }) { mut v => v.text("num", "${i + 1}", k.hint) }

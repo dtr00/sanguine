@@ -26,6 +26,11 @@ pub enum Event {
     Guessed { id: str, done: bool }
     Player { player: sanguine.player.Player }
     Liked { uri: str, on: bool }
+    /// The artists who are blocked, the last one first. `here` once Spotify's list is known, and `failed` when that or some names
+    /// couldn't be had.
+    Blocked { list: Vec<sanguine.Ban>, here: bool, failed: bool }
+    /// An artist was unblocked, or blocked again, or couldn't be: `offline` when for want of a connection.
+    BlockOver { id: str, on: bool, done: bool, offline: bool }
     /// A playlist was just made.
     Created { id: str }
     /// Spotify didn't make the playlist called `name`.
@@ -139,6 +144,13 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
         .Some(.NotPlayed)
     } else if kind == "liked" {
         .Some(.Liked { uri: c.str_or("uri", "")?, on: c.bool_or("on", false)? })
+    } else if kind == "blocked" {
+        let artists: Vec<sanguine.Ban> = []
+        let list = c.field("list")?
+        while list.next_elem()? is .Some(b) { artists.push(sanguine.Ban { id: b.str_or("id", "")?, at: b.u64_or("at", 0)?, name: b.str_or("name", "")?, photo: b.str_or("photo", "")?, gone: b.bool_or("gone", false)? }) }
+        .Some(.Blocked { list: move artists, here: c.bool_or("here", false)?, failed: c.bool_or("failed", false)? })
+    } else if kind == "block_over" {
+        .Some(.BlockOver { id: c.str_or("id", "")?, on: c.bool_or("on", false)?, done: c.bool_or("done", false)?, offline: c.bool_or("offline", false)? })
     } else if kind == "created" {
         .Some(.Created(c.str_or("id", "")?))
     } else if kind == "not_created" {

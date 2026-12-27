@@ -1,0 +1,279 @@
+/// Artists who are blocked: what is said of them, and blocking and unblocking them.
+namespace sanguine
+
+priv const BY_ANN: str = "spotify:artist:ann"
+
+priv fn other(uri: str) -> sanguine.library.Song { sanguine.library.Song { artist: "Bob", artist_uri: "spotify:artist:bob", ..song(uri) } }
+
+priv fn ann_blocked() -> Ban { Ban { id: BY_ANN.clone(), at: 1_700_000_000, name: "Ann" } }
+
+/// Songs a and c by Ann and bob1 by Bob are liked, and Ann is blocked when `on`.
+priv fn liked_of(on: bool) -> App {
+    let s = real()
+    s.add_songs("liked", "", [song("a"), other("bob1"), song("c")], true, true)
+    s.set_blocked(if on { [ann_blocked()] } else { [] }, true, false)
+    s.asks = []
+    s
+}
+
+/// The engine is done with the change.
+priv fn answers(mut s: App, blocks: bool, done: bool, offline: bool = false) { on(mut s, .BlockOver { id: BY_ANN.clone(), on: blocks, done, offline }) }
+
+priv fn presses_toast(mut s: App) { on(mut s, .TakeToast(s.toasts.list[s.toasts.list.len() - 1].id)) }
+
+priv fn unblocks() -> sanguine.player.Ask { .Block { id: BY_ANN.clone(), on: false, at: 1_700_000_000 } }
+
+test "a song by a blocked artist says so at once, and plays once they are unblocked" {
+    let s = liked_of(true)
+    on(mut s, .PlayRow(0))
+    assert s.asks.len() == 0 && s.player.track.uri == "" && said(s) == "Ann is blocked [Unblock]"
+    presses_toast(mut s)
+    assert s.asks == [unblocks()] && all_said_of(s) == "" && !s.is_blocked(BY_ANN) && s.player.track.uri == ""
+    s.asks = []
+    answers(mut s, false, true)
+    assert wants(s) == [sanguine.player.Ask.PlayFrom { context: "liked", uri: "a", copy: 0 }] && s.player.track.uri == "a" && s.playing_from == "liked"
+}
+
+priv fn all_said_of(s: App) -> str { std.text.join([t.says() for t in s.toasts.list], ", ") }
+
+test "other music chosen meanwhile isn't cut off, and Play pressed again waits too" {
+    let s = liked_of(true)
+    on(mut s, .Unblock { id: BY_ANN.clone(), then: .Nothing })
+    on(mut s, .PlayRow(2))
+    assert s.player.track.uri == ""
+    answers(mut s, false, true)
+    assert s.player.track.uri == "c"
+    let s = liked_of(true)
+    on(mut s, .PlayRow(0))
+    presses_toast(mut s)
+    on(mut s, .PlayRow(1))
+    answers(mut s, false, true)
+    assert s.player.track.uri == "bob1"
+}
+
+test "a list starts with the first song that may play, and says why when none does" {
+    let s = liked_of(true)
+    on(mut s, .PlayList { id: "liked", name: "", cover: "" })
+    assert s.player.track.uri == "bob1" && s.toasts.list.len() == 0
+    let s = liked_of(true)
+    s.add_songs("liked", "", [song("a"), song("c")], true, true)
+    s.asks = []
+    on(mut s, .PlayList { id: "liked", name: "", cover: "" })
+    assert wants(s).len() == 0 && said(s) == "Ann is blocked [Unblock]"
+    presses_toast(mut s)
+    answers(mut s, false, true)
+    assert s.player.track.uri == "a"
+}
+
+test "a refused unblocking puts the artist back and can be tried again with what was to follow" {
+    for offline in [false, true] {
+        let s = liked_of(true)
+        on(mut s, .PlayRow(0))
+        presses_toast(mut s)
+        answers(mut s, false, false, offline)
+        assert s.is_blocked(BY_ANN) && s.offline == offline && s.player.track.uri == "" && said(s) == "Couldn’t unblock the artist [Try again]"
+        presses_toast(mut s)
+        answers(mut s, false, true)
+        assert s.player.track.uri == "a"
+    }
+}
+
+test "a song in the queue is reached once its artist is unblocked, wherever it is by then" {
+    let s = liked_of(true)
+    s.player.track = other("now")
+    s.player.status = .Playing
+    s.set_queue(lined_up([other("x"), song("y")], ["context", "context"], ["1", "2"]))
+    on(mut s, .SkipTo(2))
+    assert s.asks.len() == 0 && s.coming() == 2
+    presses_toast(mut s)
+    s.set_queue(lined_up([song("y")], ["context"], ["2"]))
+    s.asks = []
+    answers(mut s, false, true)
+    assert wants(s) == [sanguine.player.Ask.SkipTo(1)]
+}
+
+test "a song that stays silent as its artist was blocked elsewhere says that instead of asking to try again" {
+    let s = liked_of(false)
+    on(mut s, .PlayRow(0))
+    s.set_blocked([ann_blocked()], true, false)
+    s.heard(sanguine.player.Player { error: "This artist is blocked.", ..playing("a", .Paused) })
+    assert said(s) == "Ann is blocked [Unblock]"
+    // Nor does it go on later.
+    s.toasts.list = []
+    s.asks = []
+    on(mut s, .Toggle)
+    assert s.asks.len() == 0 && said(s) == "Ann is blocked [Unblock]"
+}
+
+test "blocking acts at once, goes on to the next song that may play, and can be undone" {
+    let s = liked_of(false)
+    s.library.photos.insert(BY_ANN.clone(), "photo")
+    s.player.track = song("a")
+    s.player.status = .Playing
+    s.set_queue(lined_up([song("c"), other("bob1")], ["context", "context"]))
+    on(mut s, .Block { id: BY_ANN.clone(), name: "Ann" })
+    assert s.asks == [sanguine.player.Ask.Block { id: BY_ANN.clone(), on: true, at: 10 }] && said(s) == "Ann blocked [Undo]"
+    assert s.blocks(s.library.song(s.rows[0])) && s.blocked.list == [Ban { id: BY_ANN.clone(), at: 10, name: "Ann", photo: "photo" }]
+    s.asks = []
+    answers(mut s, true, true)
+    assert wants(s) == [sanguine.player.Ask.SkipTo(2)] && s.player.track.uri == "bob1"
+    // Asked for again, nothing happens.
+    s.asks = []
+    on(mut s, .Block { id: BY_ANN.clone(), name: "Ann" })
+    assert s.asks.len() == 0
+    presses_toast(mut s)
+    assert s.asks == [sanguine.player.Ask.Block { id: BY_ANN.clone(), on: false, at: 10 }] && !s.is_blocked(BY_ANN)
+}
+
+test "blocking leaves a paused song and one by others alone, and a refusal is said" {
+    for (now, status) in [(song("a"), sanguine.player.Status.Paused), (other("bob1"), .Playing)] {
+        let s = liked_of(false)
+        s.player.track = now.clone()
+        s.player.status = status
+        s.set_queue(lined_up([other("x")], ["context"]))
+        on(mut s, .Block { id: BY_ANN.clone(), name: "Ann" })
+        s.asks = []
+        answers(mut s, true, true)
+        assert s.asks.len() == 0 && s.player.track.uri == now.uri
+    }
+    let s = liked_of(false)
+    on(mut s, .Block { id: BY_ANN.clone(), name: "Ann" })
+    answers(mut s, true, false)
+    assert !s.is_blocked(BY_ANN) && s.blocked.list.len() == 0 && all_said_of(s) == "Couldn’t block the artist"
+}
+
+test "undone before Spotify answered, only the last counts" {
+    let s = liked_of(false)
+    s.player.track = song("a")
+    s.player.status = .Playing
+    on(mut s, .Block { id: BY_ANN.clone(), name: "Ann" })
+    presses_toast(mut s)
+    s.asks = []
+    // What was read before either was made says nothing of it.
+    s.set_blocked([ann_blocked()], true, false)
+    assert !s.is_blocked(BY_ANN)
+    answers(mut s, true, true)
+    answers(mut s, false, true)
+    assert s.asks.len() == 0 && !s.is_blocked(BY_ANN)
+}
+
+test "every menu about an artist or a song ends with blocking or unblocking" {
+    for blocked in [false, true] {
+        let s = liked_of(blocked)
+        s.set_queue(lined_up([song("x")], ["queue"]))
+        s.player.track = song("now")
+        on(mut s, .Visit { id: BY_ANN.clone(), name: "Ann", cover: "" })
+        s.add_songs(BY_ANN, "", [sanguine.library.Song { artist: "Ann", ..song("hit") }], true, true)
+        let word = if blocked { "Unblock" } else { "Block" }
+        let all: Vec<(About, str)> = [(.Row(0), "artist"), (.Playing, "Ann"), (.Coming(0), "Ann"), (.List(BY_ANN.clone()), "artist"), (.Page { id: BY_ANN.clone(), name: "Ann", cover: "" }, "artist")]
+        for (about, whom) in all {
+            let items = s.menu_for(about).0
+            assert items[items.len() - 1].words == "$word $whom" && items[items.len() - 1].parted
+            assert offered(items).contains("Play") == (!blocked && about is .List(_) | .Page { .. }) && offered(items).contains("Add to queue") == (!blocked && !(about is .List(_) | .Page { .. }))
+        }
+        for about in [About.List("m"), .List("liked"), .Page { id: "spotify:album:x", name: "", cover: "" }] { for words in offered(s.menu_for(about).0) { assert !words.contains("lock") } }
+    }
+}
+
+priv fn ban_id(i: u64) -> ui.Id { settings_all_id().child("blocked").child("card").index(i) }
+
+/// Presses the part `key` of the first artist in the settings.
+priv fn presses_ban(mut s: App, key: str) {
+    let w = opened(s, OPEN_W, OPEN_H)
+    w.input_with(mut s, .Activate { id: ban_id(0).child("line").child(key) }, show, update_into)
+}
+
+test "the settings list them, keep one that is unblocked in its place until left, and say what went wrong there" {
+    let s = liked_of(true)
+    let bob = Ban { id: "spotify:artist:bob", at: 1_600_000_000, name: "Bob" }
+    s.set_blocked([ann_blocked(), bob.clone()], true, false)
+    on(mut s, .OpenSettings)
+    on(mut s, .ShowSettings(.Blocked))
+    s.asks = []
+    presses_ban(mut s, "change")
+    assert s.asks == [unblocks()] && s.toasts.list.len() == 0 && !s.is_blocked(BY_ANN) && [b.name.clone() for b in s.blocked.list] == ["Ann", "Bob"]
+    // Spotify's own list no longer has them.
+    answers(mut s, false, true)
+    s.set_blocked([bob.clone()], true, false)
+    assert s.blocked.list.len() == 2
+    s.asks = []
+    presses_ban(mut s, "change")
+    assert s.asks == [sanguine.player.Ask.Block { id: BY_ANN.clone(), on: true, at: 1_700_000_000 }] && s.is_blocked(BY_ANN)
+    answers(mut s, true, false)
+    assert !s.is_blocked(BY_ANN) && s.blocked.notes.lookup(BY_ANN) == .Some("Couldn’t undo. Try again.") && s.toasts.list.len() == 0
+    // Gone once the page is left.
+    on(mut s, .CloseSettings)
+    s.want_names()
+    assert [b.name.clone() for b in s.blocked.list] == ["Bob"] && s.blocked.notes.len() == 0
+    on(mut s, .OpenSettings)
+    presses_ban(mut s, "who")
+    assert !s.settings && s.open_id() == "spotify:artist:bob"
+}
+
+test "who they are is asked for once while their list is open, and again when it is told to" {
+    let s = liked_of(false)
+    s.set_blocked([Ban { id: BY_ANN.clone(), at: 5 }, Ban { id: "spotify:artist:gone", gone: true }], true, false)
+    s.want_names()
+    on(mut s, .OpenSettings)
+    s.want_names()
+    s.asks = []
+    on(mut s, .ShowSettings(.Blocked))
+    for _ in 0..3 { s.want_names() }
+    assert s.asks == [sanguine.player.Ask.NameBlocked]
+    s.set_blocked([Ban { id: BY_ANN.clone(), at: 5 }], true, true)
+    s.want_names()
+    assert s.asks.len() == 1 && s.blocked.failed
+    on(mut s, .RetryBlocked)
+    s.want_names()
+    assert s.asks.len() == 2 && !s.blocked.failed
+    // Those already known by name need nothing.
+    let s = liked_of(true)
+    on(mut s, .OpenSettings)
+    on(mut s, .ShowSettings(.Blocked))
+    s.asks = []
+    s.want_names()
+    assert s.asks.len() == 0
+}
+
+test "of several hundred only those on screen are drawn, and the last can be reached" {
+    let s = liked_of(true)
+    s.set_blocked([Ban { id: "spotify:artist:$i", at: 1_000_000 - i, name: "Artist $i", photo: "photo $i" } for i in 0..500u64], true, false)
+    for (width, height) in [(LEAST_W, LEAST_H), (OPEN_W, OPEN_H)] {
+        s.view_w = width
+        s.view_h = height
+        on(mut s, .OpenSettings)
+        on(mut s, .ShowSettings(.Blocked))
+        let w = opened(s, width, height)
+        assert w.rect_of(ban_id(0)) is .Some(r) && r.h == BAN_ROW && w.rect_of(ban_id(20)) is .None
+        let _ = s.measure_settings(w)
+        on(mut s, .Roll { area: .Settings, by: 100_000.0 })
+        let w = opened(s, width, height)
+        let (sheet, last) = (w.rect_of(settings_id()) ?? ui.Rect.zero(), w.rect_of(ban_id(499)) ?? ui.Rect.zero())
+        assert last.h == BAN_ROW - 1.0 && last.y + last.h < sheet.y + sheet.h && last.y > sheet.y
+        assert s.ban_covers().contains("${SMALL}photo 499") && s.ban_covers().len() < 20
+        on(mut s, .CloseSettings)
+    }
+}
+
+test "the button on a blocked artist's page says so, and what it does under the pointer, as wide as before" {
+    let s = artist(3, 0, 2)
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(512, OPEN_W, OPEN_H)
+    s.set_blocked([ann_blocked()], true, false)
+    settle(mut s, mut w, mut sh)
+    let button = artist_id().child("header").child("words").child("buttons").child("blocked")
+    let r = w.rect_of(button) ?? ui.Rect.zero()
+    assert r.w > 0.0 && w.rect_of(button.child("Artist blocked")) is .Some(_) && w.rect_of(button.child("Unblock artist")) is .None
+    assert w.described(button) == "Artist blocked, unblock"
+    s.focus = button
+    w.invalidate()
+    settle(mut s, mut w, mut sh)
+    assert w.rect_of(button) == .Some(r) && w.rect_of(button.child("Artist blocked")) is .None && w.rect_of(button.child("Unblock artist")) is .Some(_)
+    s.asks = []
+    click(mut s, mut w, r.x + 20.0, r.y + 10.0)
+    assert s.asks == [unblocks()]
+}
+
+test "a day is written as people do" {
+    for (at, offset, says) in [(0u64, 0i64, "Jan 1, 1970"), (1_709_164_800, 0, "Feb 29, 2024"), (1_709_251_199, 0, "Feb 29, 2024"), (1_709_251_199, 60, "Mar 1, 2024"), (1_704_067_200, -300, "Dec 31, 2023"), (1_798_761_600, 0, "Jan 1, 2027")] { assert day_text(at, offset) == says }
+}

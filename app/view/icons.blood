@@ -3,7 +3,7 @@
 namespace sanguine
 
 @derive(Copy, Eq, Show)
-pub enum Glyph { Queue, QueueLess, Keep, Unkeep, Waves, Magnify, Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartOutline, Mic, Plus, List, ListPlus, ListMinus, ListEnd, Disc, Radio, Pencil, Trash, Settings, LogOut, Link, Person, Sun, Moon, Search, Speaker, SpeakerLow, SpeakerMid, Muted, Monitor, Phone, Tablet, Loudspeaker, Television, Gamepad, Car, Watch, Drive, WidthCompact, WidthLoose, WidthFull, Again, Info, Alert, Check, Down, Left, Right, Minimize, Maximize, Restore, Close, Sidebar, SidebarOpen, Home, More }
+pub enum Glyph { Queue, QueueLess, Keep, Unkeep, Waves, Magnify, Play, Pause, Next, Previous, Shuffle, Repeat, RepeatOne, Heart, HeartOutline, Mic, Plus, List, ListPlus, ListMinus, ListEnd, Disc, Radio, Pencil, Trash, Settings, LogOut, Link, Person, Unblock, Blocked, Sun, Moon, Search, Speaker, SpeakerLow, SpeakerMid, Muted, Monitor, Phone, Tablet, Loudspeaker, Television, Gamepad, Car, Watch, Drive, WidthCompact, WidthLoose, WidthFull, Again, Info, Alert, Check, Down, Left, Right, Minimize, Maximize, Restore, Close, Sidebar, SidebarOpen, Home, More }
 
 /// A quiet square button with an icon, in the accent colour while what it stands for is on.
 fn glyph_button(mut v: ui.View<Msg>, k: Look, key: str, g: Glyph, size: f32, on: bool, move msg: Msg) {

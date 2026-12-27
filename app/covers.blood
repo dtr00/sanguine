@@ -221,6 +221,7 @@ pub fn App.wanted_covers(s: App) -> Vec<str> {
     for url in s.queue_ahead() { all.push(url.clone()) }
     if s.me_cover != "" { all.push("${SMALL}${s.me_cover}") }
     if s.maker_face() != "" { all.push("${SMALL}${s.maker_face()}") }
+    for url in s.ban_covers() { all.push(url.clone()) }
     for url in s.home_covers() { all.push(url.clone()) }
     for url in s.found_covers() { all.push(url.clone()) }
     for url in s.card_covers() { all.push(url.clone()) }
@@ -271,8 +272,9 @@ pub struct CoverStamp {
     pub picture: str
     pub likes: Vec<str>
     pub ahead: Vec<str>
-    /// Those in the open menu.
+    /// Those in the open menu, and in the list of blocked artists.
     pub menu: Vec<str> = []
+    pub bans: Vec<str> = []
 }
 
 pub fn App.cover_stamp(s: App) -> CoverStamp {
@@ -285,7 +287,7 @@ pub fn App.cover_stamp(s: App) -> CoverStamp {
     CoverStamp {
         open: s.open, lists: s.library.playlists.len(), albums: s.albums().len(), rev: s.library.rev, song: s.player.track.cover.clone(), near: s.near_covers(), queue: s.queue_covers(), me: s.me_cover.clone(), face: s.maker_face(), low: s.low_rows(), guesses: s.guesses.rev,
         home: s.home.rev, across: tiles_across(s.page_width(s.view_w)), tiles_first, tiles_end, more: s.more, picture: s.page_picture(), likes: s.likes.covers.clone(), ahead: s.queue_ahead(),
-        menu: s.menu_covers(),
+        menu: s.menu_covers(), bans: s.ban_covers(),
         rows: s.rows_rev, settled: s.settled, lead: s.lead, lead_up: s.lead_up, fit: if s.has_row_covers(s.view_w) { (s.list_height(s.view_w, s.view_h) / ROW_H).to_u64() } else { 0 },
     }
 }

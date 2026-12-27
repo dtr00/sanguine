@@ -189,6 +189,15 @@ pub enum Msg {
     LikeAgain { spots: Vec<u64>, on: bool }
     QueueAgain { spots: Vec<u64> }
     Like { uri: str }
+    /// Unblocks artist `id`, and does `then` once that is done.
+    Unblock { id: str, then: Then }
+    /// Has the player pass over all songs of artist `id`.
+    Block { id: str, name: str }
+    /// The engine did that or its opposite, or couldn't.
+    BlockOver { id: str, on: bool, done: bool, offline: bool }
+    /// Opens the page of an artist in the list of those who are blocked, and looks up again who they are.
+    OpenBlocked { id: str, name: str, cover: str }
+    RetryBlocked
     /// Gives the keys to the part `id`, where what had them is now.
     TakeKeys { id: ui.Id }
     /// The time of a toast is up.
@@ -339,7 +348,7 @@ pub struct Hearted { pub uri: str = "", pub at: u64 = 0, pub by_key: bool = fals
 
 /// Whether this comes with time or from the engine, and not from the person.
 fn Msg.by_itself(m: Msg) -> bool {
-    m is .Wake | .Tick | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .CoverLate | .Pace | .DialogDrawn
+    m is .Wake | .Tick | .BlockOver { .. } | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .CoverLate | .Pace | .DialogDrawn
         | .SearchNow(_) | .SearchRest(_) | .SearchLate(_) | .SongsWaited | .SeamDue(_) | .NameDue(_) | .MenuDue(_)
 }
 
@@ -587,6 +596,7 @@ pub struct App {
     pub toasts: Toasts = Toasts {}
     /// Whether the engine said that it can't reach Spotify, and it hasn't since.
     pub offline: bool = false
+    pub blocked: Blocked = Blocked {}
     /// What last kept a song from playing, as the engine says it, and what was asked for last.
     pub play_error: str = ""
     pub last_play: Option<(sanguine.library.Song, sanguine.player.Ask)> = .None
@@ -988,6 +998,7 @@ pub fn App.engine_down(mut s: App, why: str) {
     s.keeping = []
     s.changing = []
     s.hearts_due = []
+    s.drop_block_changes()
     s.others = Others {}
     s.watches_others = false
     if !s.inside { s.login_cut_short(why); return }
@@ -1023,7 +1034,10 @@ pub fn App.engine_down(mut s: App, why: str) {
 }
 
 /// Whether `song` is passed over because explicit songs are off.
-fn App.barred(s: App, song: sanguine.library.Song) -> bool { song.explicit && s.kept is .Some(k) && !k.explicit }
+fn App.explicit_off(s: App, song: sanguine.library.Song) -> bool { song.explicit && s.kept is .Some(k) && !k.explicit }
+
+/// Whether it is passed over, for that or because its artist is blocked.
+fn App.barred(s: App, song: sanguine.library.Song) -> bool { s.explicit_off(song) || s.blocks(song) }
 
 /// The first of the songs `spots` that may play.
 fn App.first_allowed(s: App, spots: Vec<u64>) -> Option<u64> {

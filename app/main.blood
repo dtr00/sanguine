@@ -287,6 +287,8 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .Player(p) => l.s.heard(move p)
         .NotPlayed => l.s.not_played()
         .Liked { uri, on } => l.s.like_told(uri, on)
+        .Blocked { list, here, failed } => l.s.set_blocked(list, here, failed)
+        .BlockOver { id, on, done, offline } => { let _ = l.r.send(mut l.s, ui.app.MAIN, .BlockOver { id, on, done, offline }, update) }
         .Notice { why, fix, of } => l.s.went_wrong(why, fix, of)
         .Photos(of) => l.s.library.photos = move of
         .Face { id, photo } => l.s.library.photos.insert(id, photo)
@@ -334,6 +336,7 @@ fn follow_up(mut l: Live, asks: std.sync.Channel<sanguine.player.Ask>, covers: s
     l.s.end_presses()
     l.s.want_lyrics()
     l.s.want_face()
+    l.s.want_names()
     l.s.wish(l.front)
     l.s.note_heard()
     l.s.watch_others()

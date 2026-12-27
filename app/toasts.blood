@@ -87,6 +87,8 @@ pub enum Undo {
     Unlisted { removed: u64, id: str, uri: str, before: str, before_copy: u64 }
     /// Change `asked` of several songs of page `id`: those it took `out`, with their places, and those it `added`.
     Many { asked: u64, id: str, out: Vec<(u64, u64)>, added: Vec<u64> }
+    /// An artist who was blocked, or with `on` false unblocked.
+    Blocked { ban: Ban, on: bool }
     /// A playlist taken out of the library, from before `before`.
     Dropped { list: sanguine.library.Playlist, before: str }
 }
@@ -305,6 +307,7 @@ const UNREACHED: str = "No connection"
 
 /// What the engine and the window say of a song that is passed over.
 const BARRED_WORDS: str = "Explicit songs are off"
+const BLOCKED_WORDS: str = "This artist is blocked"
 
 /// The engine couldn't do what it was asked `of`. What the window said of that wasn't true.
 pub fn App.went_wrong(mut s: App, why: str, fix: str, of: Option<sanguine.player.Ask>) {
@@ -313,7 +316,8 @@ pub fn App.went_wrong(mut s: App, why: str, fix: str, of: Option<sanguine.player
     if of is .Some(.RemoveAllFromQueue { asked, .. }) { s.keep_deeds([[!(d.of is .Some(.RemoveAllFromQueue { asked: other, .. }) && other == asked) for d in t.deeds] for t in s.toasts.list]) }
     // The player bar says that for as long as it lasts.
     if why == UNREACHED { s.offline = true; return }
-    if why == BARRED_WORDS { s.say_barred(); return }
+    if why == BLOCKED_WORDS && s.blocks(s.player.track) { s.say_barred(s.player.track.clone(), .Resume); return }
+    if why == BARRED_WORDS { s.say_explicit_off(); return }
     // The settings say it beside the one that was kept.
     if s.settings && (of is .Some(.Quality(_) | .Tune(_))) { return }
     // It may have been put back though no answer came, and would be there twice.
@@ -380,6 +384,7 @@ fn App.undo(mut s: App, what: Undo) {
             s.ask(.InsertIn { id: id.clone(), uri: uri.clone(), before: before.clone(), before_copy, removed })
         }
         .UnqueuedMany(back) => s.requeue_many(back)
+        .Blocked { ban, on } => { if s.is_blocked(ban.id) == on { s.change_block(ban, !on, .Nothing) } }
         .Many { asked, id, out, added } => s.undo_many(asked, id, out, added)
         .Dropped { list, before } => {
             let open = s.open_id()

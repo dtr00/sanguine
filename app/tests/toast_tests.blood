@@ -43,7 +43,7 @@ priv fn stack_of(n: u64) -> Bench {
 test "a toast goes after four seconds, and one with a button or a failure after seven" {
     for (kind, stays) in [(0u64, 4u64), (1, 7), (2, 7)] {
         let b = ready_bench()
-        if kind == 0 { b.s.say("Link copied", "") } else if kind == 1 { b.s.say_barred() } else { b.s.went_wrong("Couldn’t move the song", "Try again", .None) }
+        if kind == 0 { b.s.say("Link copied", "") } else if kind == 1 { b.s.say_explicit_off() } else { b.s.went_wrong("Couldn’t move the song", "Try again", .None) }
         b.waits(stays * SECOND - 10)
         assert b.s.toasts.list.len() == 1
         b.waits(10)
@@ -206,7 +206,7 @@ test "a press beside the pills reaches what is under them, and one on them doesn
 test "the button is named, does what it says, and spreads the stack while it has the keys" {
     let b = ready_bench()
     b.s.say("Link copied", "")
-    b.s.say_barred()
+    b.s.say_explicit_off()
     b.after(300)
     let id = b.s.toasts.list[1].id
     let act = toast_button_id(id)

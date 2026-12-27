@@ -97,7 +97,7 @@ test "what is selected follows its songs, and those that go leave it" {
 test "the menu has only what is true for all" {
     let s = listed([0, 2, 4, 1, 0])
     menu_at(mut s, 0)
-    assert s.picks.count == 0 && choices_of(s) == "Add to Liked Songs, Add to playlist, Remove from this playlist, Add to queue, Go to song radio, Go to artist, Go to album, Copy link"
+    assert s.picks.count == 0 && choices_of(s) == "Add to Liked Songs, Add to playlist, Remove from this playlist, Add to queue, Go to song radio, Go to artist, Go to album, Copy link, Block Ann"
     picks(mut s, 0, .Alone)
     picks(mut s, 2, .To)
     menu_at(mut s, 1)

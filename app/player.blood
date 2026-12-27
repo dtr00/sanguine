@@ -133,6 +133,10 @@ pub enum Ask {
     Repeat { mode: Repeat }
     Queue { uri: str }
     Like { uri: str, on: bool }
+    /// Unblocks an artist, or has them blocked again as they were, since `at` in Unix seconds.
+    Block { id: str, on: bool, at: u64 }
+    /// Look up who the blocked artists are.
+    NameBlocked
     /// Ask for the songs coming up.
     ShowQueue
     /// Takes the song at `n`, counted from 0, out of what is coming up. It is named as well, since the queue may have
@@ -275,6 +279,8 @@ pub fn Ask.encode(a: Ask) -> str {
         .Repeat(mode) => object("repeat", [("mode", std.json.encode(mode.word()))])
         .Queue(uri) => object("queue", [("uri", std.json.encode(uri))])
         .Like { uri, on } => object("like", [("uri", std.json.encode(uri)), ("on", "$on")])
+        .Block { id, on, at } => object("block", [("id", std.json.encode(id)), ("on", "$on"), ("at", "$at")])
+        .NameBlocked => object("name_blocked", [])
         .ShowQueue => object("show_queue", [])
         .RemoveFromQueue { n, uri, uid, asked } => object("remove_from_queue", [("n", "$n"), ("uri", std.json.encode(uri)), ("uid", std.json.encode(uid)), ("asked", "$asked")])
         .MoveInQueue { n, uri, uid, to, asked } => object("move_in_queue", [("n", "$n"), ("uri", std.json.encode(uri)), ("uid", std.json.encode(uid)), ("to", "$to"), ("asked", "$asked")])

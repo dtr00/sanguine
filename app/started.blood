@@ -128,7 +128,8 @@ fn App.drag_coming(mut s: App, row: u64, dy: f32, y: f32, stage: ui.DragKind, mu
     let stage = stage
     let (over, sight, count) = (s.over_now(), s.sight(.Queue, QUEUE_ROW), s.coming())
     if over && stage is .End && s.queue_drag is .Some(d) {
-        if s.barred(s.up_next[d.from].song) { s.say_barred(); stage = .Cancel } else {
+        let one = s.up_next[d.from].clone()
+        if s.holds_back(one.song, .Coming { n: d.from, uri: one.song.uri.clone(), uid: one.uid.clone() }) { stage = .Cancel } else {
             s.queue_drag = .None
             s.play_now(d, s.coming_hand(d))
             return

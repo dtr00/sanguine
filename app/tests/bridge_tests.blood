@@ -92,6 +92,12 @@ test "the engine's lines are understood" {
     assert read(r#"{"t":"from the future"}"#)? is .None
 }
 
+test "who is blocked is read" {
+    let .Some(.Blocked { list, here, failed }) = read(r#"{"t":"blocked","here":true,"failed":false,"list":[{"id":"a","at":5,"name":"Ann","photo":"p","gone":false},{"id":"b","gone":true}]}"#)? else { assert false; return }
+    assert here && !failed && list == [sanguine.Ban { id: "a", at: 5, name: "Ann", photo: "p" }, sanguine.Ban { id: "b", gone: true }]
+    assert read(r#"{"t":"block_over","id":"a","on":true,"done":false,"offline":true}"#)? is .Some(.BlockOver { on: true, done: false, offline: true, .. })
+}
+
 test "what became of several songs is read" {
     let .Some(.Among { asked, list }) = read(r#"{"t":"among","asked":4,"lists":[{"id":"p","songs":3,"has":2}]}"#)? else { assert false; return }
     assert asked == 4 && list == [("p", sanguine.Holding { songs: 3, has: .Some(2) })]
