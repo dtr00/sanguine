@@ -11,6 +11,8 @@ ManifestDPIAware true
 
 !define ENTRY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Sanguine"
 Name "Sanguine"
+Caption "Install Sanguine"
+UninstallCaption "Uninstall Sanguine"
 OutFile "${OUT}"
 BrandingText " "
 ShowInstDetails nevershow
@@ -25,6 +27,8 @@ VIAddVersionKey LegalCopyright ""
 
 !define MUI_ICON "sanguine.ico"
 !define MUI_UNICON "sanguine.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "installer.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP_STRETCH FitControl
 !define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "Sanguine is installed"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Sanguine is installed"
@@ -41,6 +45,13 @@ VIAddVersionKey LegalCopyright ""
   MessageBox MB_OK|MB_ICONEXCLAMATION "${words}" /SD IDOK
   SetErrorLevel 2
   Quit
+!macroend
+
+; Says this over the bar, and not each file and folder.
+!macro Only words
+  SetDetailsPrint textonly
+  DetailPrint "${words}"
+  SetDetailsPrint none
 !macroend
 
 ; Answers in $0 whether a program in the folder still runs, as Windows lets nobody write to it then.
@@ -111,6 +122,7 @@ Function .onInit
 FunctionEnd
 
 Section
+  !insertmacro Only "Installing Sanguine"
   ; The new version is complete beside the old one before that is touched.
   RMDir /r "$INSTDIR.new"
   SetOutPath "$INSTDIR.new"
@@ -169,6 +181,7 @@ Function un.onInit
 FunctionEnd
 
 Section Uninstall
+  !insertmacro Only "Uninstalling Sanguine"
   Call un.CloseSanguine
   SetOutPath "$TEMP"
   Delete "$SMPROGRAMS\Sanguine.lnk"

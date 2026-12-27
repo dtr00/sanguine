@@ -177,12 +177,10 @@ jobs:
             (cd macos && zip -qry ../out/sanguine-macos-arm64.zip Sanguine)
           fi
           if [ -d parts/sanguine-window-windows ]; then
-            mkdir -p windows/Sanguine
-            scripts/tests/windows-programs parts/sanguine-window-windows/sanguine.exe parts/sanguine-engine-windows/sanguine-engine.exe
-            cp parts/sanguine-window-windows/sanguine.exe parts/sanguine-window-windows/vcruntime140.dll parts/sanguine-engine-windows/sanguine-engine.exe packaging/windows/README.txt packaging/LICENSE-lucide.txt windows/Sanguine/
-            cp -r packaging/fonts windows/Sanguine/
-            scripts/licenses windows/Sanguine/licenses.txt x86_64-pc-windows-msvc
-            (cd windows && zip -qr ../out/sanguine-windows-x64.zip Sanguine)
+            sudo apt-get update -qq && sudo apt-get install -y -qq nsis
+            mkdir windows
+            cp parts/sanguine-window-windows/* parts/sanguine-engine-windows/* windows/
+            scripts/package-windows windows out/sanguine-windows-x64-setup.exe
           fi
           ls -la out
       - uses: actions/upload-artifact@v4

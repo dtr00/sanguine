@@ -25,13 +25,13 @@ Sanguine plays your Spotify library in a native window, with no browser inside. 
 
 ## Install
 
-Get the file for your system from the [latest release](../../releases), and unpack it.
+Get the file for your system from the [latest release](../../releases).
 
 | System | File | Then |
 |---|---|---|
-| Linux, 64-bit | `sanguine-linux-x64.tar.gz` | Run `./install` in the unpacked folder, and open Sanguine from your apps |
-| macOS 15 or newer, Apple silicon | `sanguine-macos-arm64.zip` | Drag Sanguine into Applications, and open it |
-| Windows 10 or 11, 64-bit | `sanguine-windows-x64.zip` | Open `sanguine.exe`, and keep its files together |
+| Linux, 64-bit | `sanguine-linux-x64.tar.gz` | Unpack it, run `./install` in its folder, and open Sanguine from your apps |
+| macOS 15 or newer, Apple silicon | `sanguine-macos-arm64.zip` | Unpack it, drag Sanguine into Applications, and open it |
+| Windows 10 or 11, 64-bit | `sanguine-windows-x64-setup.exe` | Open it, and Sanguine installs itself for you alone |
 
 Log in with Spotify when Sanguine opens. It then helps you get the free key that Spotify's player needs for sound.
 
@@ -40,7 +40,8 @@ macOS and Windows warn about Sanguine because it isn't signed. To open it anyway
 - **macOS:** System Settings > Privacy & Security > Open Anyway
 - **Windows:** More info > Run anyway
 
-To update, install the newer release the same way. On Linux, `./install --remove` takes Sanguine off again.
+To update, install the newer release the same way. To take Sanguine off again, run `./install --remove` on Linux, or use
+Installed apps in the settings of Windows. Your login stays unless you say otherwise.
 
 ## Your files
 

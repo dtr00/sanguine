@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Turns packaging/linux/sanguine.svg into app/view/logo_pixels.blood, for the title bar, logo_large.blood, for the login
-screen, packaging/windows/sanguine.ico and packaging/macos/Sanguine.icns. Run it after changing the icon.
+screen, packaging/windows/sanguine.ico, the installer's picture beside it, and packaging/macos/Sanguine.icns. Run it after
+changing the icon.
 
 The first two are twice the size they have there, so they are sharp on an ordinary screen and a dense one. All but the
 Mac's leave out the light rim, which looks like a white outline when small. Needs rsvg-convert and magick.
@@ -98,6 +99,9 @@ for file, name, side, shape in (("logo_pixels", "LOGO", 42, small), ("logo_large
 with open("packaging/windows/sanguine.ico", "wb") as f:
     f.write(ico([(side, drawn(small if side < 48 else svg, side, "png32:-")) for side in (16, 20, 24, 32, 40, 48, 64, 128, 256)]))
 print("packaging/windows/sanguine.ico")
+# Twice the 164 by 314 pixels it has on an ordinary screen. NSIS reads only plain old bitmaps.
+subprocess.run(["magick", "-size", "328x628", "xc:#0b0b0d", "(", "png:-", ")", "-gravity", "center", "-geometry", "+0-40", "-composite", "-colors", "255", "-type", "Palette", "-compress", "none", "BMP3:packaging/windows/installer.bmp"], input=drawn(whole, 176, "png32:-"), check=True)
+print("packaging/windows/installer.bmp")
 # On a Mac an icon's tile leaves a tenth of the picture empty on each side: 824 of 1024 points.
 room = 124 * 1024 / 824
 mac = whole.replace('viewBox="0 0 128 128"', f'viewBox="{64 - room / 2} {64 - room / 2} {room} {room}"')
