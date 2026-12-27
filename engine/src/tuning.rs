@@ -30,6 +30,11 @@ pub struct Tuning {
 }
 
 impl Tuning {
+    /// Whether they are read or changed now.
+    pub fn busy(&self) -> bool {
+        self.known.try_lock().is_err()
+    }
+
     /// The next account has its own.
     pub async fn forget(&self) {
         *self.known.lock().await = None;
