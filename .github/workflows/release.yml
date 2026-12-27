@@ -3,7 +3,8 @@
 # "Run workflow" is a trial of any branch: it does the same with a key made for it and thrown away, and publishes nothing.
 #
 # The key is a secret of the environment `release`. Its settings on GitHub have to say that the owner approves each use, and
-# that only tags `v*` may use it: a missing environment would be made without either. The one job that sees the key runs nothing but actions/checkout, actions/download-artifact, actions/upload-artifact and scripts/release.
+# that only tags `v*` may use it: a missing environment would be made without either. The one job that sees the key runs
+# nothing but actions/checkout, actions/download-artifact, actions/upload-artifact and scripts/release.
 name: Release
 
 on:

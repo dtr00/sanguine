@@ -23,6 +23,14 @@ with tempfile.TemporaryDirectory() as work:
         (root / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / file, root / file)
 
+    update = root / "engine/src/update.rs"
+
+    def know(keys):
+        """Has the app know these keys, whichever it knows by now."""
+        text, n = re.subn(r"(const KEYS: &\[\[u8; 32\]\] = &\[).*?\];", lambda m: f"{m[1]}{keys}];", update.read_text(), count=1, flags=re.S)
+        assert n == 1
+        update.write_text(text)
+
     cargo = root / "engine/Cargo.toml"
     cargo.write_text(re.sub(r'^version = .*$', 'version = "9.1.0-alpha.3"', cargo.read_text(), count=1, flags=re.M))
     many = "".join(f"\n## 8.0.{n} (2026-01-01)\n\n### Fixed\n\n" + "- The same line again, as long as they get, which is eighty characters and no more\n" * 9 for n in range(90, 0, -1))
@@ -32,10 +40,9 @@ with tempfile.TemporaryDirectory() as work:
     lines = " ".join(made.stdout.splitlines()[:2])
     check("a second time, the keys are left alone", release(root, "keys", work / "keys").returncode)
     check("only the owner can read the keys", all(f.stat().st_mode & 0o77 == 0 for f in (work / "keys").iterdir()))
+    know("")
     check("without keys in the app nothing is released", release(root, "check", "v9.1.0-alpha.3").returncode)
-    text = (root / "engine/src/update.rs").read_text()
-    start = text.index("const KEYS:")
-    (root / "engine/src/update.rs").write_text(text[:start] + f"const KEYS: &[[u8; 32]] = &[{lines}];" + text[text.index("];", start) + 2:])
+    know(lines)
     check("its own tag is right", release(root, "check", "v9.1.0-alpha.3").returncode == 0 and release(root, "version").stdout == "9.1.0-alpha.3\n")
     check("another tag is wrong", release(root, "check", "v9.1.0").returncode)
 

@@ -85,8 +85,7 @@ def words():
     v = version()
     # A trial may come before the lines have their version.
     news = next((n for n in log() if n["version"] in (v, "Unreleased")), {})
-    alpha = re.search(r"-alpha\.(\d+)$", v)
-    if alpha:
+    if re.search(r"-alpha\.\d+$", v):
         print("This is an alpha: expect rough edges.\n")
     for name, key in GROUPS.items():
         if news.get(key):
