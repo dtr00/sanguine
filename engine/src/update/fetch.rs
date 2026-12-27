@@ -13,14 +13,35 @@ const LINES: &str = if cfg!(any(test, feature = "update-rehearsal")) { "=http" }
 /// How often the window hears how much has come.
 const SAY_EVERY: Duration = Duration::from_millis(100);
 
+fn curl() -> tokio::process::Command {
+    let mut curl = crate::platform::quiet("curl");
+    curl.args(["-fsS", "--proto", LINES, "--connect-timeout", "15", "-A", "Sanguine"]);
+    curl
+}
+
+/// Where the server says that `url` really is, if it is somewhere else. It takes a single small request.
+pub async fn leads_to(url: &str) -> Result<Option<String>, Fault> {
+    let ended = curl().args(["-I", "--max-time", "30", "-w", "\n%{redirect_url}"]).arg(url).stdin(Stdio::null()).kill_on_drop(true).output().await;
+    let ended = ended.map_err(|e| {
+        log::warn!("update: curl doesn't start: {e}");
+        Fault::Unknown
+    })?;
+    if !ended.status.success() {
+        log::info!("update: {url} says nothing: {} {}", ended.status, String::from_utf8_lossy(&ended.stderr).trim());
+        return Err(fault_of(ended.status.code(), false, Path::new(url)));
+    }
+    let said = String::from_utf8_lossy(&ended.stdout);
+    Ok(said.lines().last().map(str::trim).filter(|to| !to.is_empty()).map(str::to_owned))
+}
+
 /// Saves what is at `url` as `to`, at most `most` bytes, and says every now and then how many have come. The server learns
 /// nothing of the person, and nothing of this version.
 pub async fn get(url: &str, to: &Path, most: u64, mut come: impl FnMut(u64)) -> Result<(), Fault> {
     // What an earlier try left would count as having come.
     let _ = std::fs::remove_file(to);
-    let mut curl = crate::platform::quiet("curl");
-    curl.args(["-fsSL", "--proto", LINES, "--proto-redir", LINES, "--connect-timeout", "15", "--speed-limit", "1000", "--speed-time", "30"]);
-    curl.args(["--max-filesize", &most.to_string(), "-A", "Sanguine", "-o"]).arg(to).arg(url);
+    let mut curl = curl();
+    curl.args(["-L", "--proto-redir", LINES, "--speed-limit", "1000", "--speed-time", "30"]);
+    curl.args(["--max-filesize", &most.to_string(), "-o"]).arg(to).arg(url);
     let mut curl = curl.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true).spawn().map_err(|e| {
         log::warn!("update: curl doesn't start: {e}");
         Fault::Unknown
@@ -138,6 +159,18 @@ mod tests {
         let mut heads: Vec<&str> = asked.lines().skip(1).filter(|l| !l.is_empty()).collect();
         heads.retain(|l| !l.starts_with("Host:"));
         assert_eq!(heads, ["User-Agent: Sanguine", "Accept: */*"]);
+    }
+
+    #[tokio::test]
+    async fn a_server_is_asked_where_a_file_is_without_going_there() {
+        let (url, asked) =
+            serve(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/download/v9.9.9/file\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()).await;
+        assert_eq!(leads_to(&url).await, Ok(Some("http://127.0.0.1:1/download/v9.9.9/file".into())));
+        assert!(asked.await.unwrap().starts_with("HEAD "));
+        let (url, _) = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()).await;
+        assert_eq!(leads_to(&url).await, Ok(None));
+        let (url, _) = serve(b"HTTP/1.1 404 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()).await;
+        assert_eq!(leads_to(&url).await, Err(Fault::Silent));
     }
 
     #[tokio::test]

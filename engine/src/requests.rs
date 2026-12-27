@@ -103,7 +103,10 @@ pub fn answer_here(shared: &Arc<Shared>, ask: Ask) {
                 tell(Tell::NotCreated { name, why: unreached() });
             }
         }
-        Ask::CatchUp { open } => news::pass_on(shared, news::Change::Missed { open }),
+        Ask::CatchUp { open } => {
+            crate::update::came_back();
+            news::pass_on(shared, news::Change::Missed { open });
+        }
         Ask::LookAt { id } => {
             let owner = shared;
             let shared = shared.clone();

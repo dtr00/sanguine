@@ -2,6 +2,12 @@
 
 What people who use Sanguine notice, a line for each change. The settings, the update button and the releases show these lines.
 
+## Unreleased
+
+### Changed
+
+- New versions are found within about an hour while Sanguine is open
+
 ## 0.1.0-alpha.4 (2026-12-27)
 
 ### New

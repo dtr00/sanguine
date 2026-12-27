@@ -129,7 +129,7 @@ fn App.settings_on(s: App, p: SettingsPage) -> Vec<Setting> {
                 let press: Control = if s.computer.updates { .Press { words: "Check for updates", does: .CheckUpdates } } else { .Press { words: "See all versions", does: .OpenReleases } }
                 all.push(Setting { section: "Sanguine", name: "Version", does: match s.update_check { .None => ours.clone(), .Looking => "Checking for updates", .Newest => "$ours is the newest version.", .Failed { fault } => fault.words("") }, control: press })
             }
-            if s.computer.updates && s.kept is .Some(k) { all.push(Setting { section: "Sanguine", name: "Check automatically", does: "Look for a new version once a day.", control: .Switch { on: k.updates, does: .LookForUpdates(!k.updates) } }) }
+            if s.computer.updates && s.kept is .Some(k) { all.push(Setting { section: "Sanguine", name: "Check automatically", does: "Look for new versions while Sanguine is open.", control: .Switch { on: k.updates, does: .LookForUpdates(!k.updates) } }) }
             if s.update_back != "" { all.push(Setting { section: "Sanguine", name: "Last update", does: sanguine.player.UpdateFault.Unstarted.words(s.update_back), control: .Press { words: "See all versions", does: .OpenReleases } }) }
             if s.licenses != "" { all.push(Setting { section: "Sanguine", name: "Licenses", does: "Read the licenses of everything in Sanguine.", control: .Press { words: "Read licenses", does: .ShowLicenses } }) }
         }

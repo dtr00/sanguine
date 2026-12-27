@@ -46,7 +46,12 @@ const MUSIC: &str = "music.json";
 const CHANGES_WITHIN: Duration = Duration::from_secs(5);
 
 const FIRST_LOOK: Duration = Duration::from_secs(20);
-const LOOK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How old the last look has to be for another one when the person comes back to the window, in ms.
+const LOOK_EVERY: u64 = 60 * 60 * 1000;
+/// How much older by itself, at most, so that not every copy looks at the same minute.
+const SPREAD: u64 = 10 * 60 * 1000;
+/// How often it is seen whether it is time. A timer stands still while the computer sleeps, and the time of day goes on.
+const STEP: Duration = Duration::from_secs(10 * 60);
 
 /// Why a newer version isn't here, in the words the window knows. The log says more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -183,23 +188,43 @@ pub async fn clicked(shared: Arc<Shared>) {
 pub async fn watch(shared: Arc<Shared>) {
     let Some(place) = place().filter(|_| able()) else { return };
     tokio::time::sleep(if rehearsed("SANGUINE_UPDATE_NOW") { Duration::from_secs(1) } else { FIRST_LOOK }).await;
+    // When it was looked at last. A look that failed doesn't count.
+    let mut last = None;
+    let mut back = false;
     loop {
-        // Not while an update is on its way, or its helper is still about.
-        if let Ok(Some(_claim)) = Claim::take(&folder()) {
-            place.tidy();
-            let _ = std::fs::remove_file(folder().join(platform::DOWNLOAD));
-            helper::tidy(&folder());
+        let wanted = lock(&shared.settings).updates && !BUSY.load(std::sync::atomic::Ordering::SeqCst);
+        if wanted && due(last, back, now_ms()) {
+            // Not while the helper of an update is still about.
+            if let Ok(Some(_claim)) = Claim::take(&folder()) {
+                place.tidy();
+                let _ = std::fs::remove_file(folder().join(platform::DOWNLOAD));
+                helper::tidy(&folder());
+            }
+            last = find(false).await.is_ok().then(now_ms);
         }
-        if lock(&shared.settings).updates {
-            let _ = find().await;
-        }
-        tokio::time::sleep(LOOK_EVERY).await;
+        back = tokio::time::timeout(STEP, BACK.notified()).await.is_ok();
     }
+}
+
+/// Wakes `watch` when the person comes back to the window.
+static BACK: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub fn came_back() {
+    BACK.notify_one();
+}
+
+/// Whether it is time to look again, `back` when the person just came back. Which part of the spread is a copy's own comes from
+/// the moment it looked.
+fn due(last: Option<u64>, back: bool, now: u64) -> bool {
+    let Some(last) = last else { return true };
+    let after = LOOK_EVERY + if back { 0 } else { last % SPREAD };
+    // A clock that was set back would otherwise make it wait until then.
+    now < last || now - last >= after
 }
 
 /// Looks for a newer version because the person asked, also when it isn't looked for otherwise.
 pub async fn check() {
-    let fault = match find().await {
+    let fault = match find(true).await {
         Ok(true) => return,
         Ok(false) => None,
         Err(fault) => Some(fault),
@@ -207,10 +232,29 @@ pub async fn check() {
     tell(Tell::UpdateChecked { fault });
 }
 
-/// Looks for a newer version and offers it. Answers whether there is one.
-async fn find() -> Result<bool, Fault> {
-    let Some(notice) = look().await? else { return Ok(false) };
-    if !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+/// Looks for a newer version and offers it. Answers whether there is one. One that is offered already is offered once more
+/// only when the person `asked`.
+async fn find(asked: bool) -> Result<bool, Fault> {
+    // One after the other, as they save the notice in the same place, and the second may have nothing left to do.
+    static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = LOOKING.lock().await;
+    let offered = lock(&FOUND).clone();
+    // The newest one that needn't be fetched to know what comes of it: it runs, is offered, or didn't start here.
+    let failed = helper::barred(&folder()).and_then(|v| v.parse().ok());
+    let known = [Some(ours()), offered.as_ref().map(|n| n.version.clone()), failed].into_iter().flatten().max().unwrap_or_else(ours);
+    let (notice, news) = match newest().await? {
+        // Nothing signed says this, but all that follows from it is that nothing is fetched.
+        Some(version) if version <= known => (offered, false),
+        _ => match look().await? {
+            Some(notice) => {
+                let news = notice.version > known;
+                (Some(notice), news)
+            }
+            None => (None, false),
+        },
+    };
+    let Some(notice) = notice else { return Ok(false) };
+    if (news || asked) && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
         let (version, notes) = (notice.version.to_string(), Some(notice.since(&ours())));
         tell(Tell::Update(State { step: "found", version, notes, ..State::default() }));
         *lock(&FOUND) = Some(notice);
@@ -218,11 +262,18 @@ async fn find() -> Result<bool, Fault> {
     Ok(true)
 }
 
+/// The version of the newest release, from where its files are said to be. Nothing where that isn't said.
+async fn newest() -> Result<Option<Version>, Fault> {
+    let to = fetch::leads_to(&format!("{}/latest/download/{NOTICE}", source().releases)).await?;
+    Ok(to.as_deref().and_then(version_in))
+}
+
+fn version_in(address: &str) -> Option<Version> {
+    address.split_once("/download/v")?.1.split('/').next()?.parse().ok()
+}
+
 /// Reads the notice. Answers it when it is of a newer version that has a download for this system and didn't fail to start here.
 async fn look() -> Result<Option<Notice>, Fault> {
-    // One after the other, as they save the notice in the same place.
-    static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _turn = LOOKING.lock().await;
     let from = source();
     std::fs::create_dir_all(folder()).map_err(|e| fault_of_disk(&e))?;
     // Another Sanguine may be looking, too.
@@ -308,4 +359,31 @@ async fn go(shared: &Arc<Shared>, notice: &Notice) -> Result<Claim, Fault> {
     }
     tell(Tell::Leave);
     Ok(claim)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_is_looked_for_every_hour_or_so_by_the_time_of_day() {
+        const HOUR: u64 = 60 * 60 * 1000;
+        let last = 1_000 * SPREAD + 3 * 60 * 1000;
+        // At the start, and again after a look that failed.
+        assert!(due(None, false, last) && due(None, true, last));
+        // By itself a little after an hour, this one by three minutes, and at once for someone who comes back.
+        assert!(!due(Some(last), false, last + HOUR) && due(Some(last), false, last + HOUR + 3 * 60 * 1000));
+        assert!(!due(Some(last), true, last + HOUR - 1) && due(Some(last), true, last + HOUR));
+        // After a night asleep, and with a clock that was set back.
+        assert!(due(Some(last), false, last + 9 * HOUR) && due(Some(last), false, last - HOUR));
+    }
+
+    #[test]
+    fn the_address_of_a_release_names_its_version() {
+        let version = |v: &str| Some(v.parse().unwrap());
+        assert_eq!(version_in("https://github.com/dtr00/sanguine/releases/download/v0.1.0-alpha.4/sanguine-update.txt"), version("0.1.0-alpha.4"));
+        for other in ["", "https://github.com/login", "https://github.com/dtr00/sanguine/releases/download/nightly/a", "https://x/download/v/a"] {
+            assert_eq!(version_in(other), None);
+        }
+    }
 }

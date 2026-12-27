@@ -52,7 +52,6 @@ def release(name, engine, window):
     site = top / name
     folder = site / f"download/v{NEW}"
     folder.mkdir(parents=True)
-    (site / "latest/download").mkdir(parents=True)
     pack = folder / "sanguine-linux-x64.tar.gz"
     with tarfile.open(pack, "w:gz") as t:
         t.add(window, "Sanguine/sanguine")
@@ -60,7 +59,7 @@ def release(name, engine, window):
         t.add(ROOT / "packaging/fonts", "Sanguine/fonts")
     body = json.dumps({"version": NEW, "files": {"linux-x64": {"size": pack.stat().st_size, "sha256": hashlib.sha256(pack.read_bytes()).hexdigest()}}, "versions": [{"version": NEW, "added": ["Something new"]}]}).encode()
     made, public = sign(body)
-    (site / "latest/download/sanguine-update.txt").write_bytes(made + b"\n" + body)
+    (folder / "sanguine-update.txt").write_bytes(made + b"\n" + body)
     return site, pack, public
 
 
@@ -139,6 +138,15 @@ def run(name, old, site, public, does):
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def send_head(self):
+        """As GitHub does, it says where the files of the latest release are."""
+        if not self.path.startswith("/latest/download/"):
+            return super().send_head()
+        self.send_response(302)
+        self.send_header("Location", f"http://{self.headers['Host']}/download/v{NEW}/{self.path.rsplit('/', 1)[1]}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
 
 def step(name):
