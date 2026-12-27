@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Checks how everything is written, before any test is run. `scripts/test` and GitHub both start with it.
+
+  scripts/lint          says what is wrong
+  scripts/lint --fix    repairs what can be repaired, then says what is left
+
+`vendor/` is someone else's, so its style is left alone. Blood has no formatter yet: its files are only checked for tabs,
+spaces at the end of a line, indentation in fours and a newline at the end.
+"""
+import os, re, shutil, subprocess, sys
+
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+FIX = sys.argv[1:] == ["--fix"]
+if sys.argv[1:] and not FIX:
+    sys.exit(__doc__)
+
+
+def files():
+    """Every text file that is ours, and what is in it."""
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", ":!vendor"], capture_output=True, text=True, check=True).stdout
+    found = {}
+    for path in sorted(set(filter(None, listed.split("\0")))):
+        # A deleted file is listed until that is committed.
+        if os.path.isfile(path):
+            with open(path, "rb") as file:
+                data = file.read()
+            if b"\0" not in data:
+                found[path] = data
+    return found
+
+
+def tidied(data):
+    data = re.sub(rb"[ \t\r]+$", b"", data, flags=re.M).rstrip(b"\n")
+    return data + b"\n" if data else b""
+
+
+def run(*command, folder="."):
+    return subprocess.run(command, cwd=folder).returncode == 0
+
+
+def text():
+    wrong = []
+    for path, data in files().items():
+        tidy = tidied(data)
+        if tidy != data:
+            line = next((n for n, (a, b) in enumerate(zip(data.split(b"\n"), tidy.split(b"\n")), 1) if a != b), data.count(b"\n") + 1)
+            wrong.append(f"{path}:{line}: spaces at the end of a line, or not exactly one newline at the end of the file")
+        if path.endswith(".blood"):
+            for n, line in enumerate(data.split(b"\n"), 1):
+                indent = len(line) - len(line.lstrip())
+                if b"\t" in line:
+                    wrong.append(f"{path}:{n}: a tab")
+                elif line.strip() and indent % 4:
+                    wrong.append(f"{path}:{n}: indented by {indent} spaces, which is not a multiple of four")
+    for line in wrong:
+        print(line)
+    return not wrong
+
+
+def shell():
+    if not shutil.which("shellcheck") and not os.environ.get("CI"):
+        print("skipped: shellcheck isn't installed here. GitHub runs it.")
+        return True
+    # SC2046: what pkg-config says is meant to be split into words.
+    return run("shellcheck", "--severity=warning", "--exclude=SC2046", *(path for path, data in files().items() if re.match(rb"#!/bin/(ba)?sh\b", data)))
+
+
+def rust_format():
+    return run("cargo", "fmt", "--check", folder="engine")
+
+
+def blood_check():
+    return run("scripts/dev", "check")
+
+
+def blood_lint():
+    lint = subprocess.run(["scripts/dev", "lint", "app"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if lint.returncode:
+        # Advice doesn't fail it, and there is a lot.
+        print("\n".join(line for line in lint.stdout.splitlines() if " advice lint[" not in line))
+    return lint.returncode == 0
+
+
+CLIPPY = ["cargo", "clippy", "--locked", "--all-targets"]
+
+
+def clippy():
+    return run(*CLIPPY, "--", "-D", "warnings", folder="engine")
+
+
+def repair():
+    """Repairs what it can. The checks come after all of it, so they judge what is left, a repair that failed too."""
+    subprocess.run(["scripts/dev", "lint", "app", "--fix"], stdout=subprocess.DEVNULL)
+    run(*CLIPPY, "--fix", "--allow-dirty", "--allow-staged", folder="engine")
+    run("cargo", "fmt", folder="engine")
+    for path, data in files().items():
+        if tidied(data) != data:
+            with open(path, "wb") as file:
+                file.write(tidied(data))
+
+
+if FIX:
+    print("== Repairs", flush=True)
+    repair()
+failed = []
+for name, check in (("Text", text), ("Shell scripts", shell), ("Rust formatting", rust_format), ("Blood check", blood_check), ("Blood lint", blood_lint), ("Clippy", clippy)):
+    print(f"== {name}", flush=True)
+    if not check():
+        failed.append(name)
+if failed:
+    sys.exit(f"\nLint failed: {', '.join(failed)}." + ("" if FIX else " `scripts/lint --fix` repairs some of it."))
+print("\nLint passed.")

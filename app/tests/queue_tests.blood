@@ -254,7 +254,7 @@ test "several leave the queue in one change and come back to their places in one
     choose_from(mut s, "Remove 4 from queue")
     let named: Vec<(u64, str, str)> = [(4, "e", "4"), (2, "c", "2"), (1, "b", "1"), (0, "a", "0")]
     assert left(s) == "3" && s.picks.count == 0 && said(s) == "4 songs removed from queue [Undo]"
-    assert s.asks == [sanguine.player.Ask.RemoveAllFromQueue { songs: named.clone(), asked: 1 }] && s.last_edit == 4
+    assert s.asks == [sanguine.player.Ask.RemoveAllFromQueue { songs: named, asked: 1 }] && s.last_edit == 4
     // A list from before it, and one the engine told in between, change nothing.
     told(mut s, ["0", "1", "2", "3", "4"], 0)
     assert left(s) == "3"
