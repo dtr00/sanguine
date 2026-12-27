@@ -304,12 +304,12 @@ fn menu_line(mut v: ui.View<Msg>, s: App, k: Look, item: Choice, on: bool, more:
 
 fn menu_row(mut v: ui.View<Msg>, k: Look, item: Choice, on: bool) {
     v.row("choice", ui.Box { h: .Fixed { pt: item.high() }, gap: ICON_GAP, align: .Center, style: if on { k.menu_row_on } else { k.menu_row } }) { mut v =>
-        icon(mut v, "icon", item.glyph, ICON, if item.dead { k.c.disabled } else { k.c.muted_foreground })
+        if item.busy && item.hint == "" { spinner(mut v, "wait", k.c.muted_foreground) } else { icon(mut v, "icon", item.glyph, ICON, if item.dead { k.c.disabled } else { k.c.muted_foreground }) }
         let words = if item.dead { k.quiet } else { k.strong }
         if item.under == "" { v.text_box("t", item.words, .Fill, .Fixed { pt: ONE_LINE }, words) } else {
             v.col("pair", ui.Box { pad: PAIR_PAD }) { mut v =>
                 v.text_box("t", item.words, .Fill, .Fixed { pt: PAIR_H }, words)
-                v.text_box("under", item.under, .Fill, .Fixed { pt: PAIR_H }, k.hint)
+                v.text_box("under", item.under, .Fill, .Fixed { pt: item.rows.to_f32() * PAIR_H }, k.hint)
             }
         }
         // The words come first: why it can't be taken now is left out where there is no room for all of it.

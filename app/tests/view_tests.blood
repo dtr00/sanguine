@@ -1371,9 +1371,9 @@ test "the keyboard works the profile menu, without any motion" {
     w.input_with(mut s, .Key { key: .Enter }, show, update_into)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
     w.input_with(mut s, .Key { key: .Up }, show, update_into)
-    assert s.menu.at == .Some(2)
+    assert s.menu.at == .Some(3)
     // Round by the others.
-    for _ in 0..3 { w.input_with(mut s, .Key { key: .Down }, show, update_into) }
+    for _ in 0..4 { w.input_with(mut s, .Key { key: .Down }, show, update_into) }
     w.input_with(mut s, .Key { key: .Enter }, show, update_into)
     assert !s.menu.open && s.leaving_account && s.asks.len() == 0
 }

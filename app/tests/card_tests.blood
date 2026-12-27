@@ -70,7 +70,7 @@ test "the arrow keys go through the choices only, and a press on the card does n
     on(mut s, .CloseMenu)
     on(mut s, .ByKey(.ToggleMenu))
     assert s.menu.at == .Some(0)
-    for at in [1u64, 2, 0] { on(mut s, .ByKey(.MenuDown)); assert s.menu.at == .Some(at) }
+    for at in [1u64, 2, 3, 0] { on(mut s, .ByKey(.MenuDown)); assert s.menu.at == .Some(at) }
     for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
         s.view_w = width
         s.view_h = height

@@ -319,3 +319,32 @@ test "an engine that stops takes a check or a download with it, and both can be 
         assert s.asks == [sanguine.player.Ask.CheckUpdates, .Update]
     }
 }
+
+test "the profile's menu looks for a newer version, stays open for it, and says what comes of it in the same row" {
+    let s = real()
+    s.computer = sanguine.player.Computer { version: "0.1.0", updates: true }
+    on(mut s, .ToggleMenu)
+    assert s.menu.items[2].words == "Check for updates" && !s.menu.items[2].busy
+    for _ in 0..2 { on(mut s, .TakeChoice { more: false, at: 2 }) }
+    assert s.menu.open && s.menu.items[2].words == "Checking for updates" && s.menu.items[2].busy && s.asks == [sanguine.player.Ask.CheckUpdates]
+    // The settings show the same look, not one of their own.
+    assert s.settings_on(.About)[0].does == "Checking for updates"
+    s.checked(.Newest)
+    assert s.menu.items[2].words == "You have the newest version" && !s.menu.items[2].busy
+    s.checked(.Failed { fault: .Offline })
+    assert s.menu.items[2].words == "Check for updates" && s.menu.items[2].under == sanguine.player.UpdateFault.Offline.words("") && !s.menu.items[2].dead
+    // It is at rest the next time.
+    on(mut s, .CloseMenu)
+    on(mut s, .ToggleMenu)
+    assert s.menu.items[2].under == "" && s.menu.items[2].words == "Check for updates"
+    // A newer one is in the bar, and can't be looked for while it comes.
+    on(mut s, .TakeChoice { more: false, at: 2 })
+    s.take_update(sanguine.player.Update { step: .Found, version: "0.1.1" })
+    assert s.menu.open && s.menu.items[2].words == "Check for updates" && !s.menu.items[2].busy && !s.menu.items[2].dead
+    s.take_update(sanguine.player.Update { step: .Downloading, version: "0.1.1" })
+    assert s.menu.items[2].dead
+    // A copy that something else updates shows the way to all of them, as in the settings.
+    s.computer.updates = false
+    s.renew_menu()
+    assert s.menu.items[2].words == "See all versions" && s.menu.items[2].does == Msg.OpenReleases
+}

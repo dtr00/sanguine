@@ -31,9 +31,10 @@ pub enum About {
 /// One line of a menu. `parted` from the one before it by a thin line, where another group begins.
 /// `on` when it is the one chosen now, in a list where one always is.
 /// `dead` when it can't be taken now, and `hint` is a quiet word at its end, such as why not.
-/// `under` is a quiet line under its words. `busy` when the hint, or a note, says what is awaited.
+/// `under` is a quiet text under its words, `rows` of them. `busy` when the hint, or a note, says what is awaited, or with
+/// neither the words themselves.
 @derive(Eq, Show)
-pub struct Choice { pub glyph: Glyph, pub words: str, pub does: Msg, pub on: bool = false, pub parted: bool = false, pub dead: bool = false, pub hint: str = "", pub busy: bool = false, pub under: str = "", pub kind: LineKind = .Pick }
+pub struct Choice { pub glyph: Glyph, pub words: str, pub does: Msg, pub on: bool = false, pub parted: bool = false, pub dead: bool = false, pub hint: str = "", pub busy: bool = false, pub under: str = "", pub rows: u64 = 1, pub kind: LineKind = .Pick }
 
 /// What a line of a menu is: a choice, the name of the group under it, or a sentence. The last two are `dead`.
 @derive(Copy, Eq, Show)
@@ -125,7 +126,7 @@ const STRAY_MS: u64 = 700
 fn Choice.tall(c: Choice) -> f32 { c.high() + (if c.parted { MENU_PART } else { 0.0 }) }
 
 /// The same without what is above it.
-fn Choice.high(c: Choice) -> f32 { match c.kind { .Head => MENU_HEAD, .Note => MENU_NOTE, .Pick => if c.under == "" { MENU_ROW } else { MENU_PAIR } } }
+fn Choice.high(c: Choice) -> f32 { match c.kind { .Head => MENU_HEAD, .Note => MENU_NOTE, .Pick => if c.under == "" { MENU_ROW } else { MENU_PAIR + (c.rows - 1).to_f32() * PAIR_H } } }
 
 /// How far down the first `n` choices reach.
 fn choices_tall(items: Vec<Choice>, n: u64) -> f32 {
@@ -253,15 +254,28 @@ fn Menu.chosen(m: Menu) -> Option<u64> {
 
 fn App.account_choices(s: App) -> Vec<Choice> {
     let profile = choice(.Person, "View profile", .Visit { id: ME, name: s.me_name.clone(), cover: s.me_cover.clone() })
-    let items = grouped([[profile, choice(.Settings, "Settings", .OpenSettings)], [choice(.LogOut, "Log out", .AskSignOut)]])
+    let items = grouped([[profile, choice(.Settings, "Settings", .OpenSettings), s.update_choice()], [choice(.LogOut, "Log out", .AskSignOut)]])
     // The card is above them.
     items[0].parted = true
     items
 }
 
-/// Opens the menu under the profile button.
+/// Looks for a newer version, and says there what comes of it. The settings do the same.
+fn App.update_choice(s: App) -> Choice {
+    if !s.computer.updates { return choice(.Link, "See all versions", .OpenReleases) }
+    let rest = choice(.Again, "Check for updates", .CheckUpdates)
+    match s.update_check {
+        .None => Choice { dead: s.update.step is .Downloading | .Restarting, ..rest }
+        .Looking => Choice { words: "Checking for updates", busy: true, ..rest }
+        .Newest => Choice { glyph: .Check, words: "You have the newest version", ..rest }
+        .Failed { fault } => Choice { under: fault.words(""), rows: if fault is .Untrusted { 3 } else { 2 }, ..rest }
+    }
+}
+
+/// Opens the menu under the profile button. What came of an earlier look isn't news any more.
 fn App.open_account(mut s: App) {
     s.leave_seam()
+    if !(s.update_check is .Looking) { s.update_check = .None }
     s.menu = Menu { open: true, account: true, items: s.account_choices() }
     s.read_card()
 }
@@ -522,7 +536,7 @@ fn App.take_choice(mut s: App, more: bool, at: u64, by_key: bool, mut cmds: ui.C
     // Where the keys go on from here depends on it.
     if does is .Unqueue { n, uri, uid, .. } { does = .Unqueue { n, uri: uri.clone(), uid: uid.clone(), by_key } }
     // One song can go into several playlists, one click after another.
-    if !(does is .PutSong { .. } | .PutMany(_) | .FindNearby) { s.menu.open = false }
+    if !(does is .PutSong { .. } | .PutMany(_) | .FindNearby | .CheckUpdates) { s.menu.open = false }
     // A new playlist still has to be named and made.
     let names = does is .NewPlaylistWith(_) | .NewPlaylistWithMany
     let serial = if s.menu.picks { s.picks.serial } else { 0 }

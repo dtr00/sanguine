@@ -668,6 +668,7 @@ pub fn main() -> u8 {
         ok = notes_shots(dir) && ok
         ok = fault_shots(dir) && ok
         ok = check_shots(dir) && ok
+        ok = check_menu_shots(dir) && ok
         ok = login_shots(dir) && ok
         ok = compact_shots(dir) && ok
         ok = barred_shots(dir) && ok
