@@ -95,40 +95,10 @@ pub fn unpacks(_file: &Path, _into: &Path) -> tokio::process::Command {
     unreachable!("the installer unpacks itself")
 }
 
-const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-
-/// The part of Windows' `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` that is read here, and the rest of its 144 bytes.
-#[repr(C, align(8))]
-struct JobLimits {
-    times: [i64; 2],
-    flags: u32,
-    rest: [u8; 124],
-}
-
-const EXTENDED_LIMITS: i32 = 9;
-const MAY_LEAVE: u32 = 0x800;
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn QueryInformationJobObject(job: *mut std::ffi::c_void, what: i32, into: *mut JobLimits, size: u32, got: *mut u32) -> i32;
-}
-
-/// The limits of the job this program is in, if it is in one. The window puts the engine in a job that ends with the window,
-/// and all that the engine starts is in there, too.
-fn job_limits() -> Option<u32> {
-    let mut limits = JobLimits { times: [0; 2], flags: 0, rest: [0; 124] };
-    // SAFETY: a structure of the size Windows writes, for the job of this program (no handle), and nothing else is kept.
-    let ok = unsafe { QueryInformationJobObject(std::ptr::null_mut(), EXTENDED_LIMITS, &mut limits, size_of::<JobLimits>() as u32, std::ptr::null_mut()) };
-    (ok != 0).then_some(limits.flags)
-}
-
-/// A command for a program that goes on by itself when this one and its window end, without a terminal.
+/// A command for a program that goes on by itself when this one ends, without a terminal.
 pub fn apart(program: &Path) -> tokio::process::Command {
     let mut command = super::quiet(program);
-    let job = job_limits();
-    log::info!("the job's limits: {job:x?}");
-    let leave = if job.is_some_and(|flags| flags & MAY_LEAVE != 0) { CREATE_BREAKAWAY_FROM_JOB } else { 0 };
-    command.creation_flags(super::CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | leave);
+    command.creation_flags(super::CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     command
 }
 

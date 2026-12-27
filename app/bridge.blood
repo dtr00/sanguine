@@ -394,9 +394,9 @@ pub fn supervise(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>
 priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>, out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) -> str
     needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
     let cmd = std.sys.command(bin)
-    cmd.stdout = .Capture
-    cmd.stderr = .File { path: log.clone() }
-    let child = try { std.sys.spawn_stdin(cmd)? } catch { std.sys.IoError { .. } => return "Part of Sanguine is missing. Install it again." }
+    let streams = std.sys.SpawnOptions.piped()
+    streams.stderr = .File { path: log.clone() }
+    let child = try { std.sys.spawn_io(cmd, streams)? } catch { std.sys.IoError { .. } => return "Part of Sanguine is missing. Install it again." }
     // What the engine writes, to wait on. The reading itself stays with `child`.
     let said: Option<std.os.Fd> = if sanguine.platform.output_of(child.pid()) is .Some(file) {
         try { .Some(std.sys.Fs.open(file, .ReadNonBlock)?) } catch { std.sys.IoError { .. } => .None }
@@ -407,6 +407,7 @@ priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>
     let events: Vec<std.sys.PollEvent> = []
     let held = std.bytes.Bytes.new()
     let why = ""
+    let leaving = false
     let busy_until = std.sys.Clock.now() + LIVELY
     while why == "" {
         // What the window asked for goes out first, so a click is never kept waiting.
@@ -421,13 +422,13 @@ priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>
         }
         if closed { break }
         let buf = std.bytes.Bytes.new()
-        let ended = try { child.read_within(mut buf, 0)? == 0 } catch {
+        let ended = try { child.read_stdout_within(mut buf, 0)? == 0 } catch {
             std.sys.IoError { kind, .. } => !((kind is .TimedOut) || (kind is .WouldBlock))
         }
         if ended { why = STOPPED }
         if buf.len() > 0 {
             lively = true
-            take_lines(mut held, buf.view_of(), out, wake)
+            if take_lines(mut held, buf.view_of(), out, wake) { leaving = true }
         }
         if why != "" { break }
         // One read takes only part of what waits. A long list is many of them: on the timer, a nap between each
@@ -465,16 +466,25 @@ priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>
     if move said is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
     // Closing its input asks the engine to finish up.
     child.close_stdin()
+    if leaving {
+        // What puts the new version in place was started by the engine. Windows would end it with the engine's group.
+        let _ = try child.wait_within(5_000 * MS)
+        match std.sys.IoChild.detach(move child) {
+            .Ok(_) => ()
+            .Err(e) => { let std.sys.IoDetachError { child: kept, .. } = move e; std.sys.IoChild.abort(move kept) }
+        }
+        return why
+    }
     let rest = std.bytes.Bytes.new()
-    let _ = try child.read_within(mut rest, 800 * MS)
-    std.sys.PipeChild.abort(move child)
+    let _ = try child.read_stdout_within(mut rest, 800 * MS)
+    std.sys.IoChild.abort(move child)
     why
 }
 
 priv const STOPPED: str = "The player stopped. It’s starting again."
 
 /// Writes the engine one line. Answers whether it took it.
-priv fn say(mut child: std.sys.PipeChild, ask: sanguine.player.Ask) -> bool needs { std.sys.Process } {
+priv fn say(mut child: std.sys.IoChild, ask: sanguine.player.Ask) -> bool needs { std.sys.Process } {
     let line = ask.encode()
     line.push("\n")
     try { child.write_all(line)?; true } catch { std.sys.IoError { .. } => false }
@@ -510,9 +520,10 @@ pub fn hush(ear: std.os.Fd) needs { std.sys.Net } {
     }
 }
 
-/// Adds `fresh` to what is held and sends off every complete line.
-priv fn take_lines(mut held: std.bytes.Bytes, fresh: [u8], out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) needs { std.sys.Net } {
+/// Adds `fresh` to what is held and sends off every complete line. Answers whether one of them asks the window to leave.
+priv fn take_lines(mut held: std.bytes.Bytes, fresh: [u8], out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) -> bool needs { std.sys.Net } {
     let start: u64 = 0
+    let leaves = false
     for i in 0..fresh.len() {
         if fresh[i] != '\n' { continue }
         held.push_bytes(fresh[start..i])
@@ -520,12 +531,16 @@ priv fn take_lines(mut held: std.bytes.Bytes, fresh: [u8], out: std.sync.Channel
         // Anything that isn't one of our objects is chatter from a library.
         if held.len() > 0 && held.view_of()[0] == '{' {
             let event = try { read(held.view_of())? } catch { std.json.Bad { .. } => Option<Event>.None }
-            if move event is .Some(e) { post(out, wake, move e) }
+            if move event is .Some(e) {
+                if e is .Leave { leaves = true }
+                post(out, wake, move e)
+            }
         }
         // A page of songs is a line of 60 KB and more. What held it is let go rather than kept for the next one.
         if held.len() > LONG_LINE { held = std.bytes.Bytes.new() } else { held.clear() }
     }
     held.push_bytes(fresh[start..fresh.len()])
+    leaves
 }
 
 const LONG_LINE: u64 = 4_096
