@@ -169,6 +169,12 @@ pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
     command
 }
 
+/// Whether both are the same folder, however they are written: a home folder may be reached through a link.
+#[cfg(not(target_os = "macos"))]
+fn same_folder(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Opens a web page. Answers whether that seems to have worked: a command still running after a few
 /// seconds has become the browser itself.
 pub async fn open_in_browser(url: &str) -> bool {

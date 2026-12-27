@@ -83,7 +83,7 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 /// The folder of the copy that `exe` belongs to, if the installer put it there.
 pub fn updatable(exe: &Path) -> Option<PathBuf> {
     let app = local_app_data().join("Programs").join("Sanguine");
-    (exe.parent()? == app && app.join("uninstall.exe").exists()).then_some(app)
+    (super::same_folder(exe.parent()?, &app) && app.join("uninstall.exe").exists()).then_some(app)
 }
 
 pub fn window_in(app: &Path) -> PathBuf {

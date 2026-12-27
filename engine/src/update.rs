@@ -170,6 +170,8 @@ pub async fn watch(shared: Arc<Shared>) {
         // Not while an update is on its way, or its helper is still about.
         if let Ok(Some(_claim)) = Claim::take(&folder()) {
             place.tidy();
+            let _ = std::fs::remove_file(folder().join(platform::DOWNLOAD));
+            helper::tidy(&folder());
         }
         if lock(&shared.settings).updates {
             let _ = find().await;
@@ -190,9 +192,6 @@ pub async fn check() {
 
 /// Looks for a newer version and offers it. Answers whether there is one.
 async fn find() -> Result<bool, Fault> {
-    // One after the other, as they save the notice in the same place.
-    static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _turn = LOOKING.lock().await;
     let Some(notice) = look().await? else { return Ok(false) };
     if !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
         let (version, notes) = (notice.version.to_string(), Some(notice.since(&ours())));
@@ -204,6 +203,9 @@ async fn find() -> Result<bool, Fault> {
 
 /// Reads the notice. Answers it when it is of a newer version that has a download for this system and didn't fail to start here.
 async fn look() -> Result<Option<Notice>, Fault> {
+    // One after the other, as they save the notice in the same place.
+    static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = LOOKING.lock().await;
     let from = source();
     std::fs::create_dir_all(folder()).map_err(|e| fault_of_disk(&e))?;
     // Another Sanguine may be looking, too.

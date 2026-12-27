@@ -69,7 +69,7 @@ pub const NEEDED_BESIDE: [&str; 0] = [];
 /// The folder of the copy that `exe` belongs to, if `packaging/linux/install` made it.
 pub fn updatable(exe: &Path) -> Option<PathBuf> {
     let app = data_home().join("app");
-    (exe.parent()? == app && cfg!(target_arch = "x86_64")).then_some(app)
+    (super::same_folder(exe.parent()?, &app) && cfg!(target_arch = "x86_64")).then_some(app)
 }
 
 pub fn window_in(app: &Path) -> PathBuf {

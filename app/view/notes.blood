@@ -75,10 +75,10 @@ fn notes_tall(mut v: ui.View<Msg>, k: Look, shown: NotesShown, wide: f32) -> f32
 
 fn note_tall(mut v: ui.View<Msg>, k: Look, line: str, wide: f32) -> f32 { if snug(mut v, line, k.note) <= wide { ONE_LINE } else { NOTE_TWO } }
 
-/// Some of these lines under their headings, each `wide`: `most` of each group, and all of those in `opened`. `here` is for
+/// Some of these lines under their headings, each `wide`: `most` of each group, and all of those that are unfolded in `more`. `here` is for
 /// the version that runs.
-fn notes_lines(mut v: ui.View<Msg>, s: App, k: Look, n: sanguine.player.Notes, most: [u64; 3], opened: u64, wide: f32, here: bool) {
-    let shown = notes_shown(n, notes_opened(n, most, opened))
+fn notes_lines(mut v: ui.View<Msg>, s: App, k: Look, n: sanguine.player.Notes, most: [u64; 3], more: Unfolded, wide: f32, here: bool) {
+    let shown = notes_shown(n, notes_opened(n, most, more.groups))
     v.col("groups", ui.Box { h: .Hug, gap: NOTES_GAP }) { mut v =>
         for g in shown.groups {
             v.col(g.name, ui.Box { h: .Hug, gap: NOTE_GAP }) { mut v =>
@@ -92,7 +92,7 @@ fn notes_lines(mut v: ui.View<Msg>, s: App, k: Look, n: sanguine.player.Notes, m
                         v.text_box("t", g.lines[i], .Fixed { pt: wide }, .Fixed { pt: note_tall(mut v, k, g.lines[i], wide) }, k.note)
                     }
                     // The keyboard was on what these lines took the place of, and goes on from the first of them.
-                    if (if here { s.notes_here.first } else { s.notes.more.first }) == .Some(note_line_id(here, g.of, i)) { v.on_click(.Wake); v.describe(0, g.lines[i]) }
+                    if more.first == .Some(note_line_id(here, g.of, i)) { v.on_click(.Wake); v.describe(0, g.lines[i]) }
                 }
                 if g.more != "" { v.row("fold", ui.Box { h: .Fixed { pt: ONE_LINE }, pad: ui.Insets { left: NOTES_DOT + ICON_GAP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => unfold(mut v, k, g.more, 1 << g.of, g.lines.len(), here) } }
             }
@@ -160,7 +160,7 @@ fn notes_area(mut v: ui.View<Msg>, s: App, k: Look, inside: f32, room: f32) {
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("area", ui.Box { h: .Fixed { pt: if s.by_key { high } else { std.f32.round(slide) } } }) { mut v =>
         v.list("list", ui.Box { h: .Fill, style: clip }, ui.ListAt { first: 0, end: 1, anchor: 0, top: -s.on_pixel(at), sticky: .None, count: 1 }) { mut v =>
-            v.col_ix(0, ui.Box { h: .Hug }) { mut v => notes_lines(mut v, s, k, n, most, s.notes.more.groups, wide, false) }
+            v.col_ix(0, ui.Box { h: .Hug }) { mut v => notes_lines(mut v, s, k, n, most, s.notes.more, wide, false) }
         }
         scroll_bar(mut v, s, k, .Notes)
     }
@@ -172,7 +172,7 @@ fn notes_group(mut v: ui.View<Msg>, s: App, k: Look, inside: f32) {
     v.col("notes", ui.Box { gap: 9.0 }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v => v.text("t", "What’s new", k.strong) }
         v.col("card", ui.Box { gap: NOTES_GAP, style: v.style(ui.Style { pad: ui.Insets { left: GROUP_PAD, top: GROUP_PAD - WORDS_TOP, right: GROUP_PAD, bottom: GROUP_PAD - WORDS_END }, ..v.lookup_style(k.group) }) }) { mut v =>
-            notes_lines(mut v, s, k, s.computer.notes, [NOTES_NEW, NOTES_CHANGED, NOTES_FIXED], s.notes_here.groups, inside - NOTES_DOT - ICON_GAP, true)
+            notes_lines(mut v, s, k, s.computer.notes, [NOTES_NEW, NOTES_CHANGED, NOTES_FIXED], s.notes_here, inside - NOTES_DOT - ICON_GAP, true)
             v.row("foot", ui.Box {}) { mut v => word_button(mut v, "all", "See all changes", ONE_LINE, k.link, .OpenReleases) }
         }
     }

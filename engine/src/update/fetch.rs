@@ -16,6 +16,8 @@ const SAY_EVERY: Duration = Duration::from_millis(100);
 /// Saves what is at `url` as `to`, at most `most` bytes, and says every now and then how many have come. The server learns
 /// nothing of the person, and nothing of this version.
 pub async fn get(url: &str, to: &Path, most: u64, mut come: impl FnMut(u64)) -> Result<(), Fault> {
+    // What an earlier try left would count as having come.
+    let _ = std::fs::remove_file(to);
     let mut curl = crate::platform::quiet("curl");
     curl.args(["-fsSL", "--proto", LINES, "--proto-redir", LINES, "--connect-timeout", "15", "--speed-limit", "1000", "--speed-time", "30"]);
     curl.args(["--max-filesize", &most.to_string(), "-A", "Sanguine", "-o"]).arg(to).arg(url);
@@ -148,6 +150,10 @@ mod tests {
         assert_eq!(get(&url, &dir.join("b"), 100, |_| ()).await, Err(Fault::Broken));
         let (url, _) = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\n\r\nhello".to_vec()).await;
         assert_eq!(get(&url, &dir.join("c"), 100, |_| ()).await, Err(Fault::Untrusted));
+        // The same without a byte, though an earlier try left some.
+        std::fs::write(dir.join("left"), "some").unwrap();
+        let (url, _) = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\nConnection: close\r\n\r\n".to_vec()).await;
+        assert_eq!(get(&url, &dir.join("left"), 100, |_| ()).await, Err(Fault::Silent));
         // Nobody listens there any more.
         let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/", door.local_addr().unwrap());

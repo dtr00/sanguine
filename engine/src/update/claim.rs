@@ -1,5 +1,5 @@
 //! One update at a time, among all the Sanguines that are open and the helper of one that has ended. Whoever wants to change
-//! what an update uses, its own folder or the places beside the program, has to hold this.
+//! the download, the helper or the places beside the program has to hold this.
 //!
 //! The engine holds one lock and the helper another, which it takes before the engine ends. So there is no moment between
 //! the two in which another engine could begin. A lock goes with the program that holds it, however that ends.
@@ -33,7 +33,8 @@ impl Claim {
 
 fn lock(folder: &Path, name: &str) -> Result<Option<Claim>, Fault> {
     std::fs::create_dir_all(folder).map_err(|e| fault_of_disk(&e))?;
-    let file = File::options().create(true).append(true).open(folder.join(name)).map_err(|e| fault_of_disk(&e))?;
+    // Windows locks no file that is only appended to.
+    let file = File::options().create(true).write(true).truncate(false).open(folder.join(name)).map_err(|e| fault_of_disk(&e))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(Claim(file))),
         Err(TryLockError::WouldBlock) => Ok(None),

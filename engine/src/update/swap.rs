@@ -88,23 +88,36 @@ impl Place {
     #[cfg(any(unix, test))]
     pub fn swap(&self) -> Result<(), Fault> {
         self.forget();
-        self.trade(&self.coming(), &self.old())
+        if !self.traded(&self.coming())? {
+            return self.move_in(&self.coming(), &self.old());
+        }
+        std::fs::rename(self.coming(), self.old()).map_err(|e| {
+            let _ = platform::exchange(&self.app, &self.coming());
+            fault_of_disk(&e)
+        })
     }
 
     pub fn back(&self) -> Result<(), Fault> {
-        self.trade(&self.old(), &self.coming())?;
+        if self.traded(&self.old())? {
+            self.forget();
+            return Ok(());
+        }
+        self.move_in(&self.old(), &self.coming())?;
         let _ = std::fs::remove_dir_all(self.coming());
         Ok(())
     }
 
-    /// Has the version in `next` take the program's place, and leaves the one that was there in `last`.
-    fn trade(&self, next: &Path, last: &Path) -> Result<(), Fault> {
+    /// Has the program and the version in `next` change places in one step. Answers whether the disk can do that.
+    fn traded(&self, next: &Path) -> Result<bool, Fault> {
         match platform::exchange(&self.app, next) {
-            // One that stays where `next` was does no harm: `tidy` clears it away.
-            Ok(()) => return std::fs::rename(next, last).map_err(|e| fault_of_disk(&e)),
-            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {}
-            Err(e) => return Err(fault_of_disk(&e)),
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(false),
+            Err(e) => Err(fault_of_disk(&e)),
         }
+    }
+
+    /// Moves the program to `last` and the version in `next` to where it was.
+    fn move_in(&self, next: &Path, last: &Path) -> Result<(), Fault> {
         std::fs::rename(&self.app, last).map_err(|e| fault_of_disk(&e))?;
         std::fs::rename(next, &self.app).map_err(|e| {
             let _ = std::fs::rename(last, &self.app);
@@ -216,6 +229,31 @@ mod tests {
             assert_eq!((is(&p.app), p.old().exists(), p.coming().exists()), (left.into(), false, false));
             assert!(!p.part().exists());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_swap_that_fails_late_leaves_the_old_version_in_place() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let p = place("late", true);
+        // An older one that can't be cleared away.
+        let stuck = p.old().join("stuck");
+        std::fs::create_dir_all(stuck.join("in")).unwrap();
+        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o500)).unwrap();
+        assert!(p.swap().is_err());
+        assert_eq!((is(&p.app), is(&p.coming())), ("old".into(), "new".into()));
+        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!((p.swap(), is(&p.app)), (Ok(()), "new".into()));
+    }
+
+    /// Without the one step, as on Windows and on some disks.
+    #[test]
+    fn two_names_change_one_after_the_other() {
+        let p = place("names", true);
+        assert_eq!(p.move_in(&p.coming(), &p.old()), Ok(()));
+        assert_eq!((is(&p.app), is(&p.old())), ("new".into(), "old".into()));
+        assert!(p.move_in(&p.coming(), &p.part()).is_err());
+        assert_eq!(is(&p.app), "new");
     }
 
     /// The disks of the computers these tests run on can all do it.

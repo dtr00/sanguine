@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::Fault;
 
-/// The largest notice that is read. The release is stopped when it makes a larger one.
+/// The largest notice that is read.
 pub const MOST: usize = 32 << 10;
 
 #[derive(Debug, Clone, Deserialize)]

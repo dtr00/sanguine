@@ -59,11 +59,8 @@ pub async fn start(folder: &Path, place: &Place, version: &str, music: &Path) ->
     }
     let log = std::fs::File::create(folder.join("update.log")).map_err(bad)?;
     let mut child = run.arg(ARGUMENT).arg(&orders).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log).spawn().map_err(bad)?;
-    let mut said = [0];
-    let there = match child.stdout.as_mut() {
-        Some(out) => tokio::time::timeout(COMES_WITHIN, tokio::io::AsyncReadExt::read_exact(out, &mut said)).await,
-        None => return Err(Fault::Unknown),
-    };
+    let mut out = child.stdout.take().expect("it was asked for");
+    let there = tokio::time::timeout(COMES_WITHIN, tokio::io::AsyncReadExt::read_u8(&mut out)).await;
     if !matches!(there, Ok(Ok(_))) {
         log::warn!("update: the helper didn't come: {there:?}");
         let _ = child.kill().await;
@@ -132,6 +129,11 @@ pub fn sign(folder: &Path, version: &str) {
     if folder.is_dir() {
         let _ = std::fs::write(folder.join("started"), version);
     }
+}
+
+/// Clears away the helper of an update that is over.
+pub fn tidy(folder: &Path) {
+    let _ = std::fs::remove_dir_all(folder.join("helper"));
 }
 
 /// How the last update ended, if it didn't work out. Said once.

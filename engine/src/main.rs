@@ -462,6 +462,8 @@ async fn main() {
         tell(Tell::Devices { list: platform::desktop::devices().await });
     });
     tell(Tell::Player { player: lock(&shared.player).clone() });
+    // Before anything that asks for work, which would come to nothing.
+    open_work(&shared);
     update::begin(&shared);
     tokio::spawn(update::watch(shared.clone()));
     #[cfg(feature = "update-rehearsal")]
@@ -474,7 +476,6 @@ async fn main() {
     if std::env::var_os("SANGUINE_NO_SOUND").is_none() && std::env::var_os("SANGUINE_NO_MEDIA_KEYS").is_none() {
         platform::media::start(shared.news.subscribe(), keys);
     }
-    open_work(&shared);
     let ending = Ending;
     part_with_free_accounts();
     // Said before anyone logs in, so the key can be fetched while the library is.

@@ -26,7 +26,7 @@ struct Handover {
 /// Writes down what plays, or is paused, on this computer. Music on another device goes on there without us.
 pub fn give(shared: &Shared, file: &Path, now_ms: u64) {
     let _ = std::fs::remove_file(file);
-    // A player that sleeps here is none of the other device's business.
+    // The music is there, so what a player that sleeps here still holds must not start.
     if others::elsewhere(shared) {
         return;
     }
@@ -126,6 +126,18 @@ mod tests {
             // Only once.
             assert!(!f.exists());
         }
+    }
+
+    /// The request to go on has to find somebody to do it, or the song would load for ever.
+    #[tokio::test]
+    async fn what_played_wakes_the_player() {
+        let (new, f) = (engine(), file("wakes"));
+        give(&busy(Status::Playing), &f, NOW);
+        crate::open_work(&new);
+        take(&new, &f, NOW);
+        let mut asleep = new.asleep.subscribe();
+        let woken = tokio::time::timeout(std::time::Duration::from_secs(5), asleep.wait_for(|asleep| !asleep)).await;
+        assert!(woken.is_ok());
     }
 
     #[test]

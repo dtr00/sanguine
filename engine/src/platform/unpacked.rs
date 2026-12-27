@@ -33,8 +33,8 @@ async fn unpack(place: &Place, file: &Path, part: &Path) -> Result<(), Fault> {
     if !ended.status.success() || !whole {
         let said = String::from_utf8_lossy(&ended.stderr).trim().to_owned();
         log::warn!("update: it couldn't be unpacked: {said}");
-        // It was proven to be ours, so what is missing is most likely room.
-        return Err(if said.contains("ermission") { Fault::Locked } else { Fault::Full });
+        // It was proven to be ours and the folder can be written to, so what is missing is most likely room.
+        return Err(Fault::Full);
     }
     // Names reach the disk before what is in the files may, and the power can go at any time.
     settle(&app).and_then(|()| std::fs::rename(app, place.coming())).map_err(|e| fault_of_disk(&e))
