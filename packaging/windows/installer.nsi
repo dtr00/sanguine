@@ -29,7 +29,6 @@ VIAddVersionKey LegalCopyright ""
 !define MUI_UNICON "sanguine.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "installer.bmp"
 !define MUI_WELCOMEFINISHPAGE_BITMAP_STRETCH FitControl
-!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "Sanguine is installed"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Sanguine is installed"
 !define MUI_FINISHPAGE_TEXT "You can open it from the Start menu."
@@ -154,6 +153,8 @@ FunctionEnd
 
 ; When Windows can't write a file, NSIS ends the run by itself.
 Function .onInstFailed
+  ; Windows deletes no folder that this program works in.
+  SetOutPath "$PROFILE"
   RMDir /r "$INSTDIR.new"
 FunctionEnd
 
