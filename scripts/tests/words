@@ -1,0 +1,7 @@
+#!/bin/sh
+# Checks that nothing the window says ends in dots: a spinner beside it already says that it goes on.
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+if grep -rnE '(\.\.\.|…)"' "$here/app" --include='*.blood' --exclude-dir=tests --exclude-dir=dev; then
+  echo "These end in dots." >&2; exit 1
+fi
+echo "No words end in dots."

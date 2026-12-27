@@ -1,0 +1,42 @@
+namespace sanguine
+
+fn newer(step: sanguine.player.UpdateStep) -> App {
+    let s = real()
+    s.update = sanguine.player.Update { step, version: "0.1.1" }
+    s
+}
+
+test "the update button is there only for a newer version, beside the profile, and never over the search" {
+    for frame in [ui.FrameState { drawn_by_app: true }, ui.FrameState { titled: true }, ui.FrameState { lights: true }] {
+        for width in [OPEN_W, LEAST_W] {
+            for step in [sanguine.player.UpdateStep.None, .Found, .Downloading, .Restarting, .Failed] {
+                let s = newer(step)
+                s.frame = frame
+                let sh = ui.FakeShell {}
+                let w = ui.Scene.open<Msg>(256, width, LEAST_H)
+                let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+                let at = w.rect_of(update_id())
+                if step is .None { assert at is .None; continue }
+                let .Some(b) = at else { assert false; return }
+                let .Some(face) = w.rect_of(profile_id()) else { assert false; return }
+                let .Some(find) = w.rect_of(search_id()) else { assert false; return }
+                assert b.x + b.w + 4.0 == face.x && b.x >= find.x + find.w
+            }
+        }
+    }
+}
+
+test "a click on the update button asks for the update once, and again only after it failed" {
+    let s = newer(.Found)
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let .Some(b) = w.rect_of(update_id()) else { assert false; return }
+    for _ in 0..2 { press(mut w, mut s, b.x + 9.0, b.y + 9.0) }
+    assert s.asks == [sanguine.player.Ask.Update] && s.update.step == .Downloading
+    s.update.step = .Failed
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    press(mut w, mut s, b.x + 9.0, b.y + 9.0)
+    assert s.asks.len() == 2
+}

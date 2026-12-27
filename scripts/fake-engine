@@ -254,6 +254,10 @@ let quality = 0, set = { normalize: true, level: "normal", device: "", device_na
 const sound = () => JSON.stringify([set.normalize && set.level, set.device, set.exclusive, set.full_volume, set.cache_mb]), settings = (applying = false) => say({ t: "settings", settings: set, waiting: !applying && p.status === "playing" && sound() !== heard, applying, volume_fixed: p.status === "playing" ? fixed : set.full_volume });
 const computer = () => say({ t: "computer", version: "0.1.0", look: process.env.FAKE_LOOK || "dark", offset: -new Date().getTimezoneOffset(), at_login: login, notifies: true });
 heard = sound(); settings(); computer();
+// FAKE_UPDATE is how far a newer version is: found, downloading, restarting or failed. Fetching it takes FAKE_UPDATE_MS=n (2000).
+const newer = (step, part = 0) => say({ t: "update", step, version: "0.1.1", part });
+if (process.env.FAKE_UPDATE) newer(process.env.FAKE_UPDATE, 42);
+const fetch_newer = () => { let n = 0; const go = setInterval(() => { n += 5; if (n < 100) return newer("downloading", n); clearInterval(go); newer("restarting"); }, (+process.env.FAKE_UPDATE_MS || 2000) / 20); };
 const more = ["Late Night Drive", "Focus", "Gym", "Sunday Morning", "Road Trip", "Rainy Day", "Dinner With Friends", "Throwbacks", "New Finds", "Sleep"];
 let library = ["Morning", "Someone Else's Mix", "Discover Weekly", ...Array.from({ length: +process.env.FAKE_LISTS || 0 }, (_, i) => more[i % 10] + (i < 10 ? "" : " " + (i / 10 + 1 | 0)))].map((name, i) => ({ id: "spotify:playlist:" + i, name, cover: cover(i * 2), shown: i > 0, mine: i === 0 || (!!process.env.FAKE_MINE && i > 2), for_you: i === 2, owner: i === 0 || (process.env.FAKE_MINE && i > 2) ? "me" : i === 2 ? "spotify" : "x81k" })).map((l, i) => (l.mine ? { ...l, public: i % 2 === 1 } : l));
 // Whether someone else's playlist is public: yes, no, and not to be had, in turn. Of the account's own the library says it, and of Spotify's nobody.
@@ -469,6 +473,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (l) => 
   else if (a.do === "pause" || a.do === "resume") { p.position_ms = here(); p.at_ms = Date.now(); p.status = a.do === "pause" ? "paused" : "playing"; tell(); }
   else if (a.do === "seek") { p.position_ms = a.ms; p.at_ms = Date.now(); tell(); }
   else if (a.do === "volume") { p.volume = a.percent; tell(); } else if (a.do === "shuffle") { const n = (s) => (a.on ? +s.uid.slice(1) * 7919 % 1009 : +s.uid.slice(1)); p.shuffle = a.on; tell(); queue.push(...queue.splice(at + 1).sort((x, y) => n(x) - n(y))); tellQueue(); } else if (a.do === "repeat") { p.repeat = "off"; tell(); setTimeout(() => { p.repeat = a.mode; tell(); }, 70); }
+  else if (a.do === "update") fetch_newer();
   else if (a.do === "sign_out") { stop(); forget(); account("out"); } else if (a.do === "connect") connect();
   else if (a.do === "soloist_key") setTimeout(() => { keyless = a.key === "wrong"; say({ t: "sound", needs_key: keyless, why: keyless ? "That key didn’t work. Copy it again from Spotify’s page." : "" }); }, 700);
   else if (a.do === "set") { set = a.settings; settings(); }

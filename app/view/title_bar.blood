@@ -67,8 +67,11 @@ fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
             grip(mut v)
         }
         if bare { v.spacer("find", .Fill, .Fixed { pt: TITLE_PART }) } else { find(mut v, s, k) }
-        v.row("grip_right", ui.Box { w: .Fixed { pt: side - edge - gap - buttons }, h: .Fill }) { _ => }
+        let room = side - edge - gap - buttons
+        let update = update_width(mut v, s, k, room - gap)
+        v.row("grip_right", ui.Box { w: .Fixed { pt: if update > 0.0 { room - gap - update } else { room } }, h: .Fill }) { _ => }
         grip(mut v)
+        if update > 0.0 { if bare { v.spacer("update", .Fixed { pt: update }, .Fixed { pt: TITLE_PART }) } else { update_button(mut v, s, k, update) } }
         if bare { hole(mut v, "profile") } else { profile_button(mut v, s, k) }
         if !s.frame.drawn_by_app { return }
         if part == .Behind {

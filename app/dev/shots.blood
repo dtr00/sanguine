@@ -663,6 +663,7 @@ pub fn main() -> u8 {
             real.view_h = sanguine.OPEN_H
         }
         ok = toast_shots(dir) && ok
+        ok = update_shots(dir) && ok
         ok = login_shots(dir) && ok
         ok = compact_shots(dir) && ok
         ok = barred_shots(dir) && ok
@@ -707,6 +708,31 @@ pub fn main() -> u8 {
         }
         if ok { 0 } else { 1 }
     }
+}
+
+/// The button for a newer version in each of its states, in every system's title bar, in the usual and the smallest window.
+fn update_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    for system in ["linux", "windows", "macos"] {
+        for (name, step) in [("rest", sanguine.player.UpdateStep.Found), ("hover", .Found), ("keys", .Found), ("downloading", .Downloading), ("restarting", .Restarting), ("failed", .Failed)] {
+            for look in ["", "-light"] {
+                for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
+                    let s = sanguine.dev.made_up.app()
+                    s.inter = true
+                    s.dark = look == ""
+                    s.set_account("in", "", "")
+                    s.me_name = "Ann Lee"
+                    s.frame = ui.FrameState { drawn_by_app: system == "linux", titled: system == "windows", lights: system == "macos" }
+                    s.view_w = w
+                    s.view_h = h
+                    s.update = sanguine.player.Update { step, version: "0.1.1", part: 42 }
+                    let did: Vec<ui.Input> = if name == "keys" { [.Focus { id: sanguine.update_id() }] } else if name == "hover" { [.Move { x: w - (if system == "linux" { 175.0 } else { 70.0 }), y: 24.0 }] } else { [] }
+                    ok = shot_after(s, std.path.join(dir, "update-$system-$name$size$look.png"), w, h, .Scale1x, did) && ok
+                }
+            }
+        }
+    }
+    ok
 }
 
 /// Toasts at rest and spread: one, two, three and five, what went wrong, long words, over the login screen, and in the smallest

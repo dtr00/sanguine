@@ -90,9 +90,20 @@ pub fn AtLogin.word(a: AtLogin) -> str { match a { .No => "no", .Minimized => "m
 @derive(Eq, Show)
 pub struct Computer { pub version: str = "", pub offset: i64 = 0, pub at_login: Option<AtLogin> = .None, pub notifies: bool = false }
 
+/// How far a newer version of Sanguine is: nothing known of one, there to be had, on its way, taking this one's place, or
+/// not to be had just now.
+@derive(Copy, Eq, Show)
+pub enum UpdateStep { None, Found, Downloading, Restarting, Failed }
+
+/// `part` is how much of it has come, in hundredths.
+@derive(Eq, Show)
+pub struct Update { pub step: UpdateStep = .None, pub version: str = "", pub part: u64 = 0 }
+
 /// What the window asks the engine to do.
 @derive(Eq, Show)
 pub enum Ask {
+    /// Fetches the newer version that was found and puts it in this one's place.
+    Update
     Connect
     SignOut
     Load { id: str }
@@ -245,6 +256,7 @@ pub fn Ask.encode(a: Ask) -> str {
     match a {
         .Connect => object("connect", [])
         .SignOut => object("sign_out", [])
+        .Update => object("update", [])
         .Load(id) => object("load", [("id", std.json.encode(id))])
         .Guess(id) => object("guess", [("id", std.json.encode(id))])
         .Warm { ids, seen, front, open, held } => object("warm", [("ids", std.json.encode(ids)), ("seen", "$seen"), ("front", "$front"), ("open", std.json.encode(open)), ("held", std.json.encode(held))])

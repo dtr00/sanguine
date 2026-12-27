@@ -624,6 +624,12 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.log_out()
         }
         .Open(i) => { if i < s.library.playlists.len() { s.open_new(i) } }
+        .UpdateSanguine => {
+            if !s.update.waits_for_click() { return }
+            s.update.step = .Downloading
+            s.update.part = 0
+            s.asks.push(.Update)
+        }
         .GoHome => { s.bar_held = false; s.go_home() }
         .Visit { id, name, cover } => {
             let i = s.reach(id, name, cover)

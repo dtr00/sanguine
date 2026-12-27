@@ -125,6 +125,8 @@ pub enum Msg {
     Open { playlist: u64 }
     /// Opens the home page.
     GoHome
+    /// Puts the newer version in this one's place.
+    UpdateSanguine
     /// Open an album or artist by address.
     Visit { id: str, name: str, cover: str }
     /// Opens the album `id` where its song `song` is.
@@ -719,6 +721,7 @@ pub struct App {
     pub others: Others = Others {}
     pub watches_others: bool = false
     pub computer: sanguine.player.Computer = sanguine.player.Computer {}
+    pub update: sanguine.player.Update = sanguine.player.Update {}
     pub devices: Vec<sanguine.player.Device> = []
     /// How much room saved songs and pictures take, in bytes, once the engine has looked.
     pub stored: Option<u64> = .None

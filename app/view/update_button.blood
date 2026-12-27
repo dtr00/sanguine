@@ -1,0 +1,63 @@
+/// The button left of the profile picture that is there only when a newer Sanguine is. It keeps its width from one state
+/// to the next, and is only an icon where the bar has no room for its words.
+namespace sanguine
+
+/// Whether a click does something: one is there, or the last try failed.
+pub fn sanguine.player.Update.waits_for_click(u: sanguine.player.Update) -> bool { u.step is .Found | .Failed }
+
+pub fn sanguine.player.Update.words(u: sanguine.player.Update) -> str {
+    match u.step {
+        .None => ""
+        .Found => "Update available"
+        .Downloading => "Downloading ${u.part}%"
+        .Restarting => "Restarting"
+        .Failed => "Try update again"
+    }
+}
+
+/// The longest that the button says.
+const UPDATE_LONGEST: [str; 3] = ["Update available", "Downloading 100%", "Try update again"];
+
+/// How wide the button is with `room` for it, or 0 when there is none.
+fn update_width(mut v: ui.View<Msg>, s: App, k: Look, room: f32) -> f32 {
+    if s.update.step is .None { return 0.0 }
+    let words: f32 = 0.0
+    for t in UPDATE_LONGEST { words = std.f32.max(words, snug(mut v, t, k.strong)) }
+    let whole = words + ICON + ICON_GAP + 2.0 * BUTTON_PAD
+    if whole <= room { whole } else { TITLE_PART }
+}
+
+fn update_button(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
+    let (words, waits) = (s.update.words(), s.update.waits_for_click())
+    let (plain, small) = (v.lookup_style(k.outline), width == TITLE_PART)
+    let st = v.style(ui.Style {
+        corners: .Capsule, pad: ui.Insets.zero()
+        hover_bg: if waits { .Some(k.c.pressed) } else { plain.bg }, pressed_bg: if waits { .Some(k.c.input) } else { plain.bg }
+        hover_border: if waits { .Some(k.c.muted_foreground) } else { plain.border }, ..plain
+    })
+    v.row("update", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: TITLE_PART }, gap: ICON_GAP, align: .Center, justify: .Center, style: st }) { mut v =>
+        match s.update.step {
+            .Downloading => progress_ring(mut v, k, s.update.part)
+            .Restarting => spinner(mut v, "sign", k.c.foreground)
+            .Failed => icon(mut v, "sign", .Again, ICON, k.c.destructive)
+            _ => icon(mut v, "sign", .Download, ICON, k.c.primary_icon)
+        }
+        if !small { v.text_box("t", words, .Fixed { pt: snug(mut v, words, k.strong) }, .Hug, if waits { k.strong } else { k.quiet_strong }) }
+    }
+    if waits { v.on_click(.UpdateSanguine) }
+    v.describe(if waits { 0 } else { ui.DISABLED }, words)
+}
+
+/// A ring that fills as the download comes.
+fn progress_ring(mut v: ui.View<Msg>, k: Look, part: u64) {
+    v.canvas("sign", ui.Size { w: ICON, h: ICON }) { mut c, _ =>
+        let mid = ui.canvas.Pt.new(ICON / 2.0, ICON / 2.0)
+        c.arc(mid, UPDATE_RING, 0.0, ui.motion.TAU, ui.canvas.StrokeStyle { width: 2.0, ink: k.c.input })
+        if part > 0 { c.arc(mid, UPDATE_RING, -ui.motion.TAU / 4.0, ui.motion.TAU * (part.to_f32() / 100.0 - 0.25), ui.canvas.StrokeStyle { width: 2.0, ink: k.c.primary_icon, caps: ui.CAP_ROUND }) }
+    }
+    v.decorative()
+}
+
+const UPDATE_RING: f32 = 6.0
+
+pub fn update_id() -> ui.Id { ui.key("root").child("title").child("update") }
