@@ -172,7 +172,7 @@ fn header_buttons(mut v: ui.View<Msg>, s: App, k: Look, head: Header, left: f32)
     }
 }
 
-/// After the triangle, which ends further from the words than other icons do.
+/// A little less than in other buttons: the triangle narrows to a tip, so the words look further away from it.
 const PLAY_GAP: f32 = BUTTON_GAP - 1.0;
 
 /// Plays what is on the page from its first song that may play, or once that is here.

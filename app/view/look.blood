@@ -2,7 +2,7 @@
 /// and corners are 7, 9, 11 or 15 points as a part gets larger.
 namespace sanguine
 
-/// The gap between an icon and the words beside it, in a row of a list or in a field.
+/// The gap between an icon and the words beside it, in a row of a list, in a field, and beside the logo.
 const ICON_GAP: f32 = 9.0
 /// The same in a button, in a toast, and after a spinner.
 const BUTTON_GAP: f32 = 7.0
