@@ -111,7 +111,9 @@ fn shelf(section: &Value) -> Option<Shelf> {
 fn thing(data: &Value) -> Option<Thing> {
     let mut by_uri = "";
     let (name, by, pictures) = match text(&data["__typename"]) {
-        "Playlist" if data["format"] == "liked-songs" => return Some(Thing { id: "liked".into(), name: "Liked Songs".into(), by: "Playlist".into(), cover: String::new(), ..Default::default() }),
+        "Playlist" if data["format"] == "liked-songs" => {
+            return Some(Thing { id: "liked".into(), name: "Liked Songs".into(), by: "Playlist".into(), cover: String::new(), ..Default::default() });
+        }
         "Playlist" => {
             let about = without_links(text(&data["description"]));
             (text(&data["name"]), if about.is_empty() { "Playlist".into() } else { about }, &data["images"]["items"][0]["sources"])
@@ -175,10 +177,19 @@ mod tests {
             section("HomeFeedBaselineSectionData", "", "", vec![album]),
         ];
         let shelves = read(&json!({ "data": { "home": { "sectionContainer": { "sections": { "items": items } } } } }));
-        assert_eq!(shelves.iter().map(|s| (s.key.as_str(), s.title.as_str())).collect::<Vec<_>>(), [("shortcuts", ""), ("made", "Conçu pour Ann"), ("recent", "Écoutés récemment"), ("abc", "Le meilleur")]);
+        assert_eq!(
+            shelves.iter().map(|s| (s.key.as_str(), s.title.as_str())).collect::<Vec<_>>(),
+            [("shortcuts", ""), ("made", "Conçu pour Ann"), ("recent", "Écoutés récemment"), ("abc", "Le meilleur")]
+        );
         assert_eq!((shelves[0].things[0].id.as_str(), shelves[0].things.len()), ("liked", 1));
-        assert_eq!(shelves[1].things[0], Thing { id: "spotify:playlist:m".into(), name: "Mix".into(), by: "Ann, Bob and more".into(), cover: "https://p/m".into(), ..Default::default() });
-        assert_eq!((shelves[2].things[0].by.as_str(), shelves[2].things[0].by_uri.as_str(), shelves[2].things[0].cover.as_str()), ("Ann, Bob", "spotify:artist:ann", "right"));
+        assert_eq!(
+            shelves[1].things[0],
+            Thing { id: "spotify:playlist:m".into(), name: "Mix".into(), by: "Ann, Bob and more".into(), cover: "https://p/m".into(), ..Default::default() }
+        );
+        assert_eq!(
+            (shelves[2].things[0].by.as_str(), shelves[2].things[0].by_uri.as_str(), shelves[2].things[0].cover.as_str()),
+            ("Ann, Bob", "spotify:artist:ann", "right")
+        );
         assert_eq!((shelves[2].things[1].by.as_str(), shelves[2].things[1].cover.as_str()), ("Artist", ""));
     }
 

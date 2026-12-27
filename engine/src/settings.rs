@@ -37,7 +37,19 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { normalize: true, level: "normal".into(), device: String::new(), device_name: String::new(), exclusive: false, full_volume: false, cache_mb: 1024, notify: false, autoplay: true, explicit: true, publish: false }
+        Settings {
+            normalize: true,
+            level: "normal".into(),
+            device: String::new(),
+            device_name: String::new(),
+            exclusive: false,
+            full_volume: false,
+            cache_mb: 1024,
+            notify: false,
+            autoplay: true,
+            explicit: true,
+            publish: false,
+        }
     }
 }
 
@@ -83,7 +95,8 @@ impl Settings {
     /// Whether Soloist would do the same with either.
     fn sounds_like(&self, other: &Settings) -> bool {
         let level = |s: &Settings| s.normalize.then(|| s.level.clone());
-        level(self) == level(other) && (&self.device, self.exclusive, self.full_volume, self.cache_mb) == (&other.device, other.exclusive, other.full_volume, other.cache_mb)
+        level(self) == level(other)
+            && (&self.device, self.exclusive, self.full_volume, self.cache_mb) == (&other.device, other.exclusive, other.full_volume, other.cache_mb)
     }
 }
 
@@ -271,7 +284,11 @@ mod tests {
     fn only_what_changes_the_sound_waits() {
         let s = Settings::default();
         assert!(s.sounds_like(&Settings { notify: true, publish: true, device_name: "x".into(), ..s.clone() }));
-        assert!(!s.sounds_like(&Settings { cache_mb: 500, ..s.clone() }) && !s.sounds_like(&Settings { exclusive: true, ..s.clone() }) && !s.sounds_like(&Settings { full_volume: true, ..s.clone() }));
+        assert!(
+            !s.sounds_like(&Settings { cache_mb: 500, ..s.clone() })
+                && !s.sounds_like(&Settings { exclusive: true, ..s.clone() })
+                && !s.sounds_like(&Settings { full_volume: true, ..s.clone() })
+        );
         let off = Settings { normalize: false, ..s.clone() };
         assert!(off.sounds_like(&Settings { level: "loud".into(), ..off.clone() }) && !off.sounds_like(&s));
     }

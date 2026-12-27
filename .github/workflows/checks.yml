@@ -1,0 +1,93 @@
+# Checks every pull request, and `main` after each merge.
+#
+# It runs code from strangers' pull requests, so it can only read, has no secrets and pins what it downloads. Keep it on
+# `pull_request`, never `pull_request_target`.
+name: Checks
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: "0.0.23"
+  BLOOD_INSTALLER_SHA256: efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
+  RUSTUP_TOOLCHAIN: "1.99.0"
+
+jobs:
+  lint:
+    name: Lint
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Blood
+        run: &blood |
+          curl -fsSLO "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          echo "$BLOOD_INSTALLER_SHA256  install.sh" | sha256sum --check
+          sh install.sh --version "$BLOOD_VERSION"
+          rm install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          cd app && "$HOME/.blood/bin/blood" pkg fetch
+      - name: Lint
+        run: scripts/lint
+
+  engine:
+    name: Engine tests
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Let a test make a network of its own, which Ubuntu forbids
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Test
+        run: scripts/test engine
+
+  window:
+    name: Window tests
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BLOOD_CC: clang-19
+      # Some tests press everywhere in the window, for which these computers need longer than the usual 30 seconds.
+      BLOOD_TEST_TIMEOUT_MS: "120000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Libraries the window needs, and fonts for letters of every script
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev \
+            fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+      - name: Blood
+        run: *blood
+      - name: Test
+        run: scripts/test window

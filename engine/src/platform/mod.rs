@@ -72,7 +72,10 @@ impl Card {
 pub fn cards() -> Vec<Card> {
     let address = |at: *const libc::sockaddr| {
         // SAFETY: the system says which kind it is, and only this kind is read as such.
-        unsafe { (!at.is_null() && i32::from((*at).sa_family) == libc::AF_INET).then(|| std::net::Ipv4Addr::from(u32::from_be((*at.cast::<libc::sockaddr_in>()).sin_addr.s_addr))) }
+        unsafe {
+            (!at.is_null() && i32::from((*at).sa_family) == libc::AF_INET)
+                .then(|| std::net::Ipv4Addr::from(u32::from_be((*at.cast::<libc::sockaddr_in>()).sin_addr.s_addr)))
+        }
     };
     let (mut out, mut first) = (Vec::new(), std::ptr::null_mut());
     // SAFETY: the list is the system's own, read before it is given back.
@@ -83,7 +86,10 @@ pub fn cards() -> Vec<Card> {
         let mut one = first;
         while let Some(card) = one.as_ref() {
             let is = |flag: libc::c_int| card.ifa_flags as libc::c_int & flag != 0;
-            if is(libc::IFF_UP) && is(libc::IFF_MULTICAST) && !is(libc::IFF_LOOPBACK) && !is(libc::IFF_POINTOPOINT)
+            if is(libc::IFF_UP)
+                && is(libc::IFF_MULTICAST)
+                && !is(libc::IFF_LOOPBACK)
+                && !is(libc::IFF_POINTOPOINT)
                 && let (Some(address), Some(mask)) = (address(card.ifa_addr), address(card.ifa_netmask))
             {
                 out.push(Card { address, mask });
@@ -102,14 +108,17 @@ pub fn cards() -> Vec<Card> {
     use std::net::{SocketAddr, ToSocketAddrs};
     let Some(name) = std::env::var_os("COMPUTERNAME").and_then(|n| n.into_string().ok()) else { return Vec::new() };
     let all = (name.as_str(), 0).to_socket_addrs().map(Iterator::collect::<Vec<_>>).unwrap_or_default();
-    all.into_iter().filter_map(|a| if let SocketAddr::V4(a) = a { Some(*a.ip()) } else { None }).map(|address| {
-        let mask = match address.octets() {
-            [10, ..] => [255, 0, 0, 0],
-            [172, ..] => [255, 240, 0, 0],
-            _ => [255, 255, 0, 0],
-        };
-        Card { address, mask: mask.into() }
-    }).collect()
+    all.into_iter()
+        .filter_map(|a| if let SocketAddr::V4(a) = a { Some(*a.ip()) } else { None })
+        .map(|address| {
+            let mask = match address.octets() {
+                [10, ..] => [255, 0, 0, 0],
+                [172, ..] => [255, 240, 0, 0],
+                _ => [255, 255, 0, 0],
+            };
+            Card { address, mask: mask.into() }
+        })
+        .collect()
 }
 
 /// The player's program, as its file is called here.

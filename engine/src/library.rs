@@ -10,12 +10,13 @@ use librespot_protocol::extension_kind::ExtensionKind;
 use librespot_protocol::metadata::{self, album::Type, image::Size};
 use librespot_protocol::playlist_permission::{Permission, PermissionLevel};
 use librespot_protocol::playlist4_external::{
-    Add, ChangeInfo, CreateListReply, Delta, Item, ListAttributes, ListAttributesPartialState, ListChanges, Mov, Op, OpList, Rem, SelectedListContent, UpdateListAttributes, op,
+    Add, ChangeInfo, CreateListReply, Delta, Item, ListAttributes, ListAttributesPartialState, ListChanges, Mov, Op, OpList, Rem, SelectedListContent,
+    UpdateListAttributes, op,
 };
 use protobuf::{Enum as _, EnumOrUnknown, Message as _};
 
-use crate::{budget, now_ms};
 use crate::protocol::{Album, Maker, Me, Playlist, Song, Thing};
+use crate::{budget, now_ms};
 
 pub type Fail = Box<dyn std::error::Error + Send + Sync>;
 
@@ -116,7 +117,11 @@ pub async fn person(session: &Session, address: &str) -> Result<(Me, Vec<Thing>,
 fn public_lists(profile: &serde_json::Value) -> Vec<Thing> {
     let lists = profile["public_playlists"].as_array().map_or(&[][..], Vec::as_slice);
     let text = |list: &serde_json::Value, key: &str| list[key].as_str().unwrap_or_default().to_string();
-    lists.iter().filter(|l| playlist_id(&text(l, "uri")).is_ok()).map(|l| Thing { id: text(l, "uri"), name: text(l, "name"), by: "Playlist".into(), cover: image_url(&text(l, "image_url")), ..Default::default() }).collect()
+    lists
+        .iter()
+        .filter(|l| playlist_id(&text(l, "uri")).is_ok())
+        .map(|l| Thing { id: text(l, "uri"), name: text(l, "name"), by: "Playlist".into(), cover: image_url(&text(l, "image_url")), ..Default::default() })
+        .collect()
 }
 
 /// The picture of the person or artist at `address`, if they have one.
@@ -258,7 +263,14 @@ pub async fn about(session: &Session, id: &str) -> Result<Playlist, Fail> {
 
 fn read_about(list: &SelectedListContent, id: &str, user: &str) -> Playlist {
     let owner = list.owner_username();
-    Playlist { id: id.into(), name: list.attributes.name().into(), cover: playlist_cover(&list.attributes), mine: owner == user, owner: owner.into(), ..Default::default() }
+    Playlist {
+        id: id.into(),
+        name: list.attributes.name().into(),
+        cover: playlist_cover(&list.attributes),
+        mine: owner == user,
+        owner: owner.into(),
+        ..Default::default()
+    }
 }
 
 /// Why it isn't known whether a playlist is public. Says nothing about which.
@@ -485,7 +497,8 @@ impl RowList {
         let mut runs: Vec<Run> = Vec::new();
         for (n, at) in places.iter().enumerate() {
             let uri = self.0[*at].to_string();
-            if n > 0 && places[n - 1] + 1 == *at
+            if n > 0
+                && places[n - 1] + 1 == *at
                 && let Some(run) = runs.last_mut()
             {
                 run.uris.push(uri);
@@ -501,10 +514,13 @@ impl RowList {
     /// Where `runs` go in the list as it is now, each at the place it then has: before the row it was before, or if that is
     /// gone too, as far down as it was.
     pub fn put_back(&self, runs: &[Run]) -> Vec<(usize, String)> {
-        let mut spots: Vec<(usize, &Run)> = runs.iter().map(|run| {
-            let next = run.before.as_ref().map(|name| self.places(std::slice::from_ref(name)).map(|p| p[0]));
-            (next.map_or(self.len(), |p| p.unwrap_or(run.at.min(self.len()))), run)
-        }).collect();
+        let mut spots: Vec<(usize, &Run)> = runs
+            .iter()
+            .map(|run| {
+                let next = run.before.as_ref().map(|name| self.places(std::slice::from_ref(name)).map(|p| p[0]));
+                (next.map_or(self.len(), |p| p.unwrap_or(run.at.min(self.len()))), run)
+            })
+            .collect();
         spots.sort_by_key(|s| s.0);
         let mut out = Vec::new();
         for (spot, run) in spots {
@@ -574,17 +590,32 @@ pub enum Edit {
     /// Songs added at the end.
     Add(Vec<String>),
     /// A song added just before a row, or at the end when `before` is empty or no longer there.
-    Insert { uri: String, before: String, before_copy: u32 },
+    Insert {
+        uri: String,
+        before: String,
+        before_copy: u32,
+    },
     /// The `copy`-th row holding `uri` taken out.
-    Remove { uri: String, copy: u32 },
+    Remove {
+        uri: String,
+        copy: u32,
+    },
     /// A song in the playlist or not: added at the end unless it is there, or every row holding it taken out.
-    Put { uri: String, on: bool },
+    Put {
+        uri: String,
+        on: bool,
+    },
     /// Rows taken out, each named as in `Remove`.
     RemoveAll(Vec<(String, u32)>),
     /// Songs added, each at the place it is to have in the end. The places go up.
     InsertAll(Vec<(usize, String)>),
     /// A row moved to just before another, or to the end when `before` is empty.
-    Move { uri: String, copy: u32, before: String, before_copy: u32 },
+    Move {
+        uri: String,
+        copy: u32,
+        before: String,
+        before_copy: u32,
+    },
     Rename(String),
 }
 
@@ -744,7 +775,11 @@ fn changes(user: &str, revision: &[u8], ops: Vec<Op>) -> ListChanges {
 fn add_op(uris: &[String], first: bool) -> Op {
     let mut add = Add::new();
     add.items = uris.iter().map(|u| item(u, true)).collect();
-    if first { add.set_add_first(true) } else { add.set_add_last(true) }
+    if first {
+        add.set_add_first(true)
+    } else {
+        add.set_add_last(true)
+    }
     let mut op = Op::new();
     op.set_kind(op::Kind::ADD);
     op.add = protobuf::MessageField::some(add);
@@ -983,9 +1018,7 @@ pub fn search_uri(q: &str) -> String {
 }
 
 pub fn percent(word: &str) -> String {
-    word.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
-        .collect()
+    word.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// What is read of a context: the songs of the pages it came with. Anything else Spotify says is passed over.
@@ -1239,7 +1272,10 @@ mod tests {
         about.set_name("One Radio".into());
         about.set_picture(vec![0xab, 0x12]);
         let found = read_about(&list, "p", "me");
-        assert_eq!(found, Playlist { id: "p".into(), name: "One Radio".into(), cover: format!("{IMAGES}ab12"), mine: false, owner: "spotify".into(), ..Default::default() });
+        assert_eq!(
+            found,
+            Playlist { id: "p".into(), name: "One Radio".into(), cover: format!("{IMAGES}ab12"), mine: false, owner: "spotify".into(), ..Default::default() }
+        );
         assert!(read_about(&list, "p", "spotify").mine);
     }
 
@@ -1274,7 +1310,8 @@ mod tests {
         assert_eq!(read(r#"{"revision":"AQ==","permission_level":"BLOCKED"}"#), Some(false));
         assert_eq!(read(r#"{"permissionLevel":"VIEWER"}"#), Some(true));
         assert_eq!(read(r#"{"permission_level":1}"#), Some(false));
-        for odd in ["", "{", "{}", "[]", "<html>", r#"{"permission_level":"SOMETHING"}"#, r#"{"permission_level":null}"#, r#"{"permission_level":99999999999}"#] {
+        for odd in ["", "{", "{}", "[]", "<html>", r#"{"permission_level":"SOMETHING"}"#, r#"{"permission_level":null}"#, r#"{"permission_level":99999999999}"#]
+        {
             assert_eq!(read(odd), None, "{odd}");
         }
         assert!(Unsaid::Refused(403).lasts() && Unsaid::Refused(404).lasts() && Unsaid::Unread.lasts());
@@ -1593,7 +1630,10 @@ mod tests {
         assert_eq!(moved("a", 0, "", 0).as_deref(), Some("baca"));
         assert_eq!(moved("a", 0, "c", 0).as_deref(), Some("baac"));
         let inserted = |uri: &str, before: &str, before_copy| after(Edit::Insert { uri: uri.into(), before: before.into(), before_copy });
-        assert_eq!((inserted("d", "a", 1).as_deref(), inserted("a", "", 0).as_deref(), inserted("d", "gone", 0).as_deref()), (Some("abdac"), Some("abaca"), Some("abacd")));
+        assert_eq!(
+            (inserted("d", "a", 1).as_deref(), inserted("a", "", 0).as_deref(), inserted("d", "gone", 0).as_deref()),
+            (Some("abdac"), Some("abaca"), Some("abacd"))
+        );
         let (ops, _) = plan(&rows, &Edit::Insert { uri: "d".into(), before: "b".into(), before_copy: 0 }).unwrap().unwrap();
         assert_eq!((ops.len(), ops[0].add.add_last(), ops[1].mov.from_index(), ops[1].mov.to_index()), (2, true, 4, 1));
         assert_eq!(after(Edit::Rename("New".into())).as_deref(), Some("abac"));
@@ -1642,7 +1682,8 @@ mod tests {
         assert_eq!((maker.by.as_str(), maker.year), ("Ann, Bob", 1999));
         assert_eq!(Some(maker.by_uri), named("artist", &[1; 16]));
         assert_eq!(read_album_maker(&metadata::Album::new()), Maker { kind: "album".into(), ..Default::default() });
-        for (kind, word) in [(Type::ALBUM, "album"), (Type::SINGLE, "single"), (Type::EP, "ep"), (Type::COMPILATION, "compilation"), (Type::AUDIOBOOK, "album")] {
+        for (kind, word) in [(Type::ALBUM, "album"), (Type::SINGLE, "single"), (Type::EP, "ep"), (Type::COMPILATION, "compilation"), (Type::AUDIOBOOK, "album")]
+        {
             a.set_type(kind);
             assert_eq!(read_album_maker(&a).kind, word);
         }
@@ -1675,7 +1716,16 @@ mod tests {
             { "uri": "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M", "name": "Mix", "image_url": "https://p/m", "followers_count": 3 },
             { "uri": "spotify:user:ann:collection", "name": "Liked" },
         ] });
-        assert_eq!(public_lists(&reply), [Thing { id: "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M".into(), name: "Mix".into(), by: "Playlist".into(), cover: "https://p/m".into(), ..Default::default() }]);
+        assert_eq!(
+            public_lists(&reply),
+            [Thing {
+                id: "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M".into(),
+                name: "Mix".into(),
+                by: "Playlist".into(),
+                cover: "https://p/m".into(),
+                ..Default::default()
+            }]
+        );
         assert!(public_lists(&serde_json::json!({ "name": "Ann" })).is_empty());
     }
 }
