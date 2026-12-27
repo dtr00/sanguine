@@ -59,3 +59,51 @@ pub mod media {
 
     pub fn start(_news: watch::Receiver<Player>, _keys: UnboundedSender<Ask>) {}
 }
+
+/// This system's name in the notice of a release, its download there, the app in that, and the programs in the app.
+pub const SYSTEM: &str = "macos-arm64";
+pub const DOWNLOAD: &str = "sanguine-macos-arm64.zip";
+pub const UNPACKED: &str = "Sanguine/Sanguine.app";
+pub const PROGRAMS: [&str; 2] = ["Contents/MacOS/sanguine", "Contents/MacOS/sanguine-engine"];
+/// What the engine needs in its own folder to run.
+pub const NEEDED_BESIDE: [&str; 0] = [];
+
+/// The app that `exe` belongs to, where it can be replaced. One opened straight from a download runs from a hidden copy that
+/// can't be.
+pub fn updatable(exe: &Path) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let app = exe.parent()?.parent()?.parent()?;
+    let is_app = app.extension().is_some_and(|e| e == "app") && exe.starts_with(app.join("Contents/MacOS"));
+    if !is_app || !cfg!(target_arch = "aarch64") || app.components().any(|c| c.as_os_str() == "AppTranslocation") {
+        return None;
+    }
+    let folder = std::ffi::CString::new(app.parent()?.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a string that ends in a zero and outlives the call.
+    let ours = unsafe { libc::access(folder.as_ptr(), libc::W_OK) } == 0;
+    ours.then(|| app.to_owned())
+}
+
+pub fn window_in(app: &Path) -> PathBuf {
+    app.join("Contents/MacOS/sanguine")
+}
+
+pub fn unpacks(file: &Path, into: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("ditto");
+    command.arg("-xk").arg(file).arg(into);
+    command
+}
+
+/// A command for a program that goes on by itself when this one ends.
+pub fn apart(program: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    command.process_group(0);
+    command
+}
+
+pub async fn replace(place: &crate::update::Place, _download: &Path) -> Result<(), crate::update::Fault> {
+    place.swap()
+}
+
+pub async fn restore(place: &crate::update::Place) -> Result<(), crate::update::Fault> {
+    place.back()
+}

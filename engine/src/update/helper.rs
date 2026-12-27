@@ -82,7 +82,7 @@ pub async fn finish(orders: &Path) {
     if up {
         ended(None);
         let _ = std::fs::remove_file(o.folder.join("barred"));
-        let _ = std::fs::remove_dir_all(place.old());
+        place.forget();
         let _ = std::fs::remove_file(o.folder.join(platform::DOWNLOAD));
         return;
     }

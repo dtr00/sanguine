@@ -27,9 +27,33 @@ impl Place {
         self.beside(".new")
     }
 
-    /// The old one, until the new one has started.
+    /// The old one, until the new one has started. Windows' installer has a use of its own for `.old`.
     pub fn old(&self) -> PathBuf {
-        self.beside(".old")
+        self.beside(if cfg!(windows) { ".before" } else { ".old" })
+    }
+
+    /// Copies the version that is there, for `back`, where something else than `swap` puts the new one in its place.
+    #[cfg(any(windows, test))]
+    pub fn keep(&self) -> Result<(), Fault> {
+        fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+            std::fs::create_dir_all(to)?;
+            for each in std::fs::read_dir(from)? {
+                let each = each?;
+                let to = to.join(each.file_name());
+                if each.file_type()?.is_dir() { copy(&each.path(), &to)? } else { std::fs::copy(each.path(), to).map(|_| ())? }
+            }
+            Ok(())
+        }
+        self.forget();
+        copy(&self.app, &self.old()).map_err(|e| {
+            self.forget();
+            fault_of_disk(&e)
+        })
+    }
+
+    /// Lets go of the old version.
+    pub fn forget(&self) {
+        let _ = std::fs::remove_dir_all(self.old());
     }
 
     /// Clears away what an update that was cut short left. Without the program itself, that is the old version, which goes back.
@@ -38,12 +62,12 @@ impl Place {
             let _ = std::fs::rename(self.old(), &self.app);
         }
         let _ = std::fs::remove_dir_all(self.new());
-        let _ = std::fs::remove_dir_all(self.old());
+        self.forget();
     }
 
     /// Puts the new version in the old one's place.
     pub fn swap(&self) -> Result<(), Fault> {
-        let _ = std::fs::remove_dir_all(self.old());
+        self.forget();
         std::fs::rename(&self.app, self.old()).map_err(|e| fault_of_disk(&e))?;
         std::fs::rename(self.new(), &self.app).map_err(|e| {
             let _ = std::fs::rename(self.old(), &self.app);
@@ -119,6 +143,14 @@ mod tests {
         assert_eq!((is(&p.app), is(&p.old()), p.new().exists()), ("new".into(), "old".into(), false));
         assert_eq!(p.back(), Ok(()));
         assert_eq!((is(&p.app), p.old().exists(), p.new().exists()), ("old".into(), false, false));
+    }
+
+    #[test]
+    fn what_an_installer_overwrote_comes_back_from_a_copy() {
+        let p = place("kept", false);
+        assert_eq!(p.keep(), Ok(()));
+        std::fs::write(p.app.join("version"), "new").unwrap();
+        assert_eq!((p.back(), is(&p.app), p.app.join("fonts").is_dir(), p.old().exists()), (Ok(()), "old".into(), true, false));
     }
 
     #[test]
