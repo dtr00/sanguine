@@ -332,20 +332,8 @@ priv fn move_tabs(mut tabs: Vec<ui.authority.Target>, d: Decl, node: u32, after:
         count += 1
     }
     if count == 0 || to == tabs.len() || to >= from && to < from + count { return }
-    // Two neighbouring runs change places when each is turned around, and then both together.
-    let (first, middle, end) = if to < from { (to + 1, from, from + count) } else { (from, from + count, to + 1) }
-    turn_tabs(mut tabs, first, middle)
-    turn_tabs(mut tabs, middle, end)
-    turn_tabs(mut tabs, first, end)
-}
-
-@budget(max_heap_allocs: 0)
-priv fn turn_tabs(mut tabs: Vec<ui.authority.Target>, from: u64, end: u64) {
-    for i in 0..(end - from) / 2 {
-        let other = tabs[end - 1 - i]
-        tabs[end - 1 - i] = tabs[from + i]
-        tabs[from + i] = other
-    }
+    let all: [ui.authority.Target] = tabs.slice_mut(0, tabs.len())
+    if to < from { all.rotate(to + 1, from, from + count) } else { all.rotate(from, from + count, to + 1) }
 }
 
 /// Seal input and command data under one stamp. No reader can see the
