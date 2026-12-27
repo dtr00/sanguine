@@ -36,7 +36,7 @@ fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
     let side = title_side(v.width())
     // The library's button is over the middle of its icons, and the logo over the page's edge beside them.
     let middle = (RAIL - TITLE_PART) / 2.0
-    let start = if s.frame.lights { std.f32.max(std.f32.round(LIGHTS * 100.0 / s.zoomed.to_f32()), middle) } else { middle }
+    let start = if s.frame.lights { std.f32.max(std.f32.round(LIGHTS / s.zoom_part()), middle) } else { middle }
     let after = start + TITLE_PART + gap
     // The system's title bar has them already. Beside a Mac's buttons there is only room for them in a wide window.
     let named = !s.frame.titled && title_side(v.width()) >= TITLE_LEAST + start - middle
