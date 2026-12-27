@@ -67,7 +67,7 @@ pub fn take(shared: &Arc<Shared>, file: &Path, now_ms: u64) {
     // Through this, as the desktop's media panel hears of it, too.
     shared.change(|p| {
         (p.status, p.track, p.at_ms) = (Status::Paused, h.nap.track.clone(), now_ms);
-        p.position_ms = h.nap.seek.unwrap_or(h.nap.position_ms);
+        p.position_ms = h.nap.position_ms;
         (p.shuffle, p.repeat, p.context) = (h.nap.shuffle, h.nap.repeat.clone(), h.context);
     });
     *lock(&shared.last_play) = h.last_play;
@@ -177,7 +177,7 @@ mod tests {
         let (old, new, f) = (engine(), engine(), file("nap"));
         *lock(&old.nap) = Some(sound::Nap {
             track: song("n"),
-            position_ms: 9_000,
+            position_ms: 12_000,
             shuffle: false,
             repeat: "off".into(),
             upcoming: Vec::new(),
