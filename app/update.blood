@@ -372,6 +372,7 @@ fn App.shut_clearing(mut s: App, mut cmds: ui.Cmds<Msg>) {
 
 fn App.shut_settings(mut s: App, mut cmds: ui.Cmds<Msg>) {
     s.settings = false
+    s.notes_here_more = 0
     s.slide = .None
     cmds.after(std.time.millis(0), .DialogDrawn)
 }
@@ -505,6 +506,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SideLeft => s.leave_side()
         .NotesDue => s.turn_notes()
+        .MoreNotes { groups, first, here, by_key } => s.unfold_notes(groups, first, here, by_key, mut cmds)
         .NameDue(wait) => { if s.names is .Waiting && wait == s.name_waits { s.names = .First } }
         .ToggleSide => s.toggle_side()
         .DragSide { dx, x, y, stage } => s.drag_side(dx, x, y, stage)

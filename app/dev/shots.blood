@@ -744,6 +744,14 @@ fn notes_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
                 s.notes_open = true
                 let over: Vec<ui.Input> = [.Move { x: w - (if size == "" { 175.0 } else { 160.0 }), y: 24.0 }]
                 ok = shot_after(s, std.path.join(dir, "notes-$name$size$look.png"), w, h, .Scale1x, over) && ok
+                if name == "full" {
+                    s.notes_more = 7
+                    s.over = .Some(.Notes)
+                    s.notes_high = 1.0
+                    ok = shot_after(s, std.path.join(dir, "notes-open$size$look.png"), w, h, .Scale1x, over) && ok
+                    s.over = .None
+                    s.notes_more = 0
+                }
                 if name == "long" { continue }
                 s.notes_open = false
                 s.update = sanguine.player.Update {}

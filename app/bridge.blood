@@ -312,6 +312,9 @@ priv fn read_list(p: std.json.Cursor) -> sanguine.library.Playlist fails { std.j
     sanguine.library.Playlist { id: p.str_or("id", "")?, name: p.str_or("name", "")?, cover: p.str_or("cover", "")?, state: .Waiting, mine: p.bool_or("mine", false)?, for_you: p.bool_or("for_you", false)?, public: read_public(p)?, shown: p.bool_or("shown", false)? }
 }
 
+/// The most lines of a group that are taken in: far more than a version has.
+const NOTES_KEPT: u64 = 40
+
 /// What is new in a version, where that is said.
 priv fn read_notes(c: std.json.Cursor) -> sanguine.player.Notes fails { std.json.Bad } {
     let .Some(n) = c.opt_field("notes")? else { return sanguine.player.Notes {} }
@@ -321,7 +324,7 @@ priv fn read_notes(c: std.json.Cursor) -> sanguine.player.Notes fails { std.json
 priv fn read_words(move list: Option<std.json.Cursor>) -> Vec<str> fails { std.json.Bad } {
     let out: Vec<str> = []
     let .Some(each) = move list else { return out }
-    while each.next_elem()? is .Some(w) { out.push(w.as_str()?) }
+    while each.next_elem()? is .Some(w) { if out.len() < NOTES_KEPT { out.push(w.as_str()?) } }
     out
 }
 

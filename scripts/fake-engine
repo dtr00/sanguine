@@ -256,7 +256,13 @@ const computer = () => say({ t: "computer", version: "0.1.0", look: process.env.
 heard = sound(); settings(); computer();
 // FAKE_UPDATE is how far a newer version is: found, downloading, restarting or failed, or unstarted. FAKE_FAULT is why it failed: offline (as without it), silent, broken, untrusted, full, locked or installer. Fetching it takes FAKE_UPDATE_MS=n (2000),
 // and the first FAKE_UPDATE_FAILS=n tries fail while it restarts.
-const news = { added: ["Block artists you don’t want to hear", "See the lyrics of any song in the queue"], changed: ["Search finds songs faster"], fixed: ["Covers no longer flicker while you scroll", "Songs start again after your computer sleeps", "Three"] };
+// FAKE_NOTES=full has more lines than fit.
+const many = (n, list) => Array.from({ length: n }, (_, i) => list[i % list.length]);
+const news = process.env.FAKE_NOTES ? {
+  added: ["Block artists you don’t want to hear", "See the lyrics of any song in the queue", "Sort a playlist by title, artist, album or the day a song was added", "Move songs between playlists by dragging them", "Play your music on speakers and TVs in your home", "Undo a song you removed by mistake", "Open Sanguine when your computer starts"],
+  changed: ["Search finds songs faster", "The volume stays where you left it when you open Sanguine", "Covers load sooner"],
+  fixed: many(12, ["Covers no longer flicker while you scroll", "Songs start again after your computer sleeps", "Long titles no longer cover the time", "The queue keeps its place when you add a song"]),
+} : { added: ["Block artists you don’t want to hear", "See the lyrics of any song in the queue"], changed: ["Search finds songs faster"], fixed: ["Covers no longer flicker while you scroll", "Songs start again after your computer sleeps", "Long titles no longer cover the time"] };
 const newer = (step, part = 0) => say({ t: "update", step, version: "0.1.1", part, notes: news, fault: step === "failed" ? process.env.FAKE_FAULT || "offline" : step === "unstarted" ? step : "" });
 if (process.env.FAKE_UPDATE) newer(process.env.FAKE_UPDATE, 42);
 let failing = +process.env.FAKE_UPDATE_FAILS || 0;

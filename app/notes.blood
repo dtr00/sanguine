@@ -6,11 +6,12 @@ namespace sanguine
 const NOTES_OPEN_NS: u64 = 500_000_000
 const NOTES_SHUT_NS: u64 = 200_000_000
 
-/// Notes what the pointer and the keyboard are on now. Answers whether anything looks different.
-pub fn App.point_notes(mut s: App, under: ui.Id, focus: ui.Id) -> bool {
+/// Notes what the pointer and the keyboard are on now, and whether the pointer is over the card. Answers whether anything
+/// looks different.
+pub fn App.point_notes(mut s: App, under: ui.Id, focus: ui.Id, over: bool) -> bool {
     let was = s.notes_open
     if !s.update.has_card() || s.has_dialog() || s.menu.open || s.hands_full() { s.shut_notes(); return was }
-    let (pointed, keyed) = (s.on_notes(under), s.on_notes(focus))
+    let (pointed, keyed) = (under == update_id() || s.notes_open && over, s.keys_on_notes(focus))
     if !pointed && !keyed { s.notes_hidden = false }
     if s.notes_hidden { return false }
     if keyed || pointed && s.notes_open {
@@ -26,14 +27,40 @@ pub fn App.point_notes(mut s: App, under: ui.Id, focus: ui.Id) -> bool {
     s.notes_open != was
 }
 
-/// Whether `id` is the button, or a part of the card while that is there.
-fn App.on_notes(s: App, id: ui.Id) -> bool { !id.is_none() && (id == update_id() || s.notes_open && (id == notes_ground_id() || id == notes_all_id())) }
+/// Whether the keyboard is on the button, or on a part of the card while that is there.
+fn App.keys_on_notes(s: App, id: ui.Id) -> bool {
+    if id.is_none() { return false }
+    if id == update_id() { return true }
+    if !s.notes_open { return false }
+    for g in 0..3u64 { if id == note_more_id(.Some(g)) { return true } }
+    id == notes_all_id() || id == note_more_id(.None) || s.notes_first == Option<ui.Id>.Some(id)
+}
+
+/// Shows all of the lines of `groups`, on the card or, with `here`, in the settings, where the first new one is `first`.
+fn App.unfold_notes(mut s: App, groups: u64, first: u64, here: bool, by_key: bool, mut cmds: ui.Cmds<Msg>) {
+    if here { s.notes_here_more |= groups } else { s.notes_more |= groups }
+    s.by_key = by_key
+    s.notes_first = .None
+    if !by_key { return }
+    let g: u64 = if groups & 1 != 0 { 0 } else if groups & 2 != 0 { 1 } else { 2 }
+    let line = note_line_id(here, g, first)
+    s.notes_first = .Some(line)
+    cmds.focus(line)
+}
+
+/// Notes how much of the card's lines shows and how much there is, now that they are drawn as `w`.
+pub fn App.measure_notes(mut s: App, w: ui.Scene<Msg>) {
+    let (.Some(area), .Some(all)) = (w.rect_of(notes_area_id()), w.rect_of(notes_groups_id(false))) else { return }
+    s.notes_high = area.h
+    s.notes_tall = all.h
+}
 
 /// The time that was waited for has come.
 fn App.turn_notes(mut s: App) {
     let .Some(due) = s.notes_due else { return }
     if s.clock < due { return }
     s.notes_open = !s.notes_open
+    if !s.notes_open { s.fold_notes() }
     s.notes_still = false
     s.notes_due = .None
 }
@@ -41,4 +68,12 @@ fn App.turn_notes(mut s: App) {
 fn App.shut_notes(mut s: App) {
     s.notes_open = false
     s.notes_due = .None
+    s.fold_notes()
+}
+
+/// The next time it is as short as before.
+fn App.fold_notes(mut s: App) {
+    s.notes_more = 0
+    s.notes_scroll = 0.0
+    s.notes_first = .None
 }

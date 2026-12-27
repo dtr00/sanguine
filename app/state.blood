@@ -32,6 +32,8 @@ pub enum Msg {
     SideLeft
     /// The pointer has rested long enough for a name, if it is still on what it was on at `wait`.
     NameDue { wait: u64 }
+    /// Shows all lines of these groups of what is new, a bit for each, the first of them at `first` in its group.
+    MoreNotes { groups: u64, first: u64, here: bool, by_key: bool }
     /// The card with what is new comes or goes.
     NotesDue
     Minimize
@@ -368,7 +370,7 @@ pub struct Tip { pub words: str, pub at: ui.Rect }
 /// A part of the window that scrolls: the songs, the library, the songs coming up, the settings,
 /// those found by a search in them, a menu, its submenu and the lyrics. Home and an artist's page scroll as the songs.
 @derive(Copy, Eq, Show)
-pub enum Area { Songs, Lists, Queue, Settings, Found, Menu, More, Lyrics }
+pub enum Area { Songs, Lists, Queue, Settings, Found, Menu, More, Lyrics, Notes }
 
 /// A scroll bar in hand: how far down its strip it was when it was pressed, and is now.
 @derive(Copy, Eq, Show)
@@ -739,6 +741,14 @@ pub struct App {
     pub notes_due: Option<u64> = .None
     pub notes_hidden: bool = false
     pub notes_here: sanguine.player.Notes = sanguine.player.Notes {}
+    /// The groups that are unfolded on the card and in the settings, and the first line of what the keyboard unfolded.
+    pub notes_more: u64 = 0
+    pub notes_here_more: u64 = 0
+    pub notes_first: Option<ui.Id> = .None
+    /// How much of the card's lines shows, as last drawn, how much there is, and how far they are scrolled.
+    pub notes_high: f32 = 0.0
+    pub notes_tall: f32 = 0.0
+    pub notes_scroll: f32 = 0.0
     pub devices: Vec<sanguine.player.Device> = []
     /// How much room saved songs and pictures take, in bytes, once the engine has looked.
     pub stored: Option<u64> = .None

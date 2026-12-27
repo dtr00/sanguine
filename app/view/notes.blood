@@ -22,72 +22,97 @@ const NOTES_GAP: f32 = 13.0
 /// Whether there is something to say under the button: what went wrong, or else what is new.
 pub fn sanguine.player.Update.has_card(u: sanguine.player.Update) -> bool { u.step is .Failed || !(u.step is .None) && u.notes.count() > 0 }
 
-/// Some of a version's lines under their heading, and how many more there are.
+/// Some of a version's lines under their heading, and how many more there are. `of` is its place among the three.
 @derive(Eq, Show)
-struct NoteGroup { name: str, lines: Vec<str>, more: str }
+struct NoteGroup { of: u64, name: str, lines: Vec<str>, more: str }
 
-/// What a card has room for: the groups with lines, and in one line what the others hold.
+/// What there is room for: the groups with lines, and in one line what the others hold. `rest` has a bit for each of those.
 @derive(Eq, Show)
-struct NotesShown { groups: Vec<NoteGroup> = [], also: str = "" }
+struct NotesShown { groups: Vec<NoteGroup> = [], also: str = "", rest: u64 = 0 }
 
 /// The first of each group's lines, as many as `most` says of it.
 fn notes_shown(n: sanguine.player.Notes, most: [u64; 3]) -> NotesShown {
     let out = NotesShown {}
     let rest: Vec<str> = []
     for g in 0..3u64 {
-        let (name, one, many) = [("New", "feature", "features"), ("Changed", "change", "changes"), ("Fixed", "fix", "fixes")][g]
-        let all = match g { 0 => n.added.clone(), 1 => n.changed.clone(), _ => n.fixed.clone() }
+        let (one, many) = [("feature", "features"), ("change", "changes"), ("fix", "fixes")][g]
+        let all = n.group(g)
         let left = all.len().saturating_sub(most[g])
         // "More" says nothing where there is no line over it.
-        if most[g] == 0 { if left > 0 { rest.push(counted(left, one, many)) }; continue }
+        if most[g] == 0 { if left > 0 { rest.push(counted(left, one, many)); out.rest |= 1 << g }; continue }
         if all.len() == 0 { continue }
-        out.groups.push(NoteGroup { name: name.clone(), lines: [all[i].clone() for i in 0..std.num.min(all.len(), most[g])], more: if left == 0 { "" } else { "$left more ${if left == 1 { one } else { many }}" } })
+        out.groups.push(NoteGroup { of: g, name: NOTE_NAMES[g].clone(), lines: [all[i].clone() for i in 0..std.num.min(all.len(), most[g])], more: if left == 0 { "" } else { "$left more ${if left == 1 { one } else { many }}" } })
     }
     if rest.len() > 0 { out.also = "Also ${rest[0]}${if rest.len() > 1 { " and ${rest[1]}" } else { "" }}" }
     out
 }
 
+const NOTE_NAMES: [str; 3] = ["New", "Changed", "Fixed"];
+
+fn sanguine.player.Notes.group(n: sanguine.player.Notes, g: u64) -> Vec<str> { match g { 0 => n.added.clone(), 1 => n.changed.clone(), _ => n.fixed.clone() } }
+
 pub fn sanguine.player.Notes.count(n: sanguine.player.Notes) -> u64 { n.added.len() + n.changed.len() + n.fixed.len() }
 
-/// As much as fits in `room` when each line is `wide`. Where not all does, fixes go first, then changes, and what is new last.
-fn notes_fit(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, wide: f32, room: f32) -> NotesShown {
+/// How many lines of each group fit in `room` when each is `wide`. Where not all do, fixes go first, then changes, and what
+/// is new last.
+fn notes_fit(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, wide: f32, room: f32) -> [u64; 3] {
     let most: [u64; 3] = [NOTES_NEW, NOTES_CHANGED, NOTES_FIXED]
-    loop {
-        let shown = notes_shown(n, most)
-        let tall = if shown.also == "" { -NOTES_GAP } else { ONE_LINE }
-        for g in shown.groups {
-            tall += NOTES_GAP + ONE_LINE + (if g.more == "" { 0.0 } else { NOTE_GAP + ONE_LINE })
-            for line in g.lines { tall += NOTE_GAP + note_tall(mut v, k, line, wide) }
-        }
-        if tall <= room || most[0] + most[1] + most[2] <= 1 { return shown }
+    while most[0] + most[1] + most[2] > 1 && notes_tall(mut v, k, notes_shown(n, most), wide) > room {
         let g: u64 = if most[2] > 0 { 2 } else if most[1] > 0 { 1 } else { 0 }
         most[g] -= 1
     }
+    most
+}
+
+fn notes_tall(mut v: ui.View<Msg>, k: Look, shown: NotesShown, wide: f32) -> f32 {
+    let tall = if shown.also == "" { -NOTES_GAP } else { ONE_LINE }
+    for g in shown.groups {
+        tall += NOTES_GAP + ONE_LINE + (if g.more == "" { 0.0 } else { NOTE_GAP + ONE_LINE })
+        for line in g.lines { tall += NOTE_GAP + note_tall(mut v, k, line, wide) }
+    }
+    tall
 }
 
 fn note_tall(mut v: ui.View<Msg>, k: Look, line: str, wide: f32) -> f32 { if snug(mut v, line, k.note) <= wide { ONE_LINE } else { NOTE_TWO } }
 
-/// These lines, under their headings, in a card `inside` wide between its edges.
-fn notes_lines(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, inside: f32, room: f32) {
-    let wide = inside - NOTES_DOT - ICON_GAP
-    let shown = notes_fit(mut v, k, n, wide, room)
+/// Some of these lines under their headings, each `wide`: `most` of each group, and all of those in `opened`. `here` is for
+/// the version that runs.
+fn notes_lines(mut v: ui.View<Msg>, s: App, k: Look, n: sanguine.player.Notes, most: [u64; 3], opened: u64, wide: f32, here: bool) {
+    let shown = notes_shown(n, notes_opened(n, most, opened))
     v.col("groups", ui.Box { h: .Hug, gap: NOTES_GAP }) { mut v =>
         for g in shown.groups {
             v.col(g.name, ui.Box { h: .Hug, gap: NOTE_GAP }) { mut v =>
                 v.text_box("head", g.name, .Fill, .Fixed { pt: ONE_LINE }, k.tag)
                 for i in 0..g.lines.len() {
-                    v.row_ix(i, ui.Box { h: .Hug, gap: ICON_GAP }) { mut v =>
+                    // Those that were folded away come as the card grows for them.
+                    v.row_ix(i, ui.Box { h: .Hug, gap: ICON_GAP, style: if i >= most[g.of] && !s.by_key { k.arrive } else { ui.StyleId.none() } }) { mut v =>
                         // In the middle of the first row.
                         v.row("dot", ui.Box { w: .Fixed { pt: NOTES_DOT }, h: .Fixed { pt: ONE_LINE }, align: .Center }) { mut v => v.rect("it", ui.Box { h: .Fixed { pt: NOTES_DOT }, style: v.style(ui.Style { bg: .Some(k.c.muted_foreground), corners: .Circle }) }) }
                         v.decorative()
                         v.text_box("t", g.lines[i], .Fixed { pt: wide }, .Fixed { pt: note_tall(mut v, k, g.lines[i], wide) }, k.note)
                     }
+                    // The keyboard was on what these lines took the place of, and goes on from the first of them.
+                    if s.notes_first == .Some(note_line_id(here, g.of, i)) { v.on_click(.Wake); v.describe(0, g.lines[i]) }
                 }
-                if g.more != "" { v.row("more", ui.Box { h: .Fixed { pt: ONE_LINE }, pad: ui.Insets { left: NOTES_DOT + ICON_GAP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => v.text_box("t", g.more, .Fill, .Fixed { pt: ONE_LINE }, k.quiet) } }
+                if g.more != "" { v.row("fold", ui.Box { h: .Fixed { pt: ONE_LINE }, pad: ui.Insets { left: NOTES_DOT + ICON_GAP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => unfold(mut v, k, g.more, 1 << g.of, g.lines.len(), here) } }
             }
         }
-        if shown.also != "" { v.text_box("also", shown.also, .Fill, .Fixed { pt: ONE_LINE }, k.quiet) }
+        if shown.also != "" { v.row("fold", ui.Box { h: .Fixed { pt: ONE_LINE } }) { mut v => unfold(mut v, k, shown.also, shown.rest, 0, here) } }
     }
+}
+
+/// `most` with all the lines of the groups in `opened`.
+fn notes_opened(n: sanguine.player.Notes, most: [u64; 3], opened: u64) -> [u64; 3] {
+    let out = most
+    for g in 0..3u64 { if opened & (1 << g) != 0 { out[g] = n.group(g).len() } }
+    out
+}
+
+/// The row that says how many lines there are more, and puts them in its place. The first of them is `first` in its group.
+fn unfold(mut v: ui.View<Msg>, k: Look, words: str, groups: u64, first: u64, here: bool) {
+    word_button(mut v, "more", words, ONE_LINE, k.link, .MoreNotes { groups, first, here, by_key: false })
+    v.on_key(.Enter, ui.Mods {}, .MoreNotes { groups, first, here, by_key: true })
+    v.describe(0, "Show $words")
 }
 
 const NOTES_DOT: f32 = 3.0
@@ -96,10 +121,11 @@ fn notes_card(mut v: ui.View<Msg>, s: App, k: Look) {
     if !s.notes_open || !s.update.has_card() { return }
     let (failed, by_hand) = (s.update.step is .Failed, s.update.fault is .Locked | .Installer)
     let left = std.f32.max(update_end(s, v.width()) - NOTES_W, TIP_EDGE)
-    let (edge, high) = (CARD_PAD + 2.0, v.height())
+    let edge = CARD_PAD + 2.0
     // Its name, the way to all changes, and the room around and between them.
-    let room = high - NOTES_TOP - TIP_EDGE - 2.0 * (ONE_LINE + NOTES_GAP + CARD_PAD)
-    let sheet = v.style(ui.Style { pad: ui.Insets { left: edge, top: CARD_PAD - WORDS_TOP, right: edge, bottom: CARD_PAD - WORDS_END }, ..v.lookup_style(k.menu) })
+    let room = v.height() - NOTES_TOP - TIP_EDGE - 2.0 * (ONE_LINE + NOTES_GAP + CARD_PAD)
+    // What is in it keeps from its right edge by itself, where the scroll bar goes.
+    let sheet = v.style(ui.Style { pad: ui.Insets { left: edge, top: CARD_PAD - WORDS_TOP, right: 0.0, bottom: CARD_PAD - WORDS_END }, ..v.lookup_style(k.menu) })
     v.stack("notes", ui.Box { h: .Fixed { pt: 0.0 } }) { mut v =>
         // What is as tall as its words needs room around it.
         v.stack("window", ui.Box { w: .Fixed { pt: v.width() }, h: .Fixed { pt: v.height() }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
@@ -111,13 +137,32 @@ fn notes_card(mut v: ui.View<Msg>, s: App, k: Look) {
                     v.decorative()
                     v.col("card", ui.Box { h: .Hug, gap: NOTES_GAP, style: sheet }) { mut v =>
                         v.text_box("name", if failed { "Couldn’t update" } else { "What’s new in ${s.update.version}" }, .Fill, .Fixed { pt: ONE_LINE }, k.strong)
-                        if failed { v.text_box("why", s.update.fault.words(s.update.version), .Fill, .Hug, k.note) } else { notes_lines(mut v, k, s.update.notes, NOTES_W - 2.0 * edge, room) }
+                        if failed { v.text_box("why", s.update.fault.words(s.update.version), .Fixed { pt: NOTES_W - 2.0 * edge }, .Hug, k.note) } else { notes_area(mut v, s, k, NOTES_W - 2.0 * edge, room) }
                         // Where it has to be done by hand, there is the way to it.
                         if !failed || by_hand { v.row("foot", ui.Box { h: .Hug }) { mut v => word_button(mut v, "all", if failed { "Open downloads" } else { "See all changes" }, ONE_LINE, k.link, .OpenReleases) } }
                     }
                 }
+                // The wheel over it is the card's, also where there is nothing to scroll.
+                area_hears(mut v, s, .Notes)
             }
         }
+    }
+}
+
+/// The card's lines. What was unfolded makes it grow as far as the window goes, and then it scrolls.
+fn notes_area(mut v: ui.View<Msg>, s: App, k: Look, inside: f32, room: f32) {
+    let (n, wide) = (s.update.notes.clone(), inside - NOTES_DOT - ICON_GAP)
+    let most = notes_fit(mut v, k, n, wide, room)
+    let all = notes_tall(mut v, k, notes_shown(n, notes_opened(n, most, s.notes_more)), wide)
+    let high = std.f32.min(all, room)
+    let slide = v.spring("notes high", high, s.pace(ui.motion.LEAD))
+    let at = Room.new(high, all, s.notes_scroll).at
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("area", ui.Box { h: .Fixed { pt: if s.by_key { high } else { std.f32.round(slide) } } }) { mut v =>
+        v.list("list", ui.Box { h: .Fill, style: clip }, ui.ListAt { first: 0, end: 1, anchor: 0, top: -s.on_pixel(at), sticky: .None, count: 1 }) { mut v =>
+            v.col_ix(0, ui.Box { h: .Hug }) { mut v => notes_lines(mut v, s, k, n, most, s.notes_more, wide, false) }
+        }
+        scroll_bar(mut v, s, k, .Notes)
     }
 }
 
@@ -127,7 +172,7 @@ fn notes_group(mut v: ui.View<Msg>, s: App, k: Look, inside: f32) {
     v.col("notes", ui.Box { gap: 9.0 }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v => v.text("t", "What’s new", k.strong) }
         v.col("card", ui.Box { gap: NOTES_GAP, style: v.style(ui.Style { pad: ui.Insets { left: GROUP_PAD, top: GROUP_PAD - WORDS_TOP, right: GROUP_PAD, bottom: GROUP_PAD - WORDS_END }, ..v.lookup_style(k.group) }) }) { mut v =>
-            notes_lines(mut v, k, s.notes_here, inside, std.f32.MAX)
+            notes_lines(mut v, s, k, s.notes_here, [NOTES_NEW, NOTES_CHANGED, NOTES_FIXED], s.notes_here_more, inside - NOTES_DOT - ICON_GAP, true)
             v.row("foot", ui.Box {}) { mut v => word_button(mut v, "all", "See all changes", ONE_LINE, k.link, .OpenReleases) }
         }
     }
@@ -139,3 +184,16 @@ fn notes_whole_id() -> ui.Id { ui.key("root").child("notes").child("window").chi
 fn notes_ground_id() -> ui.Id { notes_whole_id().child("ground") }
 
 fn notes_all_id() -> ui.Id { notes_whole_id().child("card").child("foot").child("all") }
+
+fn notes_area_id() -> ui.Id { notes_whole_id().child("card").child("area") }
+
+/// What holds the groups: on the card, or with `here` in the settings.
+fn notes_groups_id(here: bool) -> ui.Id { (if here { settings_all_id().child("notes").child("card") } else { notes_area_id().child("list").index(0) }).child("groups") }
+
+fn note_line_id(here: bool, g: u64, i: u64) -> ui.Id { notes_groups_id(here).child(NOTE_NAMES[g]).index(i) }
+
+/// The row that unfolds the group `g`, or the groups without a line.
+fn note_more_id(g: Option<u64>) -> ui.Id {
+    let groups = notes_groups_id(false)
+    (match g { .Some(g) => groups.child(NOTE_NAMES[g]), .None => groups }).child("fold").child("more")
+}

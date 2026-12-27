@@ -507,6 +507,7 @@ fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
     let searching = l.s.in_search
     let shape = Option<ui.PointerCursor>.None
     let ends = ui.Id.none()
+    let on_card = false
     let (now, moved) = (ui.WindowHost.now_ns() / 1_000_000, l.trail)
     let _ = l.r.read_window(ui.app.MAIN) { slot =>
         under = slot.session.scene.hovered()
@@ -518,6 +519,10 @@ fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
         grew = l.s.settings && l.s.measure_settings(slot.session.scene)
         shape = .Some(cursor(slot.session.scene))
         let (x, y) = slot.session.scene.pointer_at()
+        if l.s.notes_open {
+            l.s.measure_notes(slot.session.scene)
+            if slot.session.scene.rect_of(notes_whole_id()) is .Some(r) { on_card = x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+        }
         if moved.follow(x, y, now) is .Some((to_x, to_y)) { ends = slot.session.scene.control_at(to_x, to_y) }
     }
     l.trail = moved
@@ -528,7 +533,7 @@ fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
     // Which keys the window takes depends on it.
     if searching != l.s.in_search { l.s.in_search = searching; grew = true }
     if grew { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
-    if l.s.point_notes(under, l.s.focus) { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    if l.s.point_notes(under, l.s.focus, on_card) { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
     // What a link's tip is beside can move under a pointer that stays still.
     if under == l.under && down == l.down && !l.s.tip_astray(place) { return }
     l.under = under

@@ -66,6 +66,7 @@ fn App.room(s: App, area: Area, w: f32, h: f32) -> Room {
         .Menu => s.menu.room(h)
         .More => s.menu.more_room(h)
         .Lyrics => s.lyrics_room(h)
+        .Notes => Room.new(s.notes_high, s.notes_tall, s.notes_scroll)
     }
 }
 
@@ -81,6 +82,7 @@ fn App.roll_to(mut s: App, area: Area, to: f32) {
         .Menu => s.menu.scroll = at
         .More => s.menu.more_scroll = at
         .Lyrics => s.scroll_lyrics(at)
+        .Notes => s.notes_scroll = at
     }
 }
 
@@ -115,6 +117,7 @@ fn App.has_area(s: App, area: Area) -> bool {
         .Menu => s.menu.open
         .Found => s.settings && s.settings_query.trim() != ""
         .More => s.menu.open && s.menu.more_open
+        .Notes => s.notes_open
     }
 }
 
