@@ -19,8 +19,9 @@ function Install {
 }
 # It goes on in a copy of itself, Un_A.exe, as Windows lets no program delete itself.
 function Remove($meanwhile = {}) {
-    Start-Process "$app\uninstall.exe" "/S" -Wait
+    $process = Start-Process "$app\uninstall.exe" "/S" -PassThru
     & $meanwhile
+    $process.WaitForExit()
     foreach ($i in 1..240) { if (-not (Get-Process Un_* -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 250 }
 }
 function Whole { (Test-Path "$app\sanguine.exe") -and (Test-Path "$app\sanguine-engine.exe") -and (Test-Path "$app\fonts") -and (Test-Path "$app\uninstall.exe") }
