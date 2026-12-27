@@ -63,6 +63,8 @@ pub mod media {
 /// This system's name in the notice of a release, its download there, the app in that, and the programs in the app.
 pub const SYSTEM: &str = "macos-arm64";
 pub const DOWNLOAD: &str = "sanguine-macos-arm64.zip";
+/// What the old version is called until the new one has started.
+pub const OLD: &str = ".old";
 pub const UNPACKED: &str = "Sanguine/Sanguine.app";
 pub const PROGRAMS: [&str; 2] = ["Contents/MacOS/sanguine", "Contents/MacOS/sanguine-engine"];
 /// What the engine needs in its own folder to run.
@@ -93,17 +95,8 @@ pub fn unpacks(file: &Path, into: &Path) -> tokio::process::Command {
     command
 }
 
-/// A command for a program that goes on by itself when this one ends.
-pub fn apart(program: &Path) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new(program);
-    command.process_group(0);
-    command
-}
-
-pub async fn replace(place: &crate::update::Place, _download: &Path) -> Result<(), crate::update::Fault> {
-    place.swap()
-}
-
-pub async fn restore(place: &crate::update::Place) -> Result<(), crate::update::Fault> {
-    place.back()
+/// Zero when `a` and `b` have changed places.
+pub fn exchange_flagged(a: &std::ffi::CStr, b: &std::ffi::CStr) -> i32 {
+    // SAFETY: two strings that end in a zero and outlive the call.
+    unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) }
 }

@@ -1,13 +1,14 @@
 //! Puts a new version in the old one's place, and back again when it doesn't start.
 //!
-//! The new version is complete beside the old one before that is touched, and the old one is only renamed. So whatever
-//! happens in between, one of the two is whole.
+//! The new version is complete beside the old one before that is touched, and then the two change places in one step where the
+//! disk can do that. So one of them is there whenever Sanguine is opened, whatever happens in between.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::Fault;
 use super::fetch::fault_of_disk;
+use crate::platform;
 
 /// Where the program is, with what lies beside it for as long as an update takes.
 #[derive(Debug, Clone)]
@@ -22,14 +23,20 @@ impl Place {
         self.app.with_file_name(name)
     }
 
-    /// The new version, while it is being unpacked.
+    /// The new version, once it is complete.
     pub fn coming(&self) -> PathBuf {
         self.beside(".new")
     }
 
-    /// The old one, until the new one has started. Windows' installer has a use of its own for `.old`.
+    /// Where it is unpacked to before it is known to be complete.
+    #[cfg(any(unix, test))]
+    pub fn part(&self) -> PathBuf {
+        self.beside(".part")
+    }
+
+    /// The old one, until the new one has started.
     pub fn old(&self) -> PathBuf {
-        self.beside(if cfg!(windows) { ".before" } else { ".old" })
+        self.beside(platform::OLD)
     }
 
     /// Copies the version that is there, for `back`, where something else than `swap` puts the new one in its place.
@@ -63,7 +70,6 @@ impl Place {
         Ok(())
     }
 
-    /// Lets go of the old version.
     pub fn forget(&self) {
         let _ = std::fs::remove_dir_all(self.old());
     }
@@ -74,30 +80,36 @@ impl Place {
             let _ = std::fs::rename(self.old(), &self.app);
         }
         let _ = std::fs::remove_dir_all(self.coming());
+        #[cfg(any(unix, test))]
+        let _ = std::fs::remove_dir_all(self.part());
         self.forget();
     }
 
-    /// Puts the new version in the old one's place.
-    #[cfg(any(not(windows), test))]
+    #[cfg(any(unix, test))]
     pub fn swap(&self) -> Result<(), Fault> {
         self.forget();
-        std::fs::rename(&self.app, self.old()).map_err(|e| fault_of_disk(&e))?;
-        std::fs::rename(self.coming(), &self.app).map_err(|e| {
-            let _ = std::fs::rename(self.old(), &self.app);
-            fault_of_disk(&e)
-        })
+        self.trade(&self.coming(), &self.old())
     }
 
-    /// Puts the old version back.
     pub fn back(&self) -> Result<(), Fault> {
-        // Where the new one was, so that this too is only two names that change.
-        std::fs::rename(&self.app, self.coming()).map_err(|e| fault_of_disk(&e))?;
-        std::fs::rename(self.old(), &self.app).map_err(|e| {
-            let _ = std::fs::rename(self.coming(), &self.app);
-            fault_of_disk(&e)
-        })?;
+        self.trade(&self.old(), &self.coming())?;
         let _ = std::fs::remove_dir_all(self.coming());
         Ok(())
+    }
+
+    /// Has the version in `next` take the program's place, and leaves the one that was there in `last`.
+    fn trade(&self, next: &Path, last: &Path) -> Result<(), Fault> {
+        match platform::exchange(&self.app, next) {
+            // One that stays where `next` was does no harm: `tidy` clears it away.
+            Ok(()) => return std::fs::rename(next, last).map_err(|e| fault_of_disk(&e)),
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {}
+            Err(e) => return Err(fault_of_disk(&e)),
+        }
+        std::fs::rename(&self.app, last).map_err(|e| fault_of_disk(&e))?;
+        std::fs::rename(next, &self.app).map_err(|e| {
+            let _ = std::fs::rename(last, &self.app);
+            fault_of_disk(&e)
+        })
     }
 }
 
@@ -196,12 +208,26 @@ mod tests {
         let unpacking = place("a", true);
         let between = place("b", true);
         std::fs::rename(&between.app, between.old()).unwrap();
+        std::fs::create_dir_all(between.part()).unwrap();
         let after = place("c", true);
         after.swap().unwrap();
         for (p, left) in [(unpacking, "old"), (between, "old"), (after, "new")] {
             p.tidy();
             assert_eq!((is(&p.app), p.old().exists(), p.coming().exists()), (left.into(), false, false));
+            assert!(!p.part().exists());
         }
+    }
+
+    /// The disks of the computers these tests run on can all do it.
+    #[cfg(unix)]
+    #[test]
+    fn two_folders_change_places_in_one_step() {
+        let p = place("step", true);
+        platform::exchange(&p.app, &p.coming()).unwrap();
+        assert_eq!((is(&p.app), is(&p.coming())), ("new".into(), "old".into()));
+        // Cut short right after it, the new version is there, and what is left goes.
+        p.tidy();
+        assert_eq!((is(&p.app), p.coming().exists()), ("new".into(), false));
     }
 
     #[cfg(unix)]

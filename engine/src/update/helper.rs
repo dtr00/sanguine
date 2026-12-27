@@ -2,14 +2,15 @@
 //!
 //! It runs from the update's own folder, as Windows lets nobody replace a program that runs.
 
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
 
+use super::claim::Claim;
 use super::swap::{PATIENCE, Place, starts};
-use super::{Fault, fetch};
+use super::{Fault, MUSIC, fetch};
 use crate::platform;
 
 /// The argument that makes this program the helper, before the file with its orders.
@@ -29,8 +30,13 @@ pub struct Outcome {
     pub fault: Fault,
 }
 
-/// Starts the helper. It waits for this program to end, which it learns from the pipe between them.
-pub fn start(folder: &Path, place: &Place, version: &str) -> Result<(), Fault> {
+/// How long the helper may take to say that it is there.
+const COMES_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Starts the helper and waits until it holds its own claim, so that this program may end. The helper waits for that end,
+/// which it learns from the pipe between them. `music` is what this version played, which a version that doesn't start may
+/// have used up when this one comes back.
+pub async fn start(folder: &Path, place: &Place, version: &str, music: &Path) -> Result<(), Fault> {
     let bad = |e: std::io::Error| fetch::fault_of_disk(&e);
     let home = folder.join("helper");
     let _ = std::fs::remove_dir_all(&home);
@@ -42,6 +48,7 @@ pub fn start(folder: &Path, place: &Place, version: &str) -> Result<(), Fault> {
         std::fs::copy(exe.with_file_name(beside), home.join(beside)).map_err(bad)?;
     }
     let _ = std::fs::remove_file(folder.join("started"));
+    let _ = std::fs::copy(music, home.join(MUSIC));
     let orders = home.join("orders.json");
     let text = serde_json::to_vec(&Orders { folder: folder.into(), app: place.app.clone(), version: version.into() }).map_err(|e| bad(e.into()))?;
     std::fs::write(&orders, text).map_err(bad)?;
@@ -51,8 +58,18 @@ pub fn start(folder: &Path, place: &Place, version: &str) -> Result<(), Fault> {
         run.current_dir(elsewhere);
     }
     let log = std::fs::File::create(folder.join("update.log")).map_err(bad)?;
-    let child = run.arg(ARGUMENT).arg(&orders).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log).spawn().map_err(bad)?;
-    // Kept open until this program is gone.
+    let mut child = run.arg(ARGUMENT).arg(&orders).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log).spawn().map_err(bad)?;
+    let mut said = [0];
+    let there = match child.stdout.as_mut() {
+        Some(out) => tokio::time::timeout(COMES_WITHIN, tokio::io::AsyncReadExt::read_exact(out, &mut said)).await,
+        None => return Err(Fault::Unknown),
+    };
+    if !matches!(there, Ok(Ok(_))) {
+        log::warn!("update: the helper didn't come: {there:?}");
+        let _ = child.kill().await;
+        return Err(Fault::Unknown);
+    }
+    // Its input is open until this program is gone.
     std::mem::forget(child);
     Ok(())
 }
@@ -61,6 +78,8 @@ pub fn start(folder: &Path, place: &Place, version: &str) -> Result<(), Fault> {
 pub async fn finish(orders: &Path) {
     let Some(o) = std::fs::read(orders).ok().and_then(|t| serde_json::from_slice::<Orders>(&t).ok()) else { return };
     let place = Place { app: o.app.clone() };
+    let Ok(Some(_claim)) = Claim::for_helper(&o.folder) else { return };
+    let _ = std::io::stdout().write_all(b".").and_then(|()| std::io::stdout().flush());
     // Nothing is ever written to it, so this ends with the program at the other end.
     let _ = tokio::task::spawn_blocking(|| std::io::stdin().read_to_end(&mut Vec::new())).await;
     let ended = |fault: Option<Fault>| {
@@ -90,10 +109,14 @@ pub async fn finish(orders: &Path) {
         let _ = std::fs::remove_file(o.folder.join(platform::DOWNLOAD));
         return;
     }
-    ended(Some(Fault::Unstarted));
     let _ = std::fs::write(o.folder.join("barred"), &o.version);
-    if let Err(fault) = platform::restore(&place).await {
+    let back = platform::restore(&place).await;
+    if let Err(fault) = &back {
         log::error!("update: the old version couldn't be put back: {fault:?}");
+    }
+    ended(Some(back.err().unwrap_or(Fault::Unstarted)));
+    if let Some(home) = orders.parent() {
+        let _ = std::fs::copy(home.join(MUSIC), o.folder.join(MUSIC));
     }
     let _ = window(&place);
 }
@@ -109,12 +132,6 @@ pub fn sign(folder: &Path, version: &str) {
     if folder.is_dir() {
         let _ = std::fs::write(folder.join("started"), version);
     }
-}
-
-/// Whether a helper may still be busy: its folder is new.
-pub fn at_work(folder: &Path) -> bool {
-    let begun = std::fs::metadata(folder.join("helper/orders.json")).and_then(|m| m.modified()).ok();
-    begun.and_then(|t| t.elapsed().ok()).is_some_and(|ago| ago < PATIENCE)
 }
 
 /// How the last update ended, if it didn't work out. Said once.

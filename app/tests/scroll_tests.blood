@@ -36,7 +36,7 @@ priv fn full_of(area: Area) -> App {
             s.menu.more_open = true
         }
         .Lyrics => { s = singing(true); sung_at(mut s, 0) }
-        .Notes => { s = newer(.Found); s.update.notes = sanguine.player.Notes { fixed: made_lines(60) }; s.notes_open = true; s.notes_more = 4 }
+        .Notes => { s = newer(.Found); s.update.notes = sanguine.player.Notes { fixed: made_lines(60) }; s.notes.open = true; s.notes.more.groups = 4 }
     }
     s
 }

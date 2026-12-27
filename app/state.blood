@@ -736,21 +736,9 @@ pub struct App {
     pub update_was: sanguine.player.Update = sanguine.player.Update {}
     pub update_turn: u64 = 0
     pub update_turned: u64 = 0
-    /// Whether what is new in it shows.
-    pub notes_open: bool = false
-    /// Whether it came by the keyboard, when it comes or goes by itself, and whether it was put away while the pointer or
-    /// the keyboard stayed on it.
-    pub notes_still: bool = false
-    pub notes_due: Option<u64> = .None
-    pub notes_hidden: bool = false
-    /// The groups that are unfolded on the card and in the settings, and the first line of what the keyboard unfolded.
-    pub notes_more: u64 = 0
-    pub notes_here_more: u64 = 0
-    pub notes_first: Option<ui.Id> = .None
-    /// How much of the card's lines shows, as last drawn, how much there is, and how far they are scrolled.
-    pub notes_high: f32 = 0.0
-    pub notes_tall: f32 = 0.0
-    pub notes_scroll: f32 = 0.0
+    /// The card with what is new in it, and what is unfolded of the same in the settings, for the version that runs.
+    pub notes: NotesCard = NotesCard {}
+    pub notes_here: Unfolded = Unfolded {}
     pub devices: Vec<sanguine.player.Device> = []
     /// How much room saved songs and pictures take, in bytes, once the engine has looked.
     pub stored: Option<u64> = .None

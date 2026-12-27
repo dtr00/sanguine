@@ -525,7 +525,6 @@ async fn main() {
                 continue;
             }
         };
-        update::started();
         let ask = match serde_json::from_str::<Ask>(&line) {
             Ok(a) => a,
             Err(e) => {
@@ -534,6 +533,7 @@ async fn main() {
             }
         };
         match ask {
+            Ask::Ready => update::started(),
             Ask::Connect => {
                 if running.is_none() {
                     let shared = shared.clone();

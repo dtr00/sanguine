@@ -87,7 +87,7 @@ test "what is new shows features before fixes, counts what it leaves out, and fi
     for (height, shown) in [(OPEN_H, [5u64, 2, 2]), (430.0, [5u64, 1, 0]), (400.0, [5u64, 0, 0])] {
         let s = newer(.Found)
         s.update.notes = notes.clone()
-        s.notes_open = true
+        s.notes.open = true
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(256, OPEN_W, height)
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
@@ -124,36 +124,36 @@ test "the card comes after a rest on the button, stays on the way to it, and goe
     s.update.notes = sanguine.player.Notes { fixed: made_lines(1) }
     let (none, button) = (ui.Id.none(), update_id())
     s.clock = 1_000_000_000
-    assert !s.point_notes(button, none, false) && !s.notes_open
+    assert !s.point_notes(button, none, false) && !s.notes.open
     s.clock += 400_000_000
     on(mut s, .NotesDue)
-    assert !s.notes_open
+    assert !s.notes.open
     s.clock += 100_000_000
     on(mut s, .NotesDue)
-    assert s.notes_open && !s.notes_still
+    assert s.notes.open && !s.notes.still
     // Between the button and the card for a moment, and then on the card.
-    assert !s.point_notes(none, none, false) && s.notes_due is .Some(_)
+    assert !s.point_notes(none, none, false) && s.notes.due is .Some(_)
     s.clock += 100_000_000
     let _ = s.point_notes(notes_whole_id().child("ground"), none, true)
-    assert s.notes_open && s.notes_due is .None
+    assert s.notes.open && s.notes.due is .None
     on(mut s, .ByKey(.ClearSearch))
-    assert !s.notes_open && !s.point_notes(button, none, false) && s.notes_due is .None
+    assert !s.notes.open && !s.point_notes(button, none, false) && s.notes.due is .None
     let _ = s.point_notes(none, none, false)
     let _ = s.point_notes(button, none, false)
-    assert s.notes_due is .Some(_)
+    assert s.notes.due is .Some(_)
     // The pointer passes on before it is there.
     let _ = s.point_notes(none, none, false)
-    assert s.notes_due is .None && !s.notes_open
+    assert s.notes.due is .None && !s.notes.open
     // The keyboard has it at once, and it goes with it.
-    assert s.point_notes(none, button, false) && s.notes_open && s.notes_still
+    assert s.point_notes(none, button, false) && s.notes.open && s.notes.still
     let _ = s.point_notes(none, none, false)
     s.clock += 200_000_000
     on(mut s, .NotesDue)
-    assert !s.notes_open
+    assert !s.notes.open
     // Without lines there is no card.
     s.update.notes = sanguine.player.Notes {}
     let _ = s.point_notes(none, button, false)
-    assert !s.notes_open
+    assert !s.notes.open
 }
 
 test "a failed update says why, in a toast and on the card, and one that didn't start is told of without a button" {
@@ -166,7 +166,7 @@ test "a failed update says why, in a toast and on the card, and one that didn't 
     // Said again it is no news.
     s.take_update(sanguine.player.Update { step: .Failed, version: "0.1.1", fault: .Full })
     assert s.toasts.list.len() == 1
-    s.notes_open = true
+    s.notes.open = true
     let sh = ui.FakeShell {}
     let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
@@ -192,7 +192,7 @@ test "every reason is short, plain and its own" {
 fn with_card(high: f32) -> (App, ui.Scene<Msg>) {
     let s = newer(.Found)
     s.update.notes = sanguine.player.Notes { added: made_lines(7), changed: made_lines(3), fixed: made_lines(30) }
-    s.notes_open = true
+    s.notes.open = true
     s.view_w = OPEN_W
     s.view_h = high
     let w = ui.Scene.open<Msg>(256, OPEN_W, high)
@@ -223,22 +223,22 @@ test "a group unfolds in its own place, the card grows as far as the window goes
     // Two more lines for the row that said so, and nothing else unfolded, started or shut.
     assert after.h > before.h && after.y == before.y && after.x == before.x
     assert (w.rect_of(note_line_id(false, 0, 6)) is .Some(_)) && (w.rect_of(note_more_id(.Some(0))) is .None) && (w.rect_of(note_more_id(.Some(1))) is .Some(_))
-    assert s.asks.len() == 0 && s.notes_open && s.update.step == .Found
+    assert s.asks.len() == 0 && s.notes.open && s.update.step == .Found
     click_on(mut w, mut s, note_more_id(.Some(2)))
     let .Some(full) = w.rect_of(notes_whole_id()) else { assert false; return }
-    assert full.y + full.h <= OPEN_H && s.notes_tall > s.notes_high
+    assert full.y + full.h <= OPEN_H && s.notes.tall > s.notes.high
     // The heading and the way to all changes stay, and the page behind doesn't move.
     let .Some(all) = w.rect_of(notes_all_id()) else { assert false; return }
     let page = s.scroll
     w.input_with(mut s, .Wheel { x: full.x + 90.0, y: full.y + 200.0, dx: 0.0, dy: 72.0 }, show, update_into)
     draw_card(mut s, mut w)
-    assert s.notes_scroll > 0.0 && s.scroll == page && w.rect_of(notes_all_id()) == .Some(all)
+    assert s.notes.scroll > 0.0 && s.scroll == page && w.rect_of(notes_all_id()) == .Some(all)
     on(mut s, .Roll { area: .Notes, by: 9_000.0 })
     draw_card(mut s, mut w)
     let .Some(last) = w.rect_of(note_line_id(false, 2, 29)) else { assert false; return }
     assert last.y + last.h <= all.y
     s.shut_notes()
-    assert s.notes_more == 0 && s.notes_scroll == 0.0
+    assert s.notes.more.groups == 0 && s.notes.scroll == 0.0
 }
 
 test "groups without a line unfold together, and the keyboard goes on from the first new line" {
@@ -249,7 +249,7 @@ test "groups without a line unfold together, and the keyboard goes on from the f
     let (s, w) = with_card(OPEN_H)
     w.input_with(mut s, .Focus { id: note_more_id(.Some(1)) }, show, update_into)
     w.input_with(mut s, .Key { key: .Enter }, show, update_into)
-    assert s.notes_more == 2 && s.by_key && s.notes_first == .Some(note_line_id(false, 1, 2)) && s.asks.len() == 0
+    assert s.notes.more.groups == 2 && s.by_key && s.notes.more.first == .Some(note_line_id(false, 1, 2)) && s.asks.len() == 0
     assert s.keys_on_notes(note_line_id(false, 1, 2)) && !s.keys_on_notes(note_line_id(false, 1, 1))
     draw_card(mut s, mut w)
     assert w.described(note_line_id(false, 1, 2)) == "Line 2"
@@ -272,4 +272,30 @@ test "looking for a newer version is asked for once, says what came of it, and c
     // A copy that something else updates has neither.
     s.computer.updates = false
     assert ![one.name.clone() for one in s.settings_on(.About)].contains("Check automatically")
+}
+
+test "looking for a newer version ends with an update that began or failed meanwhile, and doesn't begin during one" {
+    let s = real()
+    on(mut s, .CheckUpdates)
+    s.take_update(sanguine.player.Update { step: .Downloading, version: "0.1.1" })
+    assert s.update_check == .None
+    s.asks = []
+    on(mut s, .CheckUpdates)
+    assert s.asks.len() == 0 && s.update_check == .None
+    s.take_update(sanguine.player.Update { step: .Failed, version: "0.1.1", fault: .Offline })
+    on(mut s, .CheckUpdates)
+    assert s.asks == [sanguine.player.Ask.CheckUpdates] && s.update_check == .Looking
+}
+
+test "the keyboard stays on the line it unfolded in the settings, whatever the card does" {
+    let s = real()
+    s.computer = sanguine.player.Computer { version: "0.1.0", updates: true, notes: sanguine.player.Notes { fixed: made_lines(9) } }
+    on(mut s, .OpenSettings)
+    let cmds = ui.Cmds.new<Msg>()
+    s.unfold_notes(4, NOTES_FIXED, true, true, mut cmds)
+    let line = Option<ui.Id>.Some(note_line_id(true, 2, NOTES_FIXED))
+    assert s.notes_here.first == line
+    let none = ui.Id.none()
+    let _ = s.point_notes(none, line ?? none, false)
+    assert s.notes_here.first == line && s.notes_here.groups == 4 && !s.notes.open
 }

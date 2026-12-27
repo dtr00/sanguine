@@ -85,7 +85,8 @@ CLIPPY = ["cargo", "clippy", "--locked", "--all-targets"]
 
 
 def clippy():
-    return run(*CLIPPY, "--", "-D", "warnings", folder="engine")
+    # What only a rehearsal of an update has is built by nothing else.
+    return all([run(*CLIPPY, *more, "--", "-D", "warnings", folder="engine") for more in ([], ["--features", "update-rehearsal"])])
 
 
 def repair():

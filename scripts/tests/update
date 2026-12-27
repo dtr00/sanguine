@@ -9,6 +9,7 @@ import base64, concurrent.futures, hashlib, http.server, json, os, pathlib, shut
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WINDOW = pathlib.Path(sys.argv[1]).resolve()
 OLD, NEW = "0.1.0-alpha.3", "0.1.0-alpha.4"
+SONG = "spotify:track:0000000000000000000001"
 cache = pathlib.Path.home() / ".cache"
 cache.mkdir(exist_ok=True)
 top = pathlib.Path(tempfile.mkdtemp(prefix="sanguine-update-", dir=cache))
@@ -64,10 +65,9 @@ def release(name, engine, window):
 
 
 class Talk:
-    """The engine's end of a run, watched and asked through a stand-in between window and engine."""
+    """What the engine told the window, which it writes down in a rehearsal."""
     def __init__(self, home):
-        self.log, self.asks = home / "talk", home / "asks"
-        self.asks.touch()
+        self.log = home / "talk"
 
     def said(self):
         return [json.loads(l) for l in self.log.read_text().splitlines() if l.startswith("{")] if self.log.exists() else []
@@ -91,6 +91,11 @@ def home_with(engine, name):
     (home / ".local/share/sanguine/look.txt").write_text("light tight")
     (home / ".local/share/sanguine/engine").mkdir()
     (home / ".local/share/sanguine/engine/kept").write_text("a login")
+    # As if this version had taken over from another one, so that it has a song without an account.
+    (home / ".local/share/sanguine/update").mkdir()
+    song = {"uri": SONG, "title": "A song", "artist": "", "artist_uri": "", "album": "", "album_uri": "", "cover": "", "ms": 200000, "explicit": False}
+    nap = {"track": song, "position_ms": 61000, "shuffle": True, "repeat": "context", "upcoming": [], "seek": None, "skips": []}
+    (home / ".local/share/sanguine/update/music.json").write_text(json.dumps({"at": int(time.time() * 1000), "playing": False, "nap": nap, "last_play": None}))
     return home, app
 
 
@@ -143,7 +148,7 @@ def step(name):
 def came_up(r, home, app, talk, version):
     found = talk.wait(step("found"), 20)
     r.check(f"the old version finds {NEW}", bool(found) and found["version"] == NEW and found["notes"]["added"] == ["Something new"])
-    before = {p for p in programs(app)}
+    before = set(programs(app))
     begun = time.time()
     (home / "update-now").touch()
     r.check("it is fetched", bool(talk.wait(step("restarting"), 20)))
@@ -157,6 +162,8 @@ def came_up(r, home, app, talk, version):
     now = programs(app)
     r.check("the ones before are gone", not before & set(now))
     r.check("window and engine run from the usual folder", sorted(now.values()) == sorted([str(app / "sanguine"), str(app / "sanguine-engine")]))
+    held = [m["player"] for m in after() if m.get("t") == "player"]
+    r.check("the song and its place are kept", bool(held) and (held[-1]["track"]["uri"], held[-1]["position_ms"], held[-1]["shuffle"]) == (SONG, 61000, True))
     data = app.parent
     r.check("login and settings are kept", (data / "engine/kept").read_text() == "a login" and "light" in (data / "look.txt").read_text() and "tight" in (data / "look.txt").read_text())
     r.check("nothing is left beside it", not (data / "app.old").exists() and not (data / "app.new").exists() and not (data / "app.part").exists())
@@ -195,14 +202,19 @@ try:
     dud = top / "dud"
     dud.write_text("#!/bin/sh\nexit 3\n")
     dud.chmod(0o755)
+    # Its engine starts and takes the music over, but no window comes.
+    blind = top / "blind"
+    blind.write_text('#!/bin/sh\n(echo \'{"do":"warm","ids":[]}\'; sleep 2) | "$(dirname "$0")/sanguine-engine" > /dev/null\nexit 3\n')
+    blind.chmod(0o755)
     whole, _, public = release("whole", new, WINDOW)
     changed, pack, _ = release("changed", new, WINDOW)
     pack.write_bytes(pack.read_bytes()[:-1] + b"x")
     missing, pack, _ = release("missing", new, WINDOW)
     pack.unlink()
     dead, _, _ = release("dead", new, dud)
+    unseen, _, _ = release("unseen", new, blind)
     runs = [("a newer version", whole, public, good), ("signed by someone else", whole, "00" * 32, refused("never")), ("a changed download", changed, public, refused("untrusted")),
-            ("a missing download", missing, public, refused("silent")), ("a version that doesn't start", dead, public, broken)]
+            ("a missing download", missing, public, refused("silent")), ("a version that doesn't start", dead, public, broken), ("a version without a window", unseen, public, broken)]
     with concurrent.futures.ThreadPoolExecutor(len(runs)) as pool:
         for done in [pool.submit(run, name, old, site, key, does) for name, site, key, does in runs]:
             done.result()

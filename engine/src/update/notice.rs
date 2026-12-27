@@ -8,18 +8,12 @@ use std::cmp::Ordering;
 
 use serde::Deserialize;
 
+use super::Fault;
+
 /// The largest notice that is read. The release is stopped when it makes a larger one.
 pub const MOST: usize = 32 << 10;
 
-#[derive(Debug, PartialEq)]
-pub enum Fault {
-    /// It isn't signed by us, or was changed.
-    Untrusted,
-    /// It is ours, but not in a form this version knows.
-    Unknown,
-}
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Notice {
     pub version: Version,
     files: std::collections::HashMap<String, Download>,
@@ -34,7 +28,7 @@ pub struct Download {
     pub sha256: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct News {
     version: Version,
     #[serde(flatten)]
@@ -75,7 +69,7 @@ impl Notes {
 }
 
 impl Notice {
-    /// Reads `file`, which has to be signed with one of `keys`.
+    /// Reads `file`, which has to be signed with one of `keys`. `Unknown` is one of ours in a form this version doesn't know.
     pub fn read(file: &[u8], keys: &[[u8; 32]]) -> Result<Self, Fault> {
         use base64::Engine as _;
         let end = file.iter().position(|b| *b == b'\n').filter(|_| file.len() <= MOST).ok_or(Fault::Untrusted)?;

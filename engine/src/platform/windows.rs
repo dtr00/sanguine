@@ -73,9 +73,8 @@ pub mod media {
 /// This system's name in the notice of a release, and its download there: the installer.
 pub const SYSTEM: &str = "windows-x64";
 pub const DOWNLOAD: &str = "sanguine-windows-x64-setup.exe";
-/// The installer unpacks what is in it by itself.
-pub const UNPACKED: &str = "";
-pub const PROGRAMS: [&str; 0] = [];
+/// What the old version is called until the new one has started. The installer has a use of its own for `.old`.
+pub const OLD: &str = ".before";
 /// What the engine needs in its own folder to run.
 pub const NEEDED_BESIDE: [&str; 1] = ["vcruntime140.dll"];
 
@@ -91,8 +90,14 @@ pub fn window_in(app: &Path) -> PathBuf {
     app.join("sanguine.exe")
 }
 
-pub fn unpacks(_file: &Path, _into: &Path) -> tokio::process::Command {
-    unreachable!("the installer unpacks itself")
+/// The installer unpacks what is in it by itself.
+pub async fn prepare(_place: &crate::update::Place, _file: &Path) -> Result<(), crate::update::Fault> {
+    Ok(())
+}
+
+/// Windows can't have two folders change places in one step.
+pub fn exchange(_a: &Path, _b: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// A command for a program that goes on by itself when this one ends, without a terminal.
@@ -119,9 +124,20 @@ pub async fn replace(place: &crate::update::Place, download: &Path) -> Result<()
     }
 }
 
+/// As long as the installer waits for Sanguine to end.
+const RESTORE_TRIES: u32 = 60;
+
 /// Puts the old version back, and says so under Installed apps, too.
 pub async fn restore(place: &crate::update::Place) -> Result<(), crate::update::Fault> {
-    place.back()?;
+    // Windows moves no folder in use, and the new version's engine may still be ending.
+    let mut tries = 0;
+    while let Err(fault) = place.back() {
+        tries += 1;
+        if tries == RESTORE_TRIES {
+            return Err(fault);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
     let version = crate::update::ours().to_string();
     let entry = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Sanguine";
     let _ = super::quiet("reg").args(["add", entry, "/v", "DisplayVersion", "/d", &version, "/f"]).status().await;

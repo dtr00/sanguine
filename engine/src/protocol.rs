@@ -17,6 +17,8 @@ pub enum Part {
 pub enum Ask {
     Connect,
     SignOut,
+    /// The window is open and drew its first picture. An update waits for that.
+    Ready,
     /// Fetch the newer version that was found and put it in this one's place.
     Update,
     /// Look for a newer version now, and say what came of it.

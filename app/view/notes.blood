@@ -92,7 +92,7 @@ fn notes_lines(mut v: ui.View<Msg>, s: App, k: Look, n: sanguine.player.Notes, m
                         v.text_box("t", g.lines[i], .Fixed { pt: wide }, .Fixed { pt: note_tall(mut v, k, g.lines[i], wide) }, k.note)
                     }
                     // The keyboard was on what these lines took the place of, and goes on from the first of them.
-                    if s.notes_first == .Some(note_line_id(here, g.of, i)) { v.on_click(.Wake); v.describe(0, g.lines[i]) }
+                    if (if here { s.notes_here.first } else { s.notes.more.first }) == .Some(note_line_id(here, g.of, i)) { v.on_click(.Wake); v.describe(0, g.lines[i]) }
                 }
                 if g.more != "" { v.row("fold", ui.Box { h: .Fixed { pt: ONE_LINE }, pad: ui.Insets { left: NOTES_DOT + ICON_GAP, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => unfold(mut v, k, g.more, 1 << g.of, g.lines.len(), here) } }
             }
@@ -118,7 +118,7 @@ fn unfold(mut v: ui.View<Msg>, k: Look, words: str, groups: u64, first: u64, her
 const NOTES_DOT: f32 = 3.0
 
 fn notes_card(mut v: ui.View<Msg>, s: App, k: Look) {
-    if !s.notes_open || !s.update.has_card() { return }
+    if !s.notes.open || !s.update.has_card() { return }
     let (failed, by_hand) = (s.update.step is .Failed, s.update.fault is .Locked | .Installer)
     let left = std.f32.max(update_end(s, v.width()) - NOTES_W, TIP_EDGE)
     let edge = CARD_PAD + 2.0
@@ -130,7 +130,7 @@ fn notes_card(mut v: ui.View<Msg>, s: App, k: Look) {
         // What is as tall as its words needs room around it.
         v.stack("window", ui.Box { w: .Fixed { pt: v.width() }, h: .Fixed { pt: v.height() }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
             v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: NOTES_TOP, right: 0.0, bottom: 0.0 } }) { mut v =>
-                v.stack("whole", ui.Box { w: .Fixed { pt: NOTES_W }, h: .Hug, style: if s.notes_still { ui.StyleId.none() } else { k.arrive } }) { mut v =>
+                v.stack("whole", ui.Box { w: .Fixed { pt: NOTES_W }, h: .Hug, style: if s.notes.still { ui.StyleId.none() } else { k.arrive } }) { mut v =>
                     // What is under the card hears nothing of the pointer.
                     v.rect("ground", ui.Box { h: .Fill })
                     v.on_click(.Wake)
@@ -153,14 +153,14 @@ fn notes_card(mut v: ui.View<Msg>, s: App, k: Look) {
 fn notes_area(mut v: ui.View<Msg>, s: App, k: Look, inside: f32, room: f32) {
     let (n, wide) = (s.update.notes.clone(), inside - NOTES_DOT - ICON_GAP)
     let most = notes_fit(mut v, k, n, wide, room)
-    let all = notes_tall(mut v, k, notes_shown(n, notes_opened(n, most, s.notes_more)), wide)
+    let all = notes_tall(mut v, k, notes_shown(n, notes_opened(n, most, s.notes.more.groups)), wide)
     let high = std.f32.min(all, room)
     let slide = v.spring("notes high", high, s.pace(ui.motion.LEAD))
-    let at = Room.new(high, all, s.notes_scroll).at
+    let at = Room.new(high, all, s.notes.scroll).at
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("area", ui.Box { h: .Fixed { pt: if s.by_key { high } else { std.f32.round(slide) } } }) { mut v =>
         v.list("list", ui.Box { h: .Fill, style: clip }, ui.ListAt { first: 0, end: 1, anchor: 0, top: -s.on_pixel(at), sticky: .None, count: 1 }) { mut v =>
-            v.col_ix(0, ui.Box { h: .Hug }) { mut v => notes_lines(mut v, s, k, n, most, s.notes_more, wide, false) }
+            v.col_ix(0, ui.Box { h: .Hug }) { mut v => notes_lines(mut v, s, k, n, most, s.notes.more.groups, wide, false) }
         }
         scroll_bar(mut v, s, k, .Notes)
     }
@@ -172,7 +172,7 @@ fn notes_group(mut v: ui.View<Msg>, s: App, k: Look, inside: f32) {
     v.col("notes", ui.Box { gap: 9.0 }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v => v.text("t", "What’s new", k.strong) }
         v.col("card", ui.Box { gap: NOTES_GAP, style: v.style(ui.Style { pad: ui.Insets { left: GROUP_PAD, top: GROUP_PAD - WORDS_TOP, right: GROUP_PAD, bottom: GROUP_PAD - WORDS_END }, ..v.lookup_style(k.group) }) }) { mut v =>
-            notes_lines(mut v, s, k, s.computer.notes, [NOTES_NEW, NOTES_CHANGED, NOTES_FIXED], s.notes_here_more, inside - NOTES_DOT - ICON_GAP, true)
+            notes_lines(mut v, s, k, s.computer.notes, [NOTES_NEW, NOTES_CHANGED, NOTES_FIXED], s.notes_here.groups, inside - NOTES_DOT - ICON_GAP, true)
             v.row("foot", ui.Box {}) { mut v => word_button(mut v, "all", "See all changes", ONE_LINE, k.link, .OpenReleases) }
         }
     }

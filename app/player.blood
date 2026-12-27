@@ -126,6 +126,8 @@ pub enum Ask {
     /// Fetches the newer version that was found and puts it in this one's place.
     Update
     CheckUpdates
+    /// The window is open and drew its first picture.
+    Ready
     /// Opens the page with every version in the browser.
     OpenReleases
     Connect
@@ -282,6 +284,7 @@ pub fn Ask.encode(a: Ask) -> str {
         .SignOut => object("sign_out", [])
         .Update => object("update", [])
         .CheckUpdates => object("check_updates", [])
+        .Ready => object("ready", [])
         .OpenReleases => object("open_releases", [])
         .Load(id) => object("load", [("id", std.json.encode(id))])
         .Guess(id) => object("guess", [("id", std.json.encode(id))])

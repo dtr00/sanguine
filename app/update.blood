@@ -372,7 +372,7 @@ fn App.shut_clearing(mut s: App, mut cmds: ui.Cmds<Msg>) {
 
 fn App.shut_settings(mut s: App, mut cmds: ui.Cmds<Msg>) {
     s.settings = false
-    s.notes_here_more = 0
+    s.notes_here = Unfolded {}
     s.slide = .None
     cmds.after(std.time.millis(0), .DialogDrawn)
 }
@@ -628,7 +628,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Open(i) => { if i < s.library.playlists.len() { s.open_new(i) } }
         .OpenReleases => s.ask(.OpenReleases)
-        .CheckUpdates => { if s.update_check != .Looking { s.update_check = .Looking; s.ask(.CheckUpdates) } }
+        .CheckUpdates => { if s.update_check != .Looking && !(s.update.step is .Downloading | .Restarting) { s.update_check = .Looking; s.ask(.CheckUpdates) } }
         .LookForUpdates(on) => { if s.kept.clone() is .Some(k) { k.updates = on; s.set_kept(k) } }
         .UpdateSanguine => {
             if !s.update.waits_for_click() { return }
@@ -657,9 +657,9 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClearSearch => {
             if s.undo_side() {
                 return
-            } else if s.notes_open {
+            } else if s.notes.open {
                 s.shut_notes()
-                s.notes_hidden = true
+                s.notes.hidden = true
             } else if s.toast_in_focus() is .Some(_) {
                 let _ = s.shut_toast()
             } else if s.queue_drag is .Some(_) {

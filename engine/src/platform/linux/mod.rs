@@ -59,6 +59,8 @@ fn listening(table: &str, mine: &std::collections::HashSet<String>) -> Option<u1
 /// This system's name in the notice of a release, its download there, the folder in that, and the programs in the folder.
 pub const SYSTEM: &str = "linux-x64";
 pub const DOWNLOAD: &str = "sanguine-linux-x64.tar.gz";
+/// What the old version is called until the new one has started.
+pub const OLD: &str = ".old";
 pub const UNPACKED: &str = "Sanguine";
 pub const PROGRAMS: [&str; 2] = ["sanguine", "sanguine-engine"];
 /// What the engine needs in its own folder to run.
@@ -80,19 +82,10 @@ pub fn unpacks(file: &Path, into: &Path) -> tokio::process::Command {
     command
 }
 
-/// A command for a program that goes on by itself when this one ends, also when whoever started that ends its group.
-pub fn apart(program: &Path) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new(program);
-    command.process_group(0);
-    command
-}
-
-pub async fn replace(place: &crate::update::Place, _download: &Path) -> Result<(), crate::update::Fault> {
-    place.swap()
-}
-
-pub async fn restore(place: &crate::update::Place) -> Result<(), crate::update::Fault> {
-    place.back()
+/// Zero when `a` and `b` have changed places.
+pub fn exchange_flagged(a: &std::ffi::CStr, b: &std::ffi::CStr) -> i32 {
+    // SAFETY: two strings that end in a zero and outlive the call.
+    unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_EXCHANGE) }
 }
 
 #[cfg(test)]

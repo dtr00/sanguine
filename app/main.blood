@@ -68,6 +68,8 @@ pub struct Live {
     down: ui.Id = ui.Id.none()
     /// Whether the window is to close by itself, for a newer version.
     leaves: bool = false
+    /// Whether the engine knows that the window is there.
+    known: bool = false
     /// The way the pointer comes.
     trail: sanguine.Trail = sanguine.Trail {}
 }
@@ -150,7 +152,7 @@ pub fn turn(
     let searched = if l.s.searching() { Option<str>.Some(l.s.query.clone()) } else { Option<str>.None }
     let aimed = l.s.aimed()
     let tipping = if l.s.tip_waits() { Option<str>.Some("tip ${l.s.name_waits}") } else { Option<str>.None }
-    let noting = l.s.notes_due
+    let noting = l.s.notes.due
     let easing = l.pics.rest_due(ui.WindowHost.now_ns())
     let forgetting: Option<u64> = if l.s.guesses_due() is .Some(ms) { .Some(ui.WindowHost.now_ns() + ms.saturating_sub(l.s.now_ms) * 1_000_000) } else { .None }
     let seeking = l.s.key_looks > 0 && l.s.seeks_key()
@@ -218,6 +220,7 @@ pub fn turn(
         let part = window_scale(l)
         l.s.fit_zoom(std.f32.round(w * part), std.f32.round(h * part))
     }
+    if extent is .Some(_) && !std.mem.replace(mut l.known, true) { let _ = asks.try_send(.Ready) }
     let front = extent is .Some((_, _, focused)) && focused
     // A menu is not left open in a window that something else came in front of.
     if l.front && !front && l.s.menu.open { l.s.menu.open = false; l.s.end_picks(); l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
@@ -523,7 +526,7 @@ fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
         grew = l.s.settings && l.s.measure_settings(slot.session.scene)
         shape = .Some(cursor(slot.session.scene))
         let (x, y) = slot.session.scene.pointer_at()
-        if l.s.notes_open {
+        if l.s.notes.open {
             l.s.measure_notes(slot.session.scene)
             if slot.session.scene.rect_of(notes_whole_id()) is .Some(r) { on_card = x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
         }
