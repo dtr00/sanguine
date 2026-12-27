@@ -250,9 +250,9 @@ if (process.env.FAKE_TAKES_MS) setTimeout(() => { looking = "done"; goes_to("p")
 const tellHere = () => { say({ t: "devices", list: [["a", "Desk speakers"], ["b", "Living room amplifier with a very long name"], ["c", "Headphones"]].map(([id, name]) => ({ id, name })) }); say({ t: "storage", songs: stored, pictures: 0 }); };
 setTimeout(() => tellHere(), 5000);
 const tuned = { gapless: true, crossfade: false, crossfade_for: 5 }, tellTuned = (what, refused = false) => process.env.FAKE_NO_TUNING || say({ t: "tuned", what, to: tuned[what], refused });
-let quality = 0, set = { normalize: true, level: "normal", device: "", device_name: "", exclusive: false, full_volume: false, cache_mb: 1024, notify: false, autoplay: true, explicit: true, publish: false }, fixed = false, heard = "", login = "no", stored = 1234567890;
+let quality = 0, set = { normalize: true, level: "normal", device: "", device_name: "", exclusive: false, full_volume: false, cache_mb: 1024, notify: false, autoplay: true, explicit: true, publish: false, updates: true }, fixed = false, heard = "", login = "no", stored = 1234567890;
 const sound = () => JSON.stringify([set.normalize && set.level, set.device, set.exclusive, set.full_volume, set.cache_mb]), settings = (applying = false) => say({ t: "settings", settings: set, waiting: !applying && p.status === "playing" && sound() !== heard, applying, volume_fixed: p.status === "playing" ? fixed : set.full_volume });
-const computer = () => say({ t: "computer", version: "0.1.0", look: process.env.FAKE_LOOK || "dark", offset: -new Date().getTimezoneOffset(), at_login: login, notifies: true });
+const computer = () => say({ t: "computer", version: "0.1.0", look: process.env.FAKE_LOOK || "dark", offset: -new Date().getTimezoneOffset(), at_login: login, notifies: true, updates: true });
 heard = sound(); settings(); computer();
 // FAKE_UPDATE is how far a newer version is: found, downloading, restarting or failed, or unstarted. FAKE_FAULT is why it failed: offline (as without it), silent, broken, untrusted, full, locked or installer. Fetching it takes FAKE_UPDATE_MS=n (2000),
 // and the first FAKE_UPDATE_FAILS=n tries fail while it restarts.
@@ -490,6 +490,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (l) => 
   else if (a.do === "seek") { p.position_ms = a.ms; p.at_ms = Date.now(); tell(); }
   else if (a.do === "volume") { p.volume = a.percent; tell(); } else if (a.do === "shuffle") { const n = (s) => (a.on ? +s.uid.slice(1) * 7919 % 1009 : +s.uid.slice(1)); p.shuffle = a.on; tell(); queue.push(...queue.splice(at + 1).sort((x, y) => n(x) - n(y))); tellQueue(); } else if (a.do === "repeat") { p.repeat = "off"; tell(); setTimeout(() => { p.repeat = a.mode; tell(); }, 70); }
   else if (a.do === "update") fetch_newer();
+  else if (a.do === "check_updates") setTimeout(() => say({ t: "update_checked" }), 800);
   else if (a.do === "sign_out") { stop(); forget(); account("out"); } else if (a.do === "connect") connect();
   else if (a.do === "soloist_key") setTimeout(() => { keyless = a.key === "wrong"; say({ t: "sound", needs_key: keyless, why: keyless ? "That key didn’t work. Copy it again from Spotify’s page." : "" }); }, 700);
   else if (a.do === "set") { set = a.settings; settings(); }

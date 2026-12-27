@@ -254,3 +254,22 @@ test "groups without a line unfold together, and the keyboard goes on from the f
     draw_card(mut s, mut w)
     assert w.described(note_line_id(false, 1, 2)) == "Line 2"
 }
+
+test "looking for a newer version is asked for once, says what came of it, and can be switched off" {
+    let s = real()
+    s.computer = sanguine.player.Computer { version: "0.1.0", updates: true }
+    s.kept = .Some(sanguine.player.Kept {})
+    on(mut s, .CheckUpdates)
+    on(mut s, .CheckUpdates)
+    assert s.asks == [sanguine.player.Ask.CheckUpdates] && s.settings_on(.About)[0].does == "Checking for updates"
+    s.update_check = .Newest
+    assert s.settings_on(.About)[0].does == "0.1.0 is the newest version."
+    s.take_update(sanguine.player.Update { step: .Found, version: "0.1.1" })
+    assert s.update_check == .None
+    s.asks = []
+    on(mut s, .LookForUpdates(false))
+    assert s.asks == [sanguine.player.Ask.Set(sanguine.player.Kept { updates: false })]
+    // A copy that something else updates has neither.
+    s.computer.updates = false
+    assert ![one.name.clone() for one in s.settings_on(.About)].contains("Look for updates")
+}

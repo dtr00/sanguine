@@ -19,6 +19,8 @@ pub enum Ask {
     SignOut,
     /// Fetch the newer version that was found and put it in this one's place.
     Update,
+    /// Look for a newer version now, and say what came of it.
+    CheckUpdates,
     /// Open the page with every version in the browser.
     OpenReleases,
     /// Send the songs of a playlist, album or artist, or of `liked`.
@@ -609,8 +611,8 @@ pub enum Tell {
     Settings { settings: Settings, waiting: bool, applying: bool, volume_fixed: bool },
     /// The computer: whether its desktop is `dark` or `light`, how Sanguine opens at login, and whether it can
     /// say which song plays. Empty for what it doesn't say or can't do. `offset` is how many minutes its clock is
-    /// ahead of UTC.
-    Computer { version: String, offset: i32, look: &'static str, at_login: &'static str, notifies: bool },
+    /// ahead of UTC. `updates` is whether this copy can replace itself with a newer one.
+    Computer { version: String, offset: i32, look: &'static str, at_login: &'static str, notifies: bool, updates: bool },
     /// What was played on this computer, as far back as `plays` remembers.
     Plays { list: Vec<Play> },
     /// The shelves of Spotify's own home.
@@ -628,6 +630,8 @@ pub enum Tell {
     },
     /// How far a newer version is.
     Update(crate::update::State),
+    /// What came of looking for a newer version when the person asked: nothing newer, or why it can't be said.
+    UpdateChecked { fault: Option<crate::update::Fault> },
     /// The window is to close: a newer version waits to take its place.
     Leave,
     /// How much room the saved songs and pictures take, in bytes.
@@ -716,7 +720,7 @@ mod tests {
         let line = serde_json::to_string(&Tell::Maker { id: "p".into(), maker: Maker { public: Some(false), ..Default::default() } }).unwrap();
         assert_eq!(line, r#"{"t":"maker","id":"p","by":"","by_uri":"","year":0,"kind":"","public":false}"#);
         let line = serde_json::to_string(&Tell::Settings { settings: Settings::default(), waiting: false, applying: false, volume_fixed: false }).unwrap();
-        assert_eq!(line, r#"{"t":"settings","settings":{"normalize":true,"level":"normal","device":"","device_name":"","exclusive":false,"full_volume":false,"cache_mb":1024,"notify":false,"autoplay":true,"explicit":true,"publish":false},"waiting":false,"applying":false,"volume_fixed":false}"#);
+        assert_eq!(line, r#"{"t":"settings","settings":{"normalize":true,"level":"normal","device":"","device_name":"","exclusive":false,"full_volume":false,"cache_mb":1024,"notify":false,"autoplay":true,"explicit":true,"publish":false,"updates":true},"waiting":false,"applying":false,"volume_fixed":false}"#);
         let lyrics = Lyrics { timed: true, rtl: false, by: "M".into(), lines: vec![(5, "w".into())] };
         assert_eq!(serde_json::to_string(&Tell::Lyrics { uri: "u".into(), lyrics }).unwrap(), r#"{"t":"lyrics","uri":"u","timed":true,"rtl":false,"by":"M","lines":[[5,"w"]]}"#);
         assert_eq!(serde_json::to_string(&Tell::LyricsFailed { uri: "u".into() }).unwrap(), r#"{"t":"lyrics_failed","uri":"u"}"#);

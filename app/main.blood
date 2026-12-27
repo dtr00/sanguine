@@ -307,6 +307,7 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .Theirs(shelves) => l.s.set_theirs(shelves)
         .Computer { computer, look } => l.s.on_computer(computer, look)
         .Update { update } => l.s.take_update(move update)
+        .UpdateChecked { how } => l.s.update_check = how
         .Leave => l.leaves = true
         .Devices(list) => l.s.devices = move list
         .Others(others) => l.s.take_others(move others)

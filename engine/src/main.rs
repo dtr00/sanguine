@@ -459,7 +459,7 @@ async fn main() {
     });
     tell(Tell::Player { player: lock(&shared.player).clone() });
     update::begin(&shared);
-    tokio::spawn(update::watch());
+    tokio::spawn(update::watch(shared.clone()));
     #[cfg(feature = "update-rehearsal")]
     tokio::spawn(update::clicked(shared.clone()));
     settings::show(&shared);
@@ -616,6 +616,9 @@ async fn main() {
             Ask::Update => {
                 tokio::spawn(update::run(shared.clone()));
             }
+            Ask::CheckUpdates => {
+                tokio::spawn(update::check());
+            }
             Ask::OpenReleases => {
                 tokio::spawn(platform::open_in_browser(update::RELEASES));
             }
@@ -678,7 +681,7 @@ fn tell_computer(dark: Option<bool>) {
         }
         *look
     };
-    tell(Tell::Computer { version: update::ours().to_string(), offset: chrono::Local::now().offset().local_minus_utc() / 60, look, at_login: platform::desktop::at_login().unwrap_or_default(), notifies: cfg!(target_os = "linux") });
+    tell(Tell::Computer { version: update::ours().to_string(), offset: chrono::Local::now().offset().local_minus_utc() / 60, look, at_login: platform::desktop::at_login().unwrap_or_default(), notifies: cfg!(target_os = "linux"), updates: update::able() });
 }
 
 async fn watch_desktop() {

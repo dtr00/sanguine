@@ -33,11 +33,13 @@ pub struct Settings {
     pub explicit: bool,
     /// Whether playlists made here show on the person's profile.
     pub publish: bool,
+    /// Whether newer versions of Sanguine are looked for.
+    pub updates: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { normalize: true, level: "normal".into(), device: String::new(), device_name: String::new(), exclusive: false, full_volume: false, cache_mb: 1024, notify: false, autoplay: true, explicit: true, publish: false }
+        Settings { normalize: true, level: "normal".into(), device: String::new(), device_name: String::new(), exclusive: false, full_volume: false, cache_mb: 1024, notify: false, autoplay: true, explicit: true, publish: false, updates: true }
     }
 }
 

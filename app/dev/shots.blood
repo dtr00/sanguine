@@ -667,6 +667,7 @@ pub fn main() -> u8 {
         ok = update_shots(dir) && ok
         ok = notes_shots(dir) && ok
         ok = fault_shots(dir) && ok
+        ok = check_shots(dir) && ok
         ok = login_shots(dir) && ok
         ok = compact_shots(dir) && ok
         ok = barred_shots(dir) && ok
@@ -798,6 +799,33 @@ fn fault_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
             } else { s.notes_open = true; s.notes_still = true }
             let over: Vec<ui.Input> = if back { [] } else { [.Move { x: sanguine.OPEN_W - 175.0, y: 24.0 }] }
             ok = shot_after(s, std.path.join(dir, "fault-$name$look.png"), sanguine.OPEN_W, sanguine.OPEN_H, .Scale1x, over) && ok
+        }
+    }
+    ok
+}
+
+/// Looking for a newer version in the settings: at rest, looking, nothing newer, no internet, and in a copy that can't.
+fn check_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    for (name, how, able) in [("rest", sanguine.player.UpdateCheck.None, true), ("looking", .Looking, true), ("newest", .Newest, true), ("offline", .Failed { fault: .Offline }, true), ("other-copy", .None, false)] {
+        for look in ["", "-light"] {
+            let s = sanguine.dev.made_up.app()
+            s.inter = true
+            s.dark = look == ""
+            s.set_account("in", "", "")
+            s.frame.drawn_by_app = true
+            s.view_w = sanguine.OPEN_W
+            s.view_h = sanguine.OPEN_H
+            s.kept = .Some(sanguine.player.Kept {})
+            s.computer.version = "0.1.0-alpha.3"
+            s.computer.updates = able
+            s.licenses = "x"
+            s.update_check = how
+            let cmds = ui.Cmds.new<sanguine.Msg>()
+            sanguine.update(mut s, .ByKey(.OpenSettings), mut cmds)
+            sanguine.update(mut s, .ShowSettings(.About), mut cmds)
+            s.by_key = true
+            ok = shot_at(s, std.path.join(dir, "check-$name$look.png"), sanguine.OPEN_W, sanguine.OPEN_H, .Scale1x) && ok
         }
     }
     ok

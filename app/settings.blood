@@ -120,7 +120,13 @@ fn App.settings_on(s: App, p: SettingsPage) -> Vec<Setting> {
             for (name, does, words, page) in pages { all.push(Setting { section: "On Spotify’s website", name: name.clone(), does: does.clone(), control: .Press { words: words.clone(), does: .OpenAccountPage(page) } }) }
         }
         .About => {
-            if s.computer.version != "" { all.push(Setting { section: "Sanguine", name: "Version", does: s.computer.version.clone(), control: .Nothing }) }
+            if s.computer.version != "" {
+                let ours = s.computer.version
+                // A copy that something else keeps up to date only shows where the versions are.
+                let press: Control = if s.computer.updates { .Press { words: "Check for updates", does: .CheckUpdates } } else { .Press { words: "See all versions", does: .OpenReleases } }
+                all.push(Setting { section: "Sanguine", name: "Version", does: match s.update_check { .None => ours.clone(), .Looking => "Checking for updates", .Newest => "$ours is the newest version.", .Failed { fault } => fault.words("") }, control: press })
+            }
+            if s.computer.updates && s.kept is .Some(k) { all.push(Setting { section: "Sanguine", name: "Look for updates", does: "Show a button when a new version is out.", control: .Switch { on: k.updates, does: .LookForUpdates(!k.updates) } }) }
             if s.update_back != "" { all.push(Setting { section: "Sanguine", name: "Last update", does: sanguine.player.UpdateFault.Unstarted.words(s.update_back), control: .Press { words: "See all versions", does: .OpenReleases } }) }
             if s.licenses != "" { all.push(Setting { section: "Sanguine", name: "Licenses", does: "Read the licenses of everything in Sanguine.", control: .Press { words: "Read licenses", does: .ShowLicenses } }) }
         }

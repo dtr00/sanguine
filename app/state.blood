@@ -132,6 +132,8 @@ pub enum Msg {
     /// Puts the newer version in this one's place.
     UpdateSanguine
     OpenReleases
+    CheckUpdates
+    LookForUpdates { on: bool }
     /// Open an album or artist by address.
     Visit { id: str, name: str, cover: str }
     /// Opens the album `id` where its song `song` is.
@@ -727,6 +729,7 @@ pub struct App {
     pub watches_others: bool = false
     pub computer: sanguine.player.Computer = sanguine.player.Computer {}
     pub update: sanguine.player.Update = sanguine.player.Update {}
+    pub update_check: sanguine.player.UpdateCheck = .None
     /// The version that didn't start, so that this one is back.
     pub update_back: str = ""
     /// What its button said before, how many times that changed, and when it last did, by the window's clock.

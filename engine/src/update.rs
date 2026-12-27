@@ -109,6 +109,11 @@ fn place() -> Option<Place> {
     Some(Place { app })
 }
 
+/// Whether this copy can find a newer version and put it in its place.
+pub fn able() -> bool {
+    place().is_some() && !source().keys.is_empty()
+}
+
 static FOUND: Mutex<Option<Notice>> = Mutex::new(None);
 
 /// Whether an update is on its way, so that a second click does nothing.
@@ -149,20 +154,38 @@ pub async fn clicked(shared: Arc<Shared>) {
 }
 
 /// Looks for a newer version now and then, for as long as Sanguine runs.
-pub async fn watch() {
-    let Some(place) = place().filter(|_| !source().keys.is_empty()) else { return };
+pub async fn watch(shared: Arc<Shared>) {
+    let Some(place) = place().filter(|_| able()) else { return };
     tokio::time::sleep(if rehearsed("SANGUINE_UPDATE_NOW") { Duration::from_secs(1) } else { FIRST_LOOK }).await;
     // By now the helper that started this version, if one did, is done with the old one.
     if !helper::at_work(&folder()) {
         place.tidy();
     }
     loop {
-        if !BUSY.load(std::sync::atomic::Ordering::SeqCst) && let Ok(Some(notice)) = look().await {
+        let wanted = lock(&shared.settings).updates && !BUSY.load(std::sync::atomic::Ordering::SeqCst);
+        if wanted && let Ok(Some(notice)) = look().await {
             offer(&notice);
             *lock(&FOUND) = Some(notice);
         }
         tokio::time::sleep(LOOK_EVERY).await;
     }
+}
+
+/// Looks for a newer version because the person asked, also when it isn't looked for otherwise.
+pub async fn check() {
+    if BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let fault = match look().await {
+        Ok(Some(notice)) => {
+            offer(&notice);
+            *lock(&FOUND) = Some(notice);
+            return;
+        }
+        Ok(None) => None,
+        Err(fault) => Some(fault),
+    };
+    tell(Tell::UpdateChecked { fault });
 }
 
 fn offer(notice: &Notice) {

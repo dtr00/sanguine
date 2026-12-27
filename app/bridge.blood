@@ -73,6 +73,7 @@ pub enum Event {
     /// `look` is `dark`, `light` or empty when the desktop doesn't say.
     Computer { computer: sanguine.player.Computer, look: str }
     Update { update: sanguine.player.Update }
+    UpdateChecked { how: sanguine.player.UpdateCheck }
     /// A newer version waits to take this one's place.
     Leave
     Devices { list: Vec<sanguine.player.Device> }
@@ -224,14 +225,17 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
         .Some(.Settings {
             kept: sanguine.player.Kept {
                 normalize: k.bool_or("normalize", true)?, level: if level == "quiet" { .Quiet } else if level == "loud" { .Loud } else { .Normal },
-                device: k.str_or("device", "")?, device_name: k.str_or("device_name", "")?, exclusive: k.bool_or("exclusive", false)?, full_volume: k.bool_or("full_volume", false)?, room: k.u64_or("cache_mb", 1024)?, notify: k.bool_or("notify", false)?, autoplay: k.bool_or("autoplay", true)?, explicit: k.bool_or("explicit", true)?, publish: k.bool_or("publish", false)?,
+                device: k.str_or("device", "")?, device_name: k.str_or("device_name", "")?, exclusive: k.bool_or("exclusive", false)?, full_volume: k.bool_or("full_volume", false)?, room: k.u64_or("cache_mb", 1024)?, notify: k.bool_or("notify", false)?, autoplay: k.bool_or("autoplay", true)?, explicit: k.bool_or("explicit", true)?, publish: k.bool_or("publish", false)?, updates: k.bool_or("updates", true)?,
             }
             waiting: c.bool_or("waiting", false)?, applying: c.bool_or("applying", false)?, volume_fixed: c.bool_or("volume_fixed", false)?,
         })
     } else if kind == "computer" {
         let how = c.str_or("at_login", "")?
         let at_login: Option<sanguine.player.AtLogin> = if how == "no" { .Some(.No) } else if how == "minimized" { .Some(.Minimized) } else if how == "yes" { .Some(.Yes) } else { .None }
-        .Some(.Computer { computer: sanguine.player.Computer { version: c.str_or("version", "")?, offset: c.i64_or("offset", 0)?, at_login, notifies: c.bool_or("notifies", false)? }, look: c.str_or("look", "")? })
+        .Some(.Computer { computer: sanguine.player.Computer { version: c.str_or("version", "")?, offset: c.i64_or("offset", 0)?, at_login, notifies: c.bool_or("notifies", false)?, updates: c.bool_or("updates", false)? }, look: c.str_or("look", "")? })
+    } else if kind == "update_checked" {
+        let fault = c.str_or("fault", "")?
+        .Some(.UpdateChecked { how: if fault == "" { .Newest } else { .Failed { fault: sanguine.player.UpdateFault.from(fault) } } })
     } else if kind == "leave" {
         .Some(.Leave)
     } else if kind == "update" {
