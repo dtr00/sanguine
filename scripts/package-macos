@@ -13,7 +13,7 @@ cp "$programs/sanguine" "$programs/sanguine-engine" "$app/MacOS/"
 chmod +x "$app/MacOS/sanguine" "$app/MacOS/sanguine-engine"
 cp -r "$here/packaging/fonts" "$app/MacOS/"
 "$here/scripts/licenses" "$app/MacOS/licenses.txt" aarch64-apple-darwin
-sed "s/VERSION/$("$here/scripts/release" check)/" "$here/packaging/macos/Info.plist" > "$app/Info.plist"
+sed "s/VERSION/$("$here/scripts/release" version)/" "$here/packaging/macos/Info.plist" > "$app/Info.plist"
 cp "$here/packaging/macos/Sanguine.icns" "$here/packaging/LICENSE-lucide.txt" "$app/Resources/"
 cp "$here/packaging/macos/README.txt" "$all/Sanguine/"
 rm -f "$out"

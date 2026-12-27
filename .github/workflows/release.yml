@@ -2,8 +2,8 @@
 #
 # "Run workflow" is a trial of any branch: it does the same with a key made for it and thrown away, and publishes nothing.
 #
-# The key is a secret of the environment `release`, which only the owner can let a run use, and only for a tag `v*`. The one
-# job that sees it runs nothing but actions/checkout, actions/download-artifact, actions/upload-artifact and scripts/release.
+# The key is a secret of the environment `release`. Its settings on GitHub have to say that the owner approves each use, and
+# that only tags `v*` may use it: a missing environment would be made without either. The one job that sees the key runs nothing but actions/checkout, actions/download-artifact, actions/upload-artifact and scripts/release.
 name: Release
 
 on:
@@ -16,6 +16,11 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
+
+# With `pipefail`, so that a list GitHub didn't give is no empty list.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   check:
@@ -36,13 +41,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$TRIAL" = true ]; then
-            version=$(scripts/release check)
+            echo "A trial of $GITHUB_REF_NAME"
           else
-            version=$(scripts/release check "$GITHUB_REF_NAME")
+            scripts/release check "$GITHUB_REF_NAME"
             git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::The tag isn't on main."; exit 1; }
             # It becomes the latest, which every Sanguine updates to.
             gh release list --limit 200 --exclude-drafts --json tagName --jq '.[].tagName' | xargs scripts/release newer
           fi
+          version=$(scripts/release version)
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
@@ -80,6 +86,10 @@ jobs:
     needs: [check, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # One after the other, whatever their tags.
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
@@ -107,8 +117,10 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --dir back
           diff -r out back
           scripts/release verify back
-      - name: Publish it
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
+      - name: Publish it, unless a newer one came while this waited to be allowed
+        run: |
+          gh release list --limit 200 --exclude-drafts --json tagName --jq '.[].tagName' | xargs scripts/release newer
+          gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
 
   trial:
     name: Trial of the rest

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Checks `scripts/release` with made-up downloads and keys: what it signs is taken, and nothing that was changed is."""
-import os, pathlib, shutil, subprocess, sys, tempfile
+import os, pathlib, re, shutil, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 bad = []
@@ -23,25 +23,20 @@ with tempfile.TemporaryDirectory() as work:
         (root / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / file, root / file)
 
-    def change(file, start, line):
-        lines = (root / file).read_text().splitlines()
-        at = next(i for i, l in enumerate(lines) if l.startswith(start))
-        (root / file).write_text("\n".join(lines[:at] + [line] + lines[at + 1:]) + "\n")
-
-    change("engine/Cargo.toml", "version = ", 'version = "9.1.0-alpha.3"')
+    cargo = root / "engine/Cargo.toml"
+    cargo.write_text(re.sub(r'^version = .*$', 'version = "9.1.0-alpha.3"', cargo.read_text(), count=1, flags=re.M))
     many = "".join(f"\n## 8.0.{n} (2026-01-01)\n\n### Fixed\n\n" + "- The same line again, as long as they get, which is eighty characters and no more\n" * 9 for n in range(90, 0, -1))
     (root / "CHANGELOG.md").write_text("# Log\n\n## 9.1.0-alpha.3 (2026-12-31)\n\n### New\n\n- A “new” line\n" + many)
     check("keys inside the repository are refused", release(root, "keys", root / "keys").returncode)
     made = release(root, "keys", work / "keys")
-    halves = [line.split(": ")[1] for line in made.stdout.splitlines()[:2]]
+    lines = " ".join(made.stdout.splitlines()[:2])
     check("a second time, the keys are left alone", release(root, "keys", work / "keys").returncode)
     check("only the owner can read the keys", all(f.stat().st_mode & 0o77 == 0 for f in (work / "keys").iterdir()))
     check("without keys in the app nothing is released", release(root, "check", "v9.1.0-alpha.3").returncode)
     text = (root / "engine/src/update.rs").read_text()
     start = text.index("const KEYS:")
-    rust = ", ".join("[" + ", ".join(f"0x{h[i:i + 2]}" for i in range(0, 64, 2)) + "]" for h in halves)
-    (root / "engine/src/update.rs").write_text(text[:start] + f"const KEYS: &[[u8; 32]] = &[{rust}];" + text[text.index("];", start) + 2:])
-    check("its own tag is right", release(root, "check", "v9.1.0-alpha.3").stdout == "9.1.0-alpha.3\n")
+    (root / "engine/src/update.rs").write_text(text[:start] + f"const KEYS: &[[u8; 32]] = &[{lines}];" + text[text.index("];", start) + 2:])
+    check("its own tag is right", release(root, "check", "v9.1.0-alpha.3").returncode == 0 and release(root, "version").stdout == "9.1.0-alpha.3\n")
     check("another tag is wrong", release(root, "check", "v9.1.0").returncode)
 
     out = work / "out"
@@ -64,6 +59,7 @@ with tempfile.TemporaryDirectory() as work:
 
     newer = lambda *v: release(root, "newer", *v).returncode == 0
     check("versions are in order", newer("v9.1.0-alpha.2", "v8.9.9") and not newer("v9.1.0-alpha.3") and not newer("v9.1.0-alpha.10") and not newer("v9.1.0-beta.1") and not newer("v9.1.0"))
+    check("not being told of any release is no answer", not newer())
     check("its text has the news and all downloads", all(w in release(root, "words").stdout for w in ("alpha", "A “new” line", "setup.exe", "arm64.zip", "tar.gz")))
 
 print("\n".join(f"wrong: {b}" for b in bad) or "A release is signed, checked and refused as it should be.")

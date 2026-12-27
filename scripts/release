@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""What a release is made of besides its programs. `.github/workflows/release.yml` runs these one after the other.
+"""What a release is made of besides its programs. `.github/workflows/release.yml` runs all but `keys`, which the owner runs once.
 
-  scripts/release check [tag]             that this version can be released, as `tag`, and answers its version
+  scripts/release version                 this version
+  scripts/release check <tag>             that this version can be released as `tag`
   scripts/release newer <version ...>     that this version comes after all of those
   scripts/release words                   its text, from CHANGELOG.md
   scripts/release notice <folder>         writes the notice of the downloads in there, signed with the key in SIGNING_KEY
@@ -61,16 +62,23 @@ def known():
     return [bytes(int(n, 0) for n in re.findall(r"0x[0-9a-fA-F]+|\d+", key)) for key in re.findall(r"\[([^\]]+)\]", inside)]
 
 
-def check(tag=None):
+def check(tag):
     v = version()
-    if tag is not None and tag != f"v{v}":
+    if tag != f"v{v}":
         sys.exit(f"The tag is {tag}, but the version in engine/Cargo.toml is {v}.")
-    if tag is not None:
-        if log()[0]["version"] != v:
-            sys.exit(f"The newest version in CHANGELOG.md is {log()[0]['version']}, not {v}.")
-        if len(known()) != 2:
-            sys.exit(f"The app knows {len(known())} keys, not one and a spare, so it could not trust this release.")
-    print(v)
+    if log()[0]["version"] != v:
+        sys.exit(f"The newest version in CHANGELOG.md is {log()[0]['version']}, not {v}.")
+    if len(known()) != 2:
+        sys.exit(f"The app knows {len(known())} keys, not one and a spare, so it could not trust this release.")
+
+
+def newer(others):
+    # There have been releases since the first one, so none means that they couldn't be asked for.
+    if not others:
+        sys.exit("No other release is named.")
+    late = [o for o in others if order(o.removeprefix("v")) >= order(version())]
+    if late:
+        sys.exit(f"{version()} isn't newer than {', '.join(late)}.")
 
 
 def words():
@@ -160,25 +168,24 @@ def keys(folder):
     for name in ("key", "spare"):
         openssl("genpkey", "-algorithm", "ed25519", "-out", folder / f"{name}.pem")
         openssl("pkey", "-in", folder / f"{name}.pem", "-pubout", "-out", folder / f"{name}.pub")
-        print(f"{name}: {raw(folder / f'{name}.pub').hex()}")
-    print("\nThese two lines are public, and go into the app. The files that end in .pem are secret: never send or show them.")
+        print("[" + ", ".join(f"0x{b:02x}" for b in raw(folder / f"{name}.pub")) + "],")
+    print("\nThese two lines are public, and go between the brackets of KEYS in engine/src/update.rs. The files that end in .pem are secret: never send or show them.")
 
 
 args = [a for a in sys.argv[1:] if a != "--trial"]
 trial = "--trial" in sys.argv
 match args:
-    case ["check"] | ["check", _]:
-        check(*args[1:])
+    case ["version"]:
+        print(version())
+    case ["check", tag]:
+        check(tag)
+    case ["newer", *others]:
+        newer(others)
     case ["words"]:
         words()
     case ["notice" | "verify" as what, folder]:
         {"notice": notice, "verify": verify}[what](pathlib.Path(folder), trial)
     case ["keys", folder]:
         keys(pathlib.Path(folder))
-    case ["newer", *others]:
-        # That this version comes after all of these, so that it is the latest.
-        late = [o for o in others if order(o.removeprefix("v")) >= order(version())]
-        if late:
-            sys.exit(f"{version()} isn't newer than {', '.join(late)}.")
     case _:
         sys.exit(__doc__)

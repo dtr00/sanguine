@@ -2,7 +2,7 @@
 #
 # It runs when asked (Actions > Build > Run workflow, or `gh workflow run build.yml -f part=engine
 # -f system=windows`), for a release (release.yml), and for pushes to `ci/...` branches. It does not run on
-# every push: run `scripts/test` before those. What it downloads is pinned, as releases are made of it.
+# every push: run `scripts/test` before those. The actions, Rust and Blood are pinned, as releases are made of this.
 name: Build
 
 on:
