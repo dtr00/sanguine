@@ -214,7 +214,14 @@ Section Uninstall
   Call un.CloseSanguine
   SetOutPath "$PROFILE"
   ; The programs go last, so that what couldn't be deleted can be tried again.
-  RMDir /r "$Unwanted"
+  ; The engine doesn't wait for Spotify's player to end, and its file can't be deleted until then.
+  ${For} $7 1 20
+    RMDir /r "$Unwanted"
+    ${IfNot} ${FileExists} "$Unwanted\*"
+      ${ExitFor}
+    ${EndIf}
+    Sleep 250
+  ${Next}
   ${If} ${FileExists} "$Unwanted\*"
     !insertmacro GiveUp "Some of Sanguine's files are in use. Restart your computer, then try again."
   ${EndIf}

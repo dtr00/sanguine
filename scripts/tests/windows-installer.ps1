@@ -18,8 +18,9 @@ function Install {
     $process.ExitCode
 }
 # It goes on in a copy of itself, Un_A.exe, as Windows lets no program delete itself.
-function Remove {
+function Remove($meanwhile = {}) {
     Start-Process "$app\uninstall.exe" "/S" -Wait
+    & $meanwhile
     foreach ($i in 1..240) { if (-not (Get-Process Un_* -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 250 }
 }
 function Whole { (Test-Path "$app\sanguine.exe") -and (Test-Path "$app\sanguine-engine.exe") -and (Test-Path "$app\fonts") -and (Test-Path "$app\uninstall.exe") }
@@ -71,7 +72,10 @@ $lock = [IO.File]::Open("$data\soloist\bin\player.txt", "Create", "ReadWrite", "
 Remove
 Check "it can be tried again" ((Whole) -and (Alone) -and (Test-Path $entry))
 $lock.Dispose()
-Remove
+
+"-- removing it while the player is still ending"
+$lock = [IO.File]::Open("$data\soloist\bin\player.txt", "Create", "ReadWrite", "None")
+Remove { Start-Sleep 1; $lock.Dispose() }
 Check "nothing of the programs is left" (-not (Test-Path $app) -and (Alone) -and -not (Test-Path $link) -and -not (Test-Path $entry))
 Check "Spotify's player is gone" (-not (Test-Path "$data\soloist\bin"))
 Check "the login is kept" (Test-Path "$data\engine\login.txt")
