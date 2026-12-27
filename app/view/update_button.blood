@@ -9,21 +9,24 @@ pub fn sanguine.player.Update.words(u: sanguine.player.Update) -> str {
     match u.step {
         .None => ""
         .Found => "Update available"
-        .Downloading => "Downloading ${u.part}%"
+        .Downloading => "Updating ${u.part}%"
         .Restarting => "Restarting"
-        .Failed => "Try update again"
+        .Failed => "Try again"
     }
 }
 
-/// The longest that the button says.
-const UPDATE_LONGEST: [str; 3] = ["Update available", "Downloading 100%", "Try update again"];
+/// What a screen reader says, and the button where it is only an icon: with nothing beside it to say what is tried again.
+fn sanguine.player.Update.spoken(u: sanguine.player.Update) -> str { if u.step is .Failed { "Try update again" } else { u.words() } }
+
+/// The room at its ends. An icon looks further from the edge than a word does.
+const UPDATE_LEFT: f32 = 11.0
+const UPDATE_RIGHT: f32 = 12.0
 
 /// How wide the button is with `room` for it, or 0 when there is none.
 fn update_width(mut v: ui.View<Msg>, s: App, k: Look, room: f32) -> f32 {
     if s.update.step is .None { return 0.0 }
-    let words: f32 = 0.0
-    for t in UPDATE_LONGEST { words = std.f32.max(words, snug(mut v, t, k.strong)) }
-    let whole = words + ICON + ICON_GAP + 2.0 * BUTTON_PAD
+    // Nothing else it says is longer.
+    let whole = UPDATE_LEFT + ICON + ICON_GAP + snug(mut v, "Update available", k.strong) + UPDATE_RIGHT
     if whole <= room { whole } else { TITLE_PART }
 }
 
@@ -31,7 +34,7 @@ fn update_button(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
     let (words, waits) = (s.update.words(), s.update.waits_for_click())
     let (plain, small) = (v.lookup_style(k.outline), width == TITLE_PART)
     let st = v.style(ui.Style {
-        corners: .Capsule, pad: ui.Insets.zero()
+        corners: .Capsule, pad: if small { ui.Insets.zero() } else { ui.Insets { left: UPDATE_LEFT, top: 0.0, right: UPDATE_RIGHT, bottom: 0.0 } }
         hover_bg: if waits { .Some(k.c.pressed) } else { plain.bg }, pressed_bg: if waits { .Some(k.c.input) } else { plain.bg }
         hover_border: if waits { .Some(k.c.muted_foreground) } else { plain.border }, ..plain
     })
@@ -45,7 +48,7 @@ fn update_button(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
         if !small { v.text_box("t", words, .Fixed { pt: snug(mut v, words, k.strong) }, .Hug, if waits { k.strong } else { k.quiet_strong }) }
     }
     if waits { v.on_click(.UpdateSanguine) }
-    v.describe(if waits { 0 } else { ui.DISABLED }, words)
+    v.describe(if waits { 0 } else { ui.DISABLED }, s.update.spoken())
 }
 
 /// A ring that fills as the download comes.

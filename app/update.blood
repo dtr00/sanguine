@@ -624,6 +624,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.log_out()
         }
         .Open(i) => { if i < s.library.playlists.len() { s.open_new(i) } }
+        .OpenReleases => s.ask(.OpenReleases)
         .UpdateSanguine => {
             if !s.update.waits_for_click() { return }
             s.update.step = .Downloading

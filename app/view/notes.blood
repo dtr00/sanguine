@@ -1,0 +1,76 @@
+/// What is new in a version, in a few plain lines: on a card under the update button, and in the settings for the version
+/// that runs.
+namespace sanguine
+
+const NOTES_W: f32 = 340.0
+
+/// Under the bar's buttons, which it never covers.
+const NOTES_TOP: f32 = 45.0
+
+/// The most lines on the card, whatever the engine sends.
+const NOTES_MOST: u64 = 6
+
+/// The lines under the three headings, in the order they are shown. A heading without any isn't.
+fn sanguine.player.Notes.groups(n: sanguine.player.Notes) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    if n.added.len() > 0 { out.push(("New", n.added.clone())) }
+    if n.changed.len() > 0 { out.push(("Changed", n.changed.clone())) }
+    if n.fixed.len() > 0 { out.push(("Fixed", n.fixed.clone())) }
+    out
+}
+
+pub fn sanguine.player.Notes.count(n: sanguine.player.Notes) -> u64 { n.added.len() + n.changed.len() + n.fixed.len() }
+
+/// The first `most` of all the lines, under their headings.
+fn notes_lines(mut v: ui.View<Msg>, k: Look, n: sanguine.player.Notes, most: u64) {
+    let left = most
+    v.col("groups", ui.Box { gap: 13.0 }) { mut v =>
+        for (name, lines) in n.groups() {
+            if left == 0 { break }
+            v.col(name, ui.Box { gap: 5.0 }) { mut v =>
+                v.text_box("head", name, .Fill, .Fixed { pt: ONE_LINE }, k.tag)
+                for i in 0..std.num.min(lines.len(), left) {
+                    v.row_ix(i, ui.Box { gap: ICON_GAP }) { mut v =>
+                        // In the middle of the first line, however many there are.
+                        v.row("dot", ui.Box { w: .Fixed { pt: NOTES_DOT }, h: .Fixed { pt: ONE_LINE }, align: .Center }) { mut v => v.rect("it", ui.Box { h: .Fixed { pt: NOTES_DOT }, style: v.style(ui.Style { bg: .Some(k.c.muted_foreground), corners: .Circle }) }) }
+                        v.decorative()
+                        v.text_box("t", lines[i], .Fill, .Hug, k.note)
+                    }
+                }
+                left -= std.num.min(lines.len(), left)
+            }
+        }
+    }
+}
+
+const NOTES_DOT: f32 = 3.0
+
+fn notes_card(mut v: ui.View<Msg>, s: App, k: Look) {
+    if !s.notes_open || s.update.step is .None || s.update.notes.count() == 0 { return }
+    let left = std.f32.max(update_end(s, v.width()) - NOTES_W, TIP_EDGE)
+    let sheet = v.style(ui.Style { pad: ui.Insets { left: CARD_PAD + 2.0, top: CARD_PAD - WORDS_TOP, right: CARD_PAD + 2.0, bottom: CARD_PAD - WORDS_END }, ..v.lookup_style(k.menu) })
+    v.stack("notes", ui.Box { h: .Fixed { pt: 0.0 } }) { mut v =>
+        // What is as tall as its words needs room around it.
+        v.stack("window", ui.Box { w: .Fixed { pt: v.width() }, h: .Fixed { pt: v.height() }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+            v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: NOTES_TOP, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.col("card", ui.Box { w: .Fixed { pt: NOTES_W }, h: .Hug, gap: 13.0, style: sheet }) { mut v =>
+                    v.text_box("name", "What’s new in ${s.update.version}", .Fill, .Fixed { pt: ONE_LINE }, k.strong)
+                    notes_lines(mut v, k, s.update.notes, NOTES_MOST)
+                    v.row("foot", ui.Box { h: .Hug }) { mut v => word_button(mut v, "all", "See all changes", ONE_LINE, k.link, .OpenReleases) }
+                }
+            }
+        }
+    }
+}
+
+/// The same for the version that runs, on the settings' last page.
+fn notes_group(mut v: ui.View<Msg>, s: App, k: Look) {
+    if s.notes_here.count() == 0 { return }
+    v.col("notes", ui.Box { gap: 9.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v => v.text("t", "What’s new", k.strong) }
+        v.col("card", ui.Box { gap: 13.0, style: v.style(ui.Style { pad: ui.Insets { left: GROUP_PAD, top: GROUP_PAD - WORDS_TOP, right: GROUP_PAD, bottom: GROUP_PAD - WORDS_END }, ..v.lookup_style(k.group) }) }) { mut v =>
+            notes_lines(mut v, k, s.notes_here, std.u64.MAX)
+            v.row("foot", ui.Box {}) { mut v => word_button(mut v, "all", "See all changes", ONE_LINE, k.link, .OpenReleases) }
+        }
+    }
+}

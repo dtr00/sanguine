@@ -95,15 +95,21 @@ pub struct Computer { pub version: str = "", pub offset: i64 = 0, pub at_login: 
 @derive(Copy, Eq, Show)
 pub enum UpdateStep { None, Found, Downloading, Restarting, Failed }
 
-/// `part` is how much of it has come, in hundredths.
+/// What listeners notice of a version, a plain line each.
 @derive(Eq, Show)
-pub struct Update { pub step: UpdateStep = .None, pub version: str = "", pub part: u64 = 0 }
+pub struct Notes { pub added: Vec<str> = [], pub changed: Vec<str> = [], pub fixed: Vec<str> = [] }
+
+/// `part` is how much of it has come, in hundredths, and `notes` all that changed since the version that runs.
+@derive(Eq, Show)
+pub struct Update { pub step: UpdateStep = .None, pub version: str = "", pub part: u64 = 0, pub notes: Notes = Notes {} }
 
 /// What the window asks the engine to do.
 @derive(Eq, Show)
 pub enum Ask {
     /// Fetches the newer version that was found and puts it in this one's place.
     Update
+    /// Opens the page with every version in the browser.
+    OpenReleases
     Connect
     SignOut
     Load { id: str }
@@ -257,6 +263,7 @@ pub fn Ask.encode(a: Ask) -> str {
         .Connect => object("connect", [])
         .SignOut => object("sign_out", [])
         .Update => object("update", [])
+        .OpenReleases => object("open_releases", [])
         .Load(id) => object("load", [("id", std.json.encode(id))])
         .Guess(id) => object("guess", [("id", std.json.encode(id))])
         .Warm { ids, seen, front, open, held } => object("warm", [("ids", std.json.encode(ids)), ("seen", "$seen"), ("front", "$front"), ("open", std.json.encode(open)), ("held", std.json.encode(held))])

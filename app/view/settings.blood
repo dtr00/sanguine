@@ -168,6 +168,7 @@ fn all_settings(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
             section_of(mut v, s, k, all, from, to, roomy)
             from = to
         }
+        if page == .About { notes_group(mut v, s, k) }
     }
 }
 

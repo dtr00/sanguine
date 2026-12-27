@@ -665,6 +665,7 @@ pub fn main() -> u8 {
         }
         ok = toast_shots(dir) && ok
         ok = update_shots(dir) && ok
+        ok = notes_shots(dir) && ok
         ok = login_shots(dir) && ok
         ok = compact_shots(dir) && ok
         ok = barred_shots(dir) && ok
@@ -709,6 +710,48 @@ pub fn main() -> u8 {
         }
         if ok { 0 } else { 1 }
     }
+}
+
+/// What is new in a version: under the update button and in the settings, with every heading, only fixes, and long lines.
+fn notes_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    let all = sanguine.player.Notes {
+        added: ["Block artists you don’t want to hear", "See the lyrics of any song in the queue"]
+        changed: ["Search finds songs faster", "The volume stays where you left it"]
+        fixed: ["Covers no longer flicker while you scroll", "Songs start again after your computer sleeps"]
+    }
+    let fixes = sanguine.player.Notes { fixed: ["Covers no longer flicker while you scroll", "Songs start again after your computer sleeps"] }
+    let long = sanguine.player.Notes { added: ["Block artists you don’t want to hear, in every playlist, radio and search on this computer and all your others"], fixed: ["Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeichen no longer leaves its button", "夜に駆ける and other titles in Japanese are cut where they should be"] }
+    for (name, notes) in [("all", all), ("fixes", fixes), ("long", long)] {
+        for look in ["", "-light"] {
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
+                let s = sanguine.dev.made_up.app()
+                s.inter = true
+                s.dark = look == ""
+                s.set_account("in", "", "")
+                s.me_name = "Ann Lee"
+                s.frame.drawn_by_app = true
+                s.view_w = w
+                s.view_h = h
+                s.update = sanguine.player.Update { step: .Found, version: "0.1.1", notes: notes.clone() }
+                s.notes_open = true
+                let over: Vec<ui.Input> = [.Move { x: w - (if size == "" { 175.0 } else { 160.0 }), y: 24.0 }]
+                ok = shot_after(s, std.path.join(dir, "notes-$name$size$look.png"), w, h, .Scale1x, over) && ok
+                if name == "long" { continue }
+                s.notes_open = false
+                s.update = sanguine.player.Update {}
+                s.notes_here = notes.clone()
+                s.computer.version = "0.1.1"
+                s.licenses = "x"
+                let cmds = ui.Cmds.new<sanguine.Msg>()
+                sanguine.update(mut s, .ByKey(.OpenSettings), mut cmds)
+                sanguine.update(mut s, .ShowSettings(.About), mut cmds)
+                s.by_key = true
+                ok = shot_at(s, std.path.join(dir, "notes-settings-$name$size$look.png"), w, h, .Scale1x) && ok
+            }
+        }
+    }
+    ok
 }
 
 /// The button for a newer version in each of its states, in every system's title bar, in the usual and the smallest window.
