@@ -217,9 +217,9 @@ fn setting(mut v: ui.View<Msg>, s: App, k: Look, one: Setting, roomy: bool) {
             .Switch { on, does } => if one.section == "Between songs" && s.lands(.Tunes, v.now_ns) {
                 v.stack("comes", ui.Box { w: .Fixed { pt: SWITCH_W }, h: .Fixed { pt: SWITCH_H } }) { mut v =>
                     v.row("shape", ui.Box { style: still(mut v, s.leaves(mut v, .Tunes, 0, 0)) }) { mut v => switch_bone(mut v, k) }
-                    v.row("new", ui.Box { style: still(mut v, s.comes(mut v, .Tunes, 0, 0)) }) { mut v => switch(mut v, s, k, "on", on, does.clone()) }
+                    v.row("new", ui.Box { style: still(mut v, s.comes(mut v, .Tunes, 0, 0)) }) { mut v => switch(mut v, s, k, "on", one.name, on, does.clone()) }
                 }
-            } else { switch(mut v, s, k, "on", on, does.clone()) }
+            } else { switch(mut v, s, k, "on", one.name, on, does.clone()) }
             .Pick(from) => if from == .Quality && s.lands(.Quality, v.now_ns) {
                 v.row("comes", ui.Box { w: .Hug }) { mut v =>
                     under(mut v, 200.0) { mut v => v.row("shape", ui.Box { style: still(mut v, s.leaves(mut v, .Quality, 0, 0)) }) { mut v => pick_bone(mut v, k) } }
@@ -268,7 +268,8 @@ fn picker(mut v: ui.View<Msg>, s: App, k: Look, from: Picker) {
 const SWITCH_W: f32 = 39.0
 const SWITCH_H: f32 = 21.0
 
-fn switch(mut v: ui.View<Msg>, s: App, k: Look, key: str, on: bool, move msg: Msg) {
+/// `name` is what a screen reader calls it: the words beside it are a part of their own.
+fn switch(mut v: ui.View<Msg>, s: App, k: Look, key: str, name: str, on: bool, move msg: Msg) {
     let at = v.spring(key, if on { 1.0 } else { 0.0 }, s.pace(ui.motion.SWIFT))
     let track = v.style(ui.Style {
         bg: .Some(if on { k.c.primary } else { k.c.muted_foreground }), corners: .Capsule, pressed_opacity: .Some(0.85), transition: .Curve(ui.motion.SWIFT.enter),
@@ -277,5 +278,6 @@ fn switch(mut v: ui.View<Msg>, s: App, k: Look, key: str, on: bool, move msg: Ms
     let knob = v.style(ui.Style { bg: .Some(k.c.background), corners: .Circle })
     v.row(key, ui.Box { w: .Fixed { pt: SWITCH_W }, h: .Fixed { pt: SWITCH_H }, style: track }) { mut v => v.rect("knob", ui.Box { w: .Fixed { pt: SWITCH_H - 4.0 }, h: .Fixed { pt: SWITCH_H - 4.0 }, style: knob }) }
     v.on_click(move msg)
-    v.describe(if on { ui.CHECKED } else { 0 }, "")
+    v.describe_switch(on)
+    v.describe(0, name)
 }

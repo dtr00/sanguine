@@ -1044,8 +1044,8 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
                 a11y_emitted_ancestor_overflow(decl, shown, a.curr.ids, p, origins)
             }
             let raw_llen = if k is ui.engine.Kind.Text || k is ui.engine.Kind.Button { decl.text_len[i] } else { 0u32 }
-            // A button without words, such as an icon, is named by its description.
-            let wordless = raw_llen == 0u32 && action_click && !is_switch && !is_dialog && value is ui.engine.Role.Button
+            // A button without words, such as an icon, is named by its description, and so is a row or a switch.
+            let wordless = raw_llen == 0u32 && action_click && !is_dialog && value is ui.engine.Role.Button | ui.engine.Role.ListItem
             let (label_at, label_len) = field_label ?? (if wordless { (vat, vlen) } else { (decl.text_at[i], raw_llen) })
             let (lat, llen) = if label_len != 0u32 { put_text(mut a.curr, decl.bytes, label_at, label_len) } else { (0u32, 0u32) }
             let final_role = if field_label is .Some(_) { ui.engine.Role.TextField } else if is_switch { ui.engine.Role.Switch } else if is_dialog { ui.engine.Role.Dialog } else { value }
@@ -1077,7 +1077,7 @@ priv fn build(decl: ui.engine.Decl, shown: ui.engine.Shown, voice: ui.Id, mut a:
                 && vlen == 0u32
                 && field_label is .None
                 && !is_dialog
-                && final_role is ui.engine.Role.Button
+                && final_role is ui.engine.Role.Button | ui.engine.Role.ListItem
                 && !(k is ui.engine.Kind.List { at: _ } | ui.engine.Kind.Grid { at: _, cols: _ })
                 && !ui.engine.is_modal_backdrop(decl, i)
                 && sem_ix < ui.NO_NODE.to_u64()

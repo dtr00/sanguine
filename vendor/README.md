@@ -100,6 +100,9 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
 - A clickable part without words, such as an icon, is named for screen readers by what `View.describe` says
   of it (`ui/a11y.blood`). `Scene.a11y_name` (`ui/step.blood`) reads such a name back, for tests, and
   `Scene.described` what was said of any part, for the words beside an icon under the pointer.
+- A row of a list that takes a click is named for screen readers as a button is, by its words or by what `View.describe` says
+  (`ui/a11y.blood`), and a switch by the latter. `View.describe_switch` works on any part that takes a click. In Blood's copy
+  such rows have no name, and only a plain button can be a switch.
 - A press of the mouse's back or forward button arrives as the key `ui.KeyIn.Back` or `ui.KeyIn.Forward`
   (`UI_KEY_BACK` and `UI_KEY_FORWARD` in `ui/ui_host_abi.h`), from Wayland, X11, macOS and Windows alike. As a
   key it touches nothing under the pointer. Blood's copy ignores these buttons.
