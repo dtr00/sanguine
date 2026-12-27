@@ -725,7 +725,7 @@ fn toast_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
     let letters = sanguine.Toast { id: 0, words: "Song added to 夜に駆ける残酷な天使のテーゼ ☀️🌴" }
     let stacks: Vec<(str, Vec<sanguine.Toast>)> = [
         ("one", [gone.clone()]), ("short", [done.clone()]), ("two", [done.clone(), queued.clone()]), ("three", [done.clone(), queued.clone(), gone.clone()]), ("five", [told.clone(), done.clone(), failed.clone(), queued.clone(), gone.clone()]),
-        ("failure", [queued.clone(), failed.clone()]), ("told", [told.clone()]), ("long", [letters.clone(), done.clone(), long.clone()]), ("menu", [done.clone(), gone.clone()]), ("dialog", [done.clone(), gone.clone()]), ("login", [done.clone()]),
+        ("failure", [queued.clone(), failed.clone()]), ("told", [told.clone()]), ("long", [letters, done.clone(), long]), ("menu", [done.clone(), gone.clone()]), ("dialog", [done.clone(), gone.clone()]), ("login", [done.clone()]),
     ]
     for (name, all) in stacks {
         for look in ["", "-light"] {

@@ -428,7 +428,6 @@ test "the new screens draw, and their buttons can be clicked" {
     s.view_h = 1000.0
     let w = ui.Scene.open<Msg>(256, OPEN_W, 1000.0)
     let sh = ui.Window.headless(.Dark)
-    let body = ui.key("root").child("body")
     let steps: Vec<(Vec<Msg>, ui.Id, sanguine.player.Ask)> = [
         ([Msg.ToggleQueue], s.queue_row_id(0).child("row").child("song").child("cover"), sanguine.player.Ask.SkipTo(1)),
         ([Msg.Visit { id: "spotify:artist:ann", name: "Ann", cover: "" }], artist_id().child("tiles").index(0).index(1), sanguine.player.Ask.Load("spotify:album:2")),
@@ -1650,7 +1649,6 @@ test "a shutting strip keeps what it held and hears no clicks" {
     let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
     s.set_queue(lined_up([song("x"), song("y")], ["context", "context"]))
     let queue = ui.key("root").child("player").child("right").child("queue")
-    let inside = ui.key("root").child("body").child("panel").child("inside")
     let _ = strip_after(mut w, mut sh, mut s, 16)
     w.input_with(mut s, .Activate { id: queue }, show, update_into)
     let _ = strip_after(mut w, mut sh, mut s, 0)
