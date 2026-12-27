@@ -3755,14 +3755,25 @@ priv fn tab_beside<Msg>(w: Scene<Msg>, reverse: bool) -> Option<ui.Id> {
     let d = w.slab.v.decl
     let at = d.find(w.eph.focus)?.to_u64()
     let stamp = w.latch.routes().stamp
-    for k in 0..(if reverse { at } else { d.len() - at - 1 }) {
+    // Before the first stop of a part that follows another one comes that one, and not what is declared before the part.
+    let (from, before) = (0u64, Option<ui.Id>.None)
+    if reverse {
+        for mark in d.marks {
+            let node = mark.node.to_u64()
+            if !mark.follows.is_none() && node <= at && at < d.end[node].to_u64() && w.control(mark.follows) is .Some(_) {
+                from = node
+                before = .Some(mark.follows)
+            }
+        }
+    }
+    for k in 0..(if reverse { at - from } else { d.len() - at - 1 }) {
         let id = d.id[if reverse { at - k - 1 } else { at + k + 1 }]
         if id.is_none() { continue }
         for target in w.routing.displayed.tabs {
             if target.owner.key == id.bits && ui.authority.admit(w.authority, ui.authority.Pick { stamp, target }) is .Some(_) { return .Some(id) }
         }
     }
-    .None
+    before
 }
 
 /// Initial pose for an `Effect.Animate` track that has no prior motion track yet: reads the
