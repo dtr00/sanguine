@@ -46,20 +46,34 @@ Set-Content "$app\from-before.txt" "x"
 foreach ($case in "another run", "a program in it that something else reads", "a font in it that something else reads", "a program that works in the folder") {
     "-- an update, kept from it by $case"
     switch -Wildcard ($case) {
-        "another run" { $lock = [Threading.Mutex]::new($true, "Local\SanguineInstaller") }
+        "another run" {
+            $lock = [Threading.Mutex]::new($true, "Local\SanguineInstaller")
+            New-Item -ItemType Directory "$app.new" | Out-Null
+            Set-Content "$app.new\theirs.txt" "x"
+        }
         "a program in it*" { $lock = [IO.File]::Open("$app\sanguine.exe", "Open", "Read", "Read") }
         "a font*" { $lock = [IO.File]::Open("$app\fonts\Inter-Regular.ttf", "Open", "Read", "Read") }
         default { $lock = $null; $other = Start-Process ping "-n 90 127.0.0.1" -WorkingDirectory $app -WindowStyle Hidden -PassThru }
     }
     Check "it says that it failed" ((Install) -eq 2)
     Remove
+    if ($case -eq "another run") {
+        Check "the other run's files are left alone" (Test-Path "$app.new\theirs.txt")
+        Remove-Item -Recurse "$app.new"
+    }
     Check "the version before is whole, after trying to remove it, too" ((Whole) -and (Alone) -and (Test-Path "$app\from-before.txt") -and (Test-Path $entry) -and (Test-Path $link))
     if ($lock) { $lock.Dispose() } else { $other.Kill(); $other.WaitForExit() }
 }
 
-"-- removing it"
+"-- removing it, first while Spotify's player is in use"
+New-Item -ItemType Directory -Force "$data\soloist\bin" | Out-Null
+$lock = [IO.File]::Open("$data\soloist\bin\player.txt", "Create", "ReadWrite", "None")
+Remove
+Check "it can be tried again" ((Whole) -and (Alone) -and (Test-Path $entry))
+$lock.Dispose()
 Remove
 Check "nothing of the programs is left" (-not (Test-Path $app) -and (Alone) -and -not (Test-Path $link) -and -not (Test-Path $entry))
+Check "Spotify's player is gone" (-not (Test-Path "$data\soloist\bin"))
 Check "the login is kept" (Test-Path "$data\engine\login.txt")
 
 if ($script:bad) { "$script:bad wrong"; exit 1 }

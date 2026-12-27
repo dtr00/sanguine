@@ -194,16 +194,18 @@ Section
   System::Call 'kernel32::CloseHandle(p r9)'
 SectionEnd
 
-Var Everything
+; What is deleted besides the programs.
+Var Unwanted
 
 Function un.onInit
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Sanguine"
   !insertmacro OnlyRun
-  StrCpy $Everything 0
+  ; Spotify's player is downloaded again when it is needed.
+  StrCpy $Unwanted "$LOCALAPPDATA\Sanguine\soloist\bin"
   MessageBox MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON2 "Also delete your login, settings and saved songs from this computer?" /SD IDNO IDNO keep IDYES all
   Quit
   all:
-  StrCpy $Everything 1
+  StrCpy $Unwanted "$LOCALAPPDATA\Sanguine"
   keep:
 FunctionEnd
 
@@ -212,17 +214,13 @@ Section Uninstall
   Call un.CloseSanguine
   SetOutPath "$PROFILE"
   ; The programs go last, so that what couldn't be deleted can be tried again.
-  ${If} $Everything = 1
-    RMDir /r "$LOCALAPPDATA\Sanguine"
-    ${If} ${FileExists} "$LOCALAPPDATA\Sanguine\*"
-      !insertmacro GiveUp "Some of your files are in use. Close what shows them, then try again."
-    ${EndIf}
+  RMDir /r "$Unwanted"
+  ${If} ${FileExists} "$Unwanted\*"
+    !insertmacro GiveUp "Some of Sanguine's files are in use. Restart your computer, then try again."
   ${EndIf}
   !insertmacro PutAside
   RMDir /r "$INSTDIR.old"
   RMDir /r "$INSTDIR.new"
   Delete "$SMPROGRAMS\Sanguine.lnk"
-  ; Spotify's player is downloaded again when it is needed.
-  RMDir /r "$LOCALAPPDATA\Sanguine\soloist\bin"
   DeleteRegKey HKCU "${ENTRY}"
 SectionEnd
