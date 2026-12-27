@@ -66,6 +66,7 @@ impl Place {
     }
 
     /// Puts the new version in the old one's place.
+    #[cfg(any(not(windows), test))]
     pub fn swap(&self) -> Result<(), Fault> {
         self.forget();
         std::fs::rename(&self.app, self.old()).map_err(|e| fault_of_disk(&e))?;
