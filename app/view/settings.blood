@@ -239,7 +239,7 @@ fn switch_bone(mut v: ui.View<Msg>, k: Look) { bone(mut v, k, "shape", SWITCH_W,
 /// As wide as a list with what most have chosen, for the words beside it to break where they will.
 fn pick_bone(mut v: ui.View<Msg>, k: Look) {
     let pad = v.lookup_style(k.picker).pad
-    bone(mut v, k, "shape", pad.left + pad.right + 2.0 * (ICON + ICON_GAP) + snug(mut v, sanguine.player.QUALITIES[0], k.strong), BUTTON, 9.0, .Some(k.c.card))
+    bone(mut v, k, "shape", pad.left + pad.right + 2.0 * (ICON + BUTTON_GAP) + snug(mut v, sanguine.player.QUALITIES[0], k.strong), BUTTON, 9.0, .Some(k.c.card))
 }
 
 /// The widest the words on it get.
@@ -251,7 +251,7 @@ fn picker(mut v: ui.View<Msg>, s: App, k: Look, from: Picker) {
     let on: u64 = 0
     for i in 0..all.len() { if all[i].on { on = i } }
     let id = v.scope_id().child("pick")
-    v.row("pick", ui.Box { w: .Hug, h: .Fixed { pt: BUTTON }, gap: ICON_GAP, align: .Center, style: k.picker }) { mut v =>
+    v.row("pick", ui.Box { w: .Hug, h: .Fixed { pt: BUTTON }, gap: BUTTON_GAP, align: .Center, style: k.picker }) { mut v =>
         icon(mut v, "icon", all[on].glyph, ICON, k.c.muted_foreground)
         // A device can have a long name.
         let words = all[on].words

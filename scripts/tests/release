@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Checks `scripts/release` with made-up downloads and keys: what it signs is taken, and nothing that was changed is."""
+import os, pathlib, re, shutil, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+bad = []
+
+
+def check(what, ok):
+    if not ok:
+        bad.append(what)
+
+
+def release(root, *args, **more):
+    return subprocess.run([root / "scripts/release", *args], capture_output=True, text=True, **more)
+
+
+with tempfile.TemporaryDirectory() as work:
+    work = pathlib.Path(work)
+    # A copy whose version, changelog and keys can be changed.
+    root = work / "copy"
+    for file in ("scripts/release", "app/package.blood", "engine/Cargo.toml", "engine/src/update.rs", "engine/src/update/notice.rs", "CHANGELOG.md"):
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / file, root / file)
+
+    update = root / "engine/src/update.rs"
+
+    def know(keys):
+        """Has the app know these keys, whichever it knows by now."""
+        text, n = re.subn(r"(const KEYS: &\[\[u8; 32\]\] = &\[).*?\];", lambda m: f"{m[1]}{keys}];", update.read_text(), count=1, flags=re.S)
+        assert n == 1
+        update.write_text(text)
+
+    cargo = root / "engine/Cargo.toml"
+    cargo.write_text(re.sub(r'^version = .*$', 'version = "9.1.0-alpha.3"', cargo.read_text(), count=1, flags=re.M))
+    many = "".join(f"\n## 8.0.{n} (2026-01-01)\n\n### Fixed\n\n" + "- The same line again, as long as they get, which is eighty characters and no more\n" * 9 for n in range(90, 0, -1))
+    (root / "CHANGELOG.md").write_text("# Log\n\n## 9.1.0-alpha.3 (2026-12-31)\n\n### New\n\n- A “new” line\n" + many)
+    check("keys inside the repository are refused", release(root, "keys", root / "keys").returncode)
+    made = release(root, "keys", work / "keys")
+    lines = " ".join(made.stdout.splitlines()[:2])
+    check("a second time, the keys are left alone", release(root, "keys", work / "keys").returncode)
+    check("only the owner can read the keys", all(f.stat().st_mode & 0o77 == 0 for f in (work / "keys").iterdir()))
+    know(lines)
+    refused = lambda why: why in release(root, "check", "v9.1.0-alpha.3").stderr
+    check("a window of another version is refused", refused("app/package.blood"))
+    window = root / "app/package.blood"
+    window.write_text(re.sub(r'^    version: .*$', '    version: "9.1.0-alpha.3"', window.read_text(), count=1, flags=re.M))
+    know("")
+    check("without keys in the app nothing is released", refused("knows 0 keys"))
+    know(lines)
+    check("its own tag is right", release(root, "check", "v9.1.0-alpha.3").returncode == 0 and release(root, "version").stdout == "9.1.0-alpha.3\n")
+    check("another tag is wrong", release(root, "check", "v9.1.0").returncode)
+
+    out = work / "out"
+    out.mkdir()
+    for name in ("sanguine-linux-x64.tar.gz", "sanguine-macos-arm64.zip", "sanguine-windows-x64-setup.exe"):
+        (out / name).write_bytes(name.encode() * 999)
+    for name in ("key", "spare"):
+        signed = release(root, "notice", out, env={"PATH": os.environ["PATH"], "SIGNING_KEY": (work / f"keys/{name}.pem").read_text()})
+        check(f"what {name} signs is taken", signed.returncode == 0 and release(root, "verify", out).returncode == 0)
+    notice = out / "sanguine-update.txt"
+    whole = notice.read_bytes()
+    check("many versions fit", len(whole) <= 32 << 10 and b"8.0.90" in whole and b'"8.0.1"' not in whole)
+    notice.write_bytes(whole.replace(b"8.0.90", b"8.0.91"))
+    check("a changed notice is refused", release(root, "verify", out).returncode)
+    notice.write_bytes(whole)
+    (out / "sanguine-macos-arm64.zip").write_bytes(b"another")
+    check("a changed download is refused", release(root, "verify", out).returncode)
+    release(root, "notice", out, "--trial")
+    check("the app doesn't take a trial", release(root, "verify", out).returncode and not release(root, "verify", out, "--trial").returncode)
+
+    newer = lambda *v: release(root, "newer", *v).returncode == 0
+    check("versions are in order", newer("v9.1.0-alpha.2", "v8.9.9") and not newer("v9.1.0-alpha.3") and not newer("v9.1.0-alpha.10") and not newer("v9.1.0-beta.1") and not newer("v9.1.0"))
+    check("not being told of any release is no answer", not newer())
+    check("its text has the news and all downloads", all(w in release(root, "words").stdout for w in ("alpha", "A “new” line", "setup.exe", "arm64.zip", "tar.gz")))
+
+print("\n".join(f"wrong: {b}" for b in bad) or "A release is signed, checked and refused as it should be.")
+sys.exit(bool(bad))

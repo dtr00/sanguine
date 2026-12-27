@@ -57,11 +57,11 @@ fn blocked_button(mut v: ui.View<Msg>, s: App, k: Look, id: str, h: f32) {
     let pad = v.lookup_style(k.pill_quiet).pad
     let words = std.f32.max(snug(mut v, rest, k.strong), snug(mut v, does, k.strong))
     // As wide either way, so that nothing beside it moves.
-    v.stack("blocked", ui.Box { w: .Fixed { pt: pad.left + ICON + ICON_GAP + words + pad.right }, h: .Fixed { pt: h }, style: k.pill_quiet }) { mut v =>
+    v.stack("blocked", ui.Box { w: .Fixed { pt: pad.left + ICON + BUTTON_GAP + words + pad.right }, h: .Fixed { pt: h }, style: k.pill_quiet }) { mut v =>
         // One is gone before the other comes, as both at once can't be read.
         for (glyph, says, shown) in [(Glyph.Blocked, rest, 1.0 - 2.0 * at), (.Unblock, does, 2.0 * at - 1.0)] {
             if shown <= 0.0 { continue }
-            v.row(says, ui.Box { h: .Fill, gap: ICON_GAP, align: .Center, style: still(mut v, ui.clamp01(shown)) }) { mut v =>
+            v.row(says, ui.Box { h: .Fill, gap: BUTTON_GAP, align: .Center, style: still(mut v, ui.clamp01(shown)) }) { mut v =>
                 icon(mut v, "icon", glyph, ICON, k.c.foreground)
                 v.text_box("t", says, .Fixed { pt: words }, .Fixed { pt: ONE_LINE }, k.strong)
             }

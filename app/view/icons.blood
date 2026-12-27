@@ -60,13 +60,11 @@ const SPINNER_R: f32 = 5.0
 /// `words` that say what is awaited, after a spinner, at most `room` wide.
 fn awaited(mut v: ui.View<Msg>, key: str, words: str, room: f32, st: ui.StyleId) {
     let ink = v.lookup_style(st).color ?? ui.Color.clear()
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: ONE_LINE }, gap: SPINNER_GAP, align: .Center }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: ONE_LINE }, gap: BUTTON_GAP, align: .Center }) { mut v =>
         spinner(mut v, "wait", ink)
-        v.text_box("t", words, .Fixed { pt: std.f32.min(snug(mut v, words, st) + 1.0, room - ICON - SPINNER_GAP) }, .Fixed { pt: ONE_LINE }, st)
+        v.text_box("t", words, .Fixed { pt: std.f32.min(snug(mut v, words, st) + 1.0, room - ICON - BUTTON_GAP) }, .Fixed { pt: ONE_LINE }, st)
     }
 }
-
-const SPINNER_GAP: f32 = 7.0
 
 /// Draws `t` in the middle of a button `size` across, `at` of the way from its first icon to its second.
 fn paint_turn(mut c: ui.canvas.Ctx, t: Turn, at: f32, size: f32, ink: ui.Color) {
@@ -224,10 +222,22 @@ fn dots(mut c: ui.canvas.Ctx, o: f32, scale: f32, ink: ui.Color) {
     for x in DOTS_AT { c.line(ui.canvas.Pt.new(o + x * scale - 0.01, y), ui.canvas.Pt.new(o + x * scale + 0.01, y), ui.canvas.StrokeStyle { width: DOT * scale, ink, caps: ui.CAP_ROUND }) }
 }
 
+/// A triangle among others, with no seam between them. On Windows and macOS the soft edges of two let a little through where
+/// they meet, so it is drawn once more with hard ones. Windows leaves out a pixel whose middle is right on a hard edge that two
+/// share, which then still has the soft ones, and it is moved a little for that to be rare: not as far down as across, or an
+/// even slope would stay there. The line of the icon goes over the outer edges.
+fn seamless(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, d: ui.canvas.Pt, ink: ui.Color) {
+    // On its way in or out, both would show through each other. Opacity from a style, as of a pressed button or a song that is
+    // passed over, isn't known here, so what is filled in it dims a little less.
+    if sanguine.platform.shows_seams() && c.alpha >= 1.0 { c.tri_solid(a, b, d, ink, 0) }
+    let (x, y) = (0.017f32, 0.011f32)
+    c.tri_solid(ui.canvas.Pt.new(a.x + x, a.y + y), ui.canvas.Pt.new(b.x + x, b.y + y), ui.canvas.Pt.new(d.x + x, d.y + y), ink, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA)
+}
+
 fn triangles(mut c: ui.canvas.Ctx, o: f32, k: f32, at: [f32], ink: ui.Color) {
     for i in 0..at.len() / 6 {
         let n = i * 6
-        c.tri_solid(pt(o, k, at[n], at[n + 1]), pt(o, k, at[n + 2], at[n + 3]), pt(o, k, at[n + 4], at[n + 5]), ink, 0)
+        seamless(mut c, pt(o, k, at[n], at[n + 1]), pt(o, k, at[n + 2], at[n + 3]), pt(o, k, at[n + 4], at[n + 5]), ink)
     }
 }
 
@@ -241,6 +251,7 @@ fn strokes(mut c: ui.canvas.Ctx, o: f32, k: f32, at: [f32], line: ui.canvas.Stro
 }
 
 /// The curves of `to`, each `at` of the way there from the one of `from` in its place, and `filled` within.
+/// Up to eight triangles fill a curve, and a canvas has room for 128, so for 16 curves in all.
 fn between(mut c: ui.canvas.Ctx, o: f32, at: f32, from: [f32], to: [f32], line: ui.canvas.StrokeStyle, filled: bool) {
     let n = from.len() / 8
     let (x, y) = (0.0f32, 0.0f32)
@@ -254,7 +265,7 @@ fn between(mut c: ui.canvas.Ctx, o: f32, at: f32, from: [f32], to: [f32], line: 
             let t = step.to_f32() / 4.0
             let (h, w) = (1.0 - t, 3.0 * t * (1.0 - t))
             let next = ui.canvas.Pt.new(h * h * h * a.x + w * h * b.x + w * t * d.x + t * t * t * e.x, h * h * h * a.y + w * h * b.y + w * t * d.y + t * t * t * e.y)
-            c.tri_solid(ui.canvas.Pt.new(x, y), last, next, line.ink, 0)
+            seamless(mut c, ui.canvas.Pt.new(x, y), last, next, line.ink)
             last = next
         }
     }

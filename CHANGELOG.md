@@ -6,15 +6,23 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 
 ### New
 
+- Block artists you don’t want to hear
+- See who is blocked in the settings, and unblock them
+
+## 0.1.0-alpha.3 (2026-12-27)
+
+### New
+
 - Update Sanguine with one click when a new version is out
 - See what is new before you update, and later in the settings
 - Install Sanguine on Windows with an installer
-- Block artists you don’t want to hear, and see who is blocked in the settings
 
 ### Fixed
 
 - Windows no longer opens a terminal beside Sanguine
 - Sanguine has its own icon and name on Linux, macOS and Windows
+- The library button is no longer under the window’s own buttons on macOS
+- Play, hearts and other filled icons have no specks on Windows and macOS
 - Covers and clicks no longer wait while a long playlist is loading
 
 ## 0.1.0-alpha.2 (2026-12-26)

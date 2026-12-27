@@ -40,8 +40,11 @@ macOS and Windows warn about Sanguine because it isn't signed. To open it anyway
 - **macOS:** System Settings > Privacy & Security > Open Anyway
 - **Windows:** More info > Run anyway
 
-To update, install the newer release the same way. To take Sanguine off again, run `./install --remove` on Linux, or use
-Installed apps in the settings of Windows. Your login stays, unless you tell Windows to delete it, too.
+Sanguine says when a new version is out, and updates itself with one click. Alpha 1 and 2 can't do that yet: install the
+newer version once, as above. On Windows, then delete the folder you unpacked the old one into.
+
+To take Sanguine off again, run `./install --remove` on Linux, or uninstall it under Apps in the settings of Windows. Your
+login stays, unless you tell Windows to delete it, too.
 
 ## Your files
 
