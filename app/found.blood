@@ -263,5 +263,3 @@ fn App.found_link_at(s: App, id: ui.Id) -> Option<Link> {
 pub fn found_id() -> ui.Id { ui.key("root").child("body").child("page").child("found_area").child("found").index(0) }
 
 pub fn found_card_id() -> ui.Id { found_id().child("middle").child("top").child("card") }
-
-pub fn chip_id(chip: Chip) -> ui.Id { ui.key("root").child("body").child("page").child("chips").child(chip.word()) }

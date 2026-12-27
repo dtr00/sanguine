@@ -15,6 +15,8 @@ priv fn some_songs(from: u64, n: u64) -> Vec<sanguine.library.Song> {
     [sanguine.library.Song { cover: "song cover", ..song("spotify:track:${from + i}") } for i in 0..n]
 }
 
+priv fn chip_id(chip: Chip) -> ui.Id { ui.key("root").child("body").child("page").child("chips").child(chip.word()) }
+
 pub fn ask_for(words: str, part: Half) -> sanguine.player.Ask { sanguine.player.Ask.Search { words: words.clone(), part } }
 
 /// A search for "song" that has two songs of the library, and nothing of Spotify's yet.

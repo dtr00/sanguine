@@ -171,10 +171,12 @@ pub fn App.wish(mut s: App, front: bool) {
         song: s.player.track.uri.clone(), next: if s.up_next.len() > 0 { s.up_next[0].song.uri.clone() } else { "" }, lyrics: s.near == .Lyrics,
         waits: s.waits(), seen, front, wide: s.view_w.to_u64(), high: s.view_h.to_u64(), query: s.query.clone(), chip: s.hits.chip, more: s.more, radio: s.radio_worth(), menu: s.menu_leads(), held: s.guesses.rev,
     }
-    if s.guesses.stamp is .Some(last) && last == stamp { return }
+    let same = s.guesses.stamp is .Some(last) && last == stamp
+    if same { return }
     s.guesses.stamp = .Some(move stamp)
     let ask = sanguine.player.Ask.Warm { ids: if seen { s.wishes() } else { [] }, seen, front, open: s.open_id(), held: [r.link.id.clone() for r in s.guesses.ready] }
-    if s.guesses.wished is .Some(last) && last == ask { return }
+    let asked = s.guesses.wished is .Some(last) && last == ask
+    if asked { return }
     s.guesses.wished = .Some(ask.clone())
     s.ask(move ask)
 }
