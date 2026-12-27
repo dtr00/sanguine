@@ -183,15 +183,15 @@ fn subject(ask: &Ask) -> Option<&str> {
 /// How long what follows a change takes: once an artist is blocked, the window asks for the next song, and that starts.
 const FOLLOWS_WITHIN: Duration = Duration::from_secs(1);
 
-/// Returns once every change to the account that was asked for is made, or couldn't be, and what follows them is done.
+/// Returns once every change to the account that was asked for is made, or couldn't be, and what follows had time to start.
 pub async fn changes_made(shared: &Shared) {
-    if !shared.known.busy() {
-        return;
-    }
     while shared.known.busy() {
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        while shared.known.busy() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // More may be asked for meanwhile.
+        tokio::time::sleep(FOLLOWS_WITHIN).await;
     }
-    tokio::time::sleep(FOLLOWS_WITHIN).await;
 }
 
 /// Makes changes to the account as they are asked for, each once the one before is done.
@@ -551,22 +551,26 @@ mod tests {
         Ask::Play { context: "liked".into(), uri: song.into(), uris: Vec::new(), at: 0, copy: 0, found_by: String::new() }
     }
 
-    #[tokio::test]
-    async fn an_update_waits_for_a_block_that_is_on_its_way() {
+    #[tokio::test(start_paused = true)]
+    async fn an_update_waits_for_a_block_that_is_on_its_way_and_what_follows() {
         let shared = asleep();
-        let within = Duration::from_millis(20);
-        assert!(tokio::time::timeout(within, changes_made(&shared)).await.is_ok());
+        let began = tokio::time::Instant::now();
+        changes_made(&shared).await;
+        assert!(began.elapsed().is_zero());
         crate::open_work(&shared);
         // Without a connection it stays on its way.
         answer(&shared, Ask::Block { id: "spotify:artist:ann".into(), on: true, at: 1 });
-        assert!(tokio::time::timeout(within, changes_made(&shared)).await.is_err());
-        let began = std::time::Instant::now();
-        let made = async {
-            tokio::time::sleep(within).await;
+        let changes = async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            shared.known.asked.store(0, SeqCst);
+            // Another one, just after.
+            tokio::time::sleep(FOLLOWS_WITHIN / 2).await;
+            shared.known.asked.store(1, SeqCst);
+            tokio::time::sleep(FOLLOWS_WITHIN).await;
             shared.known.asked.store(0, SeqCst);
         };
-        let (_, waited) = tokio::join!(made, tokio::time::timeout(2 * FOLLOWS_WITHIN, changes_made(&shared)));
-        assert!(waited.is_ok() && began.elapsed() >= FOLLOWS_WITHIN);
+        tokio::join!(changes, changes_made(&shared));
+        assert!(began.elapsed() >= Duration::from_secs(2) + 5 * FOLLOWS_WITHIN / 2, "{:?}", began.elapsed());
     }
 
     #[test]

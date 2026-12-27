@@ -9,7 +9,7 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 - Update Sanguine with one click when a new version is out
 - See what is new before you update, and later in the settings
 - Install Sanguine on Windows with an installer
-- Block artists you don't want to hear, and see who is blocked in the settings
+- Block artists you don’t want to hear, and see who is blocked in the settings
 
 ### Fixed
 
