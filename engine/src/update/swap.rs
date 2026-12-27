@@ -51,6 +51,18 @@ impl Place {
         })
     }
 
+    /// Leaves the old version as it was after an installer gave up, wherever that was.
+    #[cfg(any(windows, test))]
+    pub fn untouched(&self) -> Result<(), Fault> {
+        // It takes the old one away only to put the new one there at once.
+        if !self.app.exists() {
+            std::fs::rename(self.old(), &self.app).map_err(|e| fault_of_disk(&e))?;
+        }
+        let _ = std::fs::remove_dir_all(self.new());
+        self.forget();
+        Ok(())
+    }
+
     /// Lets go of the old version.
     pub fn forget(&self) {
         let _ = std::fs::remove_dir_all(self.old());
@@ -152,6 +164,20 @@ mod tests {
         assert_eq!(p.keep(), Ok(()));
         std::fs::write(p.app.join("version"), "new").unwrap();
         assert_eq!((p.back(), is(&p.app), p.app.join("fonts").is_dir(), p.old().exists()), (Ok(()), "old".into(), true, false));
+    }
+
+    #[test]
+    fn an_installer_that_gave_up_leaves_the_old_version() {
+        // Before it took the old one away, and just after.
+        for gone in [false, true] {
+            let p = place(if gone { "gave-up-late" } else { "gave-up" }, true);
+            p.keep().unwrap();
+            if gone {
+                std::fs::remove_dir_all(&p.app).unwrap();
+            }
+            assert_eq!(p.untouched(), Ok(()));
+            assert_eq!((is(&p.app), p.new().exists(), p.old().exists()), ("old".into(), false, false));
+        }
     }
 
     #[test]
