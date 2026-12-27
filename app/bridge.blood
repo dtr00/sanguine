@@ -497,7 +497,7 @@ priv fn either(engine: std.os.Fd, window: std.os.Fd) -> Option<std.sys.Poller> n
 
 /// Rings the socket's other end. A full buffer already means a ring is waiting.
 pub fn ring(bell: std.os.Fd) needs { std.sys.Net } {
-    try { std.sys.Net.send(bell, "!")? } catch { std.sys.IoError { .. } => () }
+    let _ = try std.sys.Net.send(bell, "!")
 }
 
 /// Empties the socket of rings. Its bytes carry no meaning beyond "look at the queue".
@@ -591,13 +591,16 @@ pub fn load_covers(jobs: std.sync.Channel<CoverJob>, out: std.sync.Channel<Event
             }
         }
         if jobs.is_closed() { return }
-        try {
-            let small = job.key.starts_with(sanguine.SMALL)
-            let side = if small { THUMB } else { ART }
-            let fit = shrunk(job.path, side)?
-            let tones = sanguine.tones_of(fit.pixels, side.to_u64())
-            post(out, wake, .Cover { url: job.key.clone(), path: job.path.clone(), w: side.to_u64(), h: side.to_u64(), rgba: fit.pixels, tones })
-        } catch { _ => post(out, wake, .CoverLost(job.key.clone())) }
+        let small = job.key.starts_with(sanguine.SMALL)
+        let side = if small { THUMB } else { ART }
+        let read: Option<image.Image> = try shrunk(job.path, side)
+        match read {
+            .Some(fit) => {
+                let tones = sanguine.tones_of(fit.pixels, side.to_u64())
+                post(out, wake, .Cover { url: job.key.clone(), path: job.path.clone(), w: side.to_u64(), h: side.to_u64(), rgba: fit.pixels, tones })
+            }
+            .None => post(out, wake, .CoverLost(job.key.clone()))
+        }
     }
 }
 

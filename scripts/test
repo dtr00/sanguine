@@ -1,13 +1,26 @@
 #!/bin/sh
-# Runs every check: the window's types and tests, the engine's tests, the graphics-driver
-# chooser's, the finding of letters in every script, the moving of what scrolls, the search of a network, and what it says.
+# Runs every check: how everything is written, the window's types and tests, the engine's tests, the graphics-driver
+# chooser's, the finding of letters in every script, the moving of what scrolls, the search of a network, and what
+# the window says.
+#   scripts/test [engine|window]     (only the tests of that part, as GitHub does, which checks the writing before)
 set -e
 here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-"$here/scripts/dev" check
-"$here/scripts/dev" test app
-(cd "$here/engine" && cargo test)
-"$here/scripts/tests/gpu-pick"
-"$here/scripts/tests/letters"
-"$here/scripts/tests/scroll"
-"$here/scripts/tests/nearby"
-"$here/scripts/tests/words"
+
+window() {
+  "$here/scripts/dev" test app
+  "$here/scripts/tests/gpu-pick"
+  "$here/scripts/tests/letters"
+  "$here/scripts/tests/scroll"
+}
+
+engine() {
+  (cd "$here/engine" && cargo test --locked)
+  "$here/scripts/tests/nearby"
+  "$here/scripts/tests/words"
+}
+
+case "$1" in
+  "") "$here/scripts/lint"; window; engine ;;
+  engine|window) "$1" ;;
+  *) echo "usage: scripts/test [engine|window]" >&2; exit 2 ;;
+esac
