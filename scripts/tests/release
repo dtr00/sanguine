@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as work:
     work = pathlib.Path(work)
     # A copy whose version, changelog and keys can be changed.
     root = work / "copy"
-    for file in ("scripts/release", "engine/Cargo.toml", "engine/src/update.rs", "engine/src/update/notice.rs", "CHANGELOG.md"):
+    for file in ("scripts/release", "app/package.blood", "engine/Cargo.toml", "engine/src/update.rs", "engine/src/update/notice.rs", "CHANGELOG.md"):
         (root / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / file, root / file)
 
@@ -40,8 +40,13 @@ with tempfile.TemporaryDirectory() as work:
     lines = " ".join(made.stdout.splitlines()[:2])
     check("a second time, the keys are left alone", release(root, "keys", work / "keys").returncode)
     check("only the owner can read the keys", all(f.stat().st_mode & 0o77 == 0 for f in (work / "keys").iterdir()))
+    know(lines)
+    refused = lambda why: why in release(root, "check", "v9.1.0-alpha.3").stderr
+    check("a window of another version is refused", refused("app/package.blood"))
+    window = root / "app/package.blood"
+    window.write_text(re.sub(r'^    version: .*$', '    version: "9.1.0-alpha.3"', window.read_text(), count=1, flags=re.M))
     know("")
-    check("without keys in the app nothing is released", release(root, "check", "v9.1.0-alpha.3").returncode)
+    check("without keys in the app nothing is released", refused("knows 0 keys"))
     know(lines)
     check("its own tag is right", release(root, "check", "v9.1.0-alpha.3").returncode == 0 and release(root, "version").stdout == "9.1.0-alpha.3\n")
     check("another tag is wrong", release(root, "check", "v9.1.0").returncode)

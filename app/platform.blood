@@ -57,6 +57,9 @@ pub const LOOK_MS: i64 = 50
 /// Whether the window mixes the pixels of soft light finely and puts grain over them: its own drawing on Linux does.
 pub fn fine_light() -> bool { std.os.target() is .Linux }
 
+/// Whether a line shows between two triangles side by side, as each has soft edges: our own drawing on Linux gives them none.
+pub fn shows_seams() -> bool { !(std.os.target() is .Linux) }
+
 /// What a new window's frame is like before the window can say so itself, so that its first picture is right.
 pub fn first_frame() -> ui.FrameState {
     ui.FrameState { titled: std.os.target() is .Windows, lights: std.os.target() is .MacOs }

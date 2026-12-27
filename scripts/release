@@ -66,6 +66,9 @@ def check(tag):
     v = version()
     if tag != f"v{v}":
         sys.exit(f"The tag is {tag}, but the version in engine/Cargo.toml is {v}.")
+    window = re.search(r'^    version: "([^"]+)"', (ROOT / "app/package.blood").read_text(), re.M)[1]
+    if window != v:
+        sys.exit(f"The version in app/package.blood is {window}, not {v}.")
     if log()[0]["version"] != v:
         sys.exit(f"The newest version in CHANGELOG.md is {log()[0]['version']}, not {v}.")
     if len(known()) != 2:
@@ -98,9 +101,18 @@ def words():
 | macOS 15 or newer, Apple silicon | `sanguine-macos-arm64.zip` | Unpack it and drag Sanguine into Applications |
 | Windows 10 or 11, 64-bit | `sanguine-windows-x64-setup.exe` | Open it |
 
+From alpha 3 on, Sanguine updates itself with one click. With alpha 1 or 2, install this version once, as above. On Windows,
+then delete the old version's folder. Your login stays.
+
 macOS and Windows warn about Sanguine, because it isn't signed with a certificate they know. The
 [README](https://github.com/dtr00/sanguine#install) says how to open it anyway. `sanguine-update.txt` is for Sanguine's own
 updates.
+
+## Known limits
+
+- Media keys work on Linux only
+- On macOS and Windows, Sanguine was only tried on GitHub's computers so far
+- On macOS and Windows, long Arabic and Hebrew titles may slide from the wrong end
 
 Sanguine is a personal project, not affiliated with or endorsed by Spotify. Use it at your own risk.""")
 

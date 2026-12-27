@@ -2,7 +2,7 @@
 namespace sanguine
 
 /// One icon in the middle of its button: a turn `at` some of its way, or an icon as `paint` draws it.
-priv struct Drawing { t: Turn, at: f32, plain: Option<Glyph>, scale: f32 = 1.0, small: bool = false }
+priv struct Drawing { t: Turn, at: f32, plain: Option<Glyph>, scale: f32 = 1.0, small: bool = false, shown: f32 = 1.0 }
 
 priv const BOX: f32 = 31.0
 
@@ -10,7 +10,7 @@ priv fn one_icon(d: Drawing, mut v: ui.View<Msg>) {
     let c = sanguine.theme.colors(true)
     v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(c.sidebar) }) }) { mut v =>
         v.canvas("icon", ui.Size { w: BOX, h: BOX }) { mut p, _ =>
-            if d.small { small_pause(mut p, BOX, c.foreground) } else if d.plain is .Some(g) { paint(mut p, g, BOX, c.foreground, d.scale) } else { paint_turn(mut p, d.t, d.at, BOX, c.foreground) }
+            if d.small { small_pause(mut p, BOX, c.foreground) } else if d.plain is .Some(g) { if d.shown < 1.0 { paint_faded(mut p, g, BOX, c.foreground, d.shown) } else { paint(mut p, g, BOX, c.foreground, d.scale) } } else { paint_turn(mut p, d.t, d.at, BOX, c.foreground) }
         }
     }
 }
@@ -190,5 +190,30 @@ test "a filled icon has no specks where its triangles meet" {
                 assert ink.0 > 200
             }
         }
+    }
+}
+
+test "a filled icon has no hole at sizes where its triangles meet in the middle of pixels" {
+    provide { ui.WindowHost } {
+        for n in 108..117u64 {
+            let k = n.to_f32() / 100.0
+            let all = pixels(Drawing { t: .Pause, at: 0.0, plain: .Some(.Next), scale: k }, .Retina2x)
+            assert all.len() > 0
+            let o = 8.0 + 7.5 * (1.0 - k)
+            for y in ((o + 6.0 * k) * 2.0 + 0.5).to_u64()..((o + 9.0 * k) * 2.0 - 0.5).to_u64() {
+                for x in ((o + 5.6 * k) * 2.0 + 0.5).to_u64()..((o + 7.4 * k) * 2.0 - 0.5).to_u64() { assert all[(y * 62 + x) * 4] > 200 }
+            }
+        }
+    }
+}
+
+test "a filled icon that fades isn't filled twice" {
+    provide { ui.WindowHost } {
+        let half = pixels(Drawing { t: .Pause, at: 0.0, plain: .Some(.Heart), shown: 0.5 }, .Scale1x)
+        assert half.len() > 0
+        // Inside the heart, off the line around it. Half the ink is about 180 of 245 where colours are mixed as light is, and
+        // about 126 elsewhere. Filled twice it would be 216 or 185. Linux never fills twice.
+        let there = half[((8 + 8) * 31 + 8 + 5) * 4]
+        assert there > 110 && there < 184
     }
 }

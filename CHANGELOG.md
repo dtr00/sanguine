@@ -2,7 +2,7 @@
 
 What people who use Sanguine notice, a line for each change. The settings, the update button and the releases show these lines.
 
-## Unreleased
+## 0.1.0-alpha.3 (2026-12-27)
 
 ### New
 
@@ -14,6 +14,7 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 
 - Windows no longer opens a terminal beside Sanguine
 - Sanguine has its own icon and name on Linux, macOS and Windows
+- The library button is no longer under the window’s own buttons on macOS
 - Play, hearts and other filled icons have no specks on Windows and macOS
 - Covers and clicks no longer wait while a long playlist is loading
 
