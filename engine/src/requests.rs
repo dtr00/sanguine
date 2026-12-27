@@ -185,12 +185,18 @@ const FOLLOWS_WITHIN: Duration = Duration::from_secs(1);
 
 /// Returns once every change to the account that was asked for is made, or couldn't be, and what follows had time to start.
 pub async fn changes_made(shared: &Shared) {
-    while shared.known.busy() {
-        while shared.known.busy() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+    const STEP: Duration = Duration::from_millis(50);
+    let mut quiet = FOLLOWS_WITHIN;
+    loop {
+        if shared.known.busy() {
+            quiet = Duration::ZERO;
+        } else if quiet >= FOLLOWS_WITHIN {
+            return;
+        } else {
+            // More may be asked for meanwhile.
+            quiet += STEP;
         }
-        // More may be asked for meanwhile.
-        tokio::time::sleep(FOLLOWS_WITHIN).await;
+        tokio::time::sleep(STEP).await;
     }
 }
 
@@ -563,14 +569,15 @@ mod tests {
         let changes = async {
             tokio::time::sleep(Duration::from_secs(2)).await;
             shared.known.asked.store(0, SeqCst);
-            // Another one, just after.
+            // Another one just after, which is over before the time for what follows the first is.
             tokio::time::sleep(FOLLOWS_WITHIN / 2).await;
             shared.known.asked.store(1, SeqCst);
-            tokio::time::sleep(FOLLOWS_WITHIN).await;
+            tokio::time::sleep(FOLLOWS_WITHIN / 4).await;
             shared.known.asked.store(0, SeqCst);
+            tokio::time::Instant::now()
         };
-        tokio::join!(changes, changes_made(&shared));
-        assert!(began.elapsed() >= Duration::from_secs(2) + 5 * FOLLOWS_WITHIN / 2, "{:?}", began.elapsed());
+        let (last, ()) = tokio::join!(changes, changes_made(&shared));
+        assert!(last.elapsed() >= FOLLOWS_WITHIN, "{:?}", last.elapsed());
     }
 
     #[test]
