@@ -3745,7 +3745,24 @@ fn tab_focus<Msg>(w: Scene<Msg>, reverse: bool) -> ui.Id {
         if seen { return id }
         if id == w.eph.focus { seen = true }
     }
-    first
+    if seen { first } else { tab_beside(w, reverse) ?? first }
+}
+
+/// The stop declared nearest after what has the focus, or before it, when that is no stop itself: a press gives the focus to what
+/// can only be dragged too.
+@budget(max_heap_allocs: 0)
+priv fn tab_beside<Msg>(w: Scene<Msg>, reverse: bool) -> Option<ui.Id> {
+    let d = w.slab.v.decl
+    let at = d.find(w.eph.focus)?.to_u64()
+    let stamp = w.latch.routes().stamp
+    for k in 0..(if reverse { at } else { d.len() - at - 1 }) {
+        let id = d.id[if reverse { at - k - 1 } else { at + k + 1 }]
+        if id.is_none() { continue }
+        for target in w.routing.displayed.tabs {
+            if target.owner.key == id.bits && ui.authority.admit(w.authority, ui.authority.Pick { stamp, target }) is .Some(_) { return .Some(id) }
+        }
+    }
+    .None
 }
 
 /// Initial pose for an `Effect.Animate` track that has no prior motion track yet: reads the

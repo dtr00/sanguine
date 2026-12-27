@@ -325,8 +325,9 @@ priv fn move_tabs(mut tabs: Vec<ui.authority.Target>, d: Decl, node: u32, after:
     for i in 0..tabs.len() {
         let id = ui.Id { bits: tabs[i].owner.key }
         if id == after { to = i }
-        let .Some(at) = d.find(id) else { continue }
-        if at < node || at >= d.end[node.to_u64()] { continue }
+        let inside = false
+        for k in node.to_u64()..d.end[node.to_u64()].to_u64() { if d.id[k] == id { inside = true; break } }
+        if !inside { continue }
         if count == 0 { from = i }
         count += 1
     }

@@ -118,10 +118,8 @@ test "the menus of a playlist and of the song playing open with the keys where T
     let words = song.child("words ${s.player.track.uri}")
     let list = ui.key("root").child("body").child("side").child("covers").child("lists").index(1).child("row")
     let reached = [p.id for p in stops(mut s.clone(), false)]
-    let tried: Vec<ui.Id> = []
     for (id, about) in [(list, About.List("m")), (song.child("cover"), .Playing), (words.child("title"), .Playing), (words.child("artist"), .Playing), (playing_id().child("heart").child("like"), .Playing)] {
-        if !reached.contains(id) { continue }
-        tried.push(id)
+        assert reached.contains(id)
         let t = s.clone()
         let w = opened(t, OPEN_W, OPEN_H)
         w.input_with(mut t, .Focus { id }, show, update_into)
@@ -131,7 +129,6 @@ test "the menus of a playlist and of the song playing open with the keys where T
         keys(mut w, mut t, [.Escape])
         assert !t.menu.open && w.focused() == id
     }
-    assert tried.len() == 5
 }
 
 test "Tab shuts an open menu both ways, and never goes to the page behind it" {
@@ -141,5 +138,24 @@ test "Tab shuts an open menu both ways, and never goes to the page behind it" {
         let w = opened(s, OPEN_W, OPEN_H)
         w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift } }, show, update_into)
         assert !s.menu.open && w.focused().is_none()
+    }
+}
+
+test "Tab goes on from what was pressed, also where it doesn't stop itself" {
+    let s = real()
+    s.heard(playing("a", .Playing))
+    let player = ui.key("root").child("player")
+    let (seek, level, right) = (player.child("middle").child("progress").child("seek"), player.child("right").child("volume").child("level"), player.child("right"))
+    let first = ui.key("root").child("title").child("side")
+    for (id, next, before) in [(seek, lyrics_id(), player.child("middle").child("controls").child("repeat")), (level, first, right.child("volume").child("mute"))] {
+        for (shift, want) in [(false, next), (true, before)] {
+            let w = opened(s, OPEN_W, OPEN_H)
+            let (x, y) = middle(w, id)
+            click(mut s, mut w, x, y)
+            drawn(mut w, s)
+            assert w.focused() == id
+            w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift } }, show, update_into)
+            assert w.focused() == want
+        }
     }
 }

@@ -38,7 +38,7 @@ fn carry_handle(mut v: ui.View<Msg>, s: App, i: u64) {
         // To the window it is only the same part, and the drag the same drag, with everything the row had.
         row_carries(mut v, s, i)
     }
-    v.on_input { move e => scrolls_lists(s, e) }
+    gap_hears(mut v, s)
 }
 
 /// Lets the playlist just drawn be dragged. Liked Songs stays first.
