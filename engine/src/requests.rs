@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
+use std::time::Duration;
 
 use librespot_core::Session;
 use serde_json::json;
@@ -176,6 +177,13 @@ fn subject(ask: &Ask) -> Option<&str> {
         Ask::MovePlaylist { .. } | Ask::NewPlaylist { .. } => Some(ahead::LIBRARY),
         Ask::Block { .. } => Some(ahead::BLOCKED),
         _ => None,
+    }
+}
+
+/// Returns once every change to the account that was asked for is made, or couldn't be.
+pub async fn changes_made(shared: &Shared) {
+    while shared.known.busy() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -534,6 +542,19 @@ mod tests {
 
     fn click(song: &str) -> Ask {
         Ask::Play { context: "liked".into(), uri: song.into(), uris: Vec::new(), at: 0, copy: 0, found_by: String::new() }
+    }
+
+    #[tokio::test]
+    async fn an_update_waits_for_a_block_that_is_on_its_way() {
+        let shared = asleep();
+        let within = Duration::from_millis(20);
+        assert!(tokio::time::timeout(within, changes_made(&shared)).await.is_ok());
+        crate::open_work(&shared);
+        // Without a connection it stays on its way.
+        answer(&shared, Ask::Block { id: "spotify:artist:ann".into(), on: true, at: 1 });
+        assert!(tokio::time::timeout(within, changes_made(&shared)).await.is_err());
+        shared.known.asked.store(0, SeqCst);
+        assert!(tokio::time::timeout(Duration::from_secs(1), changes_made(&shared)).await.is_ok());
     }
 
     #[test]

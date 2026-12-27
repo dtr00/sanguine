@@ -33,6 +33,9 @@ const NOTICE: &str = "sanguine-update.txt";
 /// What this version played, for the one that starts next.
 const MUSIC: &str = "music.json";
 
+/// How long changes to the account that were asked for before may hold up the restart.
+const CHANGES_WITHIN: Duration = Duration::from_secs(5);
+
 const FIRST_LOOK: Duration = Duration::from_secs(20);
 const LOOK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -292,6 +295,8 @@ async fn go(shared: &Arc<Shared>, notice: &Notice) -> Result<Claim, Fault> {
         let _ = std::fs::remove_file(&music);
         return Err(fault);
     }
+    // Ending now would lose a like or a block that is still on its way.
+    let _ = tokio::time::timeout(CHANGES_WITHIN, crate::requests::changes_made(shared)).await;
     tell(Tell::Leave);
     Ok(claim)
 }
