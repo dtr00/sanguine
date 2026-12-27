@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Checks that finished Windows programs open no terminal, and carry an icon and a version.
+  scripts/tests/windows-programs <program.exe> ..."""
+import struct, sys
+
+WINDOWED = 2
+NEEDED = {3: "icon", 14: "icon group", 16: "version"}
+
+
+def looked_at(path):
+    data = open(path, "rb").read()
+    pe = struct.unpack_from("<I", data, 60)[0]
+    assert data[pe:pe + 4] == b"PE\0\0", f"{path} is no Windows program"
+    sections, optional_size = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    optional = pe + 24
+    subsystem = struct.unpack_from("<H", data, optional + 68)[0]
+    at = struct.unpack_from("<I", data, optional + 112 + 2 * 8)[0]
+    kinds = set()
+    for i in range(sections):
+        size, start, raw_size, raw = struct.unpack_from("<4I", data, optional + optional_size + 40 * i + 8)
+        if at and start <= at < start + max(size, raw_size):
+            tree = raw + at - start
+            named, numbered = struct.unpack_from("<2H", data, tree + 12)
+            kinds = {struct.unpack_from("<I", data, tree + 16 + 8 * n)[0] for n in range(named, named + numbered)}
+    return subsystem, kinds
+
+
+wrong = []
+for path in sys.argv[1:]:
+    subsystem, kinds = looked_at(path)
+    if subsystem != WINDOWED:
+        wrong.append(f"{path} would open a terminal (subsystem {subsystem}, not {WINDOWED})")
+    wrong += [f"{path} has no {name}" for kind, name in NEEDED.items() if kind not in kinds]
+if not sys.argv[1:] or wrong:
+    sys.exit("\n".join(wrong) or __doc__)
+print("No terminal, and an icon and version in each.")

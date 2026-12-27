@@ -185,6 +185,21 @@ static bool                 g_wndclass_ready = false;
 
 static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
+// Shows the program's own icon, number 1 in its resources, in the size the system wants at `dpi`. Without one the system's
+// plain icon stays. Not LR_SHARED, which hands out the first size loaded for every other.
+static void win_set_icon(HWND hwnd, WPARAM which, UINT dpi) {
+    int side = GetSystemMetricsForDpi(which == ICON_SMALL ? SM_CXSMICON : SM_CXICON, dpi);
+    HICON icon = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, side, side, 0u);
+    if (!icon) return;
+    HICON last = (HICON)SendMessageW(hwnd, WM_SETICON, which, (LPARAM)icon);
+    if (last) (void)DestroyIcon(last);
+}
+
+static void win_set_icons(HWND hwnd, UINT dpi) {
+    win_set_icon(hwnd, ICON_SMALL, dpi);
+    win_set_icon(hwnd, ICON_BIG, dpi);
+}
+
 static BOOL CALLBACK win_global_init_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
     (void)SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1096,7 +1111,10 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
         case WM_DPICHANGED: {
             UINT new_dpi = HIWORD(wp);
-            if (new_dpi >= 48u) s->scale = (float)new_dpi / 96.0f;
+            if (new_dpi >= 48u) {
+                s->scale = (float)new_dpi / 96.0f;
+                win_set_icons(hwnd, new_dpi);
+            }
             AcquireSRWLockShared(&s->a11y_mu);
             if (s->a11y) ui_win_a11y_set_scale(s->a11y, s->scale, ui_scale_of(s));
             ReleaseSRWLockShared(&s->a11y_mu);
@@ -1707,6 +1725,7 @@ static bool init_windowed_surface(WinShell *s) {
 
         UINT dpi = GetDpiForWindow(hwnd);
         s->scale = dpi >= 48u ? (float)dpi / 96.0f : 1.0f;
+        win_set_icons(hwnd, dpi >= 48u ? dpi : 96u);
         if (dpi != 96u) {
             RECT dr = {
                 0, 0,
@@ -2319,6 +2338,13 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
         UpdateWindow(s->hwnd);
     }
     return 1uLL;
+}
+
+// `ui.frame_state`: 8 is a title bar of the system's, with the icon and the name.
+uint64_t blood_linux_frame(uint64_t host, uint64_t act) {
+    (void)act;
+    BORROW_SHELL(s, host);
+    return s && !s->headless && s->hwnd && !s->is_panel && !s->fullscreen ? 8uLL : 0uLL;
 }
 
 // 4b. blood_ui_set_title

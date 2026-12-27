@@ -396,6 +396,24 @@ static xcb_atom_t intern(xcb_connection_t *c, const char *name) {
     return a;
 }
 
+// `_NET_WM_ICON`: the side twice, then a word a pixel, blue lowest and opacity highest.
+static bool x11_set_icon(LinuxShell *s, const uint8_t *rgba, uint32_t side) {
+    xcb_atom_t prop = intern(s->xcb, "_NET_WM_ICON");
+    size_t n = (size_t)side * side;
+    if (prop == XCB_ATOM_NONE || n + 16u > xcb_get_maximum_request_length(s->xcb)) return false;
+    uint32_t *words = malloc((n + 2u) * sizeof(uint32_t));
+    if (!words) return false;
+    words[0] = words[1] = side;
+    for (size_t i = 0; i < n; i++) {
+        const uint8_t *p = rgba + i * 4u;
+        words[i + 2u] = (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+    }
+    xcb_change_property(s->xcb, XCB_PROP_MODE_REPLACE, s->xwin, prop, XCB_ATOM_CARDINAL, 32u, (uint32_t)(n + 2u), words);
+    xcb_flush(s->xcb);
+    free(words);
+    return true;
+}
+
 static void x11_set_identity(LinuxShell *s) {
     // EWMH §5.13 requires WM_CLIENT_MACHINE (no trailing NUL) whenever _NET_WM_PID is published.
     char host[256];

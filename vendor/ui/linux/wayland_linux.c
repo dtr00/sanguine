@@ -14,6 +14,9 @@ UI_LINUX_DEP_LIB("wayland-client");
 // The host and its standalone smoke driver both build this backend via shell_linux.c.
 #include "protocols/wlr-layer-shell-unstable-v1-protocol.c"
 #undef WL_PRIVATE
+#include "protocols/xdg-toplevel-icon-v1-client-protocol.h"
+#include "protocols/xdg-toplevel-icon-v1-protocol.c"
+#undef WL_PRIVATE
 
 // Matches ui.LayerRequest. Window.open_layer scopes this copy to one synchronous
 // Window.open, clearing it even if the host never tries Wayland.
@@ -39,6 +42,10 @@ typedef struct {
     uint32_t requested_w, requested_h;
     bool closed;
     char app_id[256];
+    struct wl_shm *shm;
+    struct xdg_toplevel_icon_manager_v1 *icons;
+    struct xdg_toplevel_icon_v1 *icon;
+    struct wl_buffer *icon_px; // has to last as long as `icon`
 } WaylandRegistry;
 
 static WaylandRegistry *wayland_registry(const LinuxShell *s) {
@@ -983,6 +990,10 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
         if (s->xdg_base) xdg_wm_base_add_listener(s->xdg_base, &wm_l, s);
     } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0 && !s->deco_mgr) {
         s->deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
+    } else if (strcmp(iface, wl_shm_interface.name) == 0 && !state->shm) {
+        state->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
+    } else if (strcmp(iface, xdg_toplevel_icon_manager_v1_interface.name) == 0 && !state->icons) {
+        state->icons = wl_registry_bind(reg, name, &xdg_toplevel_icon_manager_v1_interface, 1);
     } else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0 && !s->cur_mgr) {
         s->cur_mgr = wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
 #if UI_LINUX_HAS_TEXT_INPUT
@@ -1087,6 +1098,8 @@ static bool create_toplevel(LinuxShell *s, const char *app_id) {
     xdg_toplevel_add_listener(s->xdg_top, &top_l, s);
     xdg_toplevel_set_title(s->xdg_top, s->title);
     xdg_toplevel_set_app_id(s->xdg_top, app_id);
+    WaylandRegistry *reg = wayland_registry(s);
+    if (reg && reg->icon) xdg_toplevel_icon_manager_v1_set_icon(reg->icons, s->xdg_top, reg->icon);
     toplevel_min_size(s);
     if (s->fullscreen) xdg_toplevel_set_fullscreen(s->xdg_top, NULL);
     if (s->deco_mgr) {
@@ -1102,6 +1115,41 @@ static bool create_toplevel(LinuxShell *s, const char *app_id) {
     return true;
 }
 
+static void drop_icon(WaylandRegistry *reg) {
+    if (reg->icon) { xdg_toplevel_icon_v1_destroy(reg->icon); reg->icon = NULL; }
+    if (reg->icon_px) { wl_buffer_destroy(reg->icon_px); reg->icon_px = NULL; }
+}
+
+// Shows `rgba`, `side` pixels square, as the window's icon where the compositor takes one from the window. An
+// installed icon named after the app id comes first.
+static bool wayland_set_icon(LinuxShell *s, const uint8_t *rgba, uint32_t side) {
+    WaylandRegistry *reg = wayland_registry(s);
+    if (!reg || !reg->icons || !reg->shm || !s->xdg_top) return false;
+    size_t size = (size_t)side * side * 4u;
+    int fd = memfd_create("ui-icon", MFD_CLOEXEC);
+    if (fd < 0) return false;
+    uint8_t *px = ftruncate(fd, (off_t)size) == 0 ? mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    if (px == MAP_FAILED) { close(fd); return false; }
+    for (size_t i = 0; i < size; i += 4u) {
+        uint32_t a = rgba[i + 3u];
+        for (size_t c = 0; c < 3u; c++) px[i + c] = (uint8_t)((rgba[i + 2u - c] * a + 127u) / 255u);
+        px[i + 3u] = (uint8_t)a;
+    }
+    munmap(px, size);
+    drop_icon(reg);
+    struct wl_shm_pool *pool = wl_shm_create_pool(reg->shm, fd, (int32_t)size);
+    close(fd);
+    if (!pool) return false;
+    reg->icon_px = wl_shm_pool_create_buffer(pool, 0, (int32_t)side, (int32_t)side, (int32_t)side * 4, WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    if (reg->icon_px) reg->icon = xdg_toplevel_icon_manager_v1_create_icon(reg->icons);
+    if (!reg->icon) { drop_icon(reg); return false; }
+    xdg_toplevel_icon_v1_set_name(reg->icon, reg->app_id);
+    xdg_toplevel_icon_v1_add_buffer(reg->icon, reg->icon_px, 1);
+    xdg_toplevel_icon_manager_v1_set_icon(reg->icons, s->xdg_top, reg->icon);
+    return true;
+}
+
 UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     wl_clip_release(s);
 #if UI_LINUX_HAS_TEXT_INPUT
@@ -1109,6 +1157,11 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     if (s->ti_mgr) { zwp_text_input_manager_v3_destroy(s->ti_mgr); s->ti_mgr = NULL; }
 #endif
     WaylandRegistry *reg = wayland_registry(s);
+    if (reg) {
+        drop_icon(reg);
+        if (reg->icons) xdg_toplevel_icon_manager_v1_destroy(reg->icons);
+        if (reg->shm) wl_shm_destroy(reg->shm);
+    }
     if (reg && reg->surface) zwlr_layer_surface_v1_destroy(reg->surface);
     if (reg && reg->manager) {
         if (zwlr_layer_shell_v1_get_version(reg->manager) >= ZWLR_LAYER_SHELL_V1_DESTROY_SINCE_VERSION)

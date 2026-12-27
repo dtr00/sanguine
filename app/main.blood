@@ -44,6 +44,7 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move asks)
         std.sync.Channel.release(move covers)
         std.sync.Channel.release(move events)
+        if status == 2 { std.sys.Stdio.eprintln("sanguine: the window can't open") }
         if move bell is .Some(fd) { std.sys.Net.close_quiet(move fd) }
         if move ear is .Some(fd) { std.sys.Net.close_quiet(move fd) }
         status
@@ -100,6 +101,7 @@ fn window(
     // The letters sit beside the app too.
     let fonts = sanguine.platform.beside(std.path.host_flavor(), std.sys.Process.self_path() ?? "", "fonts")
     s.inter = true
+    s.frame = sanguine.platform.first_frame()
     for i in 0..FONTS.len() {
         let file = std.path.join(fonts, FONTS[i])
         if std.sys.Fs.exists(file) ?? false { r.font(sanguine.INTER + i.to_u8(), file) } else { s.inter = false }
@@ -153,7 +155,8 @@ pub fn turn(
         mut l.s,
         { s, mut sh =>
             let theme = if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
-            sh.window_with(ui.app.MAIN, "Sanguine", ui.app.WindowSpec { theme, zoom_milli: s.zoomed * 10, read_cut: !s.frame.unseen, capacity: SCENE_ROOM, kind: .Standard { initial_size: ui.app.Size { w: OPEN_W, h: OPEN_H }, min: .Some(ui.app.Size { w: LEAST_W, h: LEAST_H }) } })
+            // On a Mac the toolbar, which is empty, brings the window's buttons down to the middle of our own bar.
+            sh.window_with(ui.app.MAIN, "Sanguine", ui.app.WindowSpec { theme, zoom_milli: s.zoomed * 10, read_cut: !s.frame.unseen, capacity: SCENE_ROOM, kind: .Standard { toolbar: .Unified {}, initial_size: ui.app.Size { w: OPEN_W, h: OPEN_H }, min: .Some(ui.app.Size { w: LEAST_W, h: LEAST_H }) } })
             if ear_fd is .Some(fd) { sh.fd(fd, .Wake) } else { sh.every("news", std.time.millis(sanguine.platform.LOOK_MS), .Wake) }
             if toasts is .Some(due) { sh.at("toasts", due, .ToastsDue) }
             if drifting { sh.every("drift", std.time.millis(DRIFT_MS), .Drift) }
@@ -193,7 +196,10 @@ pub fn turn(
     l.s.now_ms = wall / 1_000_000
     l.s.clock = ui.WindowHost.now_ns()
     l.s.clock_ahead = wall.saturating_sub(l.s.clock)
-    if !l.s.art.contains(LOGO_KEY) { show_logo(mut l, LOGO_KEY, LOGO, LOGO_SIDE) }
+    if !l.s.art.contains(LOGO_KEY) {
+        show_logo(mut l, LOGO_KEY, LOGO, LOGO_SIDE)
+        if sanguine.platform.gives_icon() { let _ = ui.set_icon(l.r.window_handle(ui.app.MAIN), logo_large(), LOGO_LARGE_SIDE) }
+    }
     let large = l.s.art.lookup(LOGO_LARGE_KEY)
     if l.s.at_login() {
         if large is .None { show_logo(mut l, LOGO_LARGE_KEY, logo_large(), LOGO_LARGE_SIDE) }
