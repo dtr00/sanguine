@@ -1,0 +1,137 @@
+# Makes a release of a version tag: builds everything, waits for the owner to allow the signing, and publishes it whole.
+#
+# "Run workflow" is a trial of any branch: it does the same with a key made for it and thrown away, and publishes nothing.
+#
+# The key is a secret of the environment `release`, which only the owner can let a run use, and only for a tag `v*`. The one
+# job that sees it runs nothing but actions/checkout, actions/download-artifact, actions/upload-artifact and scripts/release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  check:
+    name: Check the version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: scripts/tests/changelog
+      - id: version
+        env:
+          TRIAL: ${{ github.event_name == 'workflow_dispatch' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$TRIAL" = true ]; then
+            version=$(scripts/release check)
+          else
+            version=$(scripts/release check "$GITHUB_REF_NAME")
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::The tag isn't on main."; exit 1; }
+            # It becomes the latest, which every Sanguine updates to.
+            gh release list --limit 200 --exclude-drafts --json tagName --jq '.[].tagName' | xargs scripts/release newer
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: check
+    uses: ./.github/workflows/build.yml
+
+  sign:
+    name: Sign
+    needs: build
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sanguine-downloads
+          path: out
+      - env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: scripts/release notice out
+      - run: scripts/release verify out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sanguine-notice
+          path: out/sanguine-update.txt
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [check, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sanguine-{downloads,notice}
+          merge-multiple: true
+          path: out
+      - run: scripts/release verify out
+      - name: Upload it where nobody sees it yet
+        run: |
+          scripts/release words > words.md
+          # What a run before this one left unfinished.
+          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then gh release delete "$GITHUB_REF_NAME" --yes; fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Sanguine $(echo "$VERSION" | sed 's/-alpha\./ alpha /')" --notes-file words.md out/*
+      - name: Check what came of it
+        run: |
+          gh release download "$GITHUB_REF_NAME" --dir back
+          diff -r out back
+          scripts/release verify back
+      - name: Publish it
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
+
+  trial:
+    name: Trial of the rest
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sanguine-downloads
+          path: out
+      - run: scripts/release notice out --trial
+      - run: scripts/release verify out --trial
+      - name: What the release would say
+        run: scripts/release words | tee words.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sanguine-trial
+          path: |
+            out
+            words.md
+          if-no-files-found: error

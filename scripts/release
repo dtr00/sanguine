@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""What a release is made of besides its programs. `.github/workflows/release.yml` runs these one after the other.
+
+  scripts/release check [tag]             that this version can be released, as `tag`, and answers its version
+  scripts/release newer <version ...>     that this version comes after all of those
+  scripts/release words                   its text, from CHANGELOG.md
+  scripts/release notice <folder>         writes the notice of the downloads in there, signed with the key in SIGNING_KEY
+  scripts/release verify <folder>         that the notice in there is signed with a key the app knows, and fits the downloads
+  scripts/release keys <folder>           makes the two keys, once, in a new folder, and says their public halves
+
+`--trial` with `notice` signs with a key made for that and thrown away, and with `verify` takes it for one the app knows.
+Needs openssl 3. The app's side is engine/src/update/notice.rs.
+"""
+import base64, hashlib, json, os, pathlib, re, subprocess, sys, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+NOTICE = "sanguine-update.txt"
+DOWNLOADS = {"linux-x64": "sanguine-linux-x64.tar.gz", "macos-arm64": "sanguine-macos-arm64.zip", "windows-x64": "sanguine-windows-x64-setup.exe"}
+GROUPS = {"New": "added", "Changed": "changed", "Fixed": "fixed"}
+# Where a trial leaves the public half of its key.
+TRIAL_KEY = "trial.pub"
+
+
+def version():
+    return re.search(r'^version = "([^"]+)"', (ROOT / "engine/Cargo.toml").read_text(), re.M)[1]
+
+
+def log():
+    """Every version in the changelog with its lines, newest first. `scripts/tests/changelog` checks the form."""
+    versions = []
+    for line in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            versions.append({"version": line[3:].split(" ")[0]})
+        elif line.startswith("### "):
+            group = versions[-1].setdefault(GROUPS[line[4:]], [])
+        elif line.startswith("- ") and versions:
+            group.append(line[2:])
+    return versions
+
+
+def order(v):
+    """Versions in the order of Semantic Versioning, as far as ours go."""
+    numbers, _, before = v.partition("-")
+    parts = [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in before.split(".")] if before else [(2, 0, "")]
+    return [int(n) for n in numbers.split(".")], parts
+
+
+def openssl(*args, **more):
+    return subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True, **more).stdout
+
+
+def raw(public):
+    """The 32 bytes of a public key in openssl's form."""
+    return openssl("pkey", "-pubin", "-in", public, "-outform", "DER")[-32:]
+
+
+def known():
+    """The keys that are built into the app."""
+    text = (ROOT / "engine/src/update.rs").read_text()
+    inside = re.search(r"const KEYS: &\[\[u8; 32\]\] = &\[(.*?)\];", text, re.S)[1]
+    return [bytes(int(n, 0) for n in re.findall(r"0x[0-9a-fA-F]+|\d+", key)) for key in re.findall(r"\[([^\]]+)\]", inside)]
+
+
+def check(tag=None):
+    v = version()
+    if tag is not None and tag != f"v{v}":
+        sys.exit(f"The tag is {tag}, but the version in engine/Cargo.toml is {v}.")
+    if tag is not None:
+        if log()[0]["version"] != v:
+            sys.exit(f"The newest version in CHANGELOG.md is {log()[0]['version']}, not {v}.")
+        if len(known()) != 2:
+            sys.exit(f"The app knows {len(known())} keys, not one and a spare, so it could not trust this release.")
+    print(v)
+
+
+def words():
+    v = version()
+    # A trial may come before the lines have their version.
+    news = next((n for n in log() if n["version"] in (v, "Unreleased")), {})
+    alpha = re.search(r"-alpha\.(\d+)$", v)
+    if alpha:
+        print("This is an alpha: expect rough edges.\n")
+    for name, key in GROUPS.items():
+        if news.get(key):
+            print(f"## {name}\n\n" + "\n".join(f"- {line}" for line in news[key]) + "\n")
+    print("""## Downloads
+
+| System | File | Then |
+|---|---|---|
+| Linux, 64-bit | `sanguine-linux-x64.tar.gz` | Unpack it and run `./install` in its folder |
+| macOS 15 or newer, Apple silicon | `sanguine-macos-arm64.zip` | Unpack it and drag Sanguine into Applications |
+| Windows 10 or 11, 64-bit | `sanguine-windows-x64-setup.exe` | Open it |
+
+macOS and Windows warn about Sanguine, because it isn't signed with a certificate they know. The
+[README](https://github.com/dtr00/sanguine#install) says how to open it anyway. `sanguine-update.txt` is for Sanguine's own
+updates.
+
+Sanguine is a personal project, not affiliated with or endorsed by Spotify. Use it at your own risk.""")
+
+
+def notice(folder, trial):
+    files = {}
+    for system, name in DOWNLOADS.items():
+        data = (folder / name).read_bytes()
+        files[system] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    most, kilo = map(int, re.search(r"const MOST: usize = (\d+) << (\d+);", (ROOT / "engine/src/update/notice.rs").read_text()).groups())
+    most <<= kilo
+    news = [n for n in log() if n["version"] != "Unreleased"]
+    # The oldest lines go first when there are too many. The signature and its line take 89 bytes.
+    while len(body := json.dumps({"version": version(), "files": files, "versions": news}, ensure_ascii=False).encode()) > most - 89:
+        if len(news) < 2:
+            sys.exit(f"The notice is larger than the {most} bytes the app reads.")
+        news.pop()
+    with tempfile.TemporaryDirectory() as work:
+        work = pathlib.Path(work)
+        key, text = work / "key.pem", work / "body"
+        text.write_bytes(body)
+        if trial:
+            openssl("genpkey", "-algorithm", "ed25519", "-out", key)
+            openssl("pkey", "-in", key, "-pubout", "-out", folder / TRIAL_KEY)
+        else:
+            key.touch(mode=0o600)
+            key.write_text(os.environ["SIGNING_KEY"].strip() + "\n")
+        sign = base64.b64encode(openssl("pkeyutl", "-sign", "-inkey", key, "-rawin", "-in", text))
+    (folder / NOTICE).write_bytes(sign + b"\n" + body)
+    print(f"{NOTICE}: {len(sign) + 1 + len(body)} bytes, with what was new in {len(news)} versions")
+
+
+def verify(folder, trial):
+    sign, body = (folder / NOTICE).read_bytes().split(b"\n", 1)
+    keys = [raw(folder / TRIAL_KEY)] if trial else known()
+    head = bytes.fromhex("302a300506032b6570032100")
+    with tempfile.TemporaryDirectory() as work:
+        work = pathlib.Path(work)
+        (work / "sign").write_bytes(base64.b64decode(sign, validate=True))
+        (work / "body").write_bytes(body)
+        for key in keys:
+            (work / "key").write_bytes(head + key)
+            tried = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", work / "key", "-keyform", "DER", "-rawin", "-in", work / "body", "-sigfile", work / "sign"], capture_output=True)
+            if tried.returncode == 0:
+                break
+        else:
+            sys.exit("The notice isn't signed with a key the app knows.")
+    said = json.loads(body)
+    if said["version"] != version() or set(said["files"]) != set(DOWNLOADS):
+        sys.exit("The notice is of another version, or lacks a system.")
+    for system, name in DOWNLOADS.items():
+        data = (folder / name).read_bytes()
+        if said["files"][system] != {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}:
+            sys.exit(f"{name} isn't what the notice says.")
+    print(f"The notice of {said['version']} is signed, and fits all {len(DOWNLOADS)} downloads.")
+
+
+def keys(folder):
+    folder = folder.resolve()
+    if folder == ROOT or ROOT in folder.parents:
+        sys.exit("Keep the keys out of the repository: name a folder somewhere else.")
+    os.umask(0o077)
+    folder.mkdir(parents=True)
+    for name in ("key", "spare"):
+        openssl("genpkey", "-algorithm", "ed25519", "-out", folder / f"{name}.pem")
+        openssl("pkey", "-in", folder / f"{name}.pem", "-pubout", "-out", folder / f"{name}.pub")
+        print(f"{name}: {raw(folder / f'{name}.pub').hex()}")
+    print("\nThese two lines are public, and go into the app. The files that end in .pem are secret: never send or show them.")
+
+
+args = [a for a in sys.argv[1:] if a != "--trial"]
+trial = "--trial" in sys.argv
+match args:
+    case ["check"] | ["check", _]:
+        check(*args[1:])
+    case ["words"]:
+        words()
+    case ["notice" | "verify" as what, folder]:
+        {"notice": notice, "verify": verify}[what](pathlib.Path(folder), trial)
+    case ["keys", folder]:
+        keys(pathlib.Path(folder))
+    case ["newer", *others]:
+        # That this version comes after all of these, so that it is the latest.
+        late = [o for o in others if order(o.removeprefix("v")) >= order(version())]
+        if late:
+            sys.exit(f"{version()} isn't newer than {', '.join(late)}.")
+    case _:
+        sys.exit(__doc__)

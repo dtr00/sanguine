@@ -5,7 +5,9 @@ param([Parameter(Mandatory, ValueFromRemainingArguments)][string[]]$Programs)
 $ErrorActionPreference = "Stop"
 $titles = @{ "sanguine" = "Sanguine"; "sanguine-engine" = "Sanguine engine" }
 $root = Split-Path (Split-Path $PSScriptRoot)
-$version = (Select-String -Path "$root\engine\Cargo.toml" -Pattern '^version = "(\d+)\.(\d+)\.(\d+)').Matches[0].Groups[1..3].Value
+$version = (Select-String -Path "$root\engine\Cargo.toml" -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+# Windows' own form has room for numbers alone. What people read is the whole of it.
+$numbers = ($version -split "-")[0] -replace "\.", ","
 $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\rc.exe" | Sort-Object FullName | Select-Object -Last 1
 if (-not $sdk) { throw "rc.exe of the Windows SDK not found" }
 $include = "${env:ProgramFiles(x86)}\Windows Kits\10\Include\$($sdk.Directory.Parent.Name)"
@@ -40,8 +42,8 @@ foreach ($program in $Programs) {
     $name = [IO.Path]::GetFileNameWithoutExtension($program)
     if (-not $titles[$name]) { throw "$name has no title in label.ps1" }
     @"
-#define NUMBERS $($version -join ','),0
-#define VERSION "$($version -join '.')"
+#define NUMBERS $numbers,0
+#define VERSION "$version"
 #define PROGRAM "$name"
 #define FILENAME "$name.exe"
 #define TITLE "$($titles[$name])"
@@ -49,5 +51,5 @@ foreach ($program in $Programs) {
     & $sdk.FullName /nologo /i $work /i "$include\um" /i "$include\shared" /fo "$work\$name.res" "$PSScriptRoot\sanguine.rc"
     if ($LASTEXITCODE -ne 0) { throw "rc.exe failed for $name" }
     [Label]::Put("$work\$name.res", (Resolve-Path $program).Path)
-    Write-Output "$program is $($titles[$name]) $($version -join '.')"
+    Write-Output "$program is $($titles[$name]) $version"
 }
