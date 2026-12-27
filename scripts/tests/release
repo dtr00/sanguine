@@ -40,12 +40,14 @@ with tempfile.TemporaryDirectory() as work:
     lines = " ".join(made.stdout.splitlines()[:2])
     check("a second time, the keys are left alone", release(root, "keys", work / "keys").returncode)
     check("only the owner can read the keys", all(f.stat().st_mode & 0o77 == 0 for f in (work / "keys").iterdir()))
-    know("")
-    check("without keys in the app nothing is released", release(root, "check", "v9.1.0-alpha.3").returncode)
     know(lines)
-    check("a window of another version is refused", release(root, "check", "v9.1.0-alpha.3").returncode)
+    refused = lambda why: why in release(root, "check", "v9.1.0-alpha.3").stderr
+    check("a window of another version is refused", refused("app/package.blood"))
     window = root / "app/package.blood"
     window.write_text(re.sub(r'^    version: .*$', '    version: "9.1.0-alpha.3"', window.read_text(), count=1, flags=re.M))
+    know("")
+    check("without keys in the app nothing is released", refused("knows 0 keys"))
+    know(lines)
     check("its own tag is right", release(root, "check", "v9.1.0-alpha.3").returncode == 0 and release(root, "version").stdout == "9.1.0-alpha.3\n")
     check("another tag is wrong", release(root, "check", "v9.1.0").returncode)
 

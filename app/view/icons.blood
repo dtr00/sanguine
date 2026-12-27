@@ -249,6 +249,7 @@ fn strokes(mut c: ui.canvas.Ctx, o: f32, k: f32, at: [f32], line: ui.canvas.Stro
 }
 
 /// The curves of `to`, each `at` of the way there from the one of `from` in its place, and `filled` within.
+/// Eight triangles fill a curve, and a canvas has room for 128, so for 16 curves in all.
 fn between(mut c: ui.canvas.Ctx, o: f32, at: f32, from: [f32], to: [f32], line: ui.canvas.StrokeStyle, filled: bool) {
     let n = from.len() / 8
     let (x, y) = (0.0f32, 0.0f32)
