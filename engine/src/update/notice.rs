@@ -50,6 +50,30 @@ pub struct Notes {
     pub fixed: Vec<String>,
 }
 
+impl Notes {
+    /// What `log`, written as CHANGELOG.md is, says of `version`. `scripts/tests/changelog` checks its form.
+    pub fn of(log: &str, version: &Version) -> Self {
+        let mut notes = Self::default();
+        let mut here = false;
+        let mut group = &mut notes.added;
+        for line in log.lines() {
+            if let Some(named) = line.strip_prefix("## ") {
+                here = named.split(' ').next().and_then(|v| v.parse().ok()).as_ref() == Some(version);
+            } else if let Some(line) = line.strip_prefix("- ").filter(|_| here) {
+                group.push(line.into());
+            } else {
+                match line {
+                    "### New" => group = &mut notes.added,
+                    "### Changed" => group = &mut notes.changed,
+                    "### Fixed" => group = &mut notes.fixed,
+                    _ => {}
+                }
+            }
+        }
+        notes
+    }
+}
+
 impl Notice {
     /// Reads `file`, which has to be signed with one of `keys`.
     pub fn read(file: &[u8], keys: &[[u8; 32]]) -> Result<Self, Fault> {
@@ -203,6 +227,17 @@ pub mod tests {
         assert_eq!(notice.since(&v("0.1.0-alpha.4")), Notes::default());
         assert_eq!(notice.download("linux-x64").unwrap().size, 7);
         assert!(notice.download("windows-x64").is_none());
+    }
+
+    #[test]
+    fn the_changelog_says_what_was_new_in_a_version() {
+        let log = "# Log\n\n- no\n## Unreleased\n### New\n- a\n\n## 0.1.0-alpha.2 (2026-12-26)\n\n### New\n\n- b\n- c\n\n### Fixed\n\n- d\n## 0.1.0-alpha.1 (2026-12-26)\n### Changed\n- e\n";
+        let of = |v: &str| Notes::of(log, &v.parse().unwrap());
+        assert_eq!(of("0.1.0-alpha.2"), Notes { added: vec!["b".into(), "c".into()], fixed: vec!["d".into()], ..Default::default() });
+        assert_eq!(of("0.1.0-alpha.1"), Notes { changed: vec!["e".into()], ..Default::default() });
+        // One that was built between two versions says nothing.
+        assert_eq!(of("0.1.0"), Notes::default());
+        assert_eq!(Notes::of(include_str!("../../../CHANGELOG.md"), &"0.1.0-alpha.2".parse().unwrap()).changed.len(), 3);
     }
 
     #[test]

@@ -90,7 +90,7 @@ pub fn AtLogin.word(a: AtLogin) -> str { match a { .No => "no", .Minimized => "m
 /// What the engine says about the computer. `offset` is how many minutes its clock is ahead of UTC.
 /// `at_login` is nothing where that can't be set.
 @derive(Eq, Show)
-pub struct Computer { pub version: str = "", pub offset: i64 = 0, pub at_login: Option<AtLogin> = .None, pub notifies: bool = false, pub updates: bool = false }
+pub struct Computer { pub version: str = "", pub offset: i64 = 0, pub at_login: Option<AtLogin> = .None, pub notifies: bool = false, pub updates: bool = false, pub notes: Notes = Notes {} }
 
 /// How far a newer version of Sanguine is: nothing known of one, there to be had, on its way, taking this one's place, or
 /// not to be had just now.

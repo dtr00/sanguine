@@ -756,7 +756,7 @@ fn notes_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
                 if name == "long" { continue }
                 s.notes_open = false
                 s.update = sanguine.player.Update {}
-                s.notes_here = notes.clone()
+                s.computer.notes = notes.clone()
                 s.computer.version = "0.1.1"
                 s.licenses = "x"
                 let cmds = ui.Cmds.new<sanguine.Msg>()

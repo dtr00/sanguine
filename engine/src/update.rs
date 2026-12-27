@@ -92,6 +92,11 @@ pub fn ours() -> Version {
     env!("CARGO_PKG_VERSION").parse().expect("Cargo.toml has a version")
 }
 
+/// What was new in this version.
+pub fn notes() -> Notes {
+    Notes::of(include_str!("../../CHANGELOG.md"), &ours())
+}
+
 /// Whether a rehearsal set `name`. In a release nothing does.
 fn rehearsed(name: &str) -> bool {
     cfg!(feature = "update-rehearsal") && std::env::var_os(name).is_some()

@@ -835,7 +835,7 @@ pub enum Tell {
     },
     /// The computer: whether its desktop is `dark` or `light`, how Sanguine opens at login, and whether it can
     /// say which song plays. Empty for what it doesn't say or can't do. `offset` is how many minutes its clock is
-    /// ahead of UTC. `updates` is whether this copy can replace itself with a newer one.
+    /// ahead of UTC. `updates` is whether this copy can replace itself with a newer one, and `notes` what was new in it.
     Computer {
         version: String,
         offset: i32,
@@ -843,6 +843,7 @@ pub enum Tell {
         at_login: &'static str,
         notifies: bool,
         updates: bool,
+        notes: crate::update::notice::Notes,
     },
     /// What was played on this computer, as far back as `plays` remembers.
     Plays {

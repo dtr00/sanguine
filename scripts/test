@@ -17,6 +17,7 @@ window() {
 engine() {
   (cd "$here/engine" && cargo test --locked)
   "$here/scripts/tests/nearby"
+  "$here/scripts/tests/changelog"
 }
 
 case "$1" in

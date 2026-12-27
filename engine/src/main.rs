@@ -692,6 +692,7 @@ fn tell_computer(dark: Option<bool>) {
         at_login: platform::desktop::at_login().unwrap_or_default(),
         notifies: cfg!(target_os = "linux"),
         updates: update::able(),
+        notes: update::notes(),
     });
 }
 

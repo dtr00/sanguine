@@ -232,7 +232,7 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
     } else if kind == "computer" {
         let how = c.str_or("at_login", "")?
         let at_login: Option<sanguine.player.AtLogin> = if how == "no" { .Some(.No) } else if how == "minimized" { .Some(.Minimized) } else if how == "yes" { .Some(.Yes) } else { .None }
-        .Some(.Computer { computer: sanguine.player.Computer { version: c.str_or("version", "")?, offset: c.i64_or("offset", 0)?, at_login, notifies: c.bool_or("notifies", false)?, updates: c.bool_or("updates", false)? }, look: c.str_or("look", "")? })
+        .Some(.Computer { computer: sanguine.player.Computer { version: c.str_or("version", "")?, offset: c.i64_or("offset", 0)?, at_login, notifies: c.bool_or("notifies", false)?, updates: c.bool_or("updates", false)?, notes: read_notes(c)? }, look: c.str_or("look", "")? })
     } else if kind == "update_checked" {
         let fault = c.str_or("fault", "")?
         .Some(.UpdateChecked { how: if fault == "" { .Newest } else { .Failed { fault: sanguine.player.UpdateFault.from(fault) } } })

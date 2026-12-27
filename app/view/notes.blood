@@ -168,11 +168,11 @@ fn notes_area(mut v: ui.View<Msg>, s: App, k: Look, inside: f32, room: f32) {
 
 /// The same for the version that runs, on the settings' last page.
 fn notes_group(mut v: ui.View<Msg>, s: App, k: Look, inside: f32) {
-    if s.notes_here.count() == 0 { return }
+    if s.computer.notes.count() == 0 { return }
     v.col("notes", ui.Box { gap: 9.0 }) { mut v =>
         v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v => v.text("t", "What’s new", k.strong) }
         v.col("card", ui.Box { gap: NOTES_GAP, style: v.style(ui.Style { pad: ui.Insets { left: GROUP_PAD, top: GROUP_PAD - WORDS_TOP, right: GROUP_PAD, bottom: GROUP_PAD - WORDS_END }, ..v.lookup_style(k.group) }) }) { mut v =>
-            notes_lines(mut v, s, k, s.notes_here, [NOTES_NEW, NOTES_CHANGED, NOTES_FIXED], s.notes_here_more, inside - NOTES_DOT - ICON_GAP, true)
+            notes_lines(mut v, s, k, s.computer.notes, [NOTES_NEW, NOTES_CHANGED, NOTES_FIXED], s.notes_here_more, inside - NOTES_DOT - ICON_GAP, true)
             v.row("foot", ui.Box {}) { mut v => word_button(mut v, "all", "See all changes", ONE_LINE, k.link, .OpenReleases) }
         }
     }

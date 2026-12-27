@@ -1,0 +1,36 @@
+# What is new in Sanguine
+
+What people who use Sanguine notice, a line for each change. The settings, the update button and the releases show these lines.
+
+## Unreleased
+
+### New
+
+- Update Sanguine with one click when a new version is out
+- See what is new before you update, and later in the settings
+- Install Sanguine on Windows with an installer
+
+### Fixed
+
+- Windows no longer opens a terminal beside Sanguine
+- Sanguine has its own icon and name on Linux, macOS and Windows
+- Covers and clicks no longer wait while a long playlist is loading
+
+## 0.1.0-alpha.2 (2026-12-26)
+
+### Changed
+
+- Playing music takes less than half the processor time it did
+- A search takes less memory, and its pictures go soon after you leave it
+- Pages open with about half the drawing work
+
+## 0.1.0-alpha.1 (2026-12-26)
+
+### New
+
+- Play your library, playlists, albums, artists and radios
+- Search, read lyrics and change the queue
+- Select several songs at once, and undo what you did
+- Move the music to your other devices, and to speakers and TVs at home
+- See changes you make in Spotify elsewhere
+- Choose a light or a dark look

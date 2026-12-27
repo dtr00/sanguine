@@ -736,14 +736,13 @@ pub struct App {
     pub update_was: sanguine.player.Update = sanguine.player.Update {}
     pub update_turn: u64 = 0
     pub update_turned: u64 = 0
-    /// Whether what is new in it shows, and what was new in the version that runs.
+    /// Whether what is new in it shows.
     pub notes_open: bool = false
     /// Whether it came by the keyboard, when it comes or goes by itself, and whether it was put away while the pointer or
     /// the keyboard stayed on it.
     pub notes_still: bool = false
     pub notes_due: Option<u64> = .None
     pub notes_hidden: bool = false
-    pub notes_here: sanguine.player.Notes = sanguine.player.Notes {}
     /// The groups that are unfolded on the card and in the settings, and the first line of what the keyboard unfolded.
     pub notes_more: u64 = 0
     pub notes_here_more: u64 = 0
