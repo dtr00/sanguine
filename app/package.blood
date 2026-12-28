@@ -1,7 +1,7 @@
 /// Sanguine: a small native Spotify client. See README.md. Build with `scripts/build`.
 Package {
     name: "sanguine"
-    version: "0.1.0-alpha.4"
+    version: "0.1.0-alpha.5"
     entry: "sanguine.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
     ffi: .Some { value: Ffi {
