@@ -4,7 +4,7 @@ one comes up in its place, or the old one comes back. No account, no sound, no r
 
   scripts/tests/update <window>     (a built window; the engines are built here)
 """
-import base64, concurrent.futures, hashlib, http.server, json, os, pathlib, re, shutil, signal, subprocess, sys, tarfile, tempfile, threading, time
+import base64, concurrent.futures, hashlib, http.server, itertools, json, os, pathlib, re, shutil, signal, subprocess, sys, tarfile, tempfile, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WINDOW = pathlib.Path(sys.argv[1]).resolve()
@@ -14,8 +14,7 @@ cache = pathlib.Path.home() / ".cache"
 cache.mkdir(exist_ok=True)
 top = pathlib.Path(tempfile.mkdtemp(prefix="sanguine-update-", dir=cache))
 bad = []
-# One that nobody sees.
-SCREEN = ["gamescope", "--backend", "headless", "-W", "1232", "-H", "814", "--"] if shutil.which("gamescope") else ["xvfb-run", "-a", "-s", "-screen 0 1232x814x24"]
+NUMBERS = itertools.count(90)
 UNITS = ("service", "scope")
 # systemd gives what it starts the screen of the person who is logged in, where nothing else is said. GitHub's computers have none.
 WITH_SYSTEMD = os.environ.get("GITHUB_ACTIONS") == "true"
@@ -117,6 +116,13 @@ def programs(app):
     return out
 
 
+def screen():
+    """What gives a program a screen that nobody sees."""
+    if shutil.which("gamescope"):
+        return ["gamescope", "--backend", "headless", "-W", "1232", "-H", "814", "--"]
+    return ["xvfb-run", "-n", str(next(NUMBERS)), "-s", "-screen 0 1232x814x24"]
+
+
 def by_systemd(name, kind):
     """What has the user's systemd start a program in a unit of its own, with all of the environment here."""
     unit = f"systemd-run --user --quiet --collect --unit=sanguine-rehearsal-{os.getpid()}-{re.sub('[^a-z]+', '-', name)}"
@@ -144,7 +150,7 @@ def run(name, old, site, public, does, kind=None):
             (app.parent / left).parent.mkdir(exist_ok=True)
             (app.parent / left).write_text("left")
     keep = "while [ ! -e \"$HOME/enough\" ]; do sleep 0.2; done"
-    screen = subprocess.Popen([*bus, *SCREEN, "sh", "-c", f'{start}"{app}/sanguine" & {keep}'], env=env, stdout=subprocess.DEVNULL, stderr=open(home / "screen.log", "w"), start_new_session=True)
+    shown = subprocess.Popen([*bus, *screen(), "sh", "-c", f'{start}"{app}/sanguine" & {keep}'], env=env, stdout=subprocess.DEVNULL, stderr=open(home / "screen.log", "w"), start_new_session=True)
     try:
         does(r, home, app, Talk(home))
     finally:
@@ -153,8 +159,8 @@ def run(name, old, site, public, does, kind=None):
         time.sleep(0.5)
         for pid in programs(app):
             os.kill(pid, signal.SIGTERM)
-        os.killpg(screen.pid, signal.SIGTERM)
-        screen.wait()
+        os.killpg(shown.pid, signal.SIGTERM)
+        shown.wait()
         server.shutdown()
 
 
@@ -185,7 +191,7 @@ def screen_of(app):
 def came_up(r, home, app, talk, version):
     found = talk.wait(step("found"), 20)
     r.check(f"the old version finds {NEW}", bool(found) and found["version"] == NEW and found["notes"]["added"] == ["Something new"])
-    before, screen = set(programs(app)), screen_of(app)
+    before, seen_on = set(programs(app)), screen_of(app)
     begun = time.time()
     (home / "update-now").touch()
     r.check("it is fetched", bool(talk.wait(step("restarting"), 20)))
@@ -199,7 +205,7 @@ def came_up(r, home, app, talk, version):
     now = programs(app)
     r.check("the ones before are gone", not before & set(now))
     r.check("window and engine run from the usual folder", sorted(now.values()) == sorted([str(app / "sanguine"), str(app / "sanguine-engine")]))
-    r.check("it is on the screen of the one before", len(screen) == 1 and screen_of(app) == screen)
+    r.check("it is on the screen of the one before", len(seen_on) == 1 and screen_of(app) == seen_on)
     held = [m["player"] for m in after() if m.get("t") == "player"]
     r.check("the song and its place are kept", bool(held) and (held[-1]["track"]["uri"], held[-1]["position_ms"], held[-1]["shuffle"]) == (SONG, 61000, True))
     data = app.parent
