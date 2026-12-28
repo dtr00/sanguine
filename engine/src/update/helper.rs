@@ -32,6 +32,8 @@ pub struct Outcome {
 
 /// How long the helper may take to say that it is there.
 const COMES_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+/// The same in a scope of its own, before it is tried without one.
+const SCOPED_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Starts the helper and waits until it holds its own claim, so that this program may end. The helper waits for that end,
 /// which it learns from the pipe between them. It keeps a copy of what this version played, as a version that doesn't start
@@ -52,19 +54,31 @@ pub async fn start(folder: &Path, place: &Place, version: &str) -> Result<(), Fa
     let orders = home.join("orders.json");
     let text = serde_json::to_vec(&Orders { folder: folder.into(), app: place.app.clone(), version: version.into() }).map_err(|e| bad(e.into()))?;
     std::fs::write(&orders, text).map_err(bad)?;
-    let mut run = platform::apart(&copy);
-    // Windows moves no folder that a program works in, and this one was perhaps started in the one to be replaced.
-    if let Some(elsewhere) = std::env::home_dir().filter(|d| d.is_dir()) {
-        run.current_dir(elsewhere);
+    let mut tries = Vec::from_iter(platform::in_own_scope(&copy).map(|run| (run, SCOPED_WITHIN)));
+    tries.push((platform::apart(&copy), COMES_WITHIN));
+    for (mut run, within) in tries {
+        let log = std::fs::File::create(folder.join("update.log")).map_err(bad)?;
+        // Windows moves no folder that a program works in, and this one was perhaps started in the one to be replaced.
+        if let Some(elsewhere) = std::env::home_dir().filter(|d| d.is_dir()) {
+            run.current_dir(elsewhere);
+        }
+        run.arg(ARGUMENT).arg(&orders).stderr(log);
+        match comes(run, within).await {
+            Ok(()) => return Ok(()),
+            Err(e) => log::warn!("update: the helper didn't come: {e}"),
+        }
     }
-    let log = std::fs::File::create(folder.join("update.log")).map_err(bad)?;
-    let mut child = run.arg(ARGUMENT).arg(&orders).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log).spawn().map_err(bad)?;
+    Err(Fault::Unknown)
+}
+
+/// Starts the helper with `run`, and has it wait for the end of this program once it says that it is there.
+async fn comes(mut run: tokio::process::Command, within: std::time::Duration) -> std::io::Result<()> {
+    let mut child = run.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let mut out = child.stdout.take().expect("it was asked for");
-    let there = tokio::time::timeout(COMES_WITHIN, tokio::io::AsyncReadExt::read_u8(&mut out)).await;
+    let there = tokio::time::timeout(within, tokio::io::AsyncReadExt::read_u8(&mut out)).await;
     if !matches!(there, Ok(Ok(_))) {
-        log::warn!("update: the helper didn't come: {there:?}");
         let _ = child.kill().await;
-        return Err(Fault::Unknown);
+        return Err(std::io::Error::other(format!("{there:?}")));
     }
     // Its input is open until this program is gone.
     std::mem::forget(child);

@@ -4,7 +4,7 @@ one comes up in its place, or the old one comes back. No account, no sound, no r
 
   scripts/tests/update <window>     (a built window; the engines are built here)
 """
-import base64, concurrent.futures, hashlib, http.server, json, os, pathlib, shutil, signal, subprocess, sys, tarfile, tempfile, threading, time
+import base64, concurrent.futures, hashlib, http.server, json, os, pathlib, re, shutil, signal, subprocess, sys, tarfile, tempfile, threading, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WINDOW = pathlib.Path(sys.argv[1]).resolve()
@@ -14,6 +14,11 @@ cache = pathlib.Path.home() / ".cache"
 cache.mkdir(exist_ok=True)
 top = pathlib.Path(tempfile.mkdtemp(prefix="sanguine-update-", dir=cache))
 bad = []
+# One that nobody sees.
+SCREEN = ["gamescope", "--backend", "headless", "-W", "1232", "-H", "814", "--"] if shutil.which("gamescope") else ["xvfb-run", "-a", "-s", "-screen 0 1232x814x24"]
+UNITS = ("service", "scope")
+# systemd gives what it starts the screen of the person who is logged in, where nothing else is said. GitHub's computers have none.
+WITH_SYSTEMD = os.environ.get("GITHUB_ACTIONS") == "true"
 
 
 class Report:
@@ -112,16 +117,34 @@ def programs(app):
     return out
 
 
-def run(name, old, site, public, does):
+def by_systemd(name, kind):
+    """What has the user's systemd start a program in a unit of its own, with all of the environment here."""
+    unit = f"systemd-run --user --quiet --collect --unit=sanguine-rehearsal-{os.getpid()}-{re.sub('[^a-z]+', '-', name)}"
+    return f"{unit} --scope " if kind == "scope" else f"{unit} $(env | sed -nE 's/^([A-Z_]+)=.*/--setenv=\\1/p') "
+
+
+def run(name, old, site, public, does, kind=None):
     r = Report(name)
     home, app = home_with(old, name.replace(" ", "-"))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *a: Quiet(*a, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env = dict(os.environ, HOME=str(home), SANGUINE_NO_SOUND="1", SANGUINE_NO_MEDIA_KEYS="1", SANGUINE_UPDATE_FROM=f"http://127.0.0.1:{server.server_port}", SANGUINE_UPDATE_KEY=public, SANGUINE_UPDATE_NOW="1", SANGUINE_UPDATE_TALK=str(home / "talk"))
-    for gone in ("WAYLAND_DISPLAY", "DISPLAY", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "SANGUINE_DATA"):
+    for gone in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "XAUTHORITY", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "SANGUINE_DATA"):
         env.pop(gone, None)
+    bus, start = [], ""
+    if kind in UNITS:
+        start = by_systemd(name, kind)
+    else:
+        # The person's own has their screen, which a program without another one takes, and their systemd.
+        env["XDG_RUNTIME_DIR"] = str(home / "runtime")
+        (home / "runtime").mkdir(mode=0o700)
+        bus = ["dbus-run-session", "--"]
+    if kind == "cut short":
+        for left in LEFT:
+            (app.parent / left).parent.mkdir(exist_ok=True)
+            (app.parent / left).write_text("left")
     keep = "while [ ! -e \"$HOME/enough\" ]; do sleep 0.2; done"
-    screen = subprocess.Popen(["dbus-run-session", "--", "gamescope", "--backend", "headless", "-W", "1232", "-H", "814", "--", "sh", "-c", f'"{app}/sanguine" & {keep}'], env=env, stdout=subprocess.DEVNULL, stderr=open(home / "screen.log", "w"), start_new_session=True)
+    screen = subprocess.Popen([*bus, *SCREEN, "sh", "-c", f'{start}"{app}/sanguine" & {keep}'], env=env, stdout=subprocess.DEVNULL, stderr=open(home / "screen.log", "w"), start_new_session=True)
     try:
         does(r, home, app, Talk(home))
     finally:
@@ -153,10 +176,16 @@ def step(name):
     return lambda m: m.get("t") == "update" and m.get("step") == name
 
 
+def screen_of(app):
+    """The screen that each open window was given."""
+    names = (b"DISPLAY=", b"WAYLAND_DISPLAY=", b"XDG_RUNTIME_DIR=")
+    return [sorted(v for v in pathlib.Path(f"/proc/{pid}/environ").read_bytes().split(b"\0") if v.startswith(names)) for pid, exe in programs(app).items() if exe == str(app / "sanguine")]
+
+
 def came_up(r, home, app, talk, version):
     found = talk.wait(step("found"), 20)
     r.check(f"the old version finds {NEW}", bool(found) and found["version"] == NEW and found["notes"]["added"] == ["Something new"])
-    before = set(programs(app))
+    before, screen = set(programs(app)), screen_of(app)
     begun = time.time()
     (home / "update-now").touch()
     r.check("it is fetched", bool(talk.wait(step("restarting"), 20)))
@@ -170,6 +199,7 @@ def came_up(r, home, app, talk, version):
     now = programs(app)
     r.check("the ones before are gone", not before & set(now))
     r.check("window and engine run from the usual folder", sorted(now.values()) == sorted([str(app / "sanguine"), str(app / "sanguine-engine")]))
+    r.check("it is on the screen of the one before", len(screen) == 1 and screen_of(app) == screen)
     held = [m["player"] for m in after() if m.get("t") == "player"]
     r.check("the song and its place are kept", bool(held) and (held[-1]["track"]["uri"], held[-1]["position_ms"], held[-1]["shuffle"]) == (SONG, 61000, True))
     data = app.parent
@@ -200,6 +230,15 @@ def refused(fault):
     return does
 
 
+LEFT = ["app.old/sanguine", "app.new/sanguine", "app.part/sanguine", "update/helper/orders.json", "update/sanguine-linux-x64.tar.gz"]
+
+
+def tidied(r, home, app, talk):
+    """What an update that was cut short leaves is gone soon after the next start."""
+    r.check("it looks for a newer one", bool(talk.wait(step("found"), 20)))
+    r.check("nothing is left of the update before", not any((app.parent / left).parent.exists() if "app." in left or "helper" in left else (app.parent / left).exists() for left in LEFT))
+
+
 def stopped(*_):
     raise SystemExit("stopped")
 
@@ -222,9 +261,14 @@ try:
     dead, _, _ = release("dead", new, dud)
     unseen, _, _ = release("unseen", new, blind)
     runs = [("a newer version", whole, public, good), ("signed by someone else", whole, "00" * 32, refused("never")), ("a changed download", changed, public, refused("untrusted")),
-            ("a missing download", missing, public, refused("silent")), ("a version that doesn't start", dead, public, broken), ("a version without a window", unseen, public, broken)]
+            ("a missing download", missing, public, refused("silent")), ("a version that doesn't start", dead, public, broken), ("a version without a window", unseen, public, broken),
+            ("started as a service", whole, public, good, "service"), ("started in a scope", whole, public, good, "scope"), ("a version that doesn't start, as a service", dead, public, broken, "service"),
+            ("after an update that was cut short", whole, public, tidied, "cut short")]
+    for name, *_ in [run for run in runs if run[-1] in UNITS and not WITH_SYSTEMD]:
+        print(f"-- {name}\nskipped: only on GitHub, as systemd could open the window on your own screen")
+    runs = [run for run in runs if run[-1] not in UNITS or WITH_SYSTEMD]
     with concurrent.futures.ThreadPoolExecutor(len(runs)) as pool:
-        for done in [pool.submit(run, name, old, site, key, does) for name, site, key, does in runs]:
+        for done in [pool.submit(run, name, old, *rest) for name, *rest in runs]:
             done.result()
 finally:
     if bad or sys.exc_info()[0]:

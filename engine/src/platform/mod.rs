@@ -23,13 +23,19 @@ mod unpacked;
 
 pub use input::stdin;
 #[cfg(target_os = "linux")]
-pub use linux::desktop;
+pub use linux::{desktop, in_own_scope};
 pub use os::{DOWNLOAD, NEEDED_BESIDE, OLD, SYSTEM, updatable, window_in};
 #[cfg(windows)]
 pub use os::{apart, exchange, prepare, replace, restore};
 pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_left_over, tied_to_us};
 #[cfg(unix)]
 pub use unpacked::{apart, exchange, prepare, replace, restore};
+
+/// macOS and Windows end nothing with what was started by a desktop.
+#[cfg(not(target_os = "linux"))]
+pub fn in_own_scope(_program: &Path) -> Option<tokio::process::Command> {
+    None
+}
 
 /// The same for a desktop Sanguine can't ask or tell anything yet. The settings leave out what these can't do.
 #[cfg(not(target_os = "linux"))]
