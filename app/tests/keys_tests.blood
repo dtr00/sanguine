@@ -8,7 +8,8 @@ priv fn turned_over(mut s: App, mut w: ui.Scene<Msg>) {
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
         s.focus = if w.focus_visible() { w.focused() } else { ui.Id.none() }
         let _ = s.follow_keys(w.focused(), w.focused_row())
-        if std.mem.replace(mut s.refocus, .None) is .Some(id) { w.input_with(mut s, .Focus { id }, show, update_into) }
+        // By the same message as in the window. What isn't drawn can't get it, and nothing has it then.
+        if std.mem.replace(mut s.refocus, .None) is .Some(id) { ui.dispatch_with(mut w, mut s, .TakeKeys(id), show, update_into) }
     }
 }
 
@@ -28,7 +29,7 @@ priv fn windowed(mut s: App) -> ui.Scene<Msg> {
 /// Whether all of line `n` can be seen, with the line around it.
 priv fn whole(s: App, w: ui.Scene<Msg>, n: u64, area: Area = .Songs) -> bool {
     let ((top, tall), r) = (s.line_place(area, n), s.room(area, s.view_w, s.view_h))
-    w.focused() == s.line_id(area, n) && w.slab.shown.focus_anchor != ui.NO_NODE && top >= r.at && top + tall <= r.at + r.high
+    w.focused() == s.line_stop(area, n) && w.slab.shown.focus_anchor != ui.NO_NODE && top >= r.at && top + tall <= r.at + r.high
 }
 
 priv fn scrolled(mut s: App, mut w: ui.Scene<Msg>, area: Area) {
@@ -99,6 +100,8 @@ test "a row scrolled out of sight keeps its place for the arrow keys and for Tab
         // Tab goes on past the list, and comes back to what shows.
         scrolled(mut s, mut w, area)
         presses(mut s, mut w, .Tab)
+        assert !w.focused().is_none() && s.keyed_line(w.focused_row()) is .None
+        presses(mut s, mut w, .Tab, true)
         assert s.keyed_line(w.focused_row()) is .Some((a, n)) && a == area && whole(s, w, n, area)
     }
 }
@@ -396,7 +399,7 @@ test "the queue's row is still known after its songs changed while it was shut" 
 }
 
 test "keys that come before the window has finished its turn act on where the ones before them went" {
-    for area in [Area.Songs, .Queue] {
+    for area in [Area.Songs, .Queue, .Lists] {
         let s = full_of(area)
         let w = windowed(mut s)
         w.input_with(mut s, .Focus { id: s.line_id(area, 0) }, show, update_into)
@@ -417,6 +420,303 @@ test "keys that come before the window has finished its turn act on where the on
     }
 }
 
+/// The library with 40 playlists, whole or down to its icons.
+priv fn sided(shut: bool, compact: bool) -> App {
+    let s = full_of(.Songs)
+    s.side_shut = shut
+    s.compact = compact
+    s
+}
+
+priv fn side_part(key: str) -> ui.Id { ui.key("root").child("body").child("side").child(key) }
+
+test "the library's playlists are one stop between the plus and the page, whole, as names and as icons" {
+    for (shut, compact) in [(false, false), (false, true), (true, false), (true, true)] {
+        let s = sided(shut, compact)
+        let w = windowed(mut s)
+        w.input_with(mut s, .Focus { id: side_part("hold_home").child("home") }, show, update_into)
+        turned_over(mut s, mut w)
+        presses(mut s, mut w, .Tab)
+        assert w.focused() == new_id()
+        presses(mut s, mut w, .Tab)
+        assert whole(s, w, 0, .Lists)
+        for i in 1..30u64 { presses(mut s, mut w, .Down); assert whole(s, w, i, .Lists) && !w.wants_frame_now() }
+        presses(mut s, mut w, .Tab)
+        let after = w.focused()
+        assert s.keyed_line(w.focused_row()) is .None
+        presses(mut s, mut w, .Tab, true)
+        assert whole(s, w, 29, .Lists)
+        presses(mut s, mut w, .Up)
+        // Shift selects nothing here.
+        presses(mut s, mut w, .Up, true)
+        assert whole(s, w, 27, .Lists) && s.picks.count == 0
+        presses(mut s, mut w, .Tab, true)
+        assert w.focused() == new_id()
+        for _ in 0..2u64 { presses(mut s, mut w, .Tab) }
+        assert w.focused() == after
+        // Enter opens the one it is on, and the keyboard stays there.
+        presses(mut s, mut w, .Tab, true)
+        presses(mut s, mut w, .Enter)
+        assert s.open == s.own_lists()[27] && whole(s, w, 27, .Lists)
+        for _ in 0..30u64 { presses(mut s, mut w, .Up) }
+        assert whole(s, w, 0, .Lists)
+    }
+}
+
+test "a playlist scrolled out of sight keeps its place in the library, and one that was clicked is where the keys go on" {
+    let s = sided(false, false)
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: s.line_stop(.Lists, 2) }, show, update_into)
+    turned_over(mut s, mut w)
+    s.roll_to(.Lists, 900.0)
+    turned_over(mut s, mut w)
+    assert w.focused() == s.list_id(.Lists)
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 3, .Lists)
+    let (x, y) = middle(w, s.line_stop(.Lists, 5))
+    click(mut s, mut w, x, y)
+    turned_over(mut s, mut w)
+    assert s.open == s.own_lists()[5]
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 6, .Lists)
+}
+
+test "Alt with Up and Down still moves the open playlist, and the keyboard goes with the one it is on" {
+    let s = sided(false, false)
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: s.line_stop(.Lists, 4) }, show, update_into)
+    turned_over(mut s, mut w)
+    presses(mut s, mut w, .Enter)
+    let id = s.own_id(4)
+    for (key, at) in [(ui.KeyIn.Down, 5u64), (.Down, 6), (.Up, 5)] {
+        w.input_with(mut s, .Key { key, mods: ui.Mods { opt: true } }, show, update_into)
+        turned_over(mut s, mut w)
+        assert s.own_id(at) == id && whole(s, w, at, .Lists)
+    }
+    // Another one makes room for it, and has the keyboard as before.
+    presses(mut s, mut w, .Down)
+    let next = s.own_id(6)
+    w.input_with(mut s, .Key { key: .Down, mods: ui.Mods { opt: true } }, show, update_into)
+    turned_over(mut s, mut w)
+    assert s.own_id(5) == next && s.own_id(6) == id && whole(s, w, 5, .Lists)
+}
+
+test "the keyboard stays on its playlist when the library is shut to its icons and opened again" {
+    let s = sided(false, false)
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: s.line_stop(.Lists, 3) }, show, update_into)
+    turned_over(mut s, mut w)
+    for shut in [true, false] {
+        w.input_with(mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } }, show, update_into)
+        turned_over(mut s, mut w)
+        assert s.side_shut == shut && whole(s, w, 3, .Lists)
+        presses(mut s, mut w, .Down)
+        assert whole(s, w, 4, .Lists)
+        presses(mut s, mut w, .Up)
+    }
+}
+
+/// The pointer comes to rest at `x`, `y`. The window knows after its first move what is under it.
+priv fn rests(mut s: App, mut w: ui.Scene<Msg>, x: f32, y: f32) {
+    for by in [0.0f32, 1.0] { w.input_with(mut s, .Move { x: x + by, y }, show, update_into); turned_over(mut s, mut w) }
+    on(mut s, .NameDue(s.name_waits))
+    turned_over(mut s, mut w)
+}
+
+/// Where the name beside the library's icons is, if one shows, and for which place in it.
+priv fn name_card(s: App, w: ui.Scene<Msg>) -> Option<(ui.Rect, u64)> {
+    let (keyed, pointed) = (w.rect_of(side_part("covers").child("keyed").child("tag").child("box")), w.rect_of(side_part("covers").child("beside").child("tag").child("box")))
+    assert keyed is .None || pointed is .None
+    let r = (if keyed is .Some(_) { keyed } else { pointed })?
+    for n in 0..s.own_lists().len() { if w.rect_of(s.line_stop(.Lists, n)) is .Some(at) && at.y == r.y - (at.h - r.h) / 2.0 { return .Some((r, n)) } }
+    .None
+}
+
+test "shut to its icons, the library says the name of the playlist the keyboard is on, where the pointer's would be" {
+    for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+        let s = sided(true, false)
+        let own = s.own_lists()
+        s.library.playlists[own[12]].name = "Songs We Danced To in the Kitchen That Summer, and Those We Only Hummed"
+        let w = windowed(mut s)
+        s.view_w = width
+        s.view_h = height
+        w.input_with(mut s, .Resize { width, height }, show, update_into)
+        w.input_with(mut s, .Focus { id: s.line_stop(.Lists, 0) }, show, update_into)
+        turned_over(mut s, mut w)
+        for n in 0..16u64 {
+            if n > 0 {
+                w.input_with(mut s, .Key { key: .Down }, show, update_into)
+                let sh = ui.FakeShell {}
+                let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+                // In the very frame the keyboard goes there.
+                assert name_card(s, w) is .Some((_, at)) && at == n && !w.wants_frame_now()
+                turned_over(mut s, mut w)
+            }
+            let .Some((r, at)) = name_card(s, w) else { assert false; return }
+            assert at == n && whole(s, w, n, .Lists) && r.x > RAIL - SIDE_EDGE && r.right() <= width && r.y >= TITLE_H && r.bottom() <= height - PLAYER_H
+        }
+        // The pointer's is in the same place.
+        let .Some((keyed, _)) = name_card(s, w) else { assert false; return }
+        presses(mut s, mut w, .Escape)
+        assert name_card(s, w) is .None && whole(s, w, 15, .Lists)
+        let (x, y) = middle(w, s.line_stop(.Lists, 15))
+        rests(mut s, mut w, x, y)
+        assert name_card(s, w) is .Some((r, at)) && r == keyed && at == 15
+    }
+}
+
+test "the keyboard's name goes with Tab, with a click and when the library opens, and there is never a second one" {
+    let s = sided(true, false)
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: s.line_stop(.Lists, 1) }, show, update_into)
+    turned_over(mut s, mut w)
+    assert name_card(s, w) is .Some((_, n)) && n == 1
+    // The pointer comes to another, whose name takes its place, and the keys take it back while the pointer rests.
+    let (x, y) = middle(w, s.line_stop(.Lists, 5))
+    rests(mut s, mut w, x, y)
+    assert name_card(s, w) is .Some((_, n)) && n == 5
+    presses(mut s, mut w, .Down)
+    assert name_card(s, w) is .Some((_, n)) && n == 2
+    // On Home it is Home's alone.
+    let (hx, hy) = middle(w, side_part("hold_home").child("home"))
+    rests(mut s, mut w, hx, hy)
+    assert (w.rect_of(side_part("hold_home").child("tag")) is .Some(_)) && name_card(s, w) is .None
+    w.input_with(mut s, .Move { x: 700.0, y: 30.0 }, show, update_into)
+    turned_over(mut s, mut w)
+    assert name_card(s, w) is .Some((_, n)) && n == 2
+    presses(mut s, mut w, .Tab)
+    assert name_card(s, w) is .None
+    presses(mut s, mut w, .Tab, true)
+    assert name_card(s, w) is .Some((_, n)) && n == 2
+    // A click on it takes the line around it, and the name too.
+    let (cx, cy) = middle(w, s.line_stop(.Lists, 2))
+    click(mut s, mut w, cx, cy)
+    w.input_with(mut s, .Move { x: 700.0, y: 30.0 }, show, update_into)
+    turned_over(mut s, mut w)
+    assert name_card(s, w) is .None
+    presses(mut s, mut w, .Down)
+    assert name_card(s, w) is .Some(_)
+    w.input_with(mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } }, show, update_into)
+    turned_over(mut s, mut w)
+    assert !s.side_shut && name_card(s, w) is .None && whole(s, w, 3, .Lists)
+}
+
+test "the first Tab into the library goes to the open playlist, also one out of sight, and later ones to where the keyboard was" {
+    for shut in [false, true] {
+        for open in [6u64, 35] {
+            let s = sided(shut, false)
+            on(mut s, .Open(s.own_lists()[open]))
+            s.roll_to(.Lists, 0.0)
+            let w = windowed(mut s)
+            w.input_with(mut s, .Focus { id: new_id() }, show, update_into)
+            turned_over(mut s, mut w)
+            presses(mut s, mut w, .Tab)
+            assert whole(s, w, open, .Lists)
+            presses(mut s, mut w, .Up)
+            presses(mut s, mut w, .Tab)
+            // Out of sight again, and still the one it left.
+            s.roll_to(.Lists, if open == 6 { 1_200.0 } else { 0.0 })
+            turned_over(mut s, mut w)
+            presses(mut s, mut w, .Tab, true)
+            assert whole(s, w, open - 1, .Lists)
+            presses(mut s, mut w, .Tab, true)
+            assert w.focused() == new_id()
+        }
+    }
+    // Home isn't in the library.
+    let s = sided(false, false)
+    s.go_home()
+    s.roll_to(.Lists, 410.0)
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: new_id() }, show, update_into)
+    turned_over(mut s, mut w)
+    presses(mut s, mut w, .Tab)
+    assert s.keyed_line(w.focused_row()) is .Some((area, n)) && area == .Lists && whole(s, w, n, .Lists) && n == 10
+}
+
+test "a playlist dragged with the mouse takes the keyboard with it, and the keys go on from its new place" {
+    for shut in [false, true] {
+        let s = sided(shut, false)
+        let w = windowed(mut s)
+        w.input_with(mut s, .Focus { id: s.line_stop(.Lists, 6) }, show, update_into)
+        turned_over(mut s, mut w)
+        let id = s.own_id(2)
+        let (x, y) = middle(w, s.line_stop(.Lists, 2))
+        w.input_with(mut s, .Down { x, y }, show, update_into)
+        for far in [10.0f32, 60.0, 3.0 * SIDE_ROW] { w.input_with(mut s, .Move { x, y: y + far }, show, update_into); turned_over(mut s, mut w) }
+        assert name_card(s, w) is .None
+        w.input_with(mut s, .Up { x, y: y + 3.0 * SIDE_ROW }, show, update_into)
+        s.carry = .None
+        turned_over(mut s, mut w)
+        assert s.own_id(5) == id && w.slab.shown.focus_anchor == ui.NO_NODE
+        presses(mut s, mut w, .Down)
+        assert whole(s, w, 6, .Lists)
+    }
+}
+
+test "the keyboard stays with its playlist when news of the library puts that out of sight" {
+    for shut in [false, true] {
+        let s = sided(shut, false)
+        let w = windowed(mut s)
+        w.input_with(mut s, .Focus { id: s.line_stop(.Lists, 2) }, show, update_into)
+        turned_over(mut s, mut w)
+        let id = s.own_id(2)
+        let told = [s.library.playlists[i].clone() for i in s.own_lists() if s.library.playlists[i].id != id && s.library.playlists[i].id != sanguine.library.LIKED]
+        told.push(s.library.playlists[s.own_lists()[2]].clone())
+        s.set_playlists(told)
+        turned_over(mut s, mut w)
+        let last = s.own_lists().len() - 1
+        assert s.own_id(last) == id && w.focused() == s.list_id(.Lists)
+        presses(mut s, mut w, .Up)
+        assert whole(s, w, last - 1, .Lists)
+    }
+}
+
+test "with the lyrics over it, the first Tab still goes to the playlist that shows as open" {
+    let s = sided(false, false)
+    on(mut s, .Open(s.own_lists()[6]))
+    s.heard(playing("u1", .Playing))
+    on(mut s, .ToggleLyrics)
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: new_id() }, show, update_into)
+    turned_over(mut s, mut w)
+    presses(mut s, mut w, .Tab)
+    assert s.lyrics.open && whole(s, w, 6, .Lists)
+}
+
+test "keys that come at once keep the library's playlist, its place and the way out of it" {
+    let alt = ui.Mods { opt: true }
+    let s = sided(false, false)
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: s.line_stop(.Lists, 4) }, show, update_into)
+    turned_over(mut s, mut w)
+    presses(mut s, mut w, .Enter)
+    let id = s.own_id(4)
+    for _ in 0..3u64 { w.input_with(mut s, .Key { key: .Down, mods: alt }, show, update_into) }
+    turned_over(mut s, mut w)
+    assert s.own_id(7) == id && whole(s, w, 7, .Lists)
+    // Tab right after a move isn't called back.
+    w.input_with(mut s, .Key { key: .Up, mods: alt }, show, update_into)
+    w.input_with(mut s, .Key { key: .Tab }, show, update_into)
+    let after = w.focused()
+    turned_over(mut s, mut w)
+    assert w.focused() == after && s.keyed_line(w.focused_row()) is .None && s.own_id(6) == id
+    w.input_with(mut s, .Key { key: .Down, mods: alt }, show, update_into)
+    turned_over(mut s, mut w)
+    assert w.focused() == after && s.own_id(7) == id
+    // Down right after the first Tab, with the open playlist out of sight.
+    let far = sided(false, false)
+    on(mut far, .Open(far.own_lists()[30]))
+    far.roll_to(.Lists, 0.0)
+    let v = windowed(mut far)
+    v.input_with(mut far, .Focus { id: new_id() }, show, update_into)
+    turned_over(mut far, mut v)
+    v.input_with(mut far, .Key { key: .Tab }, show, update_into)
+    v.input_with(mut far, .Key { key: .Down }, show, update_into)
+    turned_over(mut far, mut v)
+    assert whole(far, v, 31, .Lists)
+}
+
 test "a press on the room under a short list brings no line back to the row the keyboard was on" {
     let s = real()
     let w = windowed(mut s)
@@ -428,4 +728,48 @@ test "a press on the room under a short list brings no line back to the row the 
     assert w.focused() == s.list_id(.Songs) && w.slab.shown.focus_anchor == ui.NO_NODE
     presses(mut s, mut w, .Down)
     assert whole(s, w, 1)
+}
+
+test "a press on the room under a short library puts the keyboard on no playlist" {
+    for shut in [false, true] {
+        let s = library(["a", "b", "c", "d"])
+        s.side_shut = shut
+        on(mut s, .Open(s.own_lists()[2]))
+        let w = windowed(mut s)
+        let r = w.rect_of(s.list_id(.Lists)) ?? ui.Rect.zero()
+        // Before the keyboard was there, and after.
+        for _ in 0..2u64 {
+            click(mut s, mut w, r.x + 20.0, r.bottom() - 20.0)
+            turned_over(mut s, mut w)
+            assert w.slab.shown.focus_anchor == ui.NO_NODE && name_card(s, w) is .None
+            presses(mut s, mut w, .Down)
+            assert whole(s, w, 3, .Lists)
+            presses(mut s, mut w, .Up)
+        }
+    }
+}
+
+test "after a click, which shows no line, a key and a move of the playlist that come at once do" {
+    let songs: Vec<sanguine.library.Song> = [sanguine.library.Song.new("u$i", "Song $i", "Ann", "Album", 200_000) for i in 0..20u64]
+    for on_song in [false, true] {
+        let s = sided(false, false)
+        s.add_songs(s.own_id(3), "", songs, true, true)
+        on(mut s, .Open(s.own_lists()[3]))
+        let id = s.own_id(3)
+        let w = windowed(mut s)
+        // On the open playlist, or on a song of its page.
+        let (x, y) = middle(w, if on_song { row_id(1) } else { s.line_stop(.Lists, 3) })
+        click(mut s, mut w, x, y)
+        turned_over(mut s, mut w)
+        assert w.slab.shown.focus_anchor == ui.NO_NODE
+        if on_song {
+            for _ in 0..60u64 { if s.keyed_line(w.focused_row()) != .Some((Area.Lists, 3)) { w.input_with(mut s, .Key { key: .Tab }, show, update_into) } }
+        } else {
+            w.input_with(mut s, .Key { key: .Down }, show, update_into)
+        }
+        w.input_with(mut s, .Key { key: .Down, mods: ui.Mods { opt: true } }, show, update_into)
+        turned_over(mut s, mut w)
+        // The one the keyboard was brought to made room, or is the one that moved.
+        assert s.own_id(4) == id && whole(s, w, if on_song { 4 } else { 3 }, .Lists)
+    }
 }

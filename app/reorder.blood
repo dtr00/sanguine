@@ -136,11 +136,13 @@ fn App.put_down(mut s: App) {
 
 /// Moves a playlist on screen and notes it for the engine.
 fn App.move_list(mut s: App, id: str, before: str) {
+    let was = s.own_place(id)
     let .Some((from, to)) = s.library.move_list(id, before) else {
         s.say_failed("Couldn’t move the playlist", "Try again", .None)
         return
     }
     s.open = after_move(s.open, from, to)
+    if was is .Some(old) && s.own_place(id) is .Some(new) { s.follow_line(.Lists, [after_move(n, old, new) for n in 0..s.own_lists().len()]) }
     // Steps of one playlist in a row are one move.
     let last = s.moves.len()
     if last > 0 && !s.moves[last - 1].sent && s.moves[last - 1].id == id {
@@ -234,10 +236,20 @@ fn App.step_list(mut s: App, up: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(at) = s.own_place(id) else { return }
     if at == 0 || (up && at == 1) || (!up && at + 1 == s.own_lists().len()) { return }
     s.carry = .None
+    let keyed = false
+    if s.keyed_line(cmds.focused_row) is .Some((area, n)) && area == .Lists {
+        keyed = true
+        s.keep_line(area, n)
+        // A key brought it here since the last turn, and that shows.
+        if cmds.focused != s.keys.was { s.keys.showed = true }
+    }
     s.move_list(id, s.own_id(if up { at - 1 } else { at + 2 }))
     let top = (if up { at - 1 } else { at + 1 }).to_f32() * s.side_row()
     s.side_scroll = std.f32.clamp(s.side_scroll, std.f32.max(top + s.side_part() - s.lists_height(s.view_h), 0.0), top)
     s.side_over = .None
+    // At once, and not after the turn: the next key may come before that.
+    s.refocus = .None
+    if keyed && s.kept_line(.Lists) is .Some(n) { cmds.focus(s.hand_keys(.Lists, n)) }
     s.steps += 1
     cmds.after(std.time.millis(300), .StepsRest(s.steps))
 }

@@ -119,7 +119,8 @@ test "the menus of a playlist and of the song playing open with the keys where T
     let list = ui.key("root").child("body").child("side").child("covers").child("lists").index(1).child("row")
     let reached = [p.id for p in stops(mut s.clone(), false)]
     for (id, about) in [(list, About.List("m")), (song.child("cover"), .Playing), (words.child("title"), .Playing), (words.child("artist"), .Playing), (playing_id().child("heart").child("like"), .Playing)] {
-        assert reached.contains(id)
+        // Tab stops at the first playlist, and the arrow keys go to the others.
+        assert id == list || reached.contains(id)
         let t = s.clone()
         let w = opened(t, OPEN_W, OPEN_H)
         w.input_with(mut t, .Focus { id }, show, update_into)
