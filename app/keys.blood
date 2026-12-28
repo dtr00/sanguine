@@ -136,6 +136,9 @@ pub fn App.follow_keys(mut s: App) -> bool {
 /// Up or Down in a list: to the next row or the one before, and with `reach` selecting on the way. It works from a link in a row too,
 /// and from the list while its row is out of sight.
 fn App.step_line(mut s: App, down: bool, reach: bool, mut cmds: ui.Cmds<Msg>) {
+    // Another key may have moved the keyboard since the last turn.
+    s.keys.on = cmds.focused
+    s.keys.row = cmds.focused_row
     let from = s.keyed_line()
     for area in KEYED { if s.keys.on == s.list_id(area) && s.kept_line(area) is .Some(n) { from = .Some((area, n)) } }
     let .Some((area, n)) = from else { return }

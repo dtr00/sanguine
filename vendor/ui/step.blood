@@ -1681,6 +1681,8 @@ fn dispatch_prepare<Msg>(mut w: ui.Scene<Msg>) -> ui.Cmds<Msg> {
     w.pending = w.pending.join(ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Msg })
     let sink = move w.cmd_buf
     w.cmd_buf = ui.Cmds.new<Msg>()
+    sink.focused = if w.pending_focus is .Some(t) { ui.Id { bits: t.owner.key } } else { w.eph.focus }
+    sink.focused_row = if w.pending_focus is .Some(_) { sink.focused } else { w.focused_row() }
     sink
 }
 

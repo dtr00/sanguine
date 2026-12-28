@@ -396,3 +396,25 @@ test "the queue's row is still known after its songs changed while it was shut" 
     on(mut s, .ToggleQueue)
     assert s.kept_line(.Queue) == .Some(4) && s.up_next[4].song.uri == uri
 }
+
+test "keys that come before the window has finished its turn act on where the ones before them went" {
+    for area in [Area.Songs, .Queue] {
+        let s = full_of(area)
+        let w = windowed(mut s)
+        w.input_with(mut s, .Focus { id: s.line_id(area, 0) }, show, update_into)
+        turned_over(mut s, mut w)
+        for _ in 0..20u64 { w.input_with(mut s, .Key { key: .Down }, show, update_into) }
+        turned_over(mut s, mut w)
+        assert whole(s, w, 20, area)
+        // Out of the list, where Down has nothing to do.
+        w.input_with(mut s, .Key { key: .Tab }, show, update_into)
+        let after = w.focused()
+        w.input_with(mut s, .Key { key: .Down }, show, update_into)
+        assert w.focused() == after
+        // And into it again.
+        w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift: true } }, show, update_into)
+        w.input_with(mut s, .Key { key: .Down }, show, update_into)
+        turned_over(mut s, mut w)
+        assert whole(s, w, 21, area)
+    }
+}
