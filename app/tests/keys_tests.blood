@@ -184,3 +184,72 @@ test "the volume's bar goes 5 with a press, from end to end, and the shortcuts s
         assert wants(s).len() == 2 && wants(s)[0] == sanguine.player.Ask.Next
     }
 }
+
+/// Whether the line around the focus is closed: it lies in what cuts it off, also where that has a round corner. Answers where it is too.
+priv fn closed(w: ui.Scene<Msg>) -> (bool, ui.Rect) {
+    let shown = w.slab.shown
+    let i = shown.focus_anchor.to_u64()
+    let (at, clip, far, st) = (shown.presented[i], shown.clip[i], shown.clip_radii_at(i), shown.style_at(i))
+    let r = st.radius
+    let (ring, corners) = ui.engine.focus_line_around(at, [r, r, r, r], st.focus_gap + 1.0, clip, far)
+    if ui.engine.is_no_clip(clip) { return (true, ring) }
+    let ok = ring.x >= clip.x && ring.y >= clip.y && ring.right() <= clip.right() && ring.bottom() <= clip.bottom()
+    for k in 0..4u64 {
+        let (own, big) = (corners[k], far[k])
+        if big <= 0.0 { continue }
+        let dx = big - own - (if k == 0 || k == 3 { ring.x - clip.x } else { clip.right() - ring.right() })
+        let dy = big - own - (if k < 2 { ring.y - clip.y } else { clip.bottom() - ring.bottom() })
+        let (x, y) = (std.f32.max(dx, 0.0), std.f32.max(dy, 0.0))
+        // The arc of the line lies within the arc that cuts.
+        if std.f32.sqrt(x * x + y * y) + own > big + 0.01 { ok = false }
+    }
+    (ok, ring)
+}
+
+test "the line around a row is closed everywhere in every list, also over a page's round corners" {
+    for (s, queue) in [(full_of(.Songs), false), (full_of(.Queue), true), (artist(10, 14, 9), false), (answered("song"), false)] {
+        let s = s.clone()
+        let w = windowed(mut s)
+        w.input_with(mut s, .Focus { id: s.line_id(s.row_in(queue, 0), queue) }, show, update_into)
+        turned_over(mut s, mut w)
+        assert closed(w).0
+        for _ in 0..std.num.min(s.lines_in(queue), 20) { presses(mut s, mut w, .Down); assert closed(w).0 }
+    }
+    // The end of a list, with room under its last row.
+    let s = library(["a"])
+    let few: Vec<sanguine.library.Song> = [sanguine.library.Song.new("u$i", "Song $i", "Ann", "Album", 200_000) for i in 0..20u64]
+    s.add_songs("liked", "", few, true, true)
+    at_liked(mut s)
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: row_id(0) }, show, update_into)
+    turned_over(mut s, mut w)
+    for _ in 0..25u64 { presses(mut s, mut w, .Down) }
+    assert w.focused() == row_id(19) && closed(w).0
+}
+
+test "the line around a bar is clear of the play button, the times and the speaker, and as far from the bar on all sides" {
+    for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+        let s = real()
+        s.heard(playing("a", .Playing))
+        s.view_w = width
+        s.view_h = height
+        let w = ui.Scene.open<Msg>(1024, width, height)
+        turned_over(mut s, mut w)
+        let progress = player().child("middle").child("progress")
+        let near: Vec<ui.Id> = [player().child("middle").child("controls").child("toggle"), progress.child("at"), progress.child("total")]
+        for id in [seek_id(), level_id()] {
+            w.input_with(mut s, .Focus { id }, show, update_into)
+            turned_over(mut s, mut w)
+            let (_, ring) = closed(w)
+            let .Some(track) = w.rect_of(id.child("track")) else { assert false; return }
+            assert ring == track.inset(-5.0) && ring.right() <= width
+            for other in near {
+                let o = w.rect_of(other) ?? ui.Rect.zero()
+                assert o.w > 0.0 && (ring.y - o.bottom() >= 5.0 || ring.x - o.right() >= 5.0 || o.x - ring.right() >= 5.0)
+            }
+        }
+        // The speaker's icon is in the middle of its button.
+        let speaker = w.rect_of(player().child("right").child("volume").child("mute")) ?? ui.Rect.zero()
+        assert closed(w).1.x - (speaker.right() - (BUTTON - ICON) / 2.0) >= 3.0
+    }
+}

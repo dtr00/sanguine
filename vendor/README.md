@@ -128,7 +128,9 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   `Window.set_cursor`, which now works on X11 too (`x11_set_cursor` in `ui/linux/x11_linux.c`).
 - The line around what has the keyboard's focus is one point thick, one point away and green (`FOCUS_LINE` in
   `ui/gpu/encode.blood`), instead of a thicker white one. All that takes the keyboard has it (`has_ring` in `ui/routing/projection.blood`),
-  and no longer looks pressed; a field keeps showing it by its `pressed_border`.
+  and no longer looks pressed; a field keeps showing it by its `pressed_border`. `Style.focus_gap` says how far away it is, or inside.
+  It is drawn after all that is in the part, which can't cover it (`emit_focus_before`), and follows a round corner it would be cut
+  off by, such as a page's under its last row (`focus_line_around`).
 - Tab stops only where a key does something (`answers_keys` in `ui/routing/projection.blood`): at a field, at what takes a
   click, and at what has a key of its own by `View.on_key`. Blood's copy also stops at all that hears the pointer or can be
   dragged, so a button inside such a part had two stops. A press still gives such a part the focus, and from there Tab goes to

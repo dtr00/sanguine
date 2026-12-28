@@ -116,7 +116,7 @@ fn popular_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, time_w: f32) {
     let song = s.library.song(s.rows[i])
     let on = s.plays_here(song.uri, s.open_id())
     let barred = s.barred(song)
-    v.col_ix(i, ui.Box { h: .Fixed { pt: POPULAR_ROW } }) { mut v =>
+    v.col_ix(i, ui.Box { h: .Fixed { pt: POPULAR_ROW }, style: v.style(ui.Style { radius: 9.0, focus_gap: IN_ROW }) }) { mut v =>
         v.row("cells", ui.Box { h: .Fill, gap: CELL_GAP, align: .Center, style: part_seen(mut v, loose_look(mut v, s, k, k.loose_row, i), s.comes(mut v, .Songs, i, 1 + i)) }) { mut v =>
             number_cell(mut v, s, k, i, song, on, i)
             v.row("song", ui.Box { gap: CELL_GAP, align: .Center, style: k.faded_if(barred) }) { mut v =>
