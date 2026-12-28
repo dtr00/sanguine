@@ -169,8 +169,8 @@ pub fn App.follow_keys(mut s: App, on: ui.Id, row: ui.Id) -> bool {
     if on != was || s.focus != on { s.keys.names = false }
     if on == was { return named != s.keys.names }
     if on == s.list_id(.Lists) {
-        // Tab came to a playlist out of sight.
-        if s.keys.away == .None && s.wanted_line(.Lists) is .Some(n) { s.show_line(.Lists, n); s.keep_line(.Lists, n); s.refocus = .Some(s.line_stop(.Lists, n)) }
+        // Tab came to a playlist out of sight, which gets the keyboard above once it is drawn.
+        if s.keys.away == .None && s.wanted_line(.Lists) is .Some(n) { s.show_line(.Lists, n); s.keep_line(.Lists, n); s.keys.showed = true }
         return true
     }
     if !on.is_none() { s.keys.away = .None }

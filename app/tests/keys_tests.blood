@@ -8,12 +8,8 @@ priv fn turned_over(mut s: App, mut w: ui.Scene<Msg>) {
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
         s.focus = if w.focus_visible() { w.focused() } else { ui.Id.none() }
         let _ = s.follow_keys(w.focused(), w.focused_row())
-        if std.mem.replace(mut s.refocus, .None) is .Some(id) {
-            // It is drawn first, as with the message that asks for it.
-            w.invalidate()
-            let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
-            w.input_with(mut s, .Focus { id }, show, update_into)
-        }
+        // What isn't drawn yet can't get it.
+        if std.mem.replace(mut s.refocus, .None) is .Some(id) { w.input_with(mut s, .Focus { id }, show, update_into) }
     }
 }
 
