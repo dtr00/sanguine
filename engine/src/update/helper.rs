@@ -54,32 +54,34 @@ pub async fn start(folder: &Path, place: &Place, version: &str) -> Result<(), Fa
     let orders = home.join("orders.json");
     let text = serde_json::to_vec(&Orders { folder: folder.into(), app: place.app.clone(), version: version.into() }).map_err(|e| bad(e.into()))?;
     std::fs::write(&orders, text).map_err(bad)?;
-    let mut tries = Vec::from_iter(platform::in_own_scope(&copy).map(|run| (run, SCOPED_WITHIN)));
-    tries.push((platform::apart(&copy), COMES_WITHIN));
-    let mut fault = Fault::Unknown;
-    for (mut run, within) in tries {
-        let log = std::fs::File::create(folder.join("update.log")).map_err(bad)?;
-        // Windows moves no folder that a program works in, and this one was perhaps started in the one to be replaced.
-        if let Some(elsewhere) = std::env::home_dir().filter(|d| d.is_dir()) {
-            run.current_dir(elsewhere);
-        }
-        run.arg(ARGUMENT).arg(&orders).stderr(log);
-        match comes(run, within).await {
-            Ok(()) => return Ok(()),
-            Err(e) => fault = bad(e),
-        }
+    let log = std::fs::File::create(folder.join("update.log")).map_err(bad)?;
+    if let Some(run) = platform::in_own_scope(&copy)
+        && comes(run, SCOPED_WITHIN, &orders, &log).await.is_ok()
+    {
+        return Ok(());
     }
-    Err(fault)
+    comes(platform::apart(&copy), COMES_WITHIN, &orders, &log).await
 }
 
 /// Starts the helper with `run`, and has it wait for the end of this program once it says that it is there.
-async fn comes(mut run: tokio::process::Command, within: std::time::Duration) -> std::io::Result<()> {
-    let mut child = run.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+async fn comes(mut run: tokio::process::Command, within: std::time::Duration, orders: &Path, log: &std::fs::File) -> Result<(), Fault> {
+    // Windows moves no folder that a program works in, and this one was perhaps started in the one to be replaced.
+    if let Some(elsewhere) = std::env::home_dir().filter(|d| d.is_dir()) {
+        run.current_dir(elsewhere);
+    }
+    let program = run.as_std().get_program().to_owned();
+    let bad = |e: std::io::Error| {
+        log::warn!("update: {} doesn't start", program.display());
+        fetch::fault_of_disk(&e)
+    };
+    let log = log.try_clone().map_err(bad)?;
+    let mut child = run.arg(ARGUMENT).arg(orders).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log).spawn().map_err(bad)?;
     let mut out = child.stdout.take().expect("it was asked for");
     let there = tokio::time::timeout(within, tokio::io::AsyncReadExt::read_u8(&mut out)).await;
     if !matches!(there, Ok(Ok(_))) {
+        log::warn!("update: the helper didn't come by {}: {there:?}", program.display());
         let _ = child.kill().await;
-        return Err(std::io::Error::other(format!("the helper didn't come: {there:?}")));
+        return Err(Fault::Unknown);
     }
     // Its input is open until this program is gone.
     std::mem::forget(child);

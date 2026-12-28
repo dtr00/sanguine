@@ -31,12 +31,6 @@ pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_
 #[cfg(unix)]
 pub use unpacked::{apart, exchange, prepare, replace, restore};
 
-/// Only systemd ends what a program leaves behind: on macOS and Windows the new version opens however the old one was started.
-#[cfg(not(target_os = "linux"))]
-pub fn in_own_scope(_program: &Path) -> Option<tokio::process::Command> {
-    None
-}
-
 /// The same for a desktop Sanguine can't ask or tell anything yet. The settings leave out what these can't do.
 #[cfg(not(target_os = "linux"))]
 pub mod desktop {
@@ -63,6 +57,12 @@ pub mod desktop {
     pub fn set_at_login(_how: &str) -> std::io::Result<()> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
+}
+
+/// `apart` is enough elsewhere: only systemd also ends what has left the program's group.
+#[cfg(not(target_os = "linux"))]
+pub fn in_own_scope(_program: &Path) -> Option<tokio::process::Command> {
+    None
 }
 
 /// A network card of this computer: its address, and how much of that is the network's.
