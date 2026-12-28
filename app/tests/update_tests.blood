@@ -368,3 +368,25 @@ test "a double click on a look that failed doesn't ask about logging out, which 
     on(mut s, .TakeChoice { more: false, at: 3 })
     assert s.has_dialog()
 }
+
+test "a screen reader hears what the line for updates says, and Tab doesn't stop at it but shuts the menu" {
+    let s = real()
+    s.computer = sanguine.player.Computer { version: "0.1.0", updates: true }
+    on(mut s, .ToggleMenu)
+    let offline = sanguine.player.UpdateFault.Offline
+    let line = choices_id(false).index(2).child("side")
+    let sh = ui.FakeShell {}
+    for (how, says) in [(sanguine.player.UpdateCheck.None, "Check for updates"), (.Looking, "Checking for updates"), (.Newest, "You have the newest version"), (.Failed { fault: offline }, "Check for updates, ${offline.words("")}")] {
+        s.checked(how)
+        let w = ui.Scene.open<Msg>(1024, OPEN_W, OPEN_H)
+        settle(mut s, mut w, mut sh)
+        assert w.a11y_name(line) == says
+        w.input_with(mut s, .Key { key: .Tab }, show, update_into)
+        assert !s.menu.open && w.focused().is_none()
+        s.menu.open = true
+    }
+    s.take_update(sanguine.player.Update { step: .Downloading, version: "0.1.1" })
+    let w = ui.Scene.open<Msg>(1024, OPEN_W, OPEN_H)
+    settle(mut s, mut w, mut sh)
+    assert w.described(line) == "Check for updates"
+}
