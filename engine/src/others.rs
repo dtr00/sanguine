@@ -1190,6 +1190,19 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn liked_songs_on_another_device_are_the_windows_page() {
+        let s = Stage::set();
+        let mut all = cluster("k");
+        all.player_state.mut_or_insert_default().context_uri = "spotify:playlist:liked".into();
+        take_in(&s.shared, &all);
+        assert_eq!(s.shows(|p| p.context.clone()).0, "spotify:playlist:liked");
+        crate::liked::learn(&s.shared, "spotify:playlist:liked");
+        assert_eq!(s.shows(|p| p.context.clone()).0, "liked");
+        take_in(&s.shared, &all);
+        assert_eq!(s.shows(|p| p.context.clone()).0, "liked");
+    }
+
+    #[tokio::test]
     async fn with_the_music_here_spotify_is_asked_nothing() {
         let mut s = Stage::set();
         for active in ["", OURS] {

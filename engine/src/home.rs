@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::library::Fail;
 use crate::protocol::{Shelf, Tell, Thing};
-use crate::{Shared, cache, desktop, now_ms, tell};
+use crate::{Shared, cache, desktop, liked, now_ms, tell};
 
 const QUESTION: (&str, &str) = ("home", "5fb7da7a03ee2776c0670856609cb85a189a3cecc36cc160b91cde79063b9cf1");
 
@@ -59,7 +59,7 @@ pub async fn refresh(shared: Arc<Shared>) {
         return;
     }
     let got = match shared.session_soon().await {
-        Some(session) => ask(&session).await,
+        Some(session) => ask(&shared, &session).await,
         None => Err("no connection to Spotify".into()),
     };
     match got {
@@ -75,21 +75,33 @@ pub async fn refresh(shared: Arc<Shared>) {
     }
 }
 
-async fn ask(session: &Session) -> Result<Vec<Shelf>, Fail> {
+async fn ask(shared: &Shared, session: &Session) -> Result<Vec<Shelf>, Fail> {
     let zone = iana_time_zone::get_timezone().unwrap_or("UTC".into());
     let about = json!({
         "homeEndUserIntegration": "INTEGRATION_DESKTOP", "timeZone": zone, "sp_t": "", "facet": "", "sectionItemsLimit": 20,
         "includeHomeChapterVideoCards": false, "includeEpisodeContentRatingsV2": false,
     });
-    let shelves = read(&desktop::ask(session, QUESTION, about).await?);
+    let reply = desktop::ask(session, QUESTION, about).await?;
+    if let Some(address) = address_of_liked(&reply) {
+        liked::learn(shared, address);
+    }
+    let shelves = read(&reply);
     if shelves.is_empty() { Err("nothing in the answer".into()) } else { Ok(shelves) }
+}
+
+fn sections(reply: &Value) -> &[Value] {
+    reply["data"]["home"]["sectionContainer"]["sections"]["items"].as_array().map_or(&[][..], Vec::as_slice)
+}
+
+fn address_of_liked(reply: &Value) -> Option<&str> {
+    let mut things = sections(reply).iter().filter_map(|s| s["sectionItems"]["items"].as_array()).flatten().map(|i| &i["content"]["data"]);
+    things.find(|data| data["format"] == liked::FORMAT)?["uri"].as_str()
 }
 
 /// The shelves with music on them, in Spotify's order and with its titles. Its first section has no title: those
 /// are the shortcuts. Sections of episodes, and those with a single suggestion each, are left out.
 fn read(reply: &Value) -> Vec<Shelf> {
-    let sections = reply["data"]["home"]["sectionContainer"]["sections"]["items"].as_array().map_or(&[][..], Vec::as_slice);
-    sections.iter().filter_map(shelf).filter(|s| !s.things.is_empty()).collect()
+    sections(reply).iter().filter_map(shelf).filter(|s| !s.things.is_empty()).collect()
 }
 
 fn shelf(section: &Value) -> Option<Shelf> {
@@ -111,7 +123,7 @@ fn shelf(section: &Value) -> Option<Shelf> {
 fn thing(data: &Value) -> Option<Thing> {
     let mut by_uri = "";
     let (name, by, pictures) = match text(&data["__typename"]) {
-        "Playlist" if data["format"] == "liked-songs" => {
+        "Playlist" if data["format"] == liked::FORMAT => {
             return Some(Thing { id: "liked".into(), name: "Liked Songs".into(), by: "Playlist".into(), cover: String::new(), ..Default::default() });
         }
         "Playlist" => {
@@ -176,7 +188,9 @@ mod tests {
             section("HomeGenericSectionData", "Best of {0}", "Le meilleur", vec![album.clone()]),
             section("HomeFeedBaselineSectionData", "", "", vec![album]),
         ];
-        let shelves = read(&json!({ "data": { "home": { "sectionContainer": { "sections": { "items": items } } } } }));
+        let reply = json!({ "data": { "home": { "sectionContainer": { "sections": { "items": items } } } } });
+        assert_eq!(address_of_liked(&reply), Some("spotify:playlist:x"));
+        let shelves = read(&reply);
         assert_eq!(
             shelves.iter().map(|s| (s.key.as_str(), s.title.as_str())).collect::<Vec<_>>(),
             [("shortcuts", ""), ("made", "Conçu pour Ann"), ("recent", "Écoutés récemment"), ("abc", "Le meilleur")]
@@ -195,7 +209,8 @@ mod tests {
 
     #[test]
     fn an_answer_of_another_shape_gives_nothing() {
-        assert!(read(&json!({ "errors": [{ "message": "PersistedQueryNotFound" }] })).is_empty());
+        let refused = json!({ "errors": [{ "message": "PersistedQueryNotFound" }] });
+        assert!(read(&refused).is_empty() && address_of_liked(&refused).is_none());
         assert!(read(&json!({ "data": { "home": { "sectionContainer": { "sections": { "items": [{}, { "data": { "__typename": "HomeGenericSectionData" } }] } } } } })).is_empty());
     }
 }

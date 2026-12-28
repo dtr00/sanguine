@@ -255,10 +255,20 @@ fn read_radio(reply: &serde_json::Value) -> Option<String> {
     playlist_id(uri).ok().map(|_| uri.into())
 }
 
+/// What Spotify says of a playlist itself, without its songs.
+async fn head(session: &Session, id: &SpotifyId) -> Result<SelectedListContent, Fail> {
+    let bytes = asked(session.spclient().get_playlist_range(id, 0, 0)).await?;
+    Ok(SelectedListContent::parse_from_bytes(&bytes)?)
+}
+
 /// What a playlist is called, its picture and whose it is, whether or not it is in the library.
 pub async fn about(session: &Session, id: &str) -> Result<Playlist, Fail> {
-    let bytes = asked(session.spclient().get_playlist_range(&playlist_id(id)?, 0, 0)).await?;
-    Ok(read_about(&SelectedListContent::parse_from_bytes(&bytes)?, id, &session.username()))
+    Ok(read_about(&head(session, &playlist_id(id)?).await?, id, &session.username()))
+}
+
+/// What kind of playlist Spotify says it is, or nothing for an ordinary one.
+pub async fn format(session: &Session, id: &str) -> Result<String, Fail> {
+    Ok(head(session, &playlist_id(id)?).await?.attributes.format().into())
 }
 
 fn read_about(list: &SelectedListContent, id: &str, user: &str) -> Playlist {
@@ -581,8 +591,7 @@ async fn rows_within(session: &Session, id: &SpotifyId, most: usize) -> Result<O
 
 /// The revision a playlist is at.
 pub async fn revision(session: &Session, id: &SpotifyId) -> Result<Vec<u8>, Fail> {
-    let bytes = asked(session.spclient().get_playlist_range(id, 0, 0)).await?;
-    Ok(SelectedListContent::parse_from_bytes(&bytes)?.revision().to_vec())
+    Ok(head(session, id).await?.revision().to_vec())
 }
 
 /// One change to a playlist.
