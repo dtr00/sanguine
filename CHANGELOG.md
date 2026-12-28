@@ -12,6 +12,7 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 ### Fixed
 
 - Tab goes from one button to the next with a single press
+- Screen readers name songs, lyrics, the logo and the switches in the settings
 
 ## 0.1.0-alpha.4 (2026-12-27)
 
