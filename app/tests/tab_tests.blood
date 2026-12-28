@@ -1,0 +1,180 @@
+namespace sanguine
+
+/// A place where Tab stops: what it is called, which part of the window it is in, where it is, whether it shows that it has the
+/// keyboard, and whether a key does something there.
+priv struct Stop { id: ui.Id, name: str, part: u64, at: ui.Rect, ring: bool, does: bool }
+
+/// The parts of the window from first to last. What lies over it comes before or after them as it likes.
+priv fn part_of(w: ui.Scene<Msg>, id: ui.Id) -> u64 {
+    let root = ui.key("root")
+    let body = root.child("body")
+    let parts: [ui.Id; 5] = [root.child("title"), body.child("side"), body.child("page"), body.child("panel"), root.child("player")]
+    let d = w.slab.v.decl
+    let at = d.find(id) ?? ui.NO_NODE
+    while at != ui.NO_NODE {
+        for i in 0..parts.len() { if d.id[at.to_u64()] == parts[i] { return i + 1 } }
+        at = d.parent[at.to_u64()]
+    }
+    0
+}
+
+priv fn stop_at(mut w: ui.Scene<Msg>, mut s: App) -> Stop {
+    let id = w.focused()
+    let field = ui.engine.is_field(w.slab.v.decl, id)
+    // A field shows it by its own border.
+    let ring = w.focus_visible() && (field || w.slab.shown.focus_anchor != ui.NO_NODE)
+    let does = field
+    for key in [ui.KeyIn.Enter, .Right] {
+        if does { break }
+        s.delete_name = ""
+        w.input_with(mut s, .Key { key }, show, heard_into)
+        does = s.delete_name != ""
+        s.delete_name = ""
+    }
+    Stop { id, name: w.a11y_name(id), part: part_of(w, id), at: w.rect_of(id) ?? ui.Rect.zero(), ring, does }
+}
+
+/// Every stop from the first to where it comes around again.
+priv fn stops(mut s: App, back: bool) -> Vec<Stop> {
+    s.view_w = OPEN_W
+    s.view_h = OPEN_H
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(1024, OPEN_W, OPEN_H)
+    settle(mut s, mut w, mut sh)
+    let out: Vec<Stop> = []
+    for _ in 0..400u64 {
+        w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift: back } }, show, update_into)
+        // As the window does after each turn: the card under the update button comes with the keyboard.
+        let _ = s.point_notes(w.hovered(), w.focused(), false)
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        if w.focused().is_none() || out.len() > 0 && out[0].id == w.focused() { return out }
+        out.push(stop_at(mut w, mut s))
+    }
+    assert false
+    out
+}
+
+/// The screens with every page and all that opens over it.
+priv fn tabbed() -> Vec<(str, App)> {
+    let out = screens()
+    let home = full_home()
+    home.frame.drawn_by_app = true
+    out.push(("home", home.clone()))
+    home.side_shut = true
+    out.push(("home, icons", move home))
+    out.push(("queue", full_of(.Queue)))
+    let settings = real()
+    on(mut settings, .OpenSettings)
+    out.push(("settings", move settings))
+    let update = newer(.Found)
+    update.update.notes = sanguine.player.Notes { added: made_lines(7), changed: made_lines(3), fixed: made_lines(30) }
+    out.push(("update", move update))
+    out
+}
+
+/// What is wrong with the stops of a screen: one that shows no ring or does nothing, two in one place, or one out of order.
+priv fn wrong_stops(s: App) -> str {
+    let (out, last) = ("", 0u64)
+    let all = stops(mut s.clone(), false)
+    for i in 0..all.len() {
+        let p = all[i]
+        let place = "${p.name} at ${p.at.x},${p.at.y}"
+        if !p.ring { out.push(" No ring: $place.") }
+        if !p.does { out.push(" Does nothing: $place.") }
+        for q in all[..i] { if q.at == p.at { out.push(" Twice: $place.") } }
+        if p.part > 0 {
+            if p.part < last { out.push(" Too late: $place.") }
+            last = p.part
+        }
+    }
+    // The card comes once the keyboard is on its button, so on the way back it is behind.
+    if s.update.has_card() { return out }
+    let back = [p.id for p in stops(mut s.clone(), true)]
+    if back.len() != all.len() { out.push(" ${all.len()} stops, and ${back.len()} the other way.") } else {
+        for i in 0..all.len() { if back[i] != all[all.len() - 1 - i].id { out.push(" Another way back at ${all[all.len() - 1 - i].name}."); break } }
+    }
+    out
+}
+
+test "every stop of Tab shows where it is and does something, once, in the order one sees" {
+    let wrong = ""
+    for (name, s) in tabbed() { let w = wrong_stops(s); if w != "" { wrong.push("\n$name:$w") } }
+    assert wrong == ""
+}
+
+test "Tab goes from the update button into its card, and then on to the profile" {
+    let s = newer(.Found)
+    s.update.notes = sanguine.player.Notes { added: made_lines(7), changed: [], fixed: [] }
+    let ids = [p.id for p in stops(mut s, false)]
+    let at = ids.find_index { id => id == update_id() } ?? 0
+    assert ids[at..at + 4] == [update_id(), note_more_id(.Some(0)), notes_all_id(), profile_id()]
+}
+
+test "the menus of a playlist and of the song playing open with the keys where Tab stops" {
+    let s = real()
+    s.heard(playing("a", .Playing))
+    let song = playing_id().child("song")
+    let words = song.child("words ${s.player.track.uri}")
+    let list = ui.key("root").child("body").child("side").child("covers").child("lists").index(1).child("row")
+    let reached = [p.id for p in stops(mut s.clone(), false)]
+    for (id, about) in [(list, About.List("m")), (song.child("cover"), .Playing), (words.child("title"), .Playing), (words.child("artist"), .Playing), (playing_id().child("heart").child("like"), .Playing)] {
+        assert reached.contains(id)
+        let t = s.clone()
+        let w = opened(t, OPEN_W, OPEN_H)
+        w.input_with(mut t, .Focus { id }, show, update_into)
+        w.input_with(mut t, MENU_KEY, show, update_into)
+        assert t.menu.open && t.menu.about == .Some(about.clone())
+        drawn(mut w, t)
+        keys(mut w, mut t, [.Escape])
+        assert !t.menu.open && w.focused() == id
+    }
+}
+
+test "Tab shuts an open menu both ways, and never goes to the page behind it" {
+    for shift in [false, true] {
+        let s = real()
+        on(mut s, .ToggleMenu)
+        let w = opened(s, OPEN_W, OPEN_H)
+        w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift } }, show, update_into)
+        assert !s.menu.open && w.focused().is_none()
+    }
+}
+
+test "Tab goes on from what was pressed, also where it doesn't stop itself" {
+    let s = real()
+    s.heard(playing("a", .Playing))
+    let player = ui.key("root").child("player")
+    let (seek, level, right) = (player.child("middle").child("progress").child("seek"), player.child("right").child("volume").child("level"), player.child("right"))
+    let first = ui.key("root").child("title").child("side")
+    for (id, next, before) in [(seek, lyrics_id(), player.child("middle").child("controls").child("repeat")), (level, first, right.child("volume").child("mute"))] {
+        for (shift, want) in [(false, next), (true, before)] {
+            let w = opened(s, OPEN_W, OPEN_H)
+            let (x, y) = middle(w, id)
+            click(mut s, mut w, x, y)
+            drawn(mut w, s)
+            assert w.focused() == id
+            w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift } }, show, update_into)
+            assert w.focused() == want
+        }
+    }
+}
+
+test "from a press on the update button's card Tab goes on into it, or past it when it has only words, and Shift+Tab to the button" {
+    for failed in [false, true] {
+        for (shift, want) in [(false, if failed { profile_id() } else { note_more_id(.Some(0)) }), (true, update_id())] {
+            let (s, w) = with_card(OPEN_H)
+            if failed {
+                s.update.step = .Failed
+                s.update.fault = .Offline
+                draw_card(mut s, mut w)
+            }
+            let .Some(r) = w.rect_of(notes_whole_id()) else { assert false; return }
+            click(mut s, mut w, r.x + 20.0, r.y + 12.0)
+            draw_card(mut s, mut w)
+            assert s.notes.open && !w.focused().is_none() && w.focused() != update_id()
+            w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift } }, show, update_into)
+            assert w.focused() == want
+        }
+    }
+}
