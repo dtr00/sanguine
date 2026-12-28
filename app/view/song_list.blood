@@ -20,9 +20,17 @@ fn song_list(mut v: ui.View<Msg>, s: App, k: Look, narrow: bool) {
                 song_cells(mut v, s, k, spot, number - 1, NO_ROW, narrow, covers)
             }
         }
+        list_keys(mut v, s, false)
         scroll_bar(mut v, s, k, .Songs)
     }
     area_hears(mut v, s, .Songs)
+}
+
+/// Makes the list of songs just closed one stop of Tab. It hears the pointer as the room around it does, which has it hold the
+/// keyboard too while its row is out of sight.
+fn list_keys(mut v: ui.View<Msg>, s: App, queue: bool) {
+    v.on_input { move e => match lets_go(s, e) { .Pass => match rolls(if queue { .Queue } else { .Songs }, e) { .Pass => shuts_menu(s, e), done => done }, done => done } }
+    v.one_stop(s.enters_at(queue))
 }
 
 /// The wheel is heard by the innermost part with a handler, so each one in the list has to pass it on.

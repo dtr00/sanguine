@@ -103,6 +103,9 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .ByKey(.FocusSearch))
         // In the search it is about the words.
         if !s.in_search && s.rows_hear() && (s.lines() > 0 || s.picks.queue && s.picks.count > 0) { v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, .ByKey(.PickAll)) }
+        if !s.in_search && s.rows_hear() {
+            for (key, down) in [(ui.KeyIn.Up, false), (ui.KeyIn.Down, true)] { for shift in [false, true] { v.key(key, ui.Mods { shift }, .StepLine { down, reach: shift }) } }
+        }
         // The first is ours, the second Spotify's.
         v.key(.Char { ch: 'h' }, ui.Mods { cmd: true }, .ByKey(.GoHome))
         v.key(.Char { ch: 'h' }, ui.Mods { opt: true, shift: true }, .ByKey(.GoHome))

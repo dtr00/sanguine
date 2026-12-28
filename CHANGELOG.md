@@ -4,6 +4,11 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 
 ## Unreleased
 
+### New
+
+- Go through songs with the arrow keys, and past a whole list with one Tab
+- Change the volume and the place in a song with the arrow keys
+
 ### Fixed
 
 - Tab goes from one button to the next with a single press

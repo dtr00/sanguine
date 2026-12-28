@@ -134,6 +134,8 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   `ui/routing/routes.blood`), which `View.decorative` would hide from screen readers.
 - `View.follows` has Tab come to what is in a part right after another one, wherever it is declared (`move_tabs` in
   `ui/routing/routes.blood`, and `followed` in `ui/step.blood` for a press in that part), for the card under the update button.
+- `View.one_stop` makes a list one stop of Tab, which comes in at the part the view names or else at the first stop, and goes on
+  past the list (`list_of` and `entered` in `ui/step.blood`). Left and Right go between the stops of a row (`beside_in_row`).
 - `Style.inherit_focus` shows a part as under the pointer while the row it is in has the keyboard's focus
   (`resolve_hover_node` in `ui/routing/projection.blood`). In Blood's copy `inherit_hover` never does.
 - What is under a still pointer is looked up again whenever the window's contents change, not only when they

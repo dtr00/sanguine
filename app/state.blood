@@ -95,6 +95,12 @@ pub enum Msg {
     SlideCancel
     SlideStep { up: bool }
     SlideRest { n: u64 }
+    /// Up or Down in a list of songs, wherever in it the keyboard is.
+    StepLine { down: bool, reach: bool }
+    /// The arrow keys on the song's bar and on the volume's.
+    StepSeek { on: bool }
+    SeekRest { n: u64 }
+    StepVolume { up: bool }
     SetDevice { id: str, name: str }
     Exclusive { on: bool }
     FullVolume { on: bool }
@@ -355,7 +361,7 @@ pub struct Hearted { pub uri: str = "", pub at: u64 = 0, pub by_key: bool = fals
 
 /// Whether this comes with time or from the engine, and not from the person.
 fn Msg.by_itself(m: Msg) -> bool {
-    m is .Wake | .Tick | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .CoverLate | .Pace | .DialogDrawn
+    m is .Wake | .Tick | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .SeekRest(_) | .CoverLate | .Pace | .DialogDrawn
         | .SearchNow(_) | .SearchRest(_) | .SearchLate(_) | .SongsWaited | .SeamDue(_) | .NameDue(_) | .NotesDue | .MenuDue(_)
 }
 
@@ -784,6 +790,15 @@ pub struct App {
     pub hearts_due: Vec<(str, bool)> = []
     /// The part that is to have the keys next, as what had them moved.
     pub refocus: Option<ui.Id> = .None
+    /// The rows the keyboard was on last, what it was on in the turn before, and whether that was in a row. See `keys.blood`.
+    pub page_line: Option<KeptLine> = .None
+    pub queue_line: Option<KeptLine> = .None
+    pub keys_were: ui.Id = ui.Id.none()
+    pub line_held: bool = false
+    /// The steps of the keys on the song's bar, when the player was asked for one, and whether the keys have rested since.
+    pub seek_steps: u64 = 0
+    pub seek_sent: u64 = 0
+    pub seek_rested: bool = true
     /// When the person last came to the window or left it.
     pub here_at: u64 = 0
     /// The list that was started last, by its address, and the last song noted as heard.

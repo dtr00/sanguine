@@ -120,6 +120,7 @@ fn queue_panel(mut v: ui.View<Msg>, s: App, k: Look) {
                 queue_cells(mut v, s, k, looks, s.queue_glide.gone[n].what.song, s.queue_glide.gone[n].what.from, .None)
             }
         }
+        list_keys(mut v, s, true)
         scroll_bar(mut v, s, k, .Queue)
     }
     area_hears(mut v, s, .Queue)

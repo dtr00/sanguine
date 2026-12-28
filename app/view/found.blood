@@ -87,6 +87,7 @@ fn found_parts(mut v: ui.View<Msg>, s: App, k: Look, d: FoundPage) {
             }
             for i in 0..s.hits.songs.len() { found_song(mut v, s, k, i) }
         }
+        list_keys(mut v, s, false)
     }
 }
 

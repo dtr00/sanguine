@@ -1,0 +1,141 @@
+/// The keyboard in the lists of songs and on the bars of the player. A list is one stop for Tab, which comes back to the row it
+/// left; the arrow keys go from row to row, and on a bar they change what it shows.
+namespace sanguine
+
+/// The row of a list the keyboard was on last. `page` is the page it is on, for the list there, as each has its own rows.
+@derive(Eq)
+pub struct KeptLine { row: u64, id: ui.Id, page: str }
+
+/// How far one press goes: in the song in ms, and of the volume in hundredths.
+const SEEK_STEP: u64 = 5_000
+const VOLUME_STEP: u64 = 5
+
+/// How long a key on the song's bar rests before the player is asked for where it got to, in ms.
+const SEEK_REST_MS: u64 = 300
+
+fn App.line_page(s: App) -> str { "${s.open_id()} ${s.query} ${s.hits.chip}" }
+
+/// The row of the page, or of the `queue`, the keyboard was on last, while that list is still there.
+fn App.kept_line(s: App, queue: bool) -> Option<KeptLine> {
+    let line = (if queue { s.queue_line.clone() } else { s.page_line.clone() })?
+    if !queue && line.page != s.line_page() || s.line_in(queue, line.row) is .None { return .None }
+    // A song coming up is known by its own name, and may be at another place now.
+    if queue && s.queue_row_id(line.row) != line.id {
+        for n in 0..s.coming() { if s.queue_row_id(n) == line.id { return .Some(KeptLine { row: n, ..line.clone() }) } }
+        return .None
+    }
+    .Some(line)
+}
+
+fn App.keep_line(mut s: App, queue: bool, row: u64) {
+    let line = KeptLine { row, id: s.line_id(row, queue), page: if queue { "" } else { s.line_page() } }
+    if queue { s.queue_line = .Some(line) } else { s.page_line = .Some(line) }
+}
+
+/// Where Tab comes into the list.
+fn App.enters_at(s: App, queue: bool) -> ui.Id { if s.kept_line(queue) is .Some(line) { line.id } else { ui.Id.none() } }
+
+/// The list itself, which holds the keyboard while its row is too far away to be drawn.
+fn App.list_id(s: App, queue: bool) -> ui.Id {
+    if queue { return ui.key("root").child("body").child("panel").child("inside").child("body").child("next_area").child("next") }
+    match s.showing() {
+        .Artist => artist_id().child("middle").child("popular").child("songs")
+        .Found => found_id().child("middle").child("songs").child("rows")
+        _ => ui.key("root").child("body").child("page").child("songs_area").child("songs")
+    }
+}
+
+/// How far the page or the `queue` is scrolled and how much of it shows, and where line `n` is in that.
+fn App.line_sight(s: App, n: u64, queue: bool) -> (Room, f32, f32) {
+    let (top, tall) = s.line_place(n, queue)
+    (s.room(if queue { .Queue } else { .Songs }, s.view_w, s.view_h), top, tall)
+}
+
+/// Whether any of line `n` shows.
+fn App.line_shows(s: App, n: u64, queue: bool) -> bool {
+    let (r, top, tall) = s.line_sight(n, queue)
+    top + tall > r.at && top < r.at + r.high
+}
+
+/// Scrolls as little as it takes for all of line `n` to show. Answers whether it had to.
+fn App.show_line(mut s: App, n: u64, queue: bool) -> bool {
+    let (r, top, tall) = s.line_sight(n, queue)
+    if top >= r.at && top + tall <= r.at + r.high { return false }
+    let at = if top < r.at { top } else { top + tall - r.high }
+    if queue { s.roll_to(.Queue, at) } else { s.scroll_to(at) }
+    true
+}
+
+/// The row in sight that part `id` of the window is, or is in: whether it is one of the queue, and which.
+fn App.line_with(s: App, id: ui.Id) -> Option<(bool, u64)> {
+    if id.is_none() { return .None }
+    for queue in [false, true] {
+        let count = s.lines_in(queue)
+        if count == 0 { continue }
+        let (r, top, tall) = s.line_sight(0, queue)
+        let first = (std.f32.max(r.at - top, 0.0) / tall).to_u64()
+        for n in first..std.num.min(first + (r.high / tall).to_u64() + 2, count) {
+            let row = s.row_in(queue, n)
+            let line = s.line_id(row, queue)
+            if id == line { return .Some((queue, row)) }
+            if queue { continue }
+            let cells = line.child("cells")
+            let song = cells.child("what").child("song")
+            for part in [cells.child("tools").child("like"), song.child("artist"), cells.child("album_cell").child("album")] { if id == part { return .Some((queue, row)) } }
+        }
+    }
+    .None
+}
+
+/// Notes what the keyboard is on after each turn: a row is remembered and brought into view whole, and one that was scrolled away
+/// leaves the keyboard to its list until it is back. Answers whether anything looks different.
+pub fn App.follow_keys(mut s: App) -> bool {
+    let was = std.mem.replace(mut s.keys_were, s.focus)
+    for queue in [false, true] {
+        let .Some(line) = s.kept_line(queue) else { continue }
+        let shows = s.line_in(queue, line.row) is .Some(n) && s.line_shows(n, queue)
+        if s.focus == s.list_id(queue) && shows { s.refocus = .Some(s.line_id(line.row, queue)) }
+        if s.focus.is_none() && !shows && s.line_held { s.refocus = .Some(s.list_id(queue)) }
+    }
+    if s.focus == was { return false }
+    let .Some((queue, row)) = s.line_with(s.focus) else { s.line_held = false; return false }
+    s.line_held = true
+    s.keep_line(queue, row)
+    if s.line_in(queue, row) is .Some(n) { let _ = s.show_line(n, queue) }
+    true
+}
+
+/// Up or Down in a list: to the next row or the one before, also from a link in a row, and from the list while its row is out of sight.
+fn App.step_line(mut s: App, down: bool, reach: bool, mut cmds: ui.Cmds<Msg>) {
+    let from = s.line_with(s.focus)
+    for queue in [false, true] { if s.focus == s.list_id(queue) && s.kept_line(queue) is .Some(line) { from = .Some((queue, line.row)) } }
+    let .Some((queue, row)) = from else { return }
+    s.step_row(row, down, reach, queue, mut cmds)
+    s.by_key = true
+}
+
+/// An arrow key on the song's bar. One press is asked for at once. While a key is held the bar goes on alone, and the player is asked
+/// for where it got to once the key rests: not every system says when a key is let go.
+fn App.step_seek(mut s: App, on: bool, mut cmds: ui.Cmds<Msg>) {
+    let whole = s.player.track.duration_ms
+    if whole == 0 || s.held { return }
+    let at = s.scrub ?? s.player.position_at(s.now_ms)
+    let to = if on { std.num.min(at + SEEK_STEP, whole) } else { at.saturating_sub(SEEK_STEP) }
+    s.scrub = .Some(to)
+    s.seek_steps += 1
+    if s.now_ms >= s.seek_sent + SEEK_REST_MS && s.seek_rested { s.seek_sent = s.now_ms; act(mut s, .ScrubEnd, mut cmds); return }
+    s.seek_rested = false
+    cmds.after(std.time.millis(SEEK_REST_MS.to_i64()), .SeekRest(s.seek_steps))
+}
+
+fn App.seek_rest(mut s: App, n: u64, mut cmds: ui.Cmds<Msg>) {
+    if n != s.seek_steps { return }
+    s.seek_rested = true
+    if s.scrub is .Some(_) { act(mut s, .ScrubEnd, mut cmds) }
+}
+
+/// An arrow key on the volume's bar.
+fn App.step_volume(mut s: App, up: bool, mut cmds: ui.Cmds<Msg>) {
+    let to = if up { std.num.min(s.player.volume + VOLUME_STEP, 100) } else { s.player.volume.saturating_sub(VOLUME_STEP) }
+    if to != s.player.volume { act(mut s, .Volume(to), mut cmds) }
+}

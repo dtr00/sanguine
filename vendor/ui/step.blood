@@ -3733,24 +3733,70 @@ pub fn Scene.edit_field<A: App<Msg>, Msg: std.Clone>(mut w: Scene<Msg>, mut app:
 fn tab_focus<Msg>(w: Scene<Msg>, reverse: bool) -> ui.Id {
     if w.eph.focus.is_none() || is_stop(w, w.eph.focus) { return tab_after(w, w.eph.focus, reverse) }
     let before = stop_before(w, w.eph.focus) ?? ui.Id.none()
-    if reverse && !before.is_none() { before } else { tab_after(w, before, reverse) }
+    let list = list_of(w, w.eph.focus).0
+    if reverse && !before.is_none() && (list == ui.NO_NODE || list != list_of(w, before).0) { entered(w, before) } else { tab_after(w, before, reverse) }
 }
 
-/// Cycle confirmed, still-admitted controls from `from`, wrapping in either direction.
+/// Cycle confirmed, still-admitted controls from `from`, wrapping in either direction. A list marked by `View.one_stop` is one of them.
 @budget(max_heap_allocs: 0)
 priv fn tab_after<Msg>(w: Scene<Msg>, from: ui.Id, reverse: bool) -> ui.Id {
     let n = w.routing.displayed.tabs.len()
     let first = ui.Id.none()
     let seen = from.is_none()
+    let left = list_of(w, from).0
     for k in 0..n {
         let target = w.routing.displayed.tabs[if reverse { n - k - 1 } else { k }]
         if !stop_admitted(w, target) { continue }
         let id = ui.Id { bits: target.owner.key }
-        if first.is_none() { first = id }
-        if seen { return id }
+        if left == ui.NO_NODE || list_of(w, id).0 != left {
+            if seen { return entered(w, id) }
+            if first.is_none() { first = entered(w, id) }
+        }
         if id == from { seen = true }
     }
-    first
+    if first.is_none() { from } else { first }
+}
+
+/// The list that `id` is in and is one stop, and where Tab comes into it.
+@budget(max_heap_allocs: 0)
+priv fn list_of<Msg>(w: Scene<Msg>, id: ui.Id) -> (u32, ui.Id) {
+    let d = w.slab.v.decl
+    let .Some(i) = d.find(id) else { return (ui.NO_NODE, ui.Id.none()) }
+    for m in d.marks { if m.one_stop && m.node < i && i < d.end[m.node.to_u64()] { return (m.node, m.enter) } }
+    (ui.NO_NODE, ui.Id.none())
+}
+
+/// Where Tab stops when it comes to `id`: there, or where its list is entered.
+@budget(max_heap_allocs: 0)
+priv fn entered<Msg>(w: Scene<Msg>, id: ui.Id) -> ui.Id {
+    let (list, enter) = list_of(w, id)
+    if list == ui.NO_NODE { return id }
+    if is_stop(w, enter) { return enter }
+    for target in w.routing.displayed.tabs {
+        let first = ui.Id { bits: target.owner.key }
+        if stop_admitted(w, target) && list_of(w, first).0 == list { return first }
+    }
+    id
+}
+
+/// The stop beside the focus in its row of a list that is one stop, or none at either end and anywhere else.
+@budget(max_heap_allocs: 0)
+priv fn beside_in_row<Msg>(w: Scene<Msg>, right: bool) -> Option<ui.Id> {
+    let d = w.slab.v.decl
+    let list = list_of(w, w.eph.focus).0
+    if list == ui.NO_NODE { return .None }
+    let row = d.find(w.eph.focus)?
+    while d.parent[row.to_u64()] != list { row = d.parent[row.to_u64()] }
+    let (last, seen) = (Option<ui.Id>.None, false)
+    for target in w.routing.displayed.tabs {
+        let id = ui.Id { bits: target.owner.key }
+        let .Some(i) = d.find(id) else { continue }
+        if i < row || i >= d.end[row.to_u64()] || !stop_admitted(w, target) { continue }
+        if seen { return .Some(id) }
+        if id == w.eph.focus { if right { seen = true } else { return last } }
+        last = .Some(id)
+    }
+    .None
 }
 
 @budget(max_heap_allocs: 0)
@@ -3935,6 +3981,10 @@ priv fn caret_action<Msg>(mut w: ui.Scene<Msg>, unit: ui.CaretUnit, go_right: bo
 /// focused one, Up/Down jump a single-line field to its edges on macOS, and Escape collapses a
 /// field's selection.
 priv fn own_key<Msg: std.Clone>(mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) -> (ui.engine.FrameKind, InputAction<Msg>) {
+    if (key is ui.KeyIn.Left | ui.KeyIn.Right) && !(mods.cmd || mods.ctrl || mods.opt || mods.shift) && !ui.engine.is_field(w.slab.v.decl, w.eph.focus) && beside_in_row(w, key is ui.KeyIn.Right) is .Some(id) {
+        clear_pending_focus(mut w)
+        return (paint_if(focus_button(mut w.eph, id)), .Done)
+    }
     let edit = ui.edit_key(key, mods)
     if !(edit is .Pass) { return own_edit(mut w, edit) }
     if mods.cmd || mods.ctrl || mods.opt { return (ui.engine.FrameKind.Idle, .Done) }

@@ -118,6 +118,7 @@ fn progress(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
     v.row("progress", ui.Box { w: .Hug, gap: CLOCK_GAP, align: .Center }) { mut v =>
         v.text_box("at", sanguine.player.clock_text(at), .Fixed { pt: CLOCK_W }, .Hug, k.hint_right)
         song_bar(mut v, s, k, ratio, width)
+        if total > 0 { bar_keys(mut v) { on => .StepSeek(on) } }
         v.on_drag { ev =>
             if ev.kind is .Cancel { return .Some(.ScrubCancel) }
             if total == 0 { return .None }
@@ -140,7 +141,7 @@ fn song_bar(mut v: ui.View<Msg>, s: App, k: Look, ratio: f32, width: f32) {
     let drift = if runs {
         ui.canvas.Drift.Run { from_ns: (s.player.at_ms * 1_000_000).saturating_sub(s.clock_ahead), span_ns: long, start: s.player.position_ms.to_f32() / s.player.track.duration_ms.to_f32() }
     } else { ui.canvas.Drift.Still }
-    v.row("seek", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: BAR_HIGH }, align: .Center }) { mut v =>
+    v.row("seek", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: BAR_HIGH }, align: .Center, style: v.style(BAR_EDGE) }) { mut v =>
         v.stack("track", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: TRACK } }) { mut v =>
             v.rect("all", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.c.muted), corners: .Capsule }) })
             v.canvas("done", ui.Size { w: width, h: TRACK }) { mut c, _ =>
@@ -152,14 +153,22 @@ fn song_bar(mut v: ui.View<Msg>, s: App, k: Look, ratio: f32, width: f32) {
     v.describe_u64(0, (ui.clamp01(ratio) * 100.0).to_u64())
 }
 
+/// The arrow keys on the bar just drawn: Right and Up for more, Left and Down for less.
+fn bar_keys(mut v: ui.View<Msg>, does: |bool| -> Msg) {
+    for (key, more) in [(ui.KeyIn.Right, true), (ui.KeyIn.Up, true), (ui.KeyIn.Left, false), (ui.KeyIn.Down, false)] { v.on_key(key, ui.Mods {}, does(more)) }
+}
+
 /// The height in which a bar can be taken hold of.
 const BAR_HIGH: f32 = 21.0
+
+/// The corners of the line around a bar that has the keyboard.
+const BAR_EDGE: ui.Style = ui.Style { radius: 9.0 }
 
 /// A slim track inside a tall, easy-to-hit row, filled with `ink` as far as `ratio`. The caller attaches the drag handler.
 fn bar(mut v: ui.View<Msg>, k: Look, key: str, ratio: f32, width: f32, ink: ui.Color) {
     let track = v.style(ui.Style { bg: .Some(k.c.muted), corners: .Capsule, clip_children: true })
     let fill = v.style(ui.Style { bg: .Some(ink), corners: .Capsule })
-    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: BAR_HIGH }, align: .Center }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: BAR_HIGH }, align: .Center, style: v.style(BAR_EDGE) }) { mut v =>
         v.row("track", ui.Box { h: .Fixed { pt: TRACK }, style: track }) { mut v =>
             v.rect("fill", ui.Box { w: .Fixed { pt: width * ui.clamp01(ratio) }, h: .Fill, style: fill })
         }
@@ -215,6 +224,7 @@ fn volume(mut v: ui.View<Msg>, s: App, k: Look, width: f32, gap: f32) {
         turning_button(mut v, "mute", k.icon, .Muted, hushed, BUTTON, k.c.foreground, .Mute)
         v.describe(0, if quiet { "Unmute" } else { "Mute" })
         bar(mut v, k, "level", s.player.volume.to_f32() / 100.0, width, k.c.primary)
+        bar_keys(mut v) { up => .StepVolume(up) }
         v.on_drag { ev =>
             let next = (ev.ratio_x() * 100.0).to_u64()
             if (ev.kind is .Cancel) || next == s.player.volume { .None } else { .Some(.Volume(next)) }
