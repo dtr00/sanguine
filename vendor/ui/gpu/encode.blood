@@ -514,7 +514,7 @@ pub fn focus_line_around(at: ui.Rect, radii: [f32; 4], out: f32, clip: ui.Rect, 
         let dy = ui.nonneg_f32(if i < 2 { ring.y - clip.y } else { clip.bottom() - ring.bottom() })
         let (cx, cy) = (ui.nonneg_f32(far - dx - own), ui.nonneg_f32(far - dy - own))
         let runs_out = dx < far && dy < far && std.f32.sqrt(cx * cx + cy * cy) + own > far
-        corners[i] = if runs_out { far - std.f32.min(dx, dy) } else { own }
+        corners[i] = if runs_out { std.f32.max(far - std.f32.min(dx, dy), own) } else { own }
     }
     (ring, corners)
 }
@@ -918,12 +918,18 @@ pub fn surface_reach(st: ui.Style, at: ui.Rect, alpha: f32, focus: FocusRing, bo
 }
 
 /// The line around what has the keyboard, once all that is in it is drawn and nothing in it can cover the line. `next` is the node
-/// about to be drawn.
+/// about to be drawn. A button's own words may reach the line, and lie over it: that one is drawn with the button.
 @inline
 @budget(max_heap_allocs: 0)
 priv fn emit_focus_before(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.tokens.Theme, next: u64, mut bands: DrawBands, mut fb: FrameBuffers) {
     let i = shown.focus_anchor.to_u64()
-    if shown.focus_anchor == ui.NO_NODE || i >= decl.len() || decl.end[i].to_u64() != next { return }
+    if shown.focus_anchor == ui.NO_NODE || i >= decl.len() || decl.end[i].to_u64() != next || shown.kind[i] is .Button { return }
+    emit_focus(shown, theme, mut bands, mut fb)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn emit_focus(shown: ui.engine.Shown, theme: ui.tokens.Theme, mut bands: DrawBands, mut fb: FrameBuffers) {
+    let i = shown.focus_anchor.to_u64()
     let (at, clip, clip_r, st) = (shown.presented[i], safe_clip(shown.clip[i]), shown.clip_radii_at(i), shown.style_at(i))
     if !(at.w > 0.0 && at.h > 0.0) || !touches_clip(at, clip, quad_reach(st, true)) { return }
     let (ring, corners) = focus_line_around(at, resolve_corners(st, at).0, focus_outset(st), clip, clip_r)
@@ -1260,6 +1266,7 @@ priv fn encode_rows(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.toke
         let alpha = shown.alpha[i]
         if has_surface {
             let _ = emit_surface(shown, theme, i, is_btn, false, at, clip, clip_r, alpha, mut bands, mut fb, state)
+            if is_btn && live && shown.focus_anchor.to_u64() == i { emit_focus(shown, theme, mut bands, mut fb) }
         }
         if is_run {
             let f = if live { decl.font[i] } else { ghost_ft.font }

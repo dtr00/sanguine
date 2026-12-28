@@ -200,8 +200,8 @@ priv fn closed(w: ui.Scene<Msg>) -> (bool, ui.Rect) {
         let dx = big - own - (if k == 0 || k == 3 { ring.x - clip.x } else { clip.right() - ring.right() })
         let dy = big - own - (if k < 2 { ring.y - clip.y } else { clip.bottom() - ring.bottom() })
         let (x, y) = (std.f32.max(dx, 0.0), std.f32.max(dy, 0.0))
-        // The arc of the line lies within the arc that cuts.
-        if std.f32.sqrt(x * x + y * y) + own > big + 0.01 { ok = false }
+        // The arc of the line lies within the arc that cuts, or is so round that it doesn't come near.
+        if own < big && std.f32.sqrt(x * x + y * y) + own > big + 0.01 { ok = false }
     }
     (ok, ring)
 }
@@ -251,5 +251,29 @@ test "the line around a bar is clear of the play button, the times and the speak
         // The speaker's icon is in the middle of its button.
         let speaker = w.rect_of(player().child("right").child("volume").child("mute")) ?? ui.Rect.zero()
         assert closed(w).1.x - (speaker.right() - (BUTTON - ICON) / 2.0) >= 3.0
+    }
+}
+
+test "the line around a round button stays round in the corner of a dialog or of the queue" {
+    let settings = real()
+    on(mut settings, .OpenSettings)
+    let queue = full_of(.Queue)
+    for s in [settings, queue] {
+        let s = s.clone()
+        let w = windowed(mut s)
+        let seen: u64 = 0
+        for bits in [t.owner.key for t in w.routing.displayed.tabs] {
+            let id = ui.Id { bits }
+            if w.a11y_name(id) != "Close" { continue }
+            seen += 1
+            w.input_with(mut s, .Focus { id }, show, update_into)
+            turned_over(mut s, mut w)
+            let i = w.slab.shown.focus_anchor.to_u64()
+            let at = w.slab.shown.presented[i]
+            let half = at.w / 2.0
+            let (ring, corners) = ui.engine.focus_line_around(at, [half, half, half, half], 2.0, w.slab.shown.clip[i], w.slab.shown.clip_radii_at(i))
+            for r in corners { assert r == ring.w / 2.0 }
+        }
+        assert seen == 1
     }
 }
