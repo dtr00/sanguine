@@ -142,7 +142,7 @@ fn menus(mut v: ui.View<Msg>, s: App, k: Look) {
                     v.key(.Left, ui.Mods {}, .ByKey(.MenuOut))
                     v.key(.Space, ui.Mods {}, .ByKey(.MenuPick))
                 }
-                v.key(.Tab, ui.Mods {}, .ByKey(.CloseMenu))
+                for shift in [false, true] { v.key(.Tab, ui.Mods { shift }, .ByKey(.CloseMenu)) }
                 v.key(.Escape, ui.Mods {}, .ByKey(.CloseMenu))
                 zoom_keys(mut v)
                 v.rect("outside", ui.Box { h: .Fill })
