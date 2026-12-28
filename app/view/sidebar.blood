@@ -32,14 +32,14 @@ fn sidebar(mut v: ui.View<Msg>, s: App, k: Look) {
             }
         }
     }
-    if small {
-        let at = v.hovered().bits
-        v.on_input { move e =>
-            match e.kind {
-                .Move => if s.named != at { .Send(.SideAt(at)) } else { .Pass }
-                .Leave => .Send(.SideLeft)
-                _ => shuts_menu(s, e)
-            }
+    let at = v.hovered().bits
+    // Also while it is whole and has nothing to hear: what is in a part that begins to hear loses the keyboard.
+    v.on_input { move e =>
+        if !small { return shuts_menu(s, e) }
+        match e.kind {
+            .Move => if s.named != at { .Send(.SideAt(at)) } else { .Pass }
+            .Leave => .Send(.SideLeft)
+            _ => shuts_menu(s, e)
         }
     }
 }
@@ -209,6 +209,7 @@ fn playlist_covers(mut v: ui.View<Msg>, s: App, k: Look, rows: SideRows, full: f
             }
             if lift is .Some(l) { carry_handle(mut v, s, l.i) }
         }
+        list_keys(mut v, s, .Lists)
         if lift is .Some(l) { carried_row(mut v, s, k, rows, l, full, wide) }
         for n in first..(if small && (lift is .None) { end } else { first }) {
             if s.names is .First | .Next && if scrolled { over == .Some(n) } else { v.is_hovered(list.index(own[n]).child("row")) } {

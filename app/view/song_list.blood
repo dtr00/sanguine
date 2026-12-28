@@ -26,10 +26,13 @@ fn song_list(mut v: ui.View<Msg>, s: App, k: Look, narrow: bool) {
     area_hears(mut v, s, .Songs)
 }
 
-/// Makes the list of songs just closed one stop of Tab. Only a part with a handler can hold the keyboard, as the list does while its
+/// Makes the list just closed one stop of Tab. Only a part with a handler can hold the keyboard, as the list does while its
 /// row is out of sight, so it has the one of the room around it.
 fn list_keys(mut v: ui.View<Msg>, s: App, area: Area) {
-    v.on_input { move e => match lets_go(s, e) { .Pass => match rolls(area, e) { .Pass => shuts_menu(s, e), done => done }, done => done } }
+    v.on_input { move e =>
+        if area != .Lists { match lets_go(s, e) { .Pass => (), done => return done } }
+        match rolls(area, e) { .Pass => shuts_menu(s, e), done => done }
+    }
     v.one_stop(s.enters_at(area))
 }
 

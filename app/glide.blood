@@ -273,6 +273,7 @@ fn App.follow_lists(mut s: App, were: Vec<sanguine.library.Playlist>, sight: Sig
     let same = matched(were.len(), own.len(), { i, j => were[i].id == s.library.playlists[own[j]].id }, { _, _ => false })
     let .Some(m) = same else { return }
     s.roll_to(.Lists, sight.at + m.holds(sight))
+    s.follow_line(.Lists, if m.kept { m.now.clone() } else { [] })
     // One that is carried has the others make room for it.
     let (is, still, now) = (s.sight(.Lists, s.side_row()), !s.glides() || !s.lists_here || s.carry is .Some(_), s.clock)
     s.list_glide.follow(m, sight, is, still, now, NO_ROW) { i => were[i].clone() }
