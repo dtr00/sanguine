@@ -416,3 +416,16 @@ test "keys that come before the window has finished its turn act on where the on
         assert whole(s, w, 21, area)
     }
 }
+
+test "a press on the room under a short list brings no line back to the row the keyboard was on" {
+    let s = real()
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: row_id(0) }, show, update_into)
+    turned_over(mut s, mut w)
+    let r = w.rect_of(s.list_id(.Songs)) ?? ui.Rect.zero()
+    click(mut s, mut w, r.x + r.w / 2.0, r.bottom() - 20.0)
+    turned_over(mut s, mut w)
+    assert w.focused() == s.list_id(.Songs) && w.slab.shown.focus_anchor == ui.NO_NODE
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 1)
+}

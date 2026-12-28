@@ -119,7 +119,8 @@ pub fn App.follow_keys(mut s: App, on: ui.Id, row: ui.Id) -> bool {
         let .Some(n) = s.kept_line(area) else { continue }
         let (id, shows) = (s.line_id(area, n), s.line_shows(area, n))
         if on.is_none() && was_row == id && !shows { s.refocus = .Some(s.list_id(area)) }
-        if on == s.list_id(area) && shows && s.keys.showed { s.refocus = .Some(id) }
+        // Not for a press on the room under a short list, which gives it the keyboard too.
+        if on == s.list_id(area) && s.focus == on && shows && s.keys.showed { s.refocus = .Some(id) }
     }
     if on == was { return false }
     let .Some((area, n)) = s.keyed_line(row) else { return false }
