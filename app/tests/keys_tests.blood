@@ -683,3 +683,36 @@ test "with the lyrics over it, the first Tab still goes to the playlist that sho
     presses(mut s, mut w, .Tab)
     assert s.lyrics.open && whole(s, w, 6, .Lists)
 }
+
+test "keys that come at once keep the library's playlist, its place and the way out of it" {
+    let alt = ui.Mods { opt: true }
+    let s = sided(false, false)
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: s.line_stop(.Lists, 4) }, show, update_into)
+    turned_over(mut s, mut w)
+    presses(mut s, mut w, .Enter)
+    let id = s.own_id(4)
+    for _ in 0..3u64 { w.input_with(mut s, .Key { key: .Down, mods: alt }, show, update_into) }
+    turned_over(mut s, mut w)
+    assert s.own_id(7) == id && whole(s, w, 7, .Lists)
+    // Tab right after a move isn't called back.
+    w.input_with(mut s, .Key { key: .Up, mods: alt }, show, update_into)
+    w.input_with(mut s, .Key { key: .Tab }, show, update_into)
+    let after = w.focused()
+    turned_over(mut s, mut w)
+    assert w.focused() == after && s.keyed_line(w.focused_row()) is .None && s.own_id(6) == id
+    w.input_with(mut s, .Key { key: .Down, mods: alt }, show, update_into)
+    turned_over(mut s, mut w)
+    assert w.focused() == after && s.own_id(7) == id
+    // Down right after the first Tab, with the open playlist out of sight.
+    let far = sided(false, false)
+    on(mut far, .Open(far.own_lists()[30]))
+    far.roll_to(.Lists, 0.0)
+    let v = windowed(mut far)
+    v.input_with(mut far, .Focus { id: new_id() }, show, update_into)
+    turned_over(mut far, mut v)
+    v.input_with(mut far, .Key { key: .Tab }, show, update_into)
+    v.input_with(mut far, .Key { key: .Down }, show, update_into)
+    turned_over(mut far, mut v)
+    assert whole(far, v, 31, .Lists)
+}

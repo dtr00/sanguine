@@ -199,7 +199,7 @@ pub fn App.follow_keys(mut s: App, on: ui.Id, row: ui.Id) -> bool {
 fn App.step_line(mut s: App, down: bool, reach: bool, mut cmds: ui.Cmds<Msg>) {
     // Not where it was after the last turn: another key may have moved it since.
     let from = s.keyed_line(cmds.focused_row)
-    for area in KEYED { if cmds.focused == s.list_id(area) && s.kept_line(area) is .Some(n) { from = .Some((area, n)) } }
+    for area in KEYED { if cmds.focused == s.list_id(area) && s.wanted_line(area) is .Some(n) { from = .Some((area, n)) } }
     let .Some((area, n)) = from else { return }
     s.by_key = true
     if if down { n + 1 >= s.line_count(area) } else { n == 0 } { return }

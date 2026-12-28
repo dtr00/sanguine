@@ -236,10 +236,18 @@ fn App.step_list(mut s: App, up: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(at) = s.own_place(id) else { return }
     if at == 0 || (up && at == 1) || (!up && at + 1 == s.own_lists().len()) { return }
     s.carry = .None
+    let keyed = false
+    if s.keyed_line(cmds.focused_row) is .Some((area, n)) && area == .Lists { keyed = true; s.keep_line(area, n) }
     s.move_list(id, s.own_id(if up { at - 1 } else { at + 2 }))
     let top = (if up { at - 1 } else { at + 1 }).to_f32() * s.side_row()
     s.side_scroll = std.f32.clamp(s.side_scroll, std.f32.max(top + s.side_part() - s.lists_height(s.view_h), 0.0), top)
     s.side_over = .None
+    // At once, and not after the turn: the next key may come before that.
+    s.refocus = .None
+    if keyed && s.kept_line(.Lists) is .Some(n) {
+        s.hand_keys(.Lists, n)
+        if std.mem.replace(mut s.refocus, .None) is .Some(to) { cmds.focus(to) }
+    }
     s.steps += 1
     cmds.after(std.time.millis(300), .StepsRest(s.steps))
 }
