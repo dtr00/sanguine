@@ -4,6 +4,14 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 
 ## Unreleased
 
+### New
+
+- Check for updates from the menu behind your profile picture
+
+### Changed
+
+- New versions are found within about an hour while Sanguine is open
+
 ### Fixed
 
 - Tab goes from one button to the next with a single press

@@ -46,7 +46,12 @@ const MUSIC: &str = "music.json";
 const CHANGES_WITHIN: Duration = Duration::from_secs(5);
 
 const FIRST_LOOK: Duration = Duration::from_secs(20);
-const LOOK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How old the last look has to be for another one when the person comes back to the window, in ms.
+const LOOK_EVERY: u64 = 60 * 60 * 1000;
+/// How much older by itself, at most, so that not every copy looks at the same minute.
+const SPREAD: u64 = 10 * 60 * 1000;
+/// How often it is seen whether it is time. A timer stands still while the computer sleeps, and the time of day goes on.
+const STEP: Duration = Duration::from_secs(10 * 60);
 
 /// Why a newer version isn't here, in the words the window knows. The log says more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -183,23 +188,44 @@ pub async fn clicked(shared: Arc<Shared>) {
 pub async fn watch(shared: Arc<Shared>) {
     let Some(place) = place().filter(|_| able()) else { return };
     tokio::time::sleep(if rehearsed("SANGUINE_UPDATE_NOW") { Duration::from_secs(1) } else { FIRST_LOOK }).await;
+    // When it was looked at last. A look that failed doesn't count.
+    let mut last = None;
+    let mut back = false;
     loop {
-        // Not while an update is on its way, or its helper is still about.
-        if let Ok(Some(_claim)) = Claim::take(&folder()) {
-            place.tidy();
-            let _ = std::fs::remove_file(folder().join(platform::DOWNLOAD));
-            helper::tidy(&folder());
+        if due_in(last, back, now_ms()).is_zero() && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+            // Not while the helper of an update is still about.
+            if let Ok(Some(_claim)) = Claim::take(&folder()) {
+                place.tidy();
+                let _ = std::fs::remove_file(folder().join(platform::DOWNLOAD));
+                helper::tidy(&folder());
+            }
+            last = if lock(&shared.settings).updates { find(false).await.is_ok().then(now_ms) } else { None };
         }
-        if lock(&shared.settings).updates {
-            let _ = find().await;
-        }
-        tokio::time::sleep(LOOK_EVERY).await;
+        // Tried again a step later where it is still due.
+        let left = Some(due_in(last, false, now_ms())).filter(|left| !left.is_zero());
+        back = tokio::time::timeout(left.map_or(STEP, |left| left.min(STEP)), BACK.notified()).await.is_ok();
     }
+}
+
+/// Wakes `watch` when the person comes back to the window.
+static BACK: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub fn came_back() {
+    BACK.notify_one();
+}
+
+/// How long it is until the next look, `back` when the person just came back. Which part of the spread is a copy's own comes
+/// from the moment it looked.
+fn due_in(last: Option<u64>, back: bool, now: u64) -> Duration {
+    // A clock that was set back would otherwise make it wait until then.
+    let Some(last) = last.filter(|last| *last <= now) else { return Duration::ZERO };
+    let at = last + LOOK_EVERY + if back { 0 } else { last % SPREAD };
+    Duration::from_millis(at.saturating_sub(now))
 }
 
 /// Looks for a newer version because the person asked, also when it isn't looked for otherwise.
 pub async fn check() {
-    let fault = match find().await {
+    let fault = match find(true).await {
         Ok(true) => return,
         Ok(false) => None,
         Err(fault) => Some(fault),
@@ -207,10 +233,30 @@ pub async fn check() {
     tell(Tell::UpdateChecked { fault });
 }
 
-/// Looks for a newer version and offers it. Answers whether there is one.
-async fn find() -> Result<bool, Fault> {
-    let Some(notice) = look().await? else { return Ok(false) };
-    if !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+/// Held while the notice is read, as it is always saved in the same place.
+static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Looks for a newer version and offers it. Answers whether there is one. One that is offered already is offered once more
+/// only when the person `asked`.
+async fn find(asked: bool) -> Result<bool, Fault> {
+    let _turn = LOOKING.lock().await;
+    let offered = lock(&FOUND).clone();
+    let was = offered.as_ref().map(|n| n.version.clone());
+    let known = newest().await?.map_or(Known::No, |newest| known(&newest, was.as_ref(), helper::barred(&folder()).as_deref()));
+    let notice = match known {
+        Known::Useless => None,
+        Known::Offered => offered,
+        Known::No => look().await?,
+    };
+    let Some(notice) = notice else {
+        // What was offered was withdrawn, or didn't start in another window.
+        if (was.is_some() || asked) && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
+            *lock(&FOUND) = None;
+            tell(Tell::Update(State { step: "none", ..State::default() }));
+        }
+        return Ok(false);
+    };
+    if (was.as_ref() != Some(&notice.version) || asked) && !BUSY.load(std::sync::atomic::Ordering::SeqCst) {
         let (version, notes) = (notice.version.to_string(), Some(notice.since(&ours())));
         tell(Tell::Update(State { step: "found", version, notes, ..State::default() }));
         *lock(&FOUND) = Some(notice);
@@ -218,11 +264,39 @@ async fn find() -> Result<bool, Fault> {
     Ok(true)
 }
 
+/// What is known of the newest version before its notice is fetched.
+#[derive(Debug, PartialEq)]
+enum Known {
+    /// It isn't newer than this one, or didn't start here.
+    Useless,
+    Offered,
+    No,
+}
+
+/// Nothing signed says that `newest` is the newest, but all that follows from it is that nothing is fetched or offered. When it
+/// is older than the one `offered`, that one was withdrawn.
+fn known(newest: &Version, offered: Option<&Version>, barred: Option<&str>) -> Known {
+    if *newest <= ours() || barred == Some(newest.to_string().as_str()) {
+        Known::Useless
+    } else if offered == Some(newest) {
+        Known::Offered
+    } else {
+        Known::No
+    }
+}
+
+/// The version of the newest release, from where its files are said to be. Nothing where that isn't said.
+async fn newest() -> Result<Option<Version>, Fault> {
+    let to = fetch::leads_to(&format!("{}/latest/download/{NOTICE}", source().releases)).await?;
+    Ok(to.as_deref().and_then(version_in))
+}
+
+fn version_in(address: &str) -> Option<Version> {
+    address.split_once("/download/v")?.1.split('/').next()?.parse().ok()
+}
+
 /// Reads the notice. Answers it when it is of a newer version that has a download for this system and didn't fail to start here.
 async fn look() -> Result<Option<Notice>, Fault> {
-    // One after the other, as they save the notice in the same place.
-    static LOOKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _turn = LOOKING.lock().await;
     let from = source();
     std::fs::create_dir_all(folder()).map_err(|e| fault_of_disk(&e))?;
     // Another Sanguine may be looking, too.
@@ -251,7 +325,10 @@ pub async fn run(shared: Arc<Shared>) {
         let notice = match found {
             Some(notice) => notice,
             // The last try failed in the helper, and this program has started since.
-            None => look().await?.ok_or(Fault::Unknown)?,
+            None => {
+                let _turn = LOOKING.lock().await;
+                look().await?.ok_or(Fault::Unknown)?
+            }
         };
         version = notice.version.to_string();
         go(&shared, &notice).await
@@ -308,4 +385,46 @@ async fn go(shared: &Arc<Shared>, notice: &Notice) -> Result<Claim, Fault> {
     }
     tell(Tell::Leave);
     Ok(claim)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_is_looked_for_every_hour_or_so_by_the_time_of_day() {
+        const HOUR: u64 = 60 * 60 * 1000;
+        let last = 1_000 * SPREAD + 3 * 60 * 1000;
+        let due = |last, back, now| due_in(last, back, now).is_zero();
+        // At the start, and again after a look that failed.
+        assert!(due(None, false, last) && due(None, true, last));
+        // By itself a little after an hour, this one by three minutes, and at once for someone who comes back.
+        assert_eq!(due_in(Some(last), false, last + HOUR - 60 * 1000), Duration::from_secs(4 * 60));
+        assert!(!due(Some(last), false, last + HOUR) && due(Some(last), false, last + HOUR + 3 * 60 * 1000));
+        assert!(!due(Some(last), true, last + HOUR - 1) && due(Some(last), true, last + HOUR));
+        // After a night asleep, and with a clock that was set back.
+        assert!(due(Some(last), false, last + 9 * HOUR) && due(Some(last), false, last - HOUR));
+    }
+
+    #[test]
+    fn only_the_notice_of_a_version_that_may_be_news_is_fetched() {
+        let version = |v: &str| v.parse::<Version>().unwrap();
+        let known = |newest: &str, offered: Option<&str>, barred| known(&version(newest), offered.map(version).as_ref(), barred);
+        assert_eq!((known(&ours().to_string(), None, None), known("0.0.1", None, None)), (Known::Useless, Known::Useless));
+        assert_eq!((known("9.1.0", None, None), known("9.1.0", Some("9.1.0"), None)), (Known::No, Known::Offered));
+        // One that didn't start here hides no other.
+        assert_eq!(known("9.2.0", None, Some("9.2.0")), Known::Useless);
+        assert_eq!((known("9.1.0", None, Some("9.2.0")), known("9.3.0", None, Some("9.2.0"))), (Known::No, Known::No));
+        // A newer one takes the place of the one that is offered, and so does an older one when that was withdrawn.
+        assert_eq!((known("9.3.0", Some("9.2.0"), None), known("9.1.0", Some("9.2.0"), None)), (Known::No, Known::No));
+    }
+
+    #[test]
+    fn the_address_of_a_release_names_its_version() {
+        let version = |v: &str| Some(v.parse().unwrap());
+        assert_eq!(version_in("https://github.com/dtr00/sanguine/releases/download/v0.1.0-alpha.4/sanguine-update.txt"), version("0.1.0-alpha.4"));
+        for other in ["", "https://github.com/login", "https://github.com/dtr00/sanguine/releases/download/nightly/a", "https://x/download/v/a"] {
+            assert_eq!(version_in(other), None);
+        }
+    }
 }

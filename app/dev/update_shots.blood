@@ -129,3 +129,24 @@ fn update_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
     }
     ok
 }
+
+/// The line for updates in the menu under the profile button, in each of its states.
+fn check_menu_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let ok = true
+    for (name, how, able) in [("rest", sanguine.player.UpdateCheck.None, true), ("looking", .Looking, true), ("newest", .Newest, true), ("offline", .Failed { fault: .Offline }, true), ("silent", .Failed { fault: .Silent }, true), ("broken", .Failed { fault: .Broken }, true), ("untrusted", .Failed { fault: .Untrusted }, true), ("full", .Failed { fault: .Full }, true), ("locked", .Failed { fault: .Locked }, true), ("unknown", .Failed { fault: .Unknown }, true), ("found", .None, true), ("downloading", .None, true), ("other-copy", .None, false)] {
+        for look in ["", "-light"] {
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
+                let s = signed_in(look, w, h)
+                s.computer.updates = able
+                let cmds = ui.Cmds.new<sanguine.Msg>()
+                sanguine.update(mut s, .ByKey(.ToggleMenu), mut cmds)
+                if name == "found" { s.take_update(sanguine.player.Update { step: .Found, version: "0.1.1" }) }
+                if name == "downloading" { s.take_update(sanguine.player.Update { step: .Downloading, version: "0.1.1", part: 40 }) }
+                s.checked(how)
+                s.menu.at = .Some(2)
+                ok = shot_at(s, std.path.join(dir, "ask-$name$size$look.png"), w, h, .Retina2x) && ok
+            }
+        }
+    }
+    ok
+}
