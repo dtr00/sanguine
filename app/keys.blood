@@ -176,13 +176,14 @@ pub fn App.follow_keys(mut s: App, on: ui.Id, row: ui.Id) -> bool {
         let .Some(n) = s.kept_line(area) else { continue }
         let (id, shows) = (s.line_id(area, n), s.line_shows(area, n))
         if on.is_none() && was_row == id && !shows { s.hand_keys(area, n) }
-        if on == s.list_id(area) && shows && s.keys.showed { s.refocus = .Some(s.line_stop(area, n)) }
+        // Not for a press on the room under a short list, which gives it the keyboard too.
+        if on == s.list_id(area) && s.focus == on && shows && s.keys.showed { s.refocus = .Some(s.line_stop(area, n)) }
     }
     let named = s.keys.names
     // A press on the very playlist takes the line around it, too.
     if on != was || s.focus != on { s.keys.names = false }
     if on == was { return named != s.keys.names }
-    if on == s.list_id(.Lists) { s.enter_library(); return true }
+    if on == s.list_id(.Lists) { if s.focus == on { s.enter_library() }; return true }
     if !on.is_none() { s.keys.away = false }
     let .Some((area, n)) = s.keyed_line(row) else { return named }
     s.keep_line(area, n)

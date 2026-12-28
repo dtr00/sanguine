@@ -716,3 +716,35 @@ test "keys that come at once keep the library's playlist, its place and the way 
     turned_over(mut far, mut v)
     assert whole(far, v, 31, .Lists)
 }
+
+test "a press on the room under a short list brings no line back to the row the keyboard was on" {
+    let s = real()
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: row_id(0) }, show, update_into)
+    turned_over(mut s, mut w)
+    let r = w.rect_of(s.list_id(.Songs)) ?? ui.Rect.zero()
+    click(mut s, mut w, r.x + r.w / 2.0, r.bottom() - 20.0)
+    turned_over(mut s, mut w)
+    assert w.focused() == s.list_id(.Songs) && w.slab.shown.focus_anchor == ui.NO_NODE
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 1)
+}
+
+test "a press on the room under a short library puts the keyboard on no playlist" {
+    for shut in [false, true] {
+        let s = library(["a", "b", "c", "d"])
+        s.side_shut = shut
+        on(mut s, .Open(s.own_lists()[2]))
+        let w = windowed(mut s)
+        let r = w.rect_of(s.list_id(.Lists)) ?? ui.Rect.zero()
+        // Before the keyboard was there, and after.
+        for _ in 0..2u64 {
+            click(mut s, mut w, r.x + 20.0, r.bottom() - 20.0)
+            turned_over(mut s, mut w)
+            assert w.slab.shown.focus_anchor == ui.NO_NODE && name_card(s, w) is .None
+            presses(mut s, mut w, .Down)
+            assert whole(s, w, 3, .Lists)
+            presses(mut s, mut w, .Up)
+        }
+    }
+}
