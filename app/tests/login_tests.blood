@@ -376,7 +376,6 @@ test "logging out clears what the account brought, and keeps what was chosen for
         s.computer.version = "1"
         s.update = sanguine.player.Update { step: .Found, version: "2" }
         s.update_back = "1.5"
-        s.update_check = .Newest
         s.stored = .Some(5)
         on(mut s, .SetTheme(.Light))
         on(mut s, .SetZoom(110))
@@ -388,6 +387,7 @@ test "logging out clears what the account brought, and keeps what was chosen for
         s.add_songs("liked", "", [by("1", "Ann", "a", 1), by("2", "Ann", "a", 1), by("3", "Ann", "a", 1)], true, true)
         on(mut s, .ToggleMenu)
         assert s.card.liked == .Some(3)
+        s.checked(.Newest)
         s.player.track = song("a")
         s.player.volume = 35
         let look = choices(s)

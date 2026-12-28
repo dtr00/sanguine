@@ -653,7 +653,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Open(i) => { if i < s.library.playlists.len() { s.open_new(i) } }
         .OpenReleases => s.ask(.OpenReleases)
-        .CheckUpdates => { if s.update_check != .Looking && !(s.update.step is .Downloading | .Restarting) { s.update_check = .Looking; s.ask(.CheckUpdates) } }
+        .CheckUpdates => { if s.update_check != .Looking && !(s.update.step is .Downloading | .Restarting) { s.checked(.Looking); s.ask(.CheckUpdates) } }
         .LookForUpdates(on) => { if s.kept.clone() is .Some(k) { k.updates = on; s.set_kept(k) } }
         .UpdateSanguine => {
             if !s.update.waits_for_click() { return }

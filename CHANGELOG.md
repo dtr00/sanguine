@@ -8,6 +8,11 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 
 - Go through songs with the arrow keys, and past a whole list with one Tab
 - Change the volume and the place in a song with the arrow keys
+- Check for updates from the menu behind your profile picture
+
+### Changed
+
+- New versions are found within about an hour while Sanguine is open
 
 ### Fixed
 

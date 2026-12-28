@@ -121,7 +121,7 @@ test "a line parts the groups of a menu, never at an end and never twice in a ro
     assert laid_out(s.menu.items) == ["Add to playlist"]
     on(mut s, .ToggleMenu)
     on(mut s, .ToggleMenu)
-    assert laid_out(s.menu.items) == ["-", "View profile", "Settings", "-", "Log out"]
+    assert laid_out(s.menu.items) == ["-", "View profile", "Settings", "See all versions", "-", "Log out"]
 }
 
 test "the arrow keys and the pointer pass over the lines, and a click on one does nothing" {

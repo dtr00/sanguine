@@ -368,7 +368,7 @@ fn Msg.by_itself(m: Msg) -> bool {
 /// Whether an open menu stays through this: its own messages, what comes by itself, and the pointer passing over the window.
 fn Msg.leaves_menu(m: Msg) -> bool {
     m.by_itself() || m is .SideMoved | .SideAt(_) | .SideLeft | .SeamAt(_) | .SeamLeft | .ByKey(_)
-        | .ToggleMenu | .OpenMenu { .. } | .MenuStep(_) | .MenuSide(_) | .MenuOver { .. } | .MenuLeft | .MoreOver(_) | .Roll { area: .Menu | .More, .. } | .TakeChoice { .. } | .FilterLists(_) | .PutSong { .. } | .PutMany { .. } | .FindNearby | .CardOver | .MenuPick
+        | .ToggleMenu | .OpenMenu { .. } | .MenuStep(_) | .MenuSide(_) | .MenuOver { .. } | .MenuLeft | .MoreOver(_) | .Roll { area: .Menu | .More, .. } | .TakeChoice { .. } | .FilterLists(_) | .PutSong { .. } | .PutMany { .. } | .FindNearby | .CheckUpdates | .CardOver | .MenuPick
         | .OverArea(_) | .LeftArea(_) | .PullBar { area: .Menu | .More, .. }
 }
 
@@ -1035,7 +1035,7 @@ pub fn App.engine_down(mut s: App, why: str) {
     s.others = Others {}
     s.watches_others = false
     // The next engine knows nothing of what this one was at.
-    if s.update_check == .Looking { s.update_check = .None }
+    if s.update_check == .Looking { s.checked(.None) }
     if s.update.step is .Downloading | .Restarting { s.take_update(sanguine.player.Update { step: .Found, version: s.update.version.clone() }) }
     if !s.inside { s.login_cut_short(why); return }
     s.faces = Set.new()
