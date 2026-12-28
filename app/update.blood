@@ -966,7 +966,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Shuffle => { s.player.shuffle = !s.player.shuffle; s.presses.shuffle = s.now_ms + BELIEVED_MS; s.ask(.Shuffle(s.player.shuffle)) }
         .NextRepeat => { s.player.repeat = s.player.repeat.next(); s.presses.repeat = s.now_ms + BELIEVED_MS; s.ask(.Repeat(s.player.repeat)) }
-        .Scrub(ms) => s.scrub = .Some(ms)
+        .Scrub(ms) => s.take_bar(ms)
         .ScrubEnd => s.end_scrub()
         .ScrubCancel => s.scrub = .None
         .Mute => {

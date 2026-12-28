@@ -15,7 +15,8 @@ pub struct Keys {
     /// The line of each list it was on last, and whether the line around it showed when that was scrolled away.
     lines: Vec<KeptLine> = []
     showed: bool = false
-    /// The steps on the song's bar, the song they are in, and until when they are too close together to ask for each.
+    /// The steps on the song's bar, the song they are in, or "" while the bar is in hand, and until when they are too close together
+    /// to ask for each.
     seek_steps: u64 = 0
     seek_of: str = ""
     seek_quiet: u64 = 0
@@ -77,7 +78,7 @@ fn App.follow_line(mut s: App, area: Area, now: Vec<u64>) {
     for line in lines {
         if line.area != area { s.keys.lines.push(line.clone()); continue }
         let to = if line.n < now.len() { now[line.n] } else { NO_ROW }
-        if to >= s.line_count(area) { continue }
+        if to == NO_ROW { continue }
         let id = s.line_id(area, to)
         if s.keys.row == line.id { s.keys.row = id }
         s.keys.lines.push(KeptLine { n: to, id, ..line.clone() })
@@ -154,13 +155,22 @@ const VOLUME_STEP: u64 = 5
 /// How far apart two presses on the song's bar are for the player to be asked for each, in ms.
 const SEEK_REST_MS: u64 = 300
 
+/// Where the song's bar was put and the player isn't yet. What the keys left there in another song doesn't count.
+fn App.scrubbed(s: App) -> Option<u64> { if s.keys.seek_of != "" && s.keys.seek_of != s.player.track.uri { .None } else { s.scrub } }
+
+/// The bar is in hand, which ends what the keys began.
+fn App.take_bar(mut s: App, ms: u64) {
+    s.scrub = .Some(ms)
+    s.keys.seek_of = ""
+    s.keys.seek_steps += 1
+}
+
 /// An arrow key on the song's bar. A press by itself is asked for at once. Closer together, as while a key is held, only the bar
 /// goes on, and the player is asked for where it got to once they stop: not every system says when a key is let go.
 fn App.step_seek(mut s: App, on: bool, mut cmds: ui.Cmds<Msg>) {
     let whole = s.player.track.duration_ms
     if whole == 0 || s.held { return }
-    if s.keys.seek_of != s.player.track.uri { s.scrub = .None }
-    let at = s.scrub ?? s.player.position_at(s.now_ms)
+    let at = s.scrubbed() ?? s.player.position_at(s.now_ms)
     s.scrub = .Some(if on { std.num.min(at + SEEK_STEP, whole) } else { at.saturating_sub(SEEK_STEP) })
     let alone = s.now_ms >= s.keys.seek_quiet
     s.keys.seek_of = s.player.track.uri.clone()
@@ -171,8 +181,8 @@ fn App.step_seek(mut s: App, on: bool, mut cmds: ui.Cmds<Msg>) {
 
 /// The keys have rested since step `n`. In another song there is nothing left to ask for.
 fn App.seek_rest(mut s: App, n: u64) {
-    if n != s.keys.seek_steps || s.held { return }
-    if s.keys.seek_of == s.player.track.uri && s.can_play() { s.end_scrub() } else { s.scrub = .None }
+    if n != s.keys.seek_steps { return }
+    if s.scrubbed() is .Some(_) && s.can_play() { s.end_scrub() } else { s.scrub = .None }
 }
 
 /// An arrow key on the volume's bar.

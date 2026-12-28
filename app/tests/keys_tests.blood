@@ -217,6 +217,7 @@ test "a key held on the song's bar while the next song starts doesn't move that 
     assert s.scrub is .Some(_)
     s.asks = []
     s.heard(sanguine.player.Player { at_ms: s.now_ms, ..playing("b", .Playing) })
+    assert s.scrubbed() is .None
     s.now_ms += 300
     on(mut s, .SeekRest(s.keys.seek_steps))
     assert s.scrub is .None && [a.clone() for a in wants(s) if a is .Seek(_)].len() == 0
@@ -363,4 +364,34 @@ test "the line around a round button stays round in the corner of a dialog or of
         }
         assert seen == 1
     }
+}
+
+test "keys at rest on the song's bar are heard with the mouse down elsewhere, and a hand on the bar takes over" {
+    let s = real()
+    s.now_ms = 1_000_000
+    s.heard(sanguine.player.Player { position_ms: 60_000, at_ms: 1_000_000, ..playing("a", .Paused) })
+    for _ in 0..3u64 { s.now_ms += 30; on(mut s, .StepSeek(true)) }
+    s.held = true
+    s.asks = []
+    on(mut s, .SeekRest(s.keys.seek_steps))
+    assert wants(s) == [sanguine.player.Ask.Seek(75_000)] && s.scrub is .None
+    s.held = false
+    for _ in 0..3u64 { s.now_ms += 30; on(mut s, .StepSeek(true)) }
+    let last = s.keys.seek_steps
+    s.asks = []
+    on(mut s, .Scrub(10_000))
+    on(mut s, .SeekRest(last))
+    assert wants(s).len() == 0 && s.scrubbed() == .Some(10_000)
+    on(mut s, .ScrubEnd)
+    assert wants(s) == [sanguine.player.Ask.Seek(10_000)]
+}
+
+test "the queue's row is still known after its songs changed while it was shut" {
+    let s = full_of(.Queue)
+    s.keep_line(.Queue, 5)
+    let uri = s.up_next[5].song.uri.clone()
+    on(mut s, .ToggleQueue)
+    on(mut s, .Unqueue { n: 0, uri: s.up_next[0].song.uri.clone(), uid: s.up_next[0].uid.clone(), by_key: false })
+    on(mut s, .ToggleQueue)
+    assert s.kept_line(.Queue) == .Some(4) && s.up_next[4].song.uri == uri
 }

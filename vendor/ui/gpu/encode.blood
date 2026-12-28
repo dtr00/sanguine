@@ -909,8 +909,8 @@ pub fn surface_reach(st: ui.Style, at: ui.Rect, alpha: f32) -> ui.Rect {
     reach
 }
 
-/// Has the line around what has the keyboard drawn once all that is in it is, and nothing in it can cover the line. `next` is the
-/// node about to be drawn. A button's own words may reach the line, and lie over it: that one is drawn with the button.
+/// Whether the line around what has the keyboard is to be drawn before node `next`: once all that is in that part is drawn, and can't
+/// cover the line. A button's own words may reach the line, and lie over it: that one is drawn with the button.
 @budget(max_heap_allocs: 0)
 pub fn focus_line_due(decl: ui.engine.Decl, shown: ui.engine.Shown, next: u64) -> bool {
     let i = shown.focus_anchor.to_u64()

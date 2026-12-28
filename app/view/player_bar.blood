@@ -113,7 +113,7 @@ fn seed_of(uri: str) -> u64 {
 
 fn progress(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
     let total = s.player.track.duration_ms
-    let at = s.scrub ?? s.player.position_at(s.now_ms)
+    let at = s.scrubbed() ?? s.player.position_at(s.now_ms)
     let ratio: f32 = if total > 0 { at.to_f32() / total.to_f32() } else { 0.0 }
     v.row("progress", ui.Box { w: .Hug, gap: CLOCK_GAP, align: .Center }) { mut v =>
         v.text_box("at", sanguine.player.clock_text(at), .Fixed { pt: CLOCK_W }, .Hug, k.hint_right)
@@ -137,7 +137,7 @@ fn progress(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
 fn song_bar(mut v: ui.View<Msg>, s: App, k: Look, ratio: f32, width: f32) {
     let (ink, end) = (k.c.primary, TRACK / 2.0)
     let long = s.player.track.duration_ms * 1_000_000
-    let runs = s.scrub is .None && (s.player.status is .Playing) && long > 0 && s.clock_ahead != 0 && !s.frame.unseen
+    let runs = s.scrubbed() is .None && (s.player.status is .Playing) && long > 0 && s.clock_ahead != 0 && !s.frame.unseen
     let drift = if runs {
         ui.canvas.Drift.Run { from_ns: (s.player.at_ms * 1_000_000).saturating_sub(s.clock_ahead), span_ns: long, start: s.player.position_ms.to_f32() / s.player.track.duration_ms.to_f32() }
     } else { ui.canvas.Drift.Still }
