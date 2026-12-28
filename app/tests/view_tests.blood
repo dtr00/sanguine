@@ -309,6 +309,37 @@ test "the icon buttons of the title bar and the library have names for screen re
     assert shut.a11y_name(side.child("covers").child("lists").index(1).child("row")) == "Mix"
 }
 
+test "the logo, the rows and the switches have names for screen readers" {
+    let s = real()
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    assert w.a11y_name(ui.key("root").child("title").child("left").child("grip").child("at").child("brand")) == "Sanguine"
+    assert w.a11y_name(row_id(0)).contains("Song a")
+    on(mut s, .OpenSettings)
+    let open = ui.Scene.open<Msg>(1024, OPEN_W, OPEN_H)
+    settle(mut s, mut open, mut sh)
+    let switches: Vec<str> = []
+    for m in open.slab.v.decl.marks { if m.is_switch { switches.push(open.a11y_name(open.slab.v.decl.id[m.node.to_u64()])) } }
+    let named = [one.name.clone() for one in s.settings_on(s.shown_settings()) if one.control is .Switch { .. }]
+    assert named.len() > 0 && switches.len() > 0
+    for name in switches { assert named.contains(name) }
+    // Every part that takes a click has one, on every screen.
+    for (name, t) in screens() {
+        let t = t.clone()
+        let w = ui.Scene.open<Msg>(1024, OPEN_W, OPEN_H)
+        settle(mut t, mut w, mut sh)
+        let nameless = ""
+        let d = w.slab.v.decl
+        for i in 0..d.len() {
+            let r = w.rect_of(d.id[i]) ?? ui.Rect.zero()
+            // One that isn't told of at all is an ornament, and a row scrolled out of sight has no control.
+            if d.msg[i] is .Some(_) && w.control(d.id[i]) is .Some(_) && w.a11y.curr.find(d.id[i]) is .Some(_) && w.a11y_name(d.id[i]) == "" { nameless.push(" $name ${r.x},${r.y} ${r.w}x${r.h}") }
+        }
+        assert nameless == ""
+    }
+}
+
 test "a playlist deleted elsewhere leaves no step back or forward that goes nowhere" {
     let mine: Vec<sanguine.library.Playlist> = [sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }]
     let s = real()
@@ -1540,7 +1571,7 @@ test "the library's button is over the plus, and the logo over the page's edge, 
             let w = ui.Scene.open<Msg>(256, width, LEAST_H)
             let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
             let .Some(button) = w.rect_of(title.child("side")) else { assert false; return }
-            let .Some(logo) = w.rect_of(title.child("left").child("grip").child("brand").child("logo")) else { assert false; return }
+            let .Some(logo) = w.rect_of(title.child("left").child("grip").child("at").child("brand").child("logo")) else { assert false; return }
             assert button.x + button.w / 2.0 == RAIL / 2.0 && logo.x == RAIL
             if shut {
                 let .Some(page) = w.rect_of(body.child("page")) else { assert false; return }

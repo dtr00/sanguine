@@ -61,8 +61,12 @@ fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
         }
         v.row("left", ui.Box { w: .Fixed { pt: side - gap - after }, h: .Fill, gap, align: .Center }) { mut v =>
             if named {
-                v.row("grip", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: std.f32.max(RAIL - after, 0.0), top: 0.0, right: gap, bottom: 0.0 } }) { mut v => brand(mut v, s, k, !bare) }
-                grip(mut v)
+                // What moves the window lies under the mark and not around it, or screen readers would pass by both.
+                v.stack("grip", ui.Box { w: .Hug, h: .Fill }) { mut v =>
+                    v.rect("under", ui.Box { h: .Fill })
+                    grip(mut v)
+                    v.row("at", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: std.f32.max(RAIL - after, 0.0), top: 0.0, right: gap, bottom: 0.0 } }) { mut v => brand(mut v, s, k, !bare) }
+                }
             }
             if bare {
                 hole(mut v, "back")
