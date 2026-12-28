@@ -56,6 +56,7 @@ pub async fn start(folder: &Path, place: &Place, version: &str) -> Result<(), Fa
     std::fs::write(&orders, text).map_err(bad)?;
     let mut tries = Vec::from_iter(platform::in_own_scope(&copy).map(|run| (run, SCOPED_WITHIN)));
     tries.push((platform::apart(&copy), COMES_WITHIN));
+    let mut fault = Fault::Unknown;
     for (mut run, within) in tries {
         let log = std::fs::File::create(folder.join("update.log")).map_err(bad)?;
         // Windows moves no folder that a program works in, and this one was perhaps started in the one to be replaced.
@@ -65,10 +66,10 @@ pub async fn start(folder: &Path, place: &Place, version: &str) -> Result<(), Fa
         run.arg(ARGUMENT).arg(&orders).stderr(log);
         match comes(run, within).await {
             Ok(()) => return Ok(()),
-            Err(e) => log::warn!("update: the helper didn't come: {e}"),
+            Err(e) => fault = bad(e),
         }
     }
-    Err(Fault::Unknown)
+    Err(fault)
 }
 
 /// Starts the helper with `run`, and has it wait for the end of this program once it says that it is there.
@@ -78,7 +79,7 @@ async fn comes(mut run: tokio::process::Command, within: std::time::Duration) ->
     let there = tokio::time::timeout(within, tokio::io::AsyncReadExt::read_u8(&mut out)).await;
     if !matches!(there, Ok(Ok(_))) {
         let _ = child.kill().await;
-        return Err(std::io::Error::other(format!("{there:?}")));
+        return Err(std::io::Error::other(format!("the helper didn't come: {there:?}")));
     }
     // Its input is open until this program is gone.
     std::mem::forget(child);

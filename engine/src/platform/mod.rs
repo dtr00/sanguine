@@ -31,7 +31,7 @@ pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_
 #[cfg(unix)]
 pub use unpacked::{apart, exchange, prepare, replace, restore};
 
-/// macOS and Windows end nothing with what was started by a desktop.
+/// Only systemd ends what a program leaves behind: on macOS and Windows the new version opens however the old one was started.
 #[cfg(not(target_os = "linux"))]
 pub fn in_own_scope(_program: &Path) -> Option<tokio::process::Command> {
     None
