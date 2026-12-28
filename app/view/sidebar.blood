@@ -32,7 +32,8 @@ fn sidebar(mut v: ui.View<Msg>, s: App, k: Look) {
             }
         }
     }
-    let at = v.hovered().bits
+    // Only asked for where it counts, as the window is made anew for whoever asks.
+    let at = if small { v.hovered().bits } else { 0 }
     // Also while it is whole and has nothing to hear: what is in a part that begins to hear loses the keyboard.
     v.on_input { move e =>
         if !small { return shuts_menu(s, e) }

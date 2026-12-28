@@ -13,8 +13,8 @@ pub struct Keys {
     /// The line of each list it was on last, and whether the line around it showed when that was scrolled away.
     lines: Vec<KeptLine> = []
     showed: bool = false
-    /// The list whose row was scrolled away, while the list has the keyboard for it.
-    away: Option<Area> = .None
+    /// Whether a list has the keyboard for a row out of sight, and not because Tab came to it.
+    away: bool = false
     /// Whether the playlist it is on says its name beside the library's icons.
     names: bool = false
     /// The steps on the song's bar, the song they are in, or "" while the bar is in hand, and until when they are too close together
@@ -93,13 +93,15 @@ fn App.follow_line(mut s: App, area: Area, now: Vec<u64>) {
         let to = if line.n < now.len() { now[line.n] } else { NO_ROW }
         if to == NO_ROW { continue }
         let id = s.line_id(area, to)
-        if id != line.id && s.keys.was_row == line.id {
-            // After a press nothing shows where it is, and the list has it for the row.
-            s.refocus = .Some(if s.keys.showed { s.line_stop(area, to) } else { s.list_id(area) })
-            if !s.keys.showed { s.keys.away = .Some(area) }
-        }
+        if id != line.id && s.keys.was_row == line.id { s.hand_keys(area, to) }
         s.keys.lines.push(KeptLine { n: to, id, ..line.clone() })
     }
+}
+
+/// Gives the keyboard to line `n` of `area`, or to the list for it while it is out of sight, or was pressed and shows no line.
+fn App.hand_keys(mut s: App, area: Area, n: u64) {
+    s.keys.away = !(s.keys.showed && s.line_shows(area, n))
+    s.refocus = .Some(if s.keys.away { s.list_id(area) } else { s.line_stop(area, n) })
 }
 
 /// Where Tab comes into the list: at the row it left, and in the library the first time at the playlist that is open. One of those that
@@ -111,7 +113,7 @@ fn App.enters_at(s: App, area: Area) -> ui.Id {
 
 fn App.wanted_line(s: App, area: Area) -> Option<u64> {
     let kept = s.kept_line(area)
-    if area != .Lists || kept is .Some(_) || s.query != "" || s.lyrics.open { return kept }
+    if area != .Lists || kept is .Some(_) || s.query != "" { return kept }
     s.own_place(s.open_id())
 }
 
@@ -141,16 +143,28 @@ fn App.show_line(mut s: App, area: Area, n: u64) {
     if area == .Songs { s.scroll_to(at) } else { s.roll_to(area, at) }
 }
 
+/// Whether `id` is line `n`, or what takes the keyboard in it, which is all that is known of a row before it is drawn.
+fn App.is_line(s: App, area: Area, n: u64, id: ui.Id) -> bool { id == s.line_id(area, n) || id == s.line_stop(area, n) }
+
 /// The list that row `row` is in, and which line it is. Only one in sight, or the one the keyboard was on last, is found.
 fn App.keyed_line(s: App, row: ui.Id) -> Option<(Area, u64)> {
     if row.is_none() { return .None }
     for area in KEYED {
-        if s.kept_line(area) is .Some(n) && s.line_id(area, n) == row { return .Some((area, n)) }
+        if s.kept_line(area) is .Some(n) && s.is_line(area, n, row) { return .Some((area, n)) }
         let ((top, tall), r) = (s.line_place(area, 0), s.room(area, s.view_w, s.view_h))
         let first = (std.f32.max(r.at - top, 0.0) / tall).to_u64()
-        for n in first..std.num.min(first + (r.high / tall).to_u64() + 2, s.line_count(area)) { if s.line_id(area, n) == row { return .Some((area, n)) } }
+        for n in first..std.num.min(first + (r.high / tall).to_u64() + 2, s.line_count(area)) { if s.is_line(area, n, row) { return .Some((area, n)) } }
     }
     .None
+}
+
+/// The library itself has the keyboard. If Tab brought it, the playlist it is for comes into view, and gets it once it is drawn.
+fn App.enter_library(mut s: App) {
+    if s.keys.away { return }
+    let .Some(n) = s.wanted_line(.Lists) else { return }
+    s.show_line(.Lists, n)
+    s.keep_line(.Lists, n)
+    s.keys.showed = true
 }
 
 /// Follows the keyboard after each turn. It is on part `on`, in row `row` of a list, also after a press, when no line shows it. A row
@@ -161,19 +175,15 @@ pub fn App.follow_keys(mut s: App, on: ui.Id, row: ui.Id) -> bool {
     for area in KEYED {
         let .Some(n) = s.kept_line(area) else { continue }
         let (id, shows) = (s.line_id(area, n), s.line_shows(area, n))
-        if on.is_none() && was_row == id && !shows { s.refocus = .Some(s.list_id(area)); s.keys.away = .Some(area) }
+        if on.is_none() && was_row == id && !shows { s.hand_keys(area, n) }
         if on == s.list_id(area) && shows && s.keys.showed { s.refocus = .Some(s.line_stop(area, n)) }
     }
     let named = s.keys.names
     // A press on the very playlist takes the line around it, too.
     if on != was || s.focus != on { s.keys.names = false }
     if on == was { return named != s.keys.names }
-    if on == s.list_id(.Lists) {
-        // Tab came to a playlist out of sight, which gets the keyboard above once it is drawn.
-        if s.keys.away == .None && s.wanted_line(.Lists) is .Some(n) { s.show_line(.Lists, n); s.keep_line(.Lists, n); s.keys.showed = true }
-        return true
-    }
-    if !on.is_none() { s.keys.away = .None }
+    if on == s.list_id(.Lists) { s.enter_library(); return true }
+    if !on.is_none() { s.keys.away = false }
     let .Some((area, n)) = s.keyed_line(row) else { return named }
     s.keep_line(area, n)
     s.keys.showed = s.focus == on
