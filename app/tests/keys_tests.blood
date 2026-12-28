@@ -748,3 +748,28 @@ test "a press on the room under a short library puts the keyboard on no playlist
         }
     }
 }
+
+test "after a click, which shows no line, a key and a move of the playlist that come at once do" {
+    let songs: Vec<sanguine.library.Song> = [sanguine.library.Song.new("u$i", "Song $i", "Ann", "Album", 200_000) for i in 0..20u64]
+    for on_song in [false, true] {
+        let s = sided(false, false)
+        s.add_songs(s.own_id(3), "", songs, true, true)
+        on(mut s, .Open(s.own_lists()[3]))
+        let id = s.own_id(3)
+        let w = windowed(mut s)
+        // On the open playlist, or on a song of its page.
+        let (x, y) = middle(w, if on_song { row_id(1) } else { s.line_stop(.Lists, 3) })
+        click(mut s, mut w, x, y)
+        turned_over(mut s, mut w)
+        assert w.slab.shown.focus_anchor == ui.NO_NODE
+        if on_song {
+            for _ in 0..60u64 { if s.keyed_line(w.focused_row()) != .Some((Area.Lists, 3)) { w.input_with(mut s, .Key { key: .Tab }, show, update_into) } }
+        } else {
+            w.input_with(mut s, .Key { key: .Down }, show, update_into)
+        }
+        w.input_with(mut s, .Key { key: .Down, mods: ui.Mods { opt: true } }, show, update_into)
+        turned_over(mut s, mut w)
+        // The one the keyboard was brought to made room, or is the one that moved.
+        assert s.own_id(4) == id && whole(s, w, if on_song { 4 } else { 3 }, .Lists)
+    }
+}

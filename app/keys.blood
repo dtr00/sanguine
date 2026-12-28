@@ -93,15 +93,15 @@ fn App.follow_line(mut s: App, area: Area, now: Vec<u64>) {
         let to = if line.n < now.len() { now[line.n] } else { NO_ROW }
         if to == NO_ROW { continue }
         let id = s.line_id(area, to)
-        if id != line.id && s.keys.was_row == line.id { s.hand_keys(area, to) }
+        if id != line.id && s.keys.was_row == line.id { s.refocus = .Some(s.hand_keys(area, to)) }
         s.keys.lines.push(KeptLine { n: to, id, ..line.clone() })
     }
 }
 
-/// Gives the keyboard to line `n` of `area`, or to the list for it while it is out of sight, or was pressed and shows no line.
-fn App.hand_keys(mut s: App, area: Area, n: u64) {
+/// What gets the keyboard for line `n` of `area`: the line, or the list while that is out of sight, or was pressed and shows no line.
+fn App.hand_keys(mut s: App, area: Area, n: u64) -> ui.Id {
     s.keys.away = !(s.keys.showed && s.line_shows(area, n))
-    s.refocus = .Some(if s.keys.away { s.list_id(area) } else { s.line_stop(area, n) })
+    if s.keys.away { s.list_id(area) } else { s.line_stop(area, n) }
 }
 
 /// Where Tab comes into the list: at the row it left, and in the library the first time at the playlist that is open. One of those that
@@ -175,7 +175,7 @@ pub fn App.follow_keys(mut s: App, on: ui.Id, row: ui.Id) -> bool {
     for area in KEYED {
         let .Some(n) = s.kept_line(area) else { continue }
         let (id, shows) = (s.line_id(area, n), s.line_shows(area, n))
-        if on.is_none() && was_row == id && !shows { s.hand_keys(area, n) }
+        if on.is_none() && was_row == id && !shows { s.refocus = .Some(s.hand_keys(area, n)) }
         // Not for a press on the room under a short list, which gives it the keyboard too.
         if on == s.list_id(area) && s.focus == on && shows && s.keys.showed { s.refocus = .Some(s.line_stop(area, n)) }
     }
