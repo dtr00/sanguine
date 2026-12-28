@@ -165,6 +165,8 @@ fn App.take_bar(mut s: App, ms: u64) {
     s.keys.seek_steps += 1
 }
 
+fn App.bar_in_hand(s: App) -> bool { (s.scrub is .Some(_)) && s.keys.seek_of == "" }
+
 /// An arrow key on the song's bar. A press by itself is asked for at once. Closer together, as while a key is held, only the bar
 /// goes on, and the player is asked for where it got to once they stop: not every system says when a key is let go.
 fn App.step_seek(mut s: App, on: bool, mut cmds: ui.Cmds<Msg>) {

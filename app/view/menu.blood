@@ -69,7 +69,7 @@ fn opens_menu(mut v: ui.View<Msg>, s: App, id: ui.Id, about: About, to_right: bo
 fn shuts_menu(s: App, e: ui.InputEvent) -> ui.Reply<Msg> { if s.menu.open && (e.kind is .Wheel { .. } | .Down { button: .Right, .. }) { .Send(.CloseMenu) } else { .Pass } }
 
 /// Whether the pointer is dragging something.
-fn App.hands_full(s: App) -> bool { (s.drag is .Some(_)) || (s.queue_drag is .Some(_)) || (s.scrub is .Some(_)) || s.bar_held || (s.pull is .Some(_)) || (s.side_drag is .Some(_)) || (s.slide is .Some(_)) || s.holds_list() }
+fn App.hands_full(s: App) -> bool { (s.drag is .Some(_)) || (s.queue_drag is .Some(_)) || s.bar_in_hand() || s.bar_held || (s.pull is .Some(_)) || (s.side_drag is .Some(_)) || (s.slide is .Some(_)) || s.holds_list() }
 
 fn nothing_else(_e: ui.InputEvent) -> ui.Reply<Msg> { .Pass }
 

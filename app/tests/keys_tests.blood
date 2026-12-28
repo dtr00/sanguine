@@ -378,10 +378,11 @@ test "keys at rest on the song's bar are heard with the mouse down elsewhere, an
     s.held = false
     for _ in 0..3u64 { s.now_ms += 30; on(mut s, .StepSeek(true)) }
     let last = s.keys.seek_steps
+    assert (s.scrub is .Some(_)) && !s.hands_full()
     s.asks = []
     on(mut s, .Scrub(10_000))
     on(mut s, .SeekRest(last))
-    assert wants(s).len() == 0 && s.scrubbed() == .Some(10_000)
+    assert wants(s).len() == 0 && s.scrubbed() == .Some(10_000) && s.hands_full()
     on(mut s, .ScrubEnd)
     assert wants(s) == [sanguine.player.Ask.Seek(10_000)]
 }
