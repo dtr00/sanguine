@@ -523,6 +523,8 @@ fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
         under = slot.session.scene.hovered()
         down = slot.session.scene.pressed()
         l.s.held = !down.is_none()
+        l.s.keys.on = slot.session.scene.focused()
+        l.s.keys.row = slot.session.scene.focused_row()
         l.s.focus = if slot.session.scene.focus_visible() { slot.session.scene.focused() } else { ui.Id.none() }
         if under != l.under || down != l.down || l.s.tip is .Some(_) { place = slot.session.scene.rect_of(under); said.push(slot.session.scene.described(under)) }
         searching = slot.session.scene.focused() == search_id()

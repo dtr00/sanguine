@@ -20,17 +20,17 @@ fn song_list(mut v: ui.View<Msg>, s: App, k: Look, narrow: bool) {
                 song_cells(mut v, s, k, spot, number - 1, NO_ROW, narrow, covers)
             }
         }
-        list_keys(mut v, s, false)
+        list_keys(mut v, s, .Songs)
         scroll_bar(mut v, s, k, .Songs)
     }
     area_hears(mut v, s, .Songs)
 }
 
-/// Makes the list of songs just closed one stop of Tab. It hears the pointer as the room around it does, which has it hold the
-/// keyboard too while its row is out of sight.
-fn list_keys(mut v: ui.View<Msg>, s: App, queue: bool) {
-    v.on_input { move e => match lets_go(s, e) { .Pass => match rolls(if queue { .Queue } else { .Songs }, e) { .Pass => shuts_menu(s, e), done => done }, done => done } }
-    v.one_stop(s.enters_at(queue))
+/// Makes the list of songs just closed one stop of Tab. Only a part with a handler can hold the keyboard, as the list does while its
+/// row is out of sight, so it has the one of the room around it.
+fn list_keys(mut v: ui.View<Msg>, s: App, area: Area) {
+    v.on_input { move e => match lets_go(s, e) { .Pass => match rolls(area, e) { .Pass => shuts_menu(s, e), done => done }, done => done } }
+    v.one_stop(s.enters_at(area))
 }
 
 /// The wheel is heard by the innermost part with a handler, so each one in the list has to pass it on.
@@ -93,7 +93,6 @@ fn row_hears(mut v: ui.View<Msg>, s: App, id: ui.Id, row: u64) {
             .Some(.Press) => .Pass
             .Some(.Pick(how)) => .Send(.PickRow { row, how })
             .Some(.Play) => .Send(.PlayRow(row))
-            .Some(.Step { down, reach }) => .Send(.StepRow { row, down, reach })
             .Some(.All) => .Pass
         }
     }
@@ -102,7 +101,7 @@ fn row_hears(mut v: ui.View<Msg>, s: App, id: ui.Id, row: u64) {
 
 /// What a press or a key on a song's row asks for. `Press` is the start of a click or a drag.
 @derive(Copy)
-enum RowDoes { Press, Pick { how: Pick }, Play, Step { down: bool, reach: bool }, All }
+enum RowDoes { Press, Pick { how: Pick }, Play, All }
 
 fn row_does(s: App, e: ui.InputEvent) -> Option<RowDoes> {
     match e.kind {
@@ -115,7 +114,6 @@ fn row_does(s: App, e: ui.InputEvent) -> Option<RowDoes> {
             if e.mods.cmd { return if key is .Space { .Some(.Pick(.Flip)) } else if (key is .Char { ch }) && ch == 'a' && !e.mods.shift { .Some(.All) } else { .None } }
             match key {
                 .Enter if !e.mods.shift => .Some(.Play)
-                .Down | .Up => .Some(.Step { down: key is .Down, reach: e.mods.shift })
                 _ => .None
             }
         }

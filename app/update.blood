@@ -605,7 +605,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SlideRest(n) => s.slide_rest(n)
         .StepLine { down, reach } => s.step_line(down, reach, mut cmds)
         .StepSeek(on) => { s.step_seek(on, mut cmds); s.by_key = true }
-        .SeekRest(n) => { let by_key = s.by_key; s.seek_rest(n, mut cmds); s.by_key = by_key }
+        .SeekRest(n) => s.seek_rest(n)
         .StepVolume(up) => { s.step_volume(up, mut cmds); s.by_key = true }
         .Autoplay(on) => { if s.kept.clone() is .Some(k) { k.autoplay = on; s.set_kept(k) } }
         .AllowExplicit(on) => { if s.kept.clone() is .Some(k) { k.explicit = on; s.set_kept(k) } }
@@ -902,10 +902,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PickComing { n, how } => s.pick(n, how, true)
         .PickQueue => { s.pick_all(true); s.by_key = true }
         .PressComing(n) => s.press_coming(n, mut cmds)
-        .StepComing { n, down, reach } => { s.step_row(n, down, reach, true, mut cmds); s.by_key = true }
         .UnqueueMany => s.unqueue_many(s.picked_coming(), mut cmds)
         .ClearPicks => s.clear_picks()
-        .StepRow { row, down, reach } => { s.step_row(row, down, reach, false, mut cmds); s.by_key = true }
         .LikeMany(on) => s.like_many(s.menu.songs.clone(), on)
         .LikeAgain { spots, on } => s.like_many(spots, on)
         .QueueMany => s.queue_many(s.menu.songs.clone())
@@ -969,14 +967,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Shuffle => { s.player.shuffle = !s.player.shuffle; s.presses.shuffle = s.now_ms + BELIEVED_MS; s.ask(.Shuffle(s.player.shuffle)) }
         .NextRepeat => { s.player.repeat = s.player.repeat.next(); s.presses.repeat = s.now_ms + BELIEVED_MS; s.ask(.Repeat(s.player.repeat)) }
         .Scrub(ms) => s.scrub = .Some(ms)
-        .ScrubEnd => {
-            if s.scrub is .Some(ms) {
-                s.place(ms)
-                s.lyrics.jumped = true
-                s.ask(.Seek(ms))
-            }
-            s.scrub = .None
-        }
+        .ScrubEnd => s.end_scrub()
         .ScrubCancel => s.scrub = .None
         .Mute => {
             if s.volume_dead() { return }

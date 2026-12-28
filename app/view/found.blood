@@ -87,7 +87,7 @@ fn found_parts(mut v: ui.View<Msg>, s: App, k: Look, d: FoundPage) {
             }
             for i in 0..s.hits.songs.len() { found_song(mut v, s, k, i) }
         }
-        list_keys(mut v, s, false)
+        list_keys(mut v, s, .Songs)
     }
 }
 
@@ -104,7 +104,7 @@ fn found_song(mut v: ui.View<Msg>, s: App, k: Look, i: u64) {
     let faded = k.faded_if(s.barred(song))
     let loose = v.style(ui.Style { pad: ui.Insets.xy(LOOSE_PAD, 0.0), ..v.lookup_style(k.loose_row) })
     let look = part_seen(mut v, loose_look(mut v, s, k, loose, row), s.comes(mut v, .Found, i, 2 + i))
-    v.col_ix(i, ui.Box { h: .Fixed { pt: TOP_ROW }, style: v.style(ui.Style { radius: 9.0, focus_gap: IN_ROW }) }) { mut v =>
+    v.col_ix(i, ui.Box { h: .Fixed { pt: TOP_ROW }, style: row_rests(mut v) }) { mut v =>
         v.row("cells", ui.Box { h: .Fill, gap: CELL_GAP, align: .Center, style: look }) { mut v =>
             v.row("what", ui.Box { gap: CELL_GAP, align: .Center, style: faded }) { mut v =>
                 v.stack("cover", ui.Box { w: .Fixed { pt: ROW_ART }, h: .Fixed { pt: ROW_ART } }) { mut v =>

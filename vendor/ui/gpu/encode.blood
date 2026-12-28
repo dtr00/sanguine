@@ -501,14 +501,14 @@ priv fn focus_outset(st: ui.Style) -> f32 { st.focus_gap + FOCUS_LINE }
 @budget(max_heap_allocs: 0)
 pub fn focus_line_around(at: ui.Rect, radii: [f32; 4], out: f32, clip: ui.Rect, clip_r: [f32; 4]) -> (ui.Rect, [f32; 4]) {
     let around = at.inset(-out)
-    if ui.engine.is_no_clip(clip) { return (around, [ui.nonneg_f32(radii[0] + out), ui.nonneg_f32(radii[1] + out), ui.nonneg_f32(radii[2] + out), ui.nonneg_f32(radii[3] + out)]) }
-    let cut = around.x < clip.x || around.y < clip.y || around.right() > clip.right() || around.bottom() > clip.bottom()
+    let whole = ui.engine.is_no_clip(clip)
+    let cut = !whole && (around.x < clip.x || around.y < clip.y || around.right() > clip.right() || around.bottom() > clip.bottom())
     let grown = if cut { -1.0 } else { out }
     let ring = at.inset(-grown)
     let corners: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     for i in 0..4u64 {
         let own = ui.nonneg_f32(radii[i] + grown)
-        let far = clip_r[i]
+        let far: f32 = if whole { 0.0 } else { clip_r[i] }
         // How far its corner is from that of the clip, sideways and down or up.
         let dx = ui.nonneg_f32(if i == 0 || i == 3 { ring.x - clip.x } else { clip.right() - ring.right() })
         let dy = ui.nonneg_f32(if i < 2 { ring.y - clip.y } else { clip.bottom() - ring.bottom() })
@@ -520,12 +520,11 @@ pub fn focus_line_around(at: ui.Rect, radii: [f32; 4], out: f32, clip: ui.Rect, 
 }
 
 /// Metal's quad_vs pads by 1.5 pt, or 2.4 blur radii + |dy| + 2 pt
-/// for a shadow. Leave room for the border and the outset focus ring too.
+/// for a shadow. Leave room for the border too.
 @inline
 @budget(max_heap_allocs: 0)
-fn quad_reach(st: ui.Style, focus: bool) -> f32 {
+fn quad_reach(st: ui.Style) -> f32 {
     let pad: f32 = 1.5
-    if focus { pad += ui.nonneg_f32(focus_outset(st)) }
     if st.shadow_alpha > 0.0 && st.shadow_blur > 0.0 {
         let dy = st.shadow_dy.abs()
         let shadow = st.shadow_blur * 2.5 + std.num.max<f32>(dy, dy.to_f16().to_f32()) + 2.0
@@ -879,19 +878,12 @@ pub fn is_glass_style(st: ui.Style) -> bool {
     !(st.glass is .Flat) || st.glass_rim is .Some(_)
 }
 
-@derive(Copy, Eq)
-pub enum FocusRing { Off, On }
-
-@derive(Copy, Eq)
-pub enum SurfaceBody { Absent, Present }
-
-/// Conservative bounding rect of a surface quad including its optional focus ring and
-/// `f16`-quantized drop shadow reach, used by both encoding and layout contrast inspection.
+/// Conservative bounding rect of a surface quad including its `f16`-quantized drop shadow reach, used by both encoding and layout contrast inspection.
 @budget(max_heap_allocs: 0)
-pub fn surface_reach(st: ui.Style, at: ui.Rect, alpha: f32, focus: FocusRing, body: SurfaceBody) -> ui.Rect {
-    let reach = if focus is .On { at.inset(-focus_outset(st)) } else { at }
+pub fn surface_reach(st: ui.Style, at: ui.Rect, alpha: f32) -> ui.Rect {
+    let reach = at
     let is_glass = is_glass_style(st)
-    if body is .Present && !st.vibrancy && (st.gradient is .Some(_) || !is_glass) {
+    if !st.vibrancy && (st.gradient is .Some(_) || !is_glass) {
         if has_visible_shadow(st, alpha) {
             let sblur_raw = st.shadow_blur
             let sblur_q = sblur_raw.to_f16().to_f32()
@@ -917,27 +909,42 @@ pub fn surface_reach(st: ui.Style, at: ui.Rect, alpha: f32, focus: FocusRing, bo
     reach
 }
 
-/// The line around what has the keyboard, once all that is in it is drawn and nothing in it can cover the line. `next` is the node
-/// about to be drawn. A button's own words may reach the line, and lie over it: that one is drawn with the button.
-@inline
+/// Has the line around what has the keyboard drawn once all that is in it is, and nothing in it can cover the line. `next` is the
+/// node about to be drawn. A button's own words may reach the line, and lie over it: that one is drawn with the button.
 @budget(max_heap_allocs: 0)
-priv fn emit_focus_before(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.tokens.Theme, next: u64, mut bands: DrawBands, mut fb: FrameBuffers) {
+pub fn focus_line_due(decl: ui.engine.Decl, shown: ui.engine.Shown, next: u64) -> bool {
     let i = shown.focus_anchor.to_u64()
-    if shown.focus_anchor == ui.NO_NODE || i >= decl.len() || decl.end[i].to_u64() != next || shown.kind[i] is .Button { return }
-    emit_focus(shown, theme, mut bands, mut fb)
+    shown.focus_anchor != ui.NO_NODE && i < decl.len() && decl.end[i].to_u64() == next && !(shown.kind[i] is .Button)
+}
+
+/// Where that line is, its corners and its band, if any of it shows.
+@budget(max_heap_allocs: 0)
+pub fn place_focus_line(shown: ui.engine.Shown, mut bands: DrawBands) -> Option<(ui.Rect, [f32; 4], u32)> {
+    let i = shown.focus_anchor.to_u64()
+    let (at, clip, st) = (shown.presented[i], safe_clip(shown.clip[i]), shown.style_at(i))
+    if !(at.w > 0.0 && at.h > 0.0) || !touches_clip(at, clip, 1.5 + ui.nonneg_f32(focus_outset(st))) { return .None }
+    let (radii, squircle) = resolve_corners(st, at)
+    let (ring, corners) = focus_line_around(at, radii, focus_outset(st), clip, shown.clip_radii_at(i))
+    .Some((ring, corners, (if squircle { ui.engine.QUAD_SQUIRCLE } else { 0u32 }) | quad_band_flags(mut bands, st.overlay, ring, clip, shown.alpha[i] > 0.0)))
 }
 
 @budget(max_heap_allocs: 0)
 priv fn emit_focus(shown: ui.engine.Shown, theme: ui.tokens.Theme, mut bands: DrawBands, mut fb: FrameBuffers) {
+    let .Some((ring, corners, flags)) = place_focus_line(shown, mut bands) else { return }
     let i = shown.focus_anchor.to_u64()
-    let (at, clip, clip_r, st) = (shown.presented[i], safe_clip(shown.clip[i]), shown.clip_radii_at(i), shown.style_at(i))
-    if !(at.w > 0.0 && at.h > 0.0) || !touches_clip(at, clip, quad_reach(st, true)) { return }
-    let (ring, corners) = focus_line_around(at, resolve_corners(st, at).0, focus_outset(st), clip, clip_r)
-    let flags: u32 = (if resolve_corners(st, at).1 { ui.engine.QUAD_SQUIRCLE } else { 0u32 }) | quad_band_flags(mut bands, st.overlay, ring, clip, shown.alpha[i] > 0.0)
+    let clip = safe_clip(shown.clip[i])
     let ink = ui.Color.from_rgb(match theme { .Dark => FOCUS_DARK, .Light => FOCUS_LIGHT }, 1.0)
     let q = ui.engine.quad(ring, clip, ui.engine.QUAD_RECT, flags, corners[0], FOCUS_LINE, ui.Color.clear(), ink, 0.0, 0.0, 0.0, shown.alpha[i])
     let even = corners[0] == corners[1] && corners[1] == corners[2] && corners[2] == corners[3]
-    fb.quads.push(apply_quad_clip(if even { q } else { q.with_radii(corners[0], corners[1], corners[2], corners[3]) }, clip, clip_r, mut fb))
+    fb.quads.push(apply_quad_clip(if even { q } else { q.with_radii(corners[0], corners[1], corners[2], corners[3]) }, clip, shown.clip_radii_at(i), mut fb))
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn emit_focus_before(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.tokens.Theme, gctx: GhostTextCtx, next: u64, mut bands: DrawBands, mut fb: FrameBuffers) {
+    if !focus_line_due(decl, shown, next) { return }
+    emit_sidecars_before(decl, shown, theme, gctx, next, mut bands, mut fb)
+    emit_focus(shown, theme, mut bands, mut fb)
 }
 
 /// A live binding needs a body even when its initial fill is clear.
@@ -947,7 +954,7 @@ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_
     keep_clear: bool, at: ui.Rect, clip: ui.Rect, clip_r: [f32; 4], alpha: f32, mut bands: DrawBands, mut fb: FrameBuffers, state: u8 = 0u8) -> bool {
     // Zero-area or NaN bounds paint nothing (prevents 1 px squircle AA hairlines and bogus band/glass bits).
     if !(at.w > 0.0 && at.h > 0.0) { return false }
-    if !touches_clip(at, clip, quad_reach(shown.style_at(i), false)) { return false }
+    if !touches_clip(at, clip, quad_reach(shown.style_at(i))) { return false }
     let clear = ui.Color.clear()
     let overlay = shown.style_at(i).overlay
     let frost: f32 = if overlay { shown.style_at(i).frost * alpha } else { 0.0 }
@@ -965,7 +972,7 @@ priv fn emit_surface(shown: ui.engine.Shown, theme: ui.tokens.Theme, i: u64, is_
     let (eff_radii, eff_squircle) = resolve_corners(shown.style_at(i), at)
     let eff_radius: f32 = eff_radii[0u64]
     let asym = shown.style_at(i).radii is .Some(_)
-    let reach = surface_reach(shown.style_at(i), at, alpha, .Off, .Present)
+    let reach = surface_reach(shown.style_at(i), at, alpha)
     let flags: u32 = (if eff_squircle { ui.engine.QUAD_SQUIRCLE } else { 0u32 })
         | quad_band_flags(mut bands, overlay, reach, clip, alpha > 0.0)
     if !vibrancy && (frost > 0.0 || is_glass) {
@@ -1227,10 +1234,7 @@ priv fn encode_rows(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.toke
     gctx: GhostTextCtx, first: u64, end: u64, mut slide: u64, mut field_slide: u64, mut bands: DrawBands, mut fb: FrameBuffers) {
     let n = decl.len()
     for i in first..end {
-        if decl.len() > 0 && shown.focus_anchor != ui.NO_NODE && decl.end[shown.focus_anchor.to_u64()].to_u64() == i {
-            emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb)
-            emit_focus_before(decl, shown, theme, i, mut bands, mut fb)
-        }
+        emit_focus_before(decl, shown, theme, gctx, i, mut bands, mut fb)
         let live = i < n
         let k = shown.kind[i]
         let is_btn = k is ui.engine.Kind.Button
@@ -1386,7 +1390,7 @@ fn encode_through(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.tokens
             if cur.row < i { encode_rows(decl, shown, theme, gctx, cur.row, i, mut cur.slide, mut cur.field_slide, mut bands, mut fb) }
             let at = shown.presented[i]
             emit_sidecars_before(decl, shown, theme, gctx, i, mut bands, mut fb)
-            emit_focus_before(decl, shown, theme, i, mut bands, mut fb)
+            emit_focus_before(decl, shown, theme, gctx, i, mut bands, mut fb)
             if at.w > 0.0 && at.h > 0.0 && emit_surface(shown, theme, i, false, true, at, safe_clip(shown.clip[i]), shown.clip_radii_at(i), shown.alpha[i], mut bands, mut fb, paint_state(shown.state[i], shown.focus_visible)) {
                 record_live(mut fb, item, shown)
             }
@@ -1497,7 +1501,7 @@ pub fn encode_gpu(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.tokens
     }
     encode_through(decl, shown, theme, gctx, shown.id.len(), mut cur, mut bands, mut fb)
     emit_sidecars_before(decl, shown, theme, gctx, std.u64.MAX, mut bands, mut fb)
-    if shown.id.len() == n { emit_focus_before(decl, shown, theme, n, mut bands, mut fb) }
+    if shown.id.len() == n { emit_focus_before(decl, shown, theme, gctx, n, mut bands, mut fb) }
     if bands.tris_mixed { stable_partition_base_first(mut fb.tris) { t => ui.canvas.tri_is_overlay(t) } }
     if bands.strokes_mixed { stable_partition_base_first(mut fb.strokes) { s => ui.canvas.stroke_is_overlay(s) } }
     fb.fit_pixels()

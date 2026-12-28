@@ -42,6 +42,15 @@ fn App.place(mut s: App, ms: u64) {
     s.presses.place = s.now_ms + (if s.away() { PLACED_AWAY_MS } else { PLACED_MS })
 }
 
+/// The song goes on from where its bar was let go.
+fn App.end_scrub(mut s: App) {
+    let .Some(ms) = s.scrub else { return }
+    s.scrub = .None
+    s.place(ms)
+    s.lyrics.jumped = true
+    s.ask(.Seek(ms))
+}
+
 /// The next song is asked for. The first one coming up shows at once, where that is known and may play.
 fn App.next_song(mut s: App) {
     s.back_until = 0

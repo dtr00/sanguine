@@ -429,6 +429,10 @@ pub fn Scene.focused<Msg>(w: ui.Scene<Msg>) -> ui.Id {
     w.eph.focus
 }
 
+/// The row of a list marked by `View.one_stop` that the focused part is, or is in, whether or not its line shows.
+@budget(max_heap_allocs: 0)
+pub fn Scene.focused_row<Msg>(w: ui.Scene<Msg>) -> ui.Id { if ui.row_in_focus(w) is .Some(i) { w.slab.v.decl.id[i.to_u64()] } else { ui.Id.none() } }
+
 /// Returns the currently pressed control `Id`, or `Id.none()` when none is pressed.
 @budget(max_heap_allocs: 0)
 pub fn Scene.pressed<Msg>(w: ui.Scene<Msg>) -> ui.Id {
@@ -3779,14 +3783,22 @@ priv fn entered<Msg>(w: Scene<Msg>, id: ui.Id) -> ui.Id {
     id
 }
 
-/// The stop beside the focus in its row of a list that is one stop, or none at either end and anywhere else.
+/// The row the focus is in, of a list that is one stop.
 @budget(max_heap_allocs: 0)
-priv fn beside_in_row<Msg>(w: Scene<Msg>, right: bool) -> Option<ui.Id> {
+priv fn row_in_focus<Msg>(w: Scene<Msg>) -> Option<u32> {
     let d = w.slab.v.decl
     let list = list_of(w, w.eph.focus).0
     if list == ui.NO_NODE { return .None }
     let row = d.find(w.eph.focus)?
     while d.parent[row.to_u64()] != list { row = d.parent[row.to_u64()] }
+    .Some(row)
+}
+
+/// The stop beside the focus in its row of a list that is one stop, or none at either end and anywhere else.
+@budget(max_heap_allocs: 0)
+priv fn beside_in_row<Msg>(w: Scene<Msg>, right: bool) -> Option<ui.Id> {
+    let d = w.slab.v.decl
+    let row = row_in_focus(w)?
     let (last, seen) = (Option<ui.Id>.None, false)
     for target in w.routing.displayed.tabs {
         let id = ui.Id { bits: target.owner.key }

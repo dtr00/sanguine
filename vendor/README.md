@@ -129,9 +129,9 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
 - The line around what has the keyboard's focus is one point thick, one point away and green (`FOCUS_LINE` in
   `ui/gpu/encode.blood`), instead of a thicker white one. All that takes the keyboard has it (`has_ring` in `ui/routing/projection.blood`),
   and no longer looks pressed; a field keeps showing it by its `pressed_border`. `Style.focus_gap` says how far away it is, or inside.
-  It is drawn after all that is in the part, which can't cover it but for a button's own words
-  (`emit_focus_before`), and follows a round corner it would be cut
-  off by, such as a page's under its last row (`focus_line_around`).
+  It is drawn after all that is in the part, which can't cover it but for a button's own words (`emit_focus_before`, and the lint
+  in `ui/inspect/layout_lint.blood` with it), and follows a round corner that would cut it off, such as a page's under its last
+  row (`focus_line_around`).
 - Tab stops only where a key does something (`answers_keys` in `ui/routing/projection.blood`): at a field, at what takes a
   click, and at what has a key of its own by `View.on_key`. Blood's copy also stops at all that hears the pointer or can be
   dragged, so a button inside such a part had two stops. A press still gives such a part the focus, and from there Tab goes to
@@ -141,7 +141,8 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
 - `View.follows` has Tab come to what is in a part right after another one, wherever it is declared (`move_tabs` in
   `ui/routing/routes.blood`, and `followed` in `ui/step.blood` for a press in that part), for the card under the update button.
 - `View.one_stop` makes a list one stop of Tab, which comes in at the part the view names or else at the first stop, and goes on
-  past the list (`list_of` and `entered` in `ui/step.blood`). Left and Right go between the stops of a row (`beside_in_row`).
+  past the list (`list_of` and `entered` in `ui/step.blood`). Left and Right go between the stops of a row (`beside_in_row`), and
+  `Scene.focused_row` says which row has the focus.
 - `Style.inherit_focus` shows a part as under the pointer while the row it is in has the keyboard's focus
   (`resolve_hover_node` in `ui/routing/projection.blood`). In Blood's copy `inherit_hover` never does.
 - What is under a still pointer is looked up again whenever the window's contents change, not only when they
