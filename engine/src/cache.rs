@@ -137,6 +137,15 @@ pub fn home() -> Option<Vec<Shelf>> {
     load(dir().join("home.json"))
 }
 
+/// The address of the playlist that Liked Songs are to Spotify's player.
+pub fn save_liked(address: &str) {
+    save(dir().join("liked-address.json"), &address);
+}
+
+pub fn liked() -> String {
+    load(dir().join("liked-address.json")).unwrap_or_default()
+}
+
 /// Who made what: albums by their address, and people by `user` and their id. A person's playlist is there under its own
 /// address with whether it is public.
 pub fn save_makers(makers: &HashMap<String, Maker>) {

@@ -22,6 +22,7 @@ mod home;
 mod ids;
 mod kept_sound;
 mod library;
+mod liked;
 mod lyrics;
 mod many;
 mod nearby;
@@ -185,6 +186,8 @@ struct Shared {
     listeners: Mutex<HashMap<String, (u64, u64)>>,
     /// The photos of artists that were opened, for showing them elsewhere.
     photos: Mutex<HashMap<String, String>>,
+    /// The address of the playlist that Liked Songs are to Spotify's player, once it is known.
+    liked: Mutex<String>,
     /// When Spotify's own home may be asked for again, in Unix ms.
     home_due: tokio::sync::Mutex<u64>,
     /// Pictures being downloaded, and the window's names for who waits on each.
@@ -308,6 +311,7 @@ impl Shared {
             makers: Mutex::default(),
             listeners: Mutex::default(),
             photos: Mutex::default(),
+            liked: Mutex::default(),
             home_due: Default::default(),
             fetching: Mutex::default(),
             cover_slots: tokio::sync::Semaphore::new(cover::AT_ONCE),
@@ -407,6 +411,7 @@ impl Shared {
         let mut p = lock(&self.player);
         let before = p.clone();
         f(&mut p);
+        liked::name(self, &mut p);
         if *p != before {
             tell(Tell::Player { player: p.clone() });
             self.news.send_replace(p.clone());
@@ -455,6 +460,7 @@ async fn main() {
     *lock(&shared.listeners) = cache::listeners();
     *lock(&shared.photos) = cache::photos();
     *lock(&shared.radios) = cache::radios();
+    *lock(&shared.liked) = cache::liked();
     budget::read_kept();
     // On this thread once the start is over: a thread of its own would leave a pool of memory behind it.
     tokio::spawn(async {
@@ -739,6 +745,7 @@ fn open_work(shared: &Arc<Shared>) {
     tasks.spawn(requests::make_changes(shared.clone(), asked));
     tasks.spawn(ahead::stay(shared.clone()));
     tasks.spawn(news::stay(shared.clone()));
+    tasks.spawn(liked::stay(shared.clone()));
     *lock(&shared.work) = Some(Work { tasks, changes });
 }
 
@@ -774,6 +781,7 @@ async fn forget_account(shared: &Arc<Shared>) {
     lock(&shared.listeners).clear();
     lock(&shared.photos).clear();
     lock(&shared.radios).clear();
+    lock(&shared.liked).clear();
     ahead::forget(shared);
     shared.searches.keep("", Vec::new());
     *shared.home_due.lock().await = 0;
