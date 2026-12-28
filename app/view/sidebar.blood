@@ -211,9 +211,11 @@ fn playlist_covers(mut v: ui.View<Msg>, s: App, k: Look, rows: SideRows, full: f
         }
         list_keys(mut v, s, .Lists)
         if lift is .Some(l) { carried_row(mut v, s, k, rows, l, full, wide) }
+        let keyed = s.keyed_name()
         for n in first..(if small && (lift is .None) { end } else { first }) {
-            if s.names is .First | .Next && if scrolled { over == .Some(n) } else { v.is_hovered(list.index(own[n]).child("row")) } {
-                v.col("beside", ui.Box { h: .Fill, style: name_fade(s, k) }) { mut v =>
+            if keyed == .Some(n) || s.names is .First | .Next && if scrolled { over == .Some(n) } else { v.is_hovered(list.index(own[n]).child("row")) } {
+                // Each a part of its own, or the pointer's would glide over from the keyboard's.
+                v.col(if keyed is .Some(_) { "keyed" } else { "beside" }, ui.Box { h: .Fill, style: name_fade(s, k) }) { mut v =>
                     v.spacer("above", .Fixed { pt: 1.0 }, .Fixed { pt: std.f32.max(n.to_f32() * step - scroll, 0.0) })
                     name_tag(mut v, s, k, s.library.playlists[own[n]].name, RAIL - SIDE_EDGE + 2.0, SIDE_ICON)
                 }

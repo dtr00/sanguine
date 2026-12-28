@@ -3740,16 +3740,19 @@ fn tab_focus<Msg>(w: Scene<Msg>, reverse: bool) -> ui.Id {
     if w.eph.focus.is_none() || is_stop(w, w.eph.focus) { return tab_after(w, w.eph.focus, reverse) }
     let before = stop_before(w, w.eph.focus) ?? ui.Id.none()
     let list = list_of(w, w.eph.focus).0
-    if reverse && !before.is_none() && (list == ui.NO_NODE || list != list_of(w, before).0) { entered(w, before) } else { tab_after(w, before, reverse) }
+    if reverse && !before.is_none() && (list == ui.NO_NODE || list != list_of(w, before).0) { entered(w, before) } else { tab_past(w, before, list, reverse) }
 }
 
 /// Cycle confirmed, still-admitted controls from `from`, wrapping in either direction. A list marked by `View.one_stop` is one of them.
 @budget(max_heap_allocs: 0)
-priv fn tab_after<Msg>(w: Scene<Msg>, from: ui.Id, reverse: bool) -> ui.Id {
+priv fn tab_after<Msg>(w: Scene<Msg>, from: ui.Id, reverse: bool) -> ui.Id { tab_past(w, from, list_of(w, from).0, reverse) }
+
+/// The same, going past the stops of the list `left`.
+@budget(max_heap_allocs: 0)
+priv fn tab_past<Msg>(w: Scene<Msg>, from: ui.Id, left: u32, reverse: bool) -> ui.Id {
     let n = w.routing.displayed.tabs.len()
     let first = ui.Id.none()
     let seen = from.is_none()
-    let left = list_of(w, from).0
     for k in 0..n {
         let target = w.routing.displayed.tabs[if reverse { n - k - 1 } else { k }]
         if !stop_admitted(w, target) { continue }
@@ -3763,12 +3766,12 @@ priv fn tab_after<Msg>(w: Scene<Msg>, from: ui.Id, reverse: bool) -> ui.Id {
     if first.is_none() { from } else { first }
 }
 
-/// The list that `id` is in and is one stop, and where Tab comes into it.
+/// The list that `id` is, or is in, and is one stop, and where Tab comes into it.
 @budget(max_heap_allocs: 0)
 priv fn list_of<Msg>(w: Scene<Msg>, id: ui.Id) -> (u32, ui.Id) {
     let d = w.slab.v.decl
     let .Some(i) = d.find(id) else { return (ui.NO_NODE, ui.Id.none()) }
-    for m in d.marks { if m.one_stop && m.node < i && i < d.end[m.node.to_u64()] { return (m.node, m.enter) } }
+    for m in d.marks { if m.one_stop && m.node <= i && i < d.end[m.node.to_u64()] { return (m.node, m.enter) } }
     (ui.NO_NODE, ui.Id.none())
 }
 
@@ -3777,7 +3780,7 @@ priv fn list_of<Msg>(w: Scene<Msg>, id: ui.Id) -> (u32, ui.Id) {
 priv fn entered<Msg>(w: Scene<Msg>, id: ui.Id) -> ui.Id {
     let (list, enter) = list_of(w, id)
     if list == ui.NO_NODE { return id }
-    if is_stop(w, enter) { return enter }
+    if w.control(enter) is .Some(_) { return enter }
     for target in w.routing.displayed.tabs {
         let first = ui.Id { bits: target.owner.key }
         if stop_admitted(w, target) && list_of(w, first).0 == list { return first }
@@ -3792,6 +3795,7 @@ priv fn row_in_focus<Msg>(w: Scene<Msg>) -> Option<u32> {
     let list = list_of(w, w.eph.focus).0
     if list == ui.NO_NODE { return .None }
     let row = d.find(w.eph.focus)?
+    if row == list { return .None }
     while d.parent[row.to_u64()] != list { row = d.parent[row.to_u64()] }
     .Some(row)
 }

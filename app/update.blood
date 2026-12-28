@@ -685,6 +685,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else if s.notes.open {
                 s.shut_notes()
                 s.notes.hidden = true
+            } else if s.keyed_name() is .Some(_) {
+                s.keys.names = false
             } else if s.toast_in_focus() is .Some(_) {
                 let _ = s.shut_toast()
             } else if s.queue_drag is .Some(_) {
