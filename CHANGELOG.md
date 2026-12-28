@@ -2,6 +2,12 @@
 
 What people who use Sanguine notice, a line for each change. The settings, the update button and the releases show these lines.
 
+## Unreleased
+
+### Fixed
+
+- The first song you start in Liked Songs is marked as playing, too
+
 ## 0.1.0-alpha.5 (2026-12-28)
 
 ### New

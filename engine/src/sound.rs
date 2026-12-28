@@ -887,6 +887,19 @@ mod tests {
     }
 
     #[test]
+    fn a_song_of_liked_songs_plays_from_that_page_by_whatever_address_the_player_names() {
+        let shared = Shared::new(librespot_core::cache::Cache::new(None::<&str>, None, None, None).unwrap(), 50);
+        crate::liked::learn(&shared, "spotify:playlist:liked");
+        let mut said = Player::default();
+        // The list before may still be told of after a press.
+        for (context, page) in [("spotify:playlist:p", "spotify:playlist:p"), ("spotify:playlist:liked", "liked"), ("spotify:playlist:p", "spotify:playlist:p")]
+        {
+            hear(&shared, &mut said, &json!({ "type": "context_changed", "context": { "uri": context, "entity_type": "playlist" } }));
+            assert_eq!(lock(&shared.player).context, page);
+        }
+    }
+
+    #[test]
     fn a_song_that_plays_is_further_than_it_was_last_reported() {
         let mut p = Player { status: Status::Playing, position_ms: 10_000, at_ms: 1_000, ..Default::default() };
         assert_eq!(place(&p, 4_500), 13_500);
