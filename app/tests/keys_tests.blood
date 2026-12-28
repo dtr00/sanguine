@@ -6,10 +6,8 @@ priv fn turned_over(mut s: App, mut w: ui.Scene<Msg>) {
     for _ in 0..3u64 {
         w.invalidate()
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
-        s.keys.on = w.focused()
-        s.keys.row = w.focused_row()
         s.focus = if w.focus_visible() { w.focused() } else { ui.Id.none() }
-        let _ = s.follow_keys()
+        let _ = s.follow_keys(w.focused(), w.focused_row())
         if std.mem.replace(mut s.refocus, .None) is .Some(id) { w.input_with(mut s, .Focus { id }, show, update_into) }
     }
 }
@@ -52,7 +50,7 @@ test "every list of songs is one stop of Tab, which comes back to the row it lef
         assert whole(s, w, 0, area)
         presses(mut s, mut w, .Tab)
         let after = w.focused()
-        assert after != second && !(s.keyed_line() is .Some((a, _)) && a == area)
+        assert after != second && !(s.keyed_line(w.focused_row()) is .Some((a, _)) && a == area)
         presses(mut s, mut w, .Tab, true)
         assert w.focused() == first
         presses(mut s, mut w, .Down)
@@ -101,7 +99,7 @@ test "a row scrolled out of sight keeps its place for the arrow keys and for Tab
         // Tab goes on past the list, and comes back to what shows.
         scrolled(mut s, mut w, area)
         presses(mut s, mut w, .Tab)
-        assert s.keyed_line() is .Some((a, n)) && a == area && whole(s, w, n, area)
+        assert s.keyed_line(w.focused_row()) is .Some((a, n)) && a == area && whole(s, w, n, area)
     }
 }
 
@@ -121,7 +119,7 @@ test "Left and Right reach the links and the heart of a row, and Up and Down go 
     assert whole(s, w, 1)
     presses(mut s, mut w, .Right)
     presses(mut s, mut w, .Tab)
-    assert s.keyed_line() is .None
+    assert s.keyed_line(w.focused_row()) is .None
 }
 
 test "a row that was clicked is where Tab leaves the list and comes back" {
@@ -131,7 +129,7 @@ test "a row that was clicked is where Tab leaves the list and comes back" {
     click(mut s, mut w, r.x + r.w / 2.0, r.y + 8.0)
     turned_over(mut s, mut w)
     presses(mut s, mut w, .Tab)
-    assert s.keyed_line() is .None
+    assert s.keyed_line(w.focused_row()) is .None
     presses(mut s, mut w, .Tab, true)
     assert whole(s, w, 2)
 }

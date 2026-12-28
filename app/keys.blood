@@ -5,11 +5,9 @@ namespace sanguine
 /// The lists that are one stop.
 const KEYED: [Area; 2] = [Area.Songs, .Queue];
 
-/// What the keyboard is on, as of the last turn, and what it was on before.
+/// What is remembered of the keyboard from one turn to the next.
 pub struct Keys {
-    /// The part that has the keyboard, also after a press, when no line shows it, and the row of a list it is or is in.
-    pub on: ui.Id = ui.Id.none()
-    pub row: ui.Id = ui.Id.none()
+    /// The part it was on, and the row of a list that is or is in.
     was: ui.Id = ui.Id.none()
     was_row: ui.Id = ui.Id.none()
     /// The line of each list it was on last, and whether the line around it showed when that was scrolled away.
@@ -67,7 +65,6 @@ fn App.kept_line(s: App, area: Area) -> Option<u64> {
 
 fn App.keep_line(mut s: App, area: Area, n: u64) {
     let line = KeptLine { area, n, id: s.line_id(area, n), page: s.line_page(area) }
-    s.keys.row = line.id
     s.keys.lines.retain { l => l.area != area }
     s.keys.lines.push(line)
 }
@@ -80,7 +77,6 @@ fn App.follow_line(mut s: App, area: Area, now: Vec<u64>) {
         let to = if line.n < now.len() { now[line.n] } else { NO_ROW }
         if to == NO_ROW { continue }
         let id = s.line_id(area, to)
-        if s.keys.row == line.id { s.keys.row = id }
         s.keys.lines.push(KeptLine { n: to, id, ..line.clone() })
     }
 }
@@ -102,33 +98,33 @@ fn App.show_line(mut s: App, area: Area, n: u64) {
     if area == .Songs { s.scroll_to(at) } else { s.roll_to(area, at) }
 }
 
-/// The list the row that has the keyboard is in, and which line it is. Only those in sight can be, and one just gone to.
-fn App.keyed_line(s: App) -> Option<(Area, u64)> {
-    if s.keys.row.is_none() { return .None }
+/// The list that row `row` is in, and which line it is. Only one in sight, or the one the keyboard was on last, is found.
+fn App.keyed_line(s: App, row: ui.Id) -> Option<(Area, u64)> {
+    if row.is_none() { return .None }
     for area in KEYED {
-        if s.kept_line(area) is .Some(n) && s.line_id(area, n) == s.keys.row { return .Some((area, n)) }
+        if s.kept_line(area) is .Some(n) && s.line_id(area, n) == row { return .Some((area, n)) }
         let ((top, tall), r) = (s.line_place(area, 0), s.room(area, s.view_w, s.view_h))
         let first = (std.f32.max(r.at - top, 0.0) / tall).to_u64()
-        for n in first..std.num.min(first + (r.high / tall).to_u64() + 2, s.line_count(area)) { if s.line_id(area, n) == s.keys.row { return .Some((area, n)) } }
+        for n in first..std.num.min(first + (r.high / tall).to_u64() + 2, s.line_count(area)) { if s.line_id(area, n) == row { return .Some((area, n)) } }
     }
     .None
 }
 
-/// Follows the keyboard after each turn: a row is remembered and brought into view whole, and one that was scrolled away leaves the
-/// keyboard to its list. It has it again once it is back, but not after a press, when nothing showed where that was. Answers whether
-/// anything looks different.
-pub fn App.follow_keys(mut s: App) -> bool {
-    let (was, was_row) = (std.mem.replace(mut s.keys.was, s.keys.on), std.mem.replace(mut s.keys.was_row, s.keys.row))
+/// Follows the keyboard after each turn. It is on part `on`, in row `row` of a list, also after a press, when no line shows it. A row
+/// is remembered and brought into view whole, and one that was scrolled away leaves the keyboard to its list. It has it again once it
+/// is back, but not after a press, when nothing showed where that was. Answers whether anything looks different.
+pub fn App.follow_keys(mut s: App, on: ui.Id, row: ui.Id) -> bool {
+    let (was, was_row) = (std.mem.replace(mut s.keys.was, on), std.mem.replace(mut s.keys.was_row, row))
     for area in KEYED {
         let .Some(n) = s.kept_line(area) else { continue }
         let (id, shows) = (s.line_id(area, n), s.line_shows(area, n))
-        if s.keys.on.is_none() && was_row == id && !shows { s.refocus = .Some(s.list_id(area)) }
-        if s.keys.on == s.list_id(area) && shows && s.keys.showed { s.refocus = .Some(id) }
+        if on.is_none() && was_row == id && !shows { s.refocus = .Some(s.list_id(area)) }
+        if on == s.list_id(area) && shows && s.keys.showed { s.refocus = .Some(id) }
     }
-    if s.keys.on == was { return false }
-    let .Some((area, n)) = s.keyed_line() else { return false }
+    if on == was { return false }
+    let .Some((area, n)) = s.keyed_line(row) else { return false }
     s.keep_line(area, n)
-    s.keys.showed = s.focus == s.keys.on
+    s.keys.showed = s.focus == on
     if s.keys.showed { s.show_line(area, n) }
     true
 }
@@ -136,11 +132,9 @@ pub fn App.follow_keys(mut s: App) -> bool {
 /// Up or Down in a list: to the next row or the one before, and with `reach` selecting on the way. It works from a link in a row too,
 /// and from the list while its row is out of sight.
 fn App.step_line(mut s: App, down: bool, reach: bool, mut cmds: ui.Cmds<Msg>) {
-    // Another key may have moved the keyboard since the last turn.
-    s.keys.on = cmds.focused
-    s.keys.row = cmds.focused_row
-    let from = s.keyed_line()
-    for area in KEYED { if s.keys.on == s.list_id(area) && s.kept_line(area) is .Some(n) { from = .Some((area, n)) } }
+    // Not where it was after the last turn: another key may have moved it since.
+    let from = s.keyed_line(cmds.focused_row)
+    for area in KEYED { if cmds.focused == s.list_id(area) && s.kept_line(area) is .Some(n) { from = .Some((area, n)) } }
     let .Some((area, n)) = from else { return }
     s.by_key = true
     if if down { n + 1 >= s.line_count(area) } else { n == 0 } { return }

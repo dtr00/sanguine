@@ -517,14 +517,15 @@ fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
     let searching = l.s.in_search
     let shape = Option<ui.PointerCursor>.None
     let ends = ui.Id.none()
+    let (on, row) = (ui.Id.none(), ui.Id.none())
     let on_card = false
     let (now, moved) = (ui.WindowHost.now_ns() / 1_000_000, l.trail)
     let _ = l.r.read_window(ui.app.MAIN) { slot =>
         under = slot.session.scene.hovered()
         down = slot.session.scene.pressed()
         l.s.held = !down.is_none()
-        l.s.keys.on = slot.session.scene.focused()
-        l.s.keys.row = slot.session.scene.focused_row()
+        on = slot.session.scene.focused()
+        row = slot.session.scene.focused_row()
         l.s.focus = if slot.session.scene.focus_visible() { slot.session.scene.focused() } else { ui.Id.none() }
         if under != l.under || down != l.down || l.s.tip is .Some(_) { place = slot.session.scene.rect_of(under); said.push(slot.session.scene.described(under)) }
         searching = slot.session.scene.focused() == search_id()
@@ -545,7 +546,7 @@ fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
     // Which keys the window takes depends on it.
     if searching != l.s.in_search { l.s.in_search = searching; grew = true }
     if grew { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
-    if l.s.follow_keys() { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
+    if l.s.follow_keys(on, row) { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
     if l.s.point_notes(under, l.s.focus, on_card) { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
     // What a link's tip is beside can move under a pointer that stays still.
     if under == l.under && down == l.down && !l.s.tip_astray(place) { return }
