@@ -845,10 +845,15 @@ priv fn button_covered(d: Decl, s: Shown, i: u64, at: ui.Rect) -> bool {
     false
 }
 
+/// Whether a key does something at node `i`: it is a field, takes a click, or has a key of its own. What only hears the pointer
+/// or can only be dragged does not, and is no stop for Tab.
 @budget(max_heap_allocs: 0)
-priv fn is_focusable_node(d: Decl, i: u64) -> bool {
-    // What hears a click only is one too.
-    d.kind[i] is .Button || !(d.msg[i] is .None) || (!(d.kind[i] is .Scroll) && d.has_routes && is_input_handler_node(d, i))
+fn answers_keys(d: Decl, i: u64) -> bool {
+    if d.kind[i] is .Button || d.msg[i] is .Some(_) { return true }
+    let id = d.id[i]
+    if id.is_none() { return false }
+    for k in d.keys { if k.owner == id { return true } }
+    false
 }
 
 /// Whether the line around what has the keyboard goes around node `id`: the one that has it, or one that stands for it. A field
@@ -862,7 +867,7 @@ fn has_ring(st: ui.Style, id: ui.Id, focus: ui.Id) -> bool { !focus.is_none() &&
 fn ring_visible(d: Decl, s: Shown, focus: ui.Id) -> bool {
     let .Some(node) = d.find(focus) else { return false }
     let i = node.to_u64()
-    if is_passed_node(d, i) || !is_focusable_node(d, i) || !(s.alpha[i] > 0.0) || !std.f32.is_finite(s.alpha[i]) { return false }
+    if is_passed_node(d, i) || !answers_keys(d, i) || !(s.alpha[i] > 0.0) || !std.f32.is_finite(s.alpha[i]) { return false }
     if has_any_disabled(d) && is_disabled_node(d, i) { return false }
     let at = clip_to(s.clip[i], s.presented[i])
     if !(at.w > 0.0 && at.h > 0.0) { return false }
@@ -875,7 +880,7 @@ fn ring_visible(d: Decl, s: Shown, focus: ui.Id) -> bool {
 fn focus_zero_alpha_node(d: Decl, s: Shown, focus: ui.Id) -> Option<u64> {
     let .Some(node) = d.find(focus) else { return .None }
     let i = node.to_u64()
-    if !is_focusable_node(d, i) || s.alpha[i] != 0.0 { return .None }
+    if !answers_keys(d, i) || s.alpha[i] != 0.0 { return .None }
     if has_any_disabled(d) && is_disabled_node(d, i) { return .None }
     let at = clip_to(s.clip[i], s.presented[i])
     if !(at.w > 0.0 && at.h > 0.0) || button_covered(d, s, i, at) { return .None }

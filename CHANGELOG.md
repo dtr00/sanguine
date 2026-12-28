@@ -12,6 +12,10 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 
 - New versions are found within about an hour while Sanguine is open
 
+### Fixed
+
+- Tab goes from one button to the next with a single press
+
 ## 0.1.0-alpha.4 (2026-12-27)
 
 ### New
