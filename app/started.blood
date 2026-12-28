@@ -148,7 +148,9 @@ fn App.drag_coming(mut s: App, row: u64, dy: f32, y: f32, stage: ui.DragKind, mu
 /// Puts song `from` at place `to`, with what is selected.
 fn App.move_coming(mut s: App, from: u64, to: u64) {
     s.put_at(from, to)
-    if s.picks.queue && s.picks.count > 0 { let old = std.mem.replace(mut s.picks, Picks {}); s.carry_picks(old, [after_move(i, from, to) for i in 0..s.coming()]) }
+    let now = [after_move(i, from, to) for i in 0..s.coming()]
+    s.follow_line(.Queue, now)
+    if s.picks.queue && s.picks.count > 0 { let old = std.mem.replace(mut s.picks, Picks {}); s.carry_picks(old, now) }
 }
 
 /// Plays the song let go of over Now playing, `y` down the list. All others stay coming up.

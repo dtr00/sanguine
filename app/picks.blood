@@ -93,6 +93,7 @@ fn Picks.set(mut p: Picks, row: u64, on: bool) {
 /// Row `row` was pressed, of the `queue` or the page.
 fn App.pick(mut s: App, row: u64, how: Pick, queue: bool = false) {
     let .Some(n) = s.line_in(queue, row) else { return }
+    s.keep_line(if queue { .Queue } else { .Songs }, n)
     if s.picks.queue != queue { s.clear_picks() }
     if how == .Alone || s.picks.count == 0 && how == .Flip { s.pick_alone(row, queue); return }
     s.pick_serial += 1
@@ -180,41 +181,10 @@ fn same_copies(olds: Vec<u64>, news: Vec<u64>) -> Vec<u64> {
     out
 }
 
-/// The part of the window that is row `row`.
-fn App.line_id(s: App, row: u64, queue: bool = false) -> ui.Id {
-    if queue { return s.queue_row_id(row) }
-    match s.showing() {
-        .Artist => artist_id().child("middle").child("popular").child("songs").index(row)
-        .Found => found_id().child("middle").child("songs").child("rows").index(s.line_of(row) ?? 0)
-        _ => row_id(row)
-    }
-}
-
-/// How far down what scrolls line `n` starts, and how tall it is.
-fn App.line_place(s: App, n: u64, queue: bool = false) -> (f32, f32) {
-    if queue { return (n.to_f32() * QUEUE_ROW, QUEUE_ROW) }
-    match s.showing() {
-        .Artist => (s.artist_page(s.view_w, s.view_h).top + PART_H + n.to_f32() * POPULAR_ROW, POPULAR_ROW)
-        .Found => { let d = s.found_page(s.view_w); ((if d.beside || !d.card { 0.0 } else { FOUND_HEAD + TOP_H + FOUND_OVER }) + FOUND_HEAD + n.to_f32() * TOP_ROW, TOP_ROW) }
-        _ => (n.to_f32() * ROW_H, ROW_H)
-    }
-}
-
-/// The arrow keys on row `row`: to the next one or the one before, and with `reach` selecting all on the way.
-fn App.step_row(mut s: App, row: u64, down: bool, reach: bool, queue: bool, mut cmds: ui.Cmds<Msg>) {
-    let .Some(n) = s.line_in(queue, row) else { return }
-    if if down { n + 1 >= s.lines_in(queue) } else { n == 0 } { return }
-    let to = if down { n + 1 } else { n - 1 }
-    if reach {
-        if s.picks.count == 0 || s.picks.queue != queue { s.pick_alone(row, queue) }
-        s.pick(s.row_in(queue, to), .To, queue)
-    }
-    let ((top, tall), r) = (s.line_place(to, queue), s.room(if queue { .Queue } else { .Songs }, s.view_w, s.view_h))
-    if top < r.at || top + tall > r.at + r.high {
-        let at = if top < r.at { top } else { top + tall - r.high }
-        if queue { s.roll_to(.Queue, at) } else { s.scroll_to(at) }
-    }
-    cmds.focus(s.line_id(s.row_in(queue, to), queue))
+/// Selects from line `from` of the page or the `queue` to line `to`, with the arrow keys and Shift.
+fn App.reach_line(mut s: App, from: u64, to: u64, queue: bool) {
+    if s.picks.count == 0 || s.picks.queue != queue { s.pick_alone(s.row_in(queue, from), queue) }
+    s.pick(s.row_in(queue, to), .To, queue)
 }
 
 /// Whether the rows hear the keys: not while something lies over them.

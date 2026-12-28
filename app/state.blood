@@ -95,6 +95,12 @@ pub enum Msg {
     SlideCancel
     SlideStep { up: bool }
     SlideRest { n: u64 }
+    /// Up or Down in a list, wherever in it the keyboard is, with `reach` selecting on the way.
+    StepLine { down: bool, reach: bool }
+    /// The arrow keys on the song's bar and on the volume's.
+    StepSeek { on: bool }
+    SeekRest { n: u64 }
+    StepVolume { up: bool }
     SetDevice { id: str, name: str }
     Exclusive { on: bool }
     FullVolume { on: bool }
@@ -174,17 +180,14 @@ pub enum Msg {
     PressMark { row: u64 }
     /// Selects row `row`, or all, or none any more. See `picks.blood`.
     PickRow { row: u64, how: Pick }
-    /// The same for song `n` coming up, counted from 0, and for its play mark and the arrow keys on it.
+    /// The same for song `n` coming up, counted from 0, and for its play mark.
     PickComing { n: u64, how: Pick }
     PickQueue
     PressComing { n: u64 }
-    StepComing { n: u64, down: bool, reach: bool }
     /// Takes the selected songs out of the queue.
     UnqueueMany
     PickAll
     ClearPicks
-    /// Moves the keyboard from row `row` to the next one or the one before, with `reach` selecting on the way.
-    StepRow { row: u64, down: bool, reach: bool }
     /// The same as for one song, with all the songs that the menu is for.
     LikeMany { on: bool }
     QueueMany
@@ -355,7 +358,7 @@ pub struct Hearted { pub uri: str = "", pub at: u64 = 0, pub by_key: bool = fals
 
 /// Whether this comes with time or from the engine, and not from the person.
 fn Msg.by_itself(m: Msg) -> bool {
-    m is .Wake | .Tick | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .CoverLate | .Pace | .DialogDrawn
+    m is .Wake | .Tick | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .SeekRest(_) | .CoverLate | .Pace | .DialogDrawn
         | .SearchNow(_) | .SearchRest(_) | .SearchLate(_) | .SongsWaited | .SeamDue(_) | .NameDue(_) | .NotesDue | .MenuDue(_)
 }
 
@@ -784,6 +787,8 @@ pub struct App {
     pub hearts_due: Vec<(str, bool)> = []
     /// The part that is to have the keys next, as what had them moved.
     pub refocus: Option<ui.Id> = .None
+    /// The keyboard in the lists and on the bars. See `keys.blood`.
+    pub keys: Keys = Keys {}
     /// When the person last came to the window or left it.
     pub here_at: u64 = 0
     /// The list that was started last, by its address, and the last song noted as heard.

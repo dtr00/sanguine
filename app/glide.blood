@@ -258,6 +258,7 @@ fn App.follow_queue(mut s: App, were: Vec<Coming>, sight: Sight, apart: u64) {
     let (is, still, now) = (s.sight(.Queue, QUEUE_ROW), !s.glides() || s.panel is .None, s.clock)
     s.queue_glide.follow(m, sight, is, still, now, apart) { i => Coming { song: were[i].song.clone(), from: were[i].from.clone(), uid: "" } }
     s.keep_drag(m)
+    s.follow_line(.Queue, if m.kept { m.now.clone() } else { [] })
     s.follow_picked_coming(m)
 }
 

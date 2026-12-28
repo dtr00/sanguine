@@ -418,6 +418,8 @@ pub struct Style {
     snap_children: bool = false
     /// Draw keyboard focus around this shape instead of the larger action box.
     focus_for: ui.Id = ui.NO_KEY
+    /// How far away from the shape that line is, in points.
+    focus_gap: f32 = 1.0
     enter_dy: f32 = 0.0
     vibrancy: bool = false
     /// Clips descendants, local group marks, canvas strokes, and attached triangles to the

@@ -1433,6 +1433,7 @@ priv fn ll_compute_bands(d: ui.engine.Decl, s: ui.engine.Shown, pal: ui.Theme, t
     let paint_text_cur = 0u64
     for i in 0..n {
         ll_sidecars_before(d, s, pal, i, mut cursors, mut draw_bands, mut bands)
+        if ui.engine.focus_line_due(d, s, i) { let _ = ui.engine.place_focus_line(s, mut draw_bands) }
         let node_ok = i < s.alpha.len() && i < s.style_ix.len() && i < s.presented.len()
             && i < s.clip.len() && i < s.state.len()
         let k = d.kind[i]
@@ -1445,7 +1446,6 @@ priv fn ll_compute_bands(d: ui.engine.Decl, s: ui.engine.Shown, pal: ui.Theme, t
             let has_surface = !(k is ui.engine.Kind.Text | ui.engine.Kind.Spacer
                 | ui.engine.Kind.Icon | ui.engine.Kind.Surface { slot: _ })
             if has_surface {
-                let focus = s.focus_anchor.to_u64() == i
                 if live_ok {
                     while live_cur < d.live_boxes.len() && d.live_boxes[live_cur].node.to_u64() < i { live_cur += 1u64 }
                 }
@@ -1466,16 +1466,16 @@ priv fn ll_compute_bands(d: ui.engine.Decl, s: ui.engine.Shown, pal: ui.Theme, t
                         has_body = false
                     }
                 }
-                let emits = has_body || focus
                 let reach_ok = at.w > 0.0 && at.h > 0.0
-                    && ui.engine.touches_clip(at, clip, ui.engine.quad_reach(st, focus))
-                let band: u32 = if reach_ok && emits && alpha > 0.0 {
-                    let reach = ui.engine.surface_reach(st, at, alpha, if focus { .On } else { .Off }, if has_body { .Present } else { .Absent })
+                    && ui.engine.touches_clip(at, clip, ui.engine.quad_reach(st))
+                let band: u32 = if reach_ok && has_body && alpha > 0.0 {
+                    let reach = ui.engine.surface_reach(st, at, alpha)
                     ui.engine.band_place_rect(mut draw_bands, ov_i, ui.engine.RANK_QUAD, reach, clip)
                 } else {
                     ui.engine.band_current(draw_bands, ov_i)
                 }
                 bands.quad_band[i] = band.to_u8()
+                if is_btn && s.focus_anchor.to_u64() == i { let _ = ui.engine.place_focus_line(s, mut draw_bands) }
             } else {
                 bands.quad_band[i] = ui.engine.band_current(draw_bands, ov_i).to_u8()
             }

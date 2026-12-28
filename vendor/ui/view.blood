@@ -2980,6 +2980,9 @@ pub struct Mark {
     passed: bool = false
     /// The part whose stop those in it come after, if not where they are declared.
     follows: ui.Id = ui.Id.none()
+    /// Whether all the stops in it are one for Tab, and the one it comes in at.
+    one_stop: bool = false
+    enter: ui.Id = ui.Id.none()
     draggable: bool = false
     input_handler: bool = false
     flags: u8
@@ -3012,6 +3015,14 @@ pub fn View.passed_by<Msg>(mut v: ui.View<Msg>) {
 pub fn View.follows<Msg>(mut v: ui.View<Msg>, after: ui.Id) {
     let .Some(node) = last_scoped_node(v) else { return }
     ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark { node, follows: after, flags: 0u8, value_at: 0u32, value_len: 0u32 })
+    v.memo_edit(node.to_u64())
+}
+
+/// Makes the last node, a list whose children are rows, one stop: Tab comes in at the part `enter`, or at the first stop when that isn't
+/// drawn, and goes on past the list. Left and Right go from stop to stop in a row; Up and Down are for the view to answer.
+pub fn View.one_stop<Msg>(mut v: ui.View<Msg>, enter: ui.Id) {
+    let .Some(node) = last_scoped_node(v) else { return }
+    ui.engine.insert_mark_sorted(mut v.decl, ui.engine.Mark { node, one_stop: true, enter, flags: 0u8, value_at: 0u32, value_len: 0u32 })
     v.memo_edit(node.to_u64())
 }
 

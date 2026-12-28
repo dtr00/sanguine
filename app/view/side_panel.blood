@@ -120,6 +120,7 @@ fn queue_panel(mut v: ui.View<Msg>, s: App, k: Look) {
                 queue_cells(mut v, s, k, looks, s.queue_glide.gone[n].what.song, s.queue_glide.gone[n].what.from, .None)
             }
         }
+        list_keys(mut v, s, .Queue)
         scroll_bar(mut v, s, k, .Queue)
     }
     area_hears(mut v, s, .Queue)
@@ -153,7 +154,6 @@ fn queue_row(mut v: ui.View<Msg>, s: App, k: Look, looks: QueueLooks, i: u64, st
             .Some(.Press) => .Pass
             .Some(.Pick(how)) => .Send(.PickComing { n: i, how })
             .Some(.Play) => .Send(.SkipTo(i + 1))
-            .Some(.Step { down, reach }) => .Send(.StepComing { n: i, down, reach })
             .Some(.All) => .Send(.PickQueue)
         }
     }

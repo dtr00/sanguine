@@ -85,6 +85,7 @@ fn artist_middle(mut v: ui.View<Msg>, s: App, k: Look, d: ArtistPage, room: Room
             if s.songs_part() == .Here && s.rows.len() > POPULAR { word_button(mut v, "all", if s.more.songs { "See less" } else { "See all ${s.rows.len()}" }, SEE_ALL_H, part_seen(mut v, k.ghost, s.comes(mut v, .Songs, 0, 1)), .MoreSongs) }
         }
         v.col("songs", ui.Box { w: .Fixed { pt: d.songs_w }, h: .Fixed { pt: d.songs_h } }) { mut v => popular_songs(mut v, s, k, d, room) }
+        list_keys(mut v, s, .Songs)
     }
     if !d.latest && !d.likes { return }
     let left = if d.beside { COLUMN_GAP } else { PAGE_PAD }
@@ -115,7 +116,7 @@ fn popular_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, time_w: f32) {
     let song = s.library.song(s.rows[i])
     let on = s.plays_here(song.uri, s.open_id())
     let barred = s.barred(song)
-    v.col_ix(i, ui.Box { h: .Fixed { pt: POPULAR_ROW } }) { mut v =>
+    v.col_ix(i, ui.Box { h: .Fixed { pt: POPULAR_ROW }, style: row_rests(mut v) }) { mut v =>
         v.row("cells", ui.Box { h: .Fill, gap: CELL_GAP, align: .Center, style: part_seen(mut v, loose_look(mut v, s, k, k.loose_row, i), s.comes(mut v, .Songs, i, 1 + i)) }) { mut v =>
             number_cell(mut v, s, k, i, song, on, i)
             v.row("song", ui.Box { gap: CELL_GAP, align: .Center, style: k.faded_if(barred) }) { mut v =>

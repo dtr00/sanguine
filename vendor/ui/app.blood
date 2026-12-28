@@ -45,6 +45,9 @@ pub fn Effect.map<Msg, Out>(move e: ui.Effect<Msg>, wrap: |move Msg| -> Out) -> 
 /// zero-allocation steady-state frames for single and multi-effect batches.
 pub struct Cmds<Msg> {
     priv items: Vec<ui.Effect<Msg>> = []
+    /// What has the focus as the message is delivered, or is about to, and the row of a list marked by `View.one_stop` it is in.
+    pub focused: ui.Id = ui.Id.none()
+    pub focused_row: ui.Id = ui.Id.none()
 }
 
 /// Create an empty command sink without allocating.

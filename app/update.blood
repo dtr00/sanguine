@@ -458,7 +458,7 @@ fn App.with_keys(s: App) -> bool { s.typed || !s.held && !s.focus.is_none() }
 
 fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let needs_player = match msg {
-        .Toggle | .Next | .Previous | .Scrub(_) | .ScrubEnd | .Shuffle | .NextRepeat | .PlayRow(_) | .Like(_) | .SkipTo(_) | .DragComing { .. } | .Unqueue { .. } | .QueueSong(_) | .PlayList { .. } | .SingFrom(_) | .PressMark(_) | .PressComing(_) | .UnqueueMany | .LikeMany(_) | .QueueMany => true
+        .Toggle | .Next | .Previous | .Scrub(_) | .ScrubEnd | .StepSeek(_) | .StepVolume(_) | .Shuffle | .NextRepeat | .PlayRow(_) | .Like(_) | .SkipTo(_) | .DragComing { .. } | .Unqueue { .. } | .QueueSong(_) | .PlayList { .. } | .SingFrom(_) | .PressMark(_) | .PressComing(_) | .UnqueueMany | .LikeMany(_) | .QueueMany => true
         _ => false
     }
     // With no player to answer, a press would show a state that isn't true.
@@ -466,7 +466,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if !msg.by_itself() && !(msg is .OverArea(_) | .LeftArea(_)) { s.by_key = false }
     // Nor on a device that wouldn't do it.
     if s.away() {
-        let what = match msg { .Toggle | .PlayRow(_) | .PlayList { .. } | .PressMark(_) | .PressComing(_) => "play", .Next | .SkipTo(_) => "next", .Previous => "previous", .Shuffle => "shuffle", .NextRepeat => "repeat", .Scrub(_) | .ScrubEnd | .SingFrom(_) => "seek", .QueueSong(_) | .QueueMany | .QueueAgain(_) => "queue", .Unqueue { .. } | .UnqueueMany => "unqueue", .DragComing { .. } => "reorder", _ => "" }
+        let what = match msg { .Toggle | .PlayRow(_) | .PlayList { .. } | .PressMark(_) | .PressComing(_) => "play", .Next | .SkipTo(_) => "next", .Previous => "previous", .Shuffle => "shuffle", .NextRepeat => "repeat", .Scrub(_) | .ScrubEnd | .StepSeek(_) | .SingFrom(_) => "seek", .QueueSong(_) | .QueueMany | .QueueAgain(_) => "queue", .Unqueue { .. } | .UnqueueMany => "unqueue", .DragComing { .. } => "reorder", _ => "" }
         if what != "" && s.barred_there(what) { return }
     }
     if msg.turns() { s.turned = if s.with_keys() { 0 } else { s.clock } }
@@ -603,6 +603,10 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SlideCancel => s.slide = .None
         .SlideStep(up) => { s.step_slide(up, mut cmds); s.by_key = true }
         .SlideRest(n) => s.slide_rest(n)
+        .StepLine { down, reach } => s.step_line(down, reach, mut cmds)
+        .StepSeek(on) => { s.step_seek(on, mut cmds); s.by_key = true }
+        .SeekRest(n) => s.seek_rest(n)
+        .StepVolume(up) => { s.step_volume(up, mut cmds); s.by_key = true }
         .Autoplay(on) => { if s.kept.clone() is .Some(k) { k.autoplay = on; s.set_kept(k) } }
         .AllowExplicit(on) => { if s.kept.clone() is .Some(k) { k.explicit = on; s.set_kept(k) } }
         .SetRoom(mb) => { if s.kept.clone() is .Some(k) { k.room = mb; s.set_kept(k) } }
@@ -898,10 +902,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PickComing { n, how } => s.pick(n, how, true)
         .PickQueue => { s.pick_all(true); s.by_key = true }
         .PressComing(n) => s.press_coming(n, mut cmds)
-        .StepComing { n, down, reach } => { s.step_row(n, down, reach, true, mut cmds); s.by_key = true }
         .UnqueueMany => s.unqueue_many(s.picked_coming(), mut cmds)
         .ClearPicks => s.clear_picks()
-        .StepRow { row, down, reach } => { s.step_row(row, down, reach, false, mut cmds); s.by_key = true }
         .LikeMany(on) => s.like_many(s.menu.songs.clone(), on)
         .LikeAgain { spots, on } => s.like_many(spots, on)
         .QueueMany => s.queue_many(s.menu.songs.clone())
@@ -964,15 +966,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Shuffle => { s.player.shuffle = !s.player.shuffle; s.presses.shuffle = s.now_ms + BELIEVED_MS; s.ask(.Shuffle(s.player.shuffle)) }
         .NextRepeat => { s.player.repeat = s.player.repeat.next(); s.presses.repeat = s.now_ms + BELIEVED_MS; s.ask(.Repeat(s.player.repeat)) }
-        .Scrub(ms) => s.scrub = .Some(ms)
-        .ScrubEnd => {
-            if s.scrub is .Some(ms) {
-                s.place(ms)
-                s.lyrics.jumped = true
-                s.ask(.Seek(ms))
-            }
-            s.scrub = .None
-        }
+        .Scrub(ms) => s.take_bar(ms)
+        .ScrubEnd => s.end_scrub()
         .ScrubCancel => s.scrub = .None
         .Mute => {
             if s.volume_dead() { return }

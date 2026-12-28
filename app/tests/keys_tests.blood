@@ -1,0 +1,431 @@
+namespace sanguine
+
+/// What the window does after each turn, with what that asks for the keyboard to be on.
+priv fn turned_over(mut s: App, mut w: ui.Scene<Msg>) {
+    let sh = ui.FakeShell {}
+    for _ in 0..3u64 {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+        s.focus = if w.focus_visible() { w.focused() } else { ui.Id.none() }
+        let _ = s.follow_keys(w.focused(), w.focused_row())
+        if std.mem.replace(mut s.refocus, .None) is .Some(id) { w.input_with(mut s, .Focus { id }, show, update_into) }
+    }
+}
+
+priv fn presses(mut s: App, mut w: ui.Scene<Msg>, key: ui.KeyIn, shift: bool = false) {
+    w.input_with(mut s, .Key { key, mods: ui.Mods { shift } }, show, update_into)
+    turned_over(mut s, mut w)
+}
+
+priv fn windowed(mut s: App) -> ui.Scene<Msg> {
+    s.view_w = OPEN_W
+    s.view_h = OPEN_H
+    let w = ui.Scene.open<Msg>(1024, OPEN_W, OPEN_H)
+    turned_over(mut s, mut w)
+    w
+}
+
+/// Whether all of line `n` can be seen, with the line around it.
+priv fn whole(s: App, w: ui.Scene<Msg>, n: u64, area: Area = .Songs) -> bool {
+    let ((top, tall), r) = (s.line_place(area, n), s.room(area, s.view_w, s.view_h))
+    w.focused() == s.line_id(area, n) && w.slab.shown.focus_anchor != ui.NO_NODE && top >= r.at && top + tall <= r.at + r.high
+}
+
+priv fn scrolled(mut s: App, mut w: ui.Scene<Msg>, area: Area) {
+    if area == .Queue { s.roll_to(.Queue, 1_200.0) } else { s.scroll_to(9_000.0) }
+    turned_over(mut s, mut w)
+}
+
+priv fn player() -> ui.Id { ui.key("root").child("player") }
+priv fn seek_id() -> ui.Id { player().child("middle").child("progress").child("seek") }
+priv fn level_id() -> ui.Id { player().child("right").child("volume").child("level") }
+
+test "every list of songs is one stop of Tab, which comes back to the row it left" {
+    let search = answered("song")
+    for (s, area) in [(full_of(.Songs), Area.Songs), (full_of(.Queue), .Queue), (artist(10, 14, 9), .Songs), (move search, .Songs)] {
+        let s = s.clone()
+        let w = windowed(mut s)
+        let (first, second) = (s.line_id(area, 0), s.line_id(area, 1))
+        for _ in 0..80u64 { if w.focused() != first { presses(mut s, mut w, .Tab) } }
+        assert whole(s, w, 0, area)
+        presses(mut s, mut w, .Tab)
+        let after = w.focused()
+        assert after != second && !(s.keyed_line(w.focused_row()) is .Some((a, _)) && a == area)
+        presses(mut s, mut w, .Tab, true)
+        assert w.focused() == first
+        presses(mut s, mut w, .Down)
+        assert w.focused() == second
+        presses(mut s, mut w, .Tab)
+        assert w.focused() == after
+        presses(mut s, mut w, .Tab, true)
+        assert w.focused() == second
+    }
+}
+
+test "the arrow keys go through a long list far past what is drawn, each row whole and without motion" {
+    for area in [Area.Songs, .Queue] {
+        let s = full_of(area)
+        let w = windowed(mut s)
+        w.input_with(mut s, .Focus { id: s.line_id(area, 0) }, show, update_into)
+        turned_over(mut s, mut w)
+        for i in 1..45u64 {
+            presses(mut s, mut w, .Down)
+            assert whole(s, w, i, area) && !w.wants_frame_now()
+        }
+        for i in 0..44u64 { presses(mut s, mut w, .Up); assert whole(s, w, 43 - i, area) }
+        // At the end nothing happens.
+        presses(mut s, mut w, .Up)
+        assert whole(s, w, 0, area) && s.picks.count == 0
+        presses(mut s, mut w, .Down, true)
+        assert s.picks.count == 2 && whole(s, w, 1, area)
+    }
+}
+
+test "a row scrolled out of sight keeps its place for the arrow keys and for Tab" {
+    for area in [Area.Songs, .Queue] {
+        let s = full_of(area)
+        let w = windowed(mut s)
+        w.input_with(mut s, .Focus { id: s.line_id(area, 3) }, show, update_into)
+        turned_over(mut s, mut w)
+        scrolled(mut s, mut w, area)
+        assert w.focused() == s.list_id(area) && !s.line_shows(area, 3)
+        presses(mut s, mut w, .Down)
+        assert whole(s, w, 4, area)
+        // Scrolled back by hand, the row has the keyboard again.
+        scrolled(mut s, mut w, area)
+        if area == .Queue { s.roll_to(.Queue, 0.0) } else { s.scroll_to(0.0) }
+        turned_over(mut s, mut w)
+        assert whole(s, w, 4, area)
+        // Tab goes on past the list, and comes back to what shows.
+        scrolled(mut s, mut w, area)
+        presses(mut s, mut w, .Tab)
+        assert s.keyed_line(w.focused_row()) is .Some((a, n)) && a == area && whole(s, w, n, area)
+    }
+}
+
+test "Left and Right reach the links and the heart of a row, and Up and Down go on from there" {
+    let s = real()
+    let w = windowed(mut s)
+    let cells = row_id(0).child("cells")
+    w.input_with(mut s, .Focus { id: row_id(0) }, show, update_into)
+    turned_over(mut s, mut w)
+    let parts = [cells.child("what").child("song").child("artist"), cells.child("album_cell").child("album"), cells.child("tools").child("like")]
+    for id in parts { presses(mut s, mut w, .Right); assert w.focused() == id }
+    presses(mut s, mut w, .Right)
+    assert w.focused() == parts[2]
+    presses(mut s, mut w, .Left)
+    assert w.focused() == parts[1]
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 1)
+    presses(mut s, mut w, .Right)
+    presses(mut s, mut w, .Tab)
+    assert s.keyed_line(w.focused_row()) is .None
+}
+
+test "a row that was clicked is where Tab leaves the list and comes back" {
+    let s = full_of(.Songs)
+    let w = windowed(mut s)
+    let r = w.rect_of(row_id(2)) ?? ui.Rect.zero()
+    click(mut s, mut w, r.x + r.w / 2.0, r.y + 8.0)
+    turned_over(mut s, mut w)
+    presses(mut s, mut w, .Tab)
+    assert s.keyed_line(w.focused_row()) is .None
+    presses(mut s, mut w, .Tab, true)
+    assert whole(s, w, 2)
+}
+
+test "a row or a heart that was clicked is where the arrow keys go on, also after it was scrolled away" {
+    for area in [Area.Songs, .Queue] {
+        let s = full_of(area)
+        let w = windowed(mut s)
+        let r = w.rect_of(s.line_id(area, 2)) ?? ui.Rect.zero()
+        click(mut s, mut w, r.x + r.w / 2.0, r.y + 8.0)
+        turned_over(mut s, mut w)
+        presses(mut s, mut w, .Down)
+        assert whole(s, w, 3, area)
+        // Another one, as the same would be clicked twice.
+        click(mut s, mut w, r.x + r.w / 2.0, r.y + 8.0 - r.h)
+        turned_over(mut s, mut w)
+        scrolled(mut s, mut w, area)
+        assert !s.line_shows(area, 1)
+        // Scrolled back, a press still has no line around it.
+        if area == .Queue { s.roll_to(.Queue, 0.0) } else { s.scroll_to(0.0) }
+        turned_over(mut s, mut w)
+        assert w.slab.shown.focus_anchor == ui.NO_NODE
+        scrolled(mut s, mut w, area)
+        presses(mut s, mut w, .Down)
+        assert whole(s, w, 2, area)
+    }
+    let s = real()
+    on(mut s, .Open(1))
+    let w = windowed(mut s)
+    let (x, y) = middle(w, row_id(0).child("cells").child("tools").child("like"))
+    click(mut s, mut w, x, y)
+    turned_over(mut s, mut w)
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 1)
+}
+
+test "the keyboard goes back to the list it was in, with another list's row out of sight too" {
+    let s = full_of(.Queue)
+    let w = windowed(mut s)
+    for area in [Area.Queue, .Songs] {
+        w.input_with(mut s, .Focus { id: s.line_id(area, 1) }, show, update_into)
+        turned_over(mut s, mut w)
+        scrolled(mut s, mut w, area)
+        assert w.focused() == s.list_id(area)
+    }
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 2)
+}
+
+test "the row the keyboard was on last in the queue goes with its song, and is forgotten with it" {
+    let s = full_of(.Queue)
+    let last = s.coming() - 1
+    s.keep_line(.Queue, last)
+    let uri = s.up_next[last].song.uri.clone()
+    on(mut s, .PickComing { n: 0, how: .Alone })
+    s.keep_line(.Queue, last)
+    on(mut s, .Unqueue { n: 0, uri: s.up_next[0].song.uri.clone(), uid: s.up_next[0].uid.clone(), by_key: false })
+    assert s.kept_line(.Queue) is .Some(n) && n == last - 1 && s.up_next[n].song.uri == uri
+    s.move_coming(last - 1, 3)
+    assert s.kept_line(.Queue) == .Some(3) && s.up_next[3].song.uri == uri
+    on(mut s, .Unqueue { n: 3, uri, uid: s.up_next[3].uid.clone(), by_key: false })
+    assert s.kept_line(.Queue) is .None
+}
+
+test "Down goes on from a link in a search's row, also once that is out of sight" {
+    let s = answered("song")
+    let w = windowed(mut s)
+    let artist = s.line_id(.Songs, 0).child("cells").child("what").child("song").child("artist")
+    w.input_with(mut s, .Focus { id: artist }, show, update_into)
+    turned_over(mut s, mut w)
+    s.scroll_to(9_000.0)
+    turned_over(mut s, mut w)
+    assert !s.line_shows(.Songs, 0)
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 1)
+}
+
+test "a key held on the song's bar while the next song starts doesn't move that one" {
+    let s = real()
+    s.now_ms = 1_000_000
+    s.heard(sanguine.player.Player { position_ms: 60_000, at_ms: 1_000_000, ..playing("a", .Playing) })
+    for _ in 0..3u64 { s.now_ms += 30; on(mut s, .StepSeek(true)) }
+    assert s.scrub is .Some(_)
+    s.asks = []
+    s.heard(sanguine.player.Player { at_ms: s.now_ms, ..playing("b", .Playing) })
+    assert s.scrubbed() is .None
+    s.now_ms += 300
+    on(mut s, .SeekRest(s.keys.seek_steps))
+    assert s.scrub is .None && [a.clone() for a in wants(s) if a is .Seek(_)].len() == 0
+}
+
+test "the song's bar goes 5 seconds with a press at once, and presses close together are asked for once they stop" {
+    let s = real()
+    s.now_ms = 1_000_000
+    s.heard(sanguine.player.Player { position_ms: 60_000, at_ms: 1_000_000, ..playing("a", .Paused) })
+    let whole = s.player.track.duration_ms
+    let from = s.player.position_at(s.now_ms)
+    let w = windowed(mut s)
+    for _ in 0..80u64 { if w.focused() != seek_id() { presses(mut s, mut w, .Tab) } }
+    assert w.focused() == seek_id() && w.slab.shown.focus_anchor != ui.NO_NODE
+    s.asks = []
+    presses(mut s, mut w, .Right)
+    assert wants(s) == [sanguine.player.Ask.Seek(from + 5_000)] && s.scrub is .None && s.player.position_at(s.now_ms) == from + 5_000
+    for _ in 0..4u64 { s.now_ms += 30; presses(mut s, mut w, .Right) }
+    assert wants(s).len() == 1 && s.scrub == .Some(from + 25_000)
+    on(mut s, .SeekRest(s.keys.seek_steps - 1))
+    assert wants(s).len() == 1
+    s.now_ms += 300
+    on(mut s, .SeekRest(s.keys.seek_steps))
+    assert wants(s) == [sanguine.player.Ask.Seek(from + 5_000), .Seek(from + 25_000)] && s.scrub is .None
+    // It stops at both ends.
+    for _ in 0..100u64 { presses(mut s, mut w, .Left) }
+    assert s.scrub == .Some(0)
+    for _ in 0..200u64 { presses(mut s, mut w, .Up) }
+    assert s.scrub == .Some(whole)
+}
+
+test "the volume's bar goes 5 with a press, from end to end, and the shortcuts stay" {
+    let s = real()
+    s.heard(playing("a", .Playing))
+    s.player.volume = 92
+    let w = windowed(mut s)
+    for _ in 0..80u64 { if w.focused() != level_id() { presses(mut s, mut w, .Tab) } }
+    assert w.focused() == level_id() && w.slab.shown.focus_anchor != ui.NO_NODE
+    s.asks = []
+    for key in [ui.KeyIn.Up, .Right, .Right] { presses(mut s, mut w, key) }
+    assert s.player.volume == 100 && wants(s) == [sanguine.player.Ask.Volume(97), .Volume(100)]
+    for _ in 0..25u64 { presses(mut s, mut w, .Down) }
+    assert s.player.volume == 0
+    presses(mut s, mut w, .Right)
+    assert s.player.volume == 5
+    for id in [level_id(), seek_id(), row_id(0)] {
+        w.input_with(mut s, .Focus { id }, show, update_into)
+        turned_over(mut s, mut w)
+        s.asks = []
+        w.input_with(mut s, .Key { key: .Right, mods: ui.Mods { cmd: true } }, show, update_into)
+        w.input_with(mut s, .Key { key: .Space }, show, update_into)
+        assert wants(s).len() == 2 && wants(s)[0] == sanguine.player.Ask.Next
+    }
+}
+
+/// Whether the line around the focus is closed: it lies in what cuts it off, also where that has a round corner. Answers where it is too.
+priv fn closed(w: ui.Scene<Msg>) -> (bool, ui.Rect) {
+    let shown = w.slab.shown
+    let i = shown.focus_anchor.to_u64()
+    let (at, clip, far, st) = (shown.presented[i], shown.clip[i], shown.clip_radii_at(i), shown.style_at(i))
+    let r = st.radius
+    let (ring, corners) = ui.engine.focus_line_around(at, [r, r, r, r], st.focus_gap + 1.0, clip, far)
+    if ui.engine.is_no_clip(clip) { return (true, ring) }
+    let ok = ring.x >= clip.x && ring.y >= clip.y && ring.right() <= clip.right() && ring.bottom() <= clip.bottom()
+    for k in 0..4u64 {
+        let (own, big) = (corners[k], far[k])
+        if big <= 0.0 { continue }
+        let dx = big - own - (if k == 0 || k == 3 { ring.x - clip.x } else { clip.right() - ring.right() })
+        let dy = big - own - (if k < 2 { ring.y - clip.y } else { clip.bottom() - ring.bottom() })
+        let (x, y) = (std.f32.max(dx, 0.0), std.f32.max(dy, 0.0))
+        // The arc of the line lies within the arc that cuts, or is so round that it doesn't come near.
+        if own < big && std.f32.sqrt(x * x + y * y) + own > big + 0.01 { ok = false }
+    }
+    (ok, ring)
+}
+
+test "the line around a row is closed everywhere in every list, also over a page's round corners" {
+    for (s, area) in [(full_of(.Songs), Area.Songs), (full_of(.Queue), .Queue), (artist(10, 14, 9), .Songs), (answered("song"), .Songs)] {
+        let s = s.clone()
+        let w = windowed(mut s)
+        w.input_with(mut s, .Focus { id: s.line_id(area, 0) }, show, update_into)
+        turned_over(mut s, mut w)
+        assert closed(w).0
+        for _ in 0..std.num.min(s.line_count(area), 20) { presses(mut s, mut w, .Down); assert closed(w).0 }
+    }
+    // The end of a list, with room under its last row.
+    let s = library(["a"])
+    let few: Vec<sanguine.library.Song> = [sanguine.library.Song.new("u$i", "Song $i", "Ann", "Album", 200_000) for i in 0..20u64]
+    s.add_songs("liked", "", few, true, true)
+    at_liked(mut s)
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: row_id(0) }, show, update_into)
+    turned_over(mut s, mut w)
+    for _ in 0..25u64 { presses(mut s, mut w, .Down) }
+    assert w.focused() == row_id(19) && closed(w).0
+}
+
+test "the line around a bar is clear of the play button, the times and the speaker, and as far from the bar on all sides" {
+    for (width, height) in [(OPEN_W, OPEN_H), (LEAST_W, LEAST_H)] {
+        let s = real()
+        s.heard(playing("a", .Playing))
+        s.view_w = width
+        s.view_h = height
+        let w = ui.Scene.open<Msg>(1024, width, height)
+        turned_over(mut s, mut w)
+        let progress = player().child("middle").child("progress")
+        let near: Vec<ui.Id> = [player().child("middle").child("controls").child("toggle"), progress.child("at"), progress.child("total")]
+        for id in [seek_id(), level_id()] {
+            w.input_with(mut s, .Focus { id }, show, update_into)
+            turned_over(mut s, mut w)
+            let (_, ring) = closed(w)
+            let .Some(track) = w.rect_of(id.child("track")) else { assert false; return }
+            assert ring == track.inset(-5.0) && ring.right() <= width
+            for other in near {
+                let o = w.rect_of(other) ?? ui.Rect.zero()
+                assert o.w > 0.0 && (ring.y - o.bottom() >= 5.0 || ring.x - o.right() >= 5.0 || o.x - ring.right() >= 5.0)
+            }
+        }
+        // The speaker's icon is in the middle of its button.
+        let speaker = w.rect_of(player().child("right").child("volume").child("mute")) ?? ui.Rect.zero()
+        assert closed(w).1.x - (speaker.right() - (BUTTON - ICON) / 2.0) >= 3.0
+    }
+}
+
+test "the line around a round button stays round in the corner of a dialog or of the queue" {
+    let settings = real()
+    on(mut settings, .OpenSettings)
+    let queue = full_of(.Queue)
+    for s in [settings, queue] {
+        let s = s.clone()
+        let w = windowed(mut s)
+        let seen: u64 = 0
+        for bits in [t.owner.key for t in w.routing.displayed.tabs] {
+            let id = ui.Id { bits }
+            if w.a11y_name(id) != "Close" { continue }
+            seen += 1
+            w.input_with(mut s, .Focus { id }, show, update_into)
+            turned_over(mut s, mut w)
+            let i = w.slab.shown.focus_anchor.to_u64()
+            let at = w.slab.shown.presented[i]
+            let half = at.w / 2.0
+            let (ring, corners) = ui.engine.focus_line_around(at, [half, half, half, half], 2.0, w.slab.shown.clip[i], w.slab.shown.clip_radii_at(i))
+            for r in corners { assert r == ring.w / 2.0 }
+        }
+        assert seen == 1
+    }
+}
+
+test "keys at rest on the song's bar are heard with the mouse down elsewhere, and a hand on the bar takes over" {
+    let s = real()
+    s.now_ms = 1_000_000
+    s.heard(sanguine.player.Player { position_ms: 60_000, at_ms: 1_000_000, ..playing("a", .Paused) })
+    for _ in 0..3u64 { s.now_ms += 30; on(mut s, .StepSeek(true)) }
+    s.held = true
+    s.asks = []
+    on(mut s, .SeekRest(s.keys.seek_steps))
+    assert wants(s) == [sanguine.player.Ask.Seek(75_000)] && s.scrub is .None
+    s.held = false
+    for _ in 0..3u64 { s.now_ms += 30; on(mut s, .StepSeek(true)) }
+    let last = s.keys.seek_steps
+    assert (s.scrub is .Some(_)) && !s.hands_full()
+    s.asks = []
+    on(mut s, .Scrub(10_000))
+    on(mut s, .SeekRest(last))
+    assert wants(s).len() == 0 && s.scrubbed() == .Some(10_000) && s.hands_full()
+    on(mut s, .ScrubEnd)
+    assert wants(s) == [sanguine.player.Ask.Seek(10_000)]
+}
+
+test "the queue's row is still known after its songs changed while it was shut" {
+    let s = full_of(.Queue)
+    s.keep_line(.Queue, 5)
+    let uri = s.up_next[5].song.uri.clone()
+    on(mut s, .ToggleQueue)
+    on(mut s, .Unqueue { n: 0, uri: s.up_next[0].song.uri.clone(), uid: s.up_next[0].uid.clone(), by_key: false })
+    on(mut s, .ToggleQueue)
+    assert s.kept_line(.Queue) == .Some(4) && s.up_next[4].song.uri == uri
+}
+
+test "keys that come before the window has finished its turn act on where the ones before them went" {
+    for area in [Area.Songs, .Queue] {
+        let s = full_of(area)
+        let w = windowed(mut s)
+        w.input_with(mut s, .Focus { id: s.line_id(area, 0) }, show, update_into)
+        turned_over(mut s, mut w)
+        for _ in 0..20u64 { w.input_with(mut s, .Key { key: .Down }, show, update_into) }
+        turned_over(mut s, mut w)
+        assert whole(s, w, 20, area)
+        // Out of the list, where Down has nothing to do.
+        w.input_with(mut s, .Key { key: .Tab }, show, update_into)
+        let after = w.focused()
+        w.input_with(mut s, .Key { key: .Down }, show, update_into)
+        assert w.focused() == after
+        // And into it again.
+        w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift: true } }, show, update_into)
+        w.input_with(mut s, .Key { key: .Down }, show, update_into)
+        turned_over(mut s, mut w)
+        assert whole(s, w, 21, area)
+    }
+}
+
+test "a press on the room under a short list brings no line back to the row the keyboard was on" {
+    let s = real()
+    let w = windowed(mut s)
+    w.input_with(mut s, .Focus { id: row_id(0) }, show, update_into)
+    turned_over(mut s, mut w)
+    let r = w.rect_of(s.list_id(.Songs)) ?? ui.Rect.zero()
+    click(mut s, mut w, r.x + r.w / 2.0, r.bottom() - 20.0)
+    turned_over(mut s, mut w)
+    assert w.focused() == s.list_id(.Songs) && w.slab.shown.focus_anchor == ui.NO_NODE
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 1)
+}

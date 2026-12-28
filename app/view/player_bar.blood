@@ -113,11 +113,12 @@ fn seed_of(uri: str) -> u64 {
 
 fn progress(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
     let total = s.player.track.duration_ms
-    let at = s.scrub ?? s.player.position_at(s.now_ms)
+    let at = s.scrubbed() ?? s.player.position_at(s.now_ms)
     let ratio: f32 = if total > 0 { at.to_f32() / total.to_f32() } else { 0.0 }
     v.row("progress", ui.Box { w: .Hug, gap: CLOCK_GAP, align: .Center }) { mut v =>
         v.text_box("at", sanguine.player.clock_text(at), .Fixed { pt: CLOCK_W }, .Hug, k.hint_right)
         song_bar(mut v, s, k, ratio, width)
+        if total > 0 { bar_keys(mut v) { on => .StepSeek(on) } }
         v.on_drag { ev =>
             if ev.kind is .Cancel { return .Some(.ScrubCancel) }
             if total == 0 { return .None }
@@ -136,12 +137,13 @@ fn progress(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
 fn song_bar(mut v: ui.View<Msg>, s: App, k: Look, ratio: f32, width: f32) {
     let (ink, end) = (k.c.primary, TRACK / 2.0)
     let long = s.player.track.duration_ms * 1_000_000
-    let runs = s.scrub is .None && (s.player.status is .Playing) && long > 0 && s.clock_ahead != 0 && !s.frame.unseen
+    let runs = s.scrubbed() is .None && (s.player.status is .Playing) && long > 0 && s.clock_ahead != 0 && !s.frame.unseen
     let drift = if runs {
         ui.canvas.Drift.Run { from_ns: (s.player.at_ms * 1_000_000).saturating_sub(s.clock_ahead), span_ns: long, start: s.player.position_ms.to_f32() / s.player.track.duration_ms.to_f32() }
     } else { ui.canvas.Drift.Still }
+    let at = v.scope_id().child("seek")
     v.row("seek", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: BAR_HIGH }, align: .Center }) { mut v =>
-        v.stack("track", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: TRACK } }) { mut v =>
+        v.stack("track", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: TRACK }, style: v.style(ui.Style { corners: .Capsule, focus_for: at, focus_gap: BAR_RING }) }) { mut v =>
             v.rect("all", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(k.c.muted), corners: .Capsule }) })
             v.canvas("done", ui.Size { w: width, h: TRACK }) { mut c, _ =>
                 if ratio <= 0.0 { return }
@@ -152,12 +154,20 @@ fn song_bar(mut v: ui.View<Msg>, s: App, k: Look, ratio: f32, width: f32) {
     v.describe_u64(0, (ui.clamp01(ratio) * 100.0).to_u64())
 }
 
+/// The arrow keys on the bar just drawn: Right and Up for more, Left and Down for less.
+fn bar_keys(mut v: ui.View<Msg>, does: |bool| -> Msg) {
+    for (key, more) in [(ui.KeyIn.Right, true), (ui.KeyIn.Up, true), (ui.KeyIn.Left, false), (ui.KeyIn.Down, false)] { v.on_key(key, ui.Mods {}, does(more)) }
+}
+
 /// The height in which a bar can be taken hold of.
 const BAR_HIGH: f32 = 21.0
 
+/// How far from its track the line around a bar with the keyboard is, on all sides. It stays clear of the play button over it.
+const BAR_RING: f32 = 4.0
+
 /// A slim track inside a tall, easy-to-hit row, filled with `ink` as far as `ratio`. The caller attaches the drag handler.
 fn bar(mut v: ui.View<Msg>, k: Look, key: str, ratio: f32, width: f32, ink: ui.Color) {
-    let track = v.style(ui.Style { bg: .Some(k.c.muted), corners: .Capsule, clip_children: true })
+    let track = v.style(ui.Style { bg: .Some(k.c.muted), corners: .Capsule, clip_children: true, focus_for: v.scope_id().child(key), focus_gap: BAR_RING })
     let fill = v.style(ui.Style { bg: .Some(ink), corners: .Capsule })
     v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: BAR_HIGH }, align: .Center }) { mut v =>
         v.row("track", ui.Box { h: .Fixed { pt: TRACK }, style: track }) { mut v =>
@@ -215,6 +225,7 @@ fn volume(mut v: ui.View<Msg>, s: App, k: Look, width: f32, gap: f32) {
         turning_button(mut v, "mute", k.icon, .Muted, hushed, BUTTON, k.c.foreground, .Mute)
         v.describe(0, if quiet { "Unmute" } else { "Mute" })
         bar(mut v, k, "level", s.player.volume.to_f32() / 100.0, width, k.c.primary)
+        bar_keys(mut v) { up => .StepVolume(up) }
         v.on_drag { ev =>
             let next = (ev.ratio_x() * 100.0).to_u64()
             if (ev.kind is .Cancel) || next == s.player.volume { .None } else { .Some(.Volume(next)) }
