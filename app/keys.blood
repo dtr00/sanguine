@@ -55,14 +55,11 @@ fn App.line_place(s: App, area: Area, n: u64) -> (f32, f32) {
 /// The page the list `area` is on. The queue is the same beside all of them.
 fn App.line_page(s: App, area: Area) -> str { if area == .Songs { "${s.open_id()} ${s.query} ${s.hits.chip}" } else { "" } }
 
-/// The line of `area` the keyboard was on last, where it is now, while that list is still there.
+/// The line of `area` the keyboard was on last, while that list is still there.
 fn App.kept_line(s: App, area: Area) -> Option<u64> {
     for line in s.keys.lines {
         if line.area != area || line.page != s.line_page(area) { continue }
-        let count = s.line_count(area)
-        if line.n < count && s.line_id(area, line.n) == line.id { return .Some(line.n) }
-        // A song coming up is known by its own name, and may be at another place.
-        for n in 0..count { if s.line_id(area, n) == line.id { return .Some(n) } }
+        if line.n < s.line_count(area) && s.line_id(area, line.n) == line.id { return .Some(line.n) }
     }
     .None
 }
@@ -72,6 +69,19 @@ fn App.keep_line(mut s: App, area: Area, n: u64) {
     s.keys.row = line.id
     s.keys.lines.retain { l => l.area != area }
     s.keys.lines.push(line)
+}
+
+/// Has the line the keyboard was on last go with what is in it, after line `n` of `area` came to be line `now[n]`.
+fn App.follow_line(mut s: App, area: Area, now: Vec<u64>) {
+    let lines = std.mem.take(mut s.keys.lines)
+    for line in lines {
+        if line.area != area { s.keys.lines.push(line.clone()); continue }
+        let to = if line.n < now.len() { now[line.n] } else { NO_ROW }
+        if to >= s.line_count(area) { continue }
+        let id = s.line_id(area, to)
+        if s.keys.row == line.id { s.keys.row = id }
+        s.keys.lines.push(KeptLine { n: to, id, ..line.clone() })
+    }
 }
 
 /// Where Tab comes into the list.

@@ -168,6 +168,47 @@ test "a row or a heart that was clicked is where the arrow keys go on, also afte
     assert whole(s, w, 1)
 }
 
+test "the keyboard goes back to the list it was in, with another list's row out of sight too" {
+    let s = full_of(.Queue)
+    let w = windowed(mut s)
+    for area in [Area.Queue, .Songs] {
+        w.input_with(mut s, .Focus { id: s.line_id(area, 1) }, show, update_into)
+        turned_over(mut s, mut w)
+        scrolled(mut s, mut w, area)
+        assert w.focused() == s.list_id(area)
+    }
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 2)
+}
+
+test "the row the keyboard was on last in the queue goes with its song, and is forgotten with it" {
+    let s = full_of(.Queue)
+    let last = s.coming() - 1
+    s.keep_line(.Queue, last)
+    let uri = s.up_next[last].song.uri.clone()
+    on(mut s, .PickComing { n: 0, how: .Alone })
+    s.keep_line(.Queue, last)
+    on(mut s, .Unqueue { n: 0, uri: s.up_next[0].song.uri.clone(), uid: s.up_next[0].uid.clone(), by_key: false })
+    assert s.kept_line(.Queue) is .Some(n) && n == last - 1 && s.up_next[n].song.uri == uri
+    s.move_coming(last - 1, 3)
+    assert s.kept_line(.Queue) == .Some(3) && s.up_next[3].song.uri == uri
+    on(mut s, .Unqueue { n: 3, uri, uid: s.up_next[3].uid.clone(), by_key: false })
+    assert s.kept_line(.Queue) is .None
+}
+
+test "Down goes on from a link in a search's row, also once that is out of sight" {
+    let s = answered("song")
+    let w = windowed(mut s)
+    let artist = s.line_id(.Songs, 0).child("cells").child("what").child("song").child("artist")
+    w.input_with(mut s, .Focus { id: artist }, show, update_into)
+    turned_over(mut s, mut w)
+    s.scroll_to(9_000.0)
+    turned_over(mut s, mut w)
+    assert !s.line_shows(.Songs, 0)
+    presses(mut s, mut w, .Down)
+    assert whole(s, w, 1)
+}
+
 test "a key held on the song's bar while the next song starts doesn't move that one" {
     let s = real()
     s.now_ms = 1_000_000
