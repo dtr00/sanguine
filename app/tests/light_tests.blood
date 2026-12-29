@@ -1,6 +1,8 @@
 /// The light a cover throws on its page: how bright it may be, where it ends, and when it changes.
 namespace sanguine
 
+priv fn shade_at(pixels: [u8], i: u64, dark: bool) -> [f32; 3] { shade_on(pixels, i, sanguine.theme.colors(dark).background) }
+
 /// Covers that are hard on it, by the name `painted` has for them.
 priv const HARD: [str; 8] = ["white", "black", "yellow", "blue", "clash", "halves", "liked", "soft"];
 

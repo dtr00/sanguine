@@ -1,0 +1,26 @@
+/* @name Dusk
+   @author Sanguine
+   Everything floats over a picture of an evening, soft and round. */
+
+:root {
+  --background: #1d1530;
+  --foreground: #fdeef4;
+  --muted-foreground: #d3bfdc;
+  --primary: #ff8fa3;
+  --primary-foreground: #2a1026;
+  --sidebar: #1a1230;
+  --radius: 14px;
+  --glass: rgb(24 16 44 / 84%);
+}
+
+.window { background-image: url("dusk.png"); }
+.page, .queue { background: var(--glass); border-color: rgb(255 255 255 / 5%); border-radius: 22px; }
+.page-light { display: none; }
+.song-header-bar { background: rgb(255 255 255 / 1%); }
+.song-line { opacity: 0.35; }
+.song-row.playing { background: rgb(255 143 163 / 7%); }
+.playlist-row, .home-row { border-radius: 16px; }
+.playlist-cover { border-radius: 19px; }
+.page-cover { border-radius: 24px; }
+.search { background: rgb(24 16 44 / 70%); border-color: rgb(255 255 255 / 6%); border-radius: 16px; }
+.play-pause { box-shadow: 0 4px 18px rgb(0 0 0 / 45%); }

@@ -1,0 +1,35 @@
+/* @name Newsprint
+   @author Sanguine
+   Paper and ink: square, flat and quiet, with one red. */
+
+:root {
+  --background: #f4efe4;
+  --foreground: #1c1a17;
+  --primary: #b3261e;
+  --primary-foreground: #fffaf0;
+  --sidebar: #e9e2d2;
+  --card: #faf6ec;
+  --radius: 0px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1b1916;
+    --foreground: #ece4d3;
+    --primary: #e2584d;
+    --primary-foreground: #1b1916;
+    --sidebar: #131210;
+    --card: #211e1a;
+  }
+}
+
+.page { border-width: 0; }
+.sidebar { background: var(--sidebar); }
+.sidebar::before { content: "THE DAILY LISTEN"; color: var(--primary); font-size: 11px; font-weight: 600; }
+.page-light { display: none; }
+.page-title { font-size: 30px; }
+.cover { border-radius: 0; }
+.icon-button, .play-pause { border-radius: 0; }
+.play-button { border-radius: 0; }
+.song-row.playing { background: color-mix(in srgb, var(--primary) 12%, var(--background)); }
+.song-header-bar { background: transparent; }

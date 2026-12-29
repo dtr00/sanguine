@@ -1,0 +1,35 @@
+/// The box around the part of the window under the pointer, with its name and what can be done with it.
+namespace sanguine
+
+const INSPECT_W: f32 = 245.0
+const INSPECT_H: f32 = 119.0
+
+fn inspector(mut v: ui.View<Msg>, s: App, k: Look) {
+    let .Some(it) = s.inspected else { return }
+    let c = sanguine.theme.colors(true)
+    let plain = look(mut v, true, s.inter)
+    let box = v.style(ui.Style { bg: .Some(c.primary.with_alpha(0.1)), border_w: 2.0, border: .Some(c.primary), overlay: true, blocks_input: false })
+    let card = v.style(ui.Style { pad: ui.Insets { left: 13.0, top: 11.0, right: 13.0, bottom: 13.0 }, ..v.lookup_style(plain.name_tag) })
+    let name = v.style(ui.Style { color: .Some(c.primary_text), font: ui.Font.sized(TEXT, ui.FACE_MONO) })
+    // Under the part, or over it where there is no room.
+    let below = it.at.y + it.at.h + 7.0
+    let top = std.f32.max(if below + INSPECT_H < v.height() { below } else { it.at.y - INSPECT_H - 7.0 }, 7.0)
+    let left = std.f32.clamp(it.at.x, 7.0, std.f32.max(v.width() - INSPECT_W - 7.0, 7.0))
+    v.stack("inspector", ui.Box { h: .Fixed { pt: 0.0 } }) { mut v =>
+        v.row("part", ui.Box { pad: ui.Insets { left: std.f32.round(it.at.x), top: std.f32.round(it.at.y), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("box", ui.Box { w: .Fixed { pt: std.f32.round(it.at.w) }, h: .Fixed { pt: std.f32.round(it.at.h) }, style: box })
+        }
+        v.row("place", ui.Box { pad: ui.Insets { left: std.f32.round(left), top: std.f32.round(top), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("card", ui.Box { w: .Fixed { pt: INSPECT_W }, h: .Fixed { pt: INSPECT_H }, style: card }) { mut v =>
+                v.text_box("name", it.name, .Fill, .Fixed { pt: ONE_LINE }, name)
+                v.text_box("within", "In ${it.within}", .Fill, .Fixed { pt: ONE_LINE }, plain.quiet)
+                v.text_box("size", "${std.f32.round(it.at.w).to_u64()} × ${std.f32.round(it.at.h).to_u64()} px", .Fill, .Fixed { pt: ONE_LINE }, plain.quiet)
+                v.spacer("gap", .Fill, .Fill)
+                v.row("does", ui.Box { gap: 7.0 }) { mut v =>
+                    word_button(mut v, "edit", "Change", BUTTON, plain.primary, .Wake)
+                    word_button(mut v, "copy", "Copy name", BUTTON, plain.outline, .Wake)
+                }
+            }
+        }
+    }
+}

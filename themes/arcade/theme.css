@@ -1,0 +1,29 @@
+/* @name Arcade
+   @author Sanguine
+   A terminal from 1987: green on black, one size of letter, lines around everything. */
+
+:root {
+  --background: #020a05;
+  --foreground: #7dffa8;
+  --muted-foreground: #3fae69;
+  --primary: #ffd400;
+  --primary-foreground: #020a05;
+  --sidebar: #000000;
+  --border: #1d6b3a;
+  --input: #1d6b3a;
+  --radius: 0px;
+  --font: monospace;
+}
+
+.page, .queue { border: 2px solid var(--primary); }
+.sidebar { background: #010502; }
+.sidebar::before { content: "> LIBRARY_"; color: var(--primary); }
+.library-heading { color: transparent; }
+.page-light { display: none; }
+.icon-button, .play-pause, .play-button { border-radius: 0; }
+.playlist-row { border: 1px solid #0f3a20; }
+.playlist-row:hover { background: #0c3a1e; border-color: var(--primary); }
+.song-row.playing { background: #2b2500; }
+.song-row.playing .song-title { color: var(--primary); }
+.cover { opacity: 0.8; }
+.player-bar { background: linear-gradient(to bottom, #04140a, #000000); }

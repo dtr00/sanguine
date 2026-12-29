@@ -83,7 +83,7 @@ const LIST_END: f32 = 13.0;
 fn App.max_scroll(s: App) -> f32 { s.room(.Songs, s.view_w, s.view_h).most() }
 
 pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
-    let k = look(mut v, s.dark, s.inter)
+    let k = look_in(mut v, if s.at_login() { sanguine.theme.colors(s.dark) } else { s.colors() }, s.dark, s.inter, if s.skin is .Some(skin) { skin.face } else { .None })
     let root = v.style(ui.Style { bg: .Some(k.c.sidebar) })
     v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
         if s.at_login() { login_screen(mut v, s, k); return }
@@ -115,7 +115,8 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         zoom_keys(mut v)
         // First, to start from the corner of the window. It is drawn over the rest all the same.
         toasts(mut v, s, k)
-        let setting = settings_dialog(mut v, s, k)
+        inspector(mut v, s, k)
+        let setting = settings_dialog(mut v, s, if s.skin is .Some(_) { look_in(mut v, s.settings_colors(), s.dark, s.inter, .None) } else { k })
         // Over the settings, for the lists in them.
         menus(mut v, s, k)
         let naming = new_playlist(mut v, s, k)
@@ -134,6 +135,7 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         }
         player_bar(mut v, s, k)
     }
+    if s.skin is .Some(skin) { dress(mut v, skin, k.strong_on) }
 }
 
 /// The keys that zoom, for the window and for a dialog over it. A `=` is a `+` without Shift, and on some
@@ -218,9 +220,9 @@ fn tile(mut v: ui.View<Msg>, key: str, seed: u64, size: f32, radius: f32) {
 }
 
 /// The place of a picture on its way: grey, with a little of the colour its tile would have.
-fn quiet_tile(mut v: ui.View<Msg>, key: str, dark: bool, seed: u64, size: f32, radius: f32) {
+fn quiet_tile(mut v: ui.View<Msg>, key: str, muted: ui.Color, seed: u64, size: f32, radius: f32) {
     let t = sanguine.theme.tile(seed)
-    let bg = sanguine.theme.tint(sanguine.theme.colors(dark).muted, sanguine.theme.tint(t.from, t.to, 0.5), 0.15)
+    let bg = sanguine.theme.tint(muted, sanguine.theme.tint(t.from, t.to, 0.5), 0.15)
     v.rect(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(bg), radius }) })
 }
 
@@ -237,14 +239,14 @@ fn picture(mut v: ui.View<Msg>, key: str, s: App, url: str, seed: u64, size: f32
     let late = url == "" || s.far.contains(url)
     let shown = if fades && late { v.spring("$key $url", if found is .None { 0.0 } else { 1.0 }, ui.motion.SWIFT) } else { 1.0 }
     match found {
-        .None => if late && (url == "" || s.gone.contains(url)) { tile(mut v, key, seed, size, radius) } else if late { quiet_tile(mut v, key, s.dark, seed, size, radius) } else {
-            v.rect(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(sanguine.theme.colors(s.dark).muted), radius }) })
+        .None => if late && (url == "" || s.gone.contains(url)) { tile(mut v, key, seed, size, radius) } else if late { quiet_tile(mut v, key, s.colors().muted, seed, size, radius) } else {
+            v.rect(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(s.colors().muted), radius }) })
         }
         .Some(id) => {
             let st = v.style(ui.Style { radius, clip_children: true })
             v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: st }) { mut v =>
                 // Gone once the cover hides it, or it would show around the rounded corners.
-                if shown < 0.98 { quiet_tile(mut v, "tile", s.dark, seed, size, radius) }
+                if shown < 0.98 { quiet_tile(mut v, "tile", s.colors().muted, seed, size, radius) }
                 v.image_styled("img", ui.Size { w: size, h: size }, id, v.style(ui.Style { opacity: shown }))
             }
         }

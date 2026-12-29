@@ -5,6 +5,7 @@ fn page(mut v: ui.View<Msg>, s: App, k: Look) {
     let narrow = s.page_narrow(v.width())
     let width = s.page_width(v.width())
     v.col("page", ui.Box { h: .Fill, style: k.page }) { mut v =>
+        adds(mut v, s, k, "page", false)
         if s.lyrics.open { lyrics_page(mut v, s, k); return }
         if s.query != "" { chips_bar(mut v, s, k) }
         match s.showing() { .Home => { home_page(mut v, s, k); return }, .Artist => { artist_page(mut v, s, k); return }, .Found => { found_page(mut v, s, k); return }, .Songs => () }

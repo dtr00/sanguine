@@ -1,0 +1,74 @@
+namespace sanguine
+
+priv fn css_of(text: str, dark: bool = true) -> Skin { Skin.from_sheet(sanguine.css.read(text), dark) }
+
+test "colors are read as CSS writes them" {
+    let same: Vec<(str, u32)> = [("#e11d48", 0xe11d48), ("#F00", 0xff0000), ("rgb(225, 29, 72)", 0xe11d48), ("rgb(225 29 72)", 0xe11d48), ("hsl(0 100% 50%)", 0xff0000), ("hsl(120deg, 100%, 25%)", 0x008000), ("White", 0xffffff)]
+    for (text, rgb) in same { assert sanguine.css.color(text) == .Some(ui.Color.from_rgb(rgb, 1.0)) }
+    assert sanguine.css.color("#00000080") is .Some(half) && std.f32.abs(half.a - 0.502) < 0.001
+    assert sanguine.css.color("oklch(70% 0.15 160)") is .Some(_)
+    for bad in ["", "#12", "#ggg", "rgb(1 2)", "rgb()", "hsl(1 2 3)", "reddish", "rgb(1e9 0 0)", "color-mix(in srgb, red)", "color-mix(in srgb, , )", "oklch(a b c)"] { assert sanguine.css.color(bad) is .None }
+}
+
+test "a mistake is named with its line and the rest works" {
+    let k = css_of(":root {\n  --primary: #e11d48;\n  --muted: nothing;\n}\n.sidbar { color: red }\n.sidebar {\n  colour: red;\n  background: #101014;\n  float\n}\n.sidebar { position: fixed }")
+    assert k.colors.primary == ui.Color.from_rgb(0xe11d48, 1.0)
+    assert [p.line for p in k.problems] == [9, 3, 5, 7, 11]
+    assert k.cuts.len() == 1 && k.cuts[0].changes.len() == 1
+}
+
+test "variables stand for others and never go in circles" {
+    let k = css_of(":root { --brand: #123456; --primary: var(--brand); --card: var(--nothing, #ffffff); --a: var(--b); --b: var(--a); --border: var(--a) }")
+    assert k.colors.primary == ui.Color.from_rgb(0x123456, 1.0) && k.colors.card == ui.Color.from_rgb(0xffffff, 1.0)
+    assert k.colors.border == sanguine.theme.colors(true).border && k.problems.len() == 1
+}
+
+test "rules for the light look leave the dark one alone" {
+    let text = "@media (prefers-color-scheme: light) { :root { --primary: #ff0000 } }"
+    assert css_of(text).colors == sanguine.theme.colors(true)
+    assert css_of(text, false).colors.primary == ui.Color.from_rgb(0xff0000, 1.0)
+}
+
+test "a picture comes only from beside the theme" {
+    for bad in ["https://example.com/a.png", "//example.com/a.png", "../a.png", "/etc/a.png", "a/../../b.png", "C:\\a.png", "file:a.png", ".hidden.png", "a.svg", "data:image/png;base64,AA", ""] {
+        let k = css_of(".window { background-image: url(\"$bad\") }")
+        assert k.wants().len() == 0 && k.problems.len() > 0
+    }
+    assert css_of(".window { background-image: url(./dusk.png) }").wants() == ["dusk.png"]
+}
+
+test "broken, huge and hostile files are read to their end" {
+    let many = ""
+    for _ in 0..3_000 { many.push(".sidebar{color:red}") }
+    assert css_of(many).cuts.len() == sanguine.css.MOST_RULES
+    let deep = ""
+    for _ in 0..20_000 { deep.push("{") }
+    let brackets = ".sidebar{color:"
+    for _ in 0..20_000 { brackets.push("var(") }
+    let grows = ":root{--x0:aaaaaaaaaaaaaaaaaaaaaaaa;"
+    for i in 1..30 { grows.push("--x$i:var(--x${i - 1})var(--x${i - 1});") }
+    grows.push("--primary:var(--x29)}")
+    let large = std.text.join([many.clone() for _ in 0..6], "")
+    for text in [deep, brackets, grows, large, "", "}", "{", "/*", "/* /", "\"", ".a{b:\"", "@", "@media", "@media x{", ":root{", ".sidebar:hover", "☃{☃:☃}", ".sidebar{color:☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃☃}", "\\", ".sidebar{\\", ",,,{}", "> > >{a:b}"] {
+        assert css_of(text).problems.len() <= sanguine.css.MOST_PROBLEMS
+    }
+    // Every start of a real one.
+    let whole = "/* a */ :root { --primary: rgb(1 2 3 / 50%) } @media (prefers-color-scheme: dark) { .sidebar .cover:hover, .page::before { content: \"é\"; background: linear-gradient(to right, red, #fff) } }"
+    for i in 0..whole.len() { if whole.is_char_boundary(i) { let _ = css_of(whole[0..i].clone()) } }
+}
+
+test "a rule changes the parts it names in the window" {
+    let s = sanguine.dev.made_up.app()
+    s.frame.drawn_by_app = true
+    s.skin = .Some(css_of(".sidebar { width: 200px } .song-row { height: 40px } .settings { color: red }"))
+    let w = ui.Scene.open<Msg>(512, OPEN_W, OPEN_H)
+    s.view_w = OPEN_W
+    s.view_h = OPEN_H
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    let wide = false
+    let rows: u64 = 0
+    for i in 0..w.slab.laid.target.len() { let r = w.slab.laid.target[i]; if r.w == 200.0 { wide = true }; if r.h == 40.0 { rows += 1 } }
+    assert wide && rows > 5
+    assert s.skin is .Some(k) && k.problems.len() == 1
+}

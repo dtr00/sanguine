@@ -50,7 +50,17 @@ pub const TONES_BYTES: u64 = TONES_W * TONES_H * 3;
 /// The size of the light, of the picture it comes from, and the look it is for. With `cut` its page begins at the wall, which cuts
 /// it off, and it doesn't fade there.
 @derive(Copy, Eq)
-pub struct LightShape { pub wide: f32, pub tall: f32, pub art: f32, pub dark: bool, pub cut: bool = false }
+pub struct LightShape { pub wide: f32, pub tall: f32, pub art: f32, pub dark: bool, pub cut: bool = false, pub ground: Option<LightGround> = .None }
+
+/// The colours of the page it is on, where a theme has set them.
+@derive(Copy, Eq)
+pub struct LightGround { pub background: ui.Color, pub foreground: ui.Color, pub muted_foreground: ui.Color }
+
+fn LightShape.page(d: LightShape) -> LightGround {
+    if d.ground is .Some(g) { return g }
+    let c = sanguine.theme.colors(d.dark)
+    LightGround { background: c.background, foreground: c.foreground, muted_foreground: c.muted_foreground }
+}
 
 /// A light on the page: of which picture, when it began to show on the host's clock, or 0 when it was just there, and the
 /// colour under the grey words. One without a picture is the page without light.
@@ -117,7 +127,7 @@ fn weights(u: f32, n: u64, from: f32) -> Vec<f32> {
 pub fn LightShape.pixels(d: LightShape) -> (u64, u64) { (std.num.max(std.f32.round(d.wide / LIGHT_STEP_X).to_u64(), 2), std.num.max(std.f32.round(d.tall / LIGHT_STEP_Y).to_u64(), 2)) }
 
 /// Whether a light made for `d` can be stretched to `other` without that being seen.
-fn LightShape.fits(d: LightShape, other: LightShape) -> bool { d.dark == other.dark && d.cut == other.cut && d.art == other.art && d.tall == other.tall && std.f32.abs(d.wide - other.wide) <= other.wide * 0.01 }
+fn LightShape.fits(d: LightShape, other: LightShape) -> bool { d.dark == other.dark && d.cut == other.cut && d.ground == other.ground && d.art == other.art && d.tall == other.tall && std.f32.abs(d.wide - other.wide) <= other.wide * 0.01 }
 
 /// Adds the colour `rgb` on `page` as a pixel. Whole shades would show as rings once enlarged. So with `fine` it is the
 /// strongest colour that comes to the same with the least opacity, which leaves an error of a fraction of a shade.
@@ -131,9 +141,8 @@ fn put_shade(mut out: Vec<u8>, rgb: [f32; 3], page: [f32], fine: bool) {
     out.push(part.to_u8())
 }
 
-/// The colour that pixel `i` of `pixels` comes to on the page, as shades from 0 to 255.
-fn shade_at(pixels: [u8], i: u64, dark: bool) -> [f32; 3] {
-    let c = sanguine.theme.colors(dark).background
+/// The colour that pixel `i` of `pixels` comes to on a page of colour `c`, as shades from 0 to 255.
+fn shade_on(pixels: [u8], i: u64, c: ui.Color) -> [f32; 3] {
     let part = pixels[i * 4 + 3].to_f32() / 255.0
     let page: [f32; 3] = [std.f32.round(from_linear(c.r)), std.f32.round(from_linear(c.g)), std.f32.round(from_linear(c.b))]
     let out = page
@@ -144,7 +153,7 @@ fn shade_at(pixels: [u8], i: u64, dark: bool) -> [f32; 3] {
 /// The pixels of the light a cover with `tones` throws, with their opacity in them. Where there is none they are clear.
 /// Without `fine` they are whole shades, with the page's colour in them.
 pub fn light_pixels(tones: [u8], d: LightShape, fine: bool) -> Vec<u8> {
-    let look = sanguine.theme.colors(d.dark)
+    let look = d.page()
     let (cols, rows) = d.pixels()
     let (mid, half) = (LIGHT_EDGE + d.art / 2.0, COVER_TOP + d.art / 2.0)
     let part = (d.wide - mid) / LIGHT_REACH
@@ -223,12 +232,15 @@ pub fn light_under(pixels: [u8], d: LightShape) -> ui.Color {
     let (cols, rows) = d.pixels()
     let c = std.num.min(((LIGHT_EDGE + d.art + COVER_GAP + 60.0) / d.wide * cols.to_f32()).to_u64(), cols - 1)
     let r = std.num.min(((GREYS_AT + 20.0) / d.tall * rows.to_f32()).to_u64(), rows - 1)
-    let at = shade_at(pixels, r * cols + c, d.dark)
+    let at = shade_on(pixels, r * cols + c, d.page().background)
     ui.Color { r: to_linear(at[0]), g: to_linear(at[1]), b: to_linear(at[2]), a: 1.0 }
 }
 
 /// How large the light is on the page that is open, with a picture `art` across in a header `tall`.
-fn App.light_shape(s: App, w: f32, tall: f32, art: f32) -> LightShape { LightShape { wide: std.f32.min(s.page_width(w), LIGHT_EDGE + art / 2.0 + LIGHT_REACH), tall, art, dark: s.dark, cut: s.page_sides(w).left == 0.0 } }
+fn App.light_shape(s: App, w: f32, tall: f32, art: f32) -> LightShape { LightShape { wide: std.f32.min(s.page_width(w), LIGHT_EDGE + art / 2.0 + LIGHT_REACH), tall, art, dark: s.dark_page(), ground: s.light_ground(), cut: s.page_sides(w).left == 0.0 } }
+
+fn App.dark_page(s: App) -> bool { if s.skin is .Some(k) { brightness_of(k.colors.background) < 0.18 } else { s.dark } }
+fn App.light_ground(s: App) -> Option<LightGround> { if s.skin is .Some(k) { .Some(LightGround { background: k.colors.background, foreground: k.colors.foreground, muted_foreground: k.colors.muted_foreground }) } else { .None } }
 
 /// The page with a header that is on screen, or "".
 pub fn App.lit_page(s: App) -> str {

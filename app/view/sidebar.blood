@@ -20,6 +20,7 @@ fn sidebar(mut v: ui.View<Msg>, s: App, k: Look) {
     // It would lie over a dialog and a menu, and take the pointer from it.
     if !s.has_dialog() && !s.menu.open { seam(mut v, s, k, width) }
     v.col("side", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: SIDE_PART_GAP, pad: ui.Insets { left: SIDE_EDGE, top: SIDE_TOP, right: SIDE_EDGE, bottom: SIDE_END } }) { mut v =>
+        adds(mut v, s, k, "sidebar", false)
         let rows = side_rows(mut v, s, k, open)
         home_row(mut v, s, k, rows, full, small, width)
         library_head(mut v, s, k, small, open, width)
@@ -31,6 +32,7 @@ fn sidebar(mut v: ui.View<Msg>, s: App, k: Look) {
                 ask_card(mut v, s, k)
             }
         }
+        adds(mut v, s, k, "sidebar", true)
     }
     // Only asked for where it counts, as the window is made anew for whoever asks.
     let at = if small { v.hovered().bits } else { 0 }

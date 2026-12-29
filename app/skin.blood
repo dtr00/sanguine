@@ -1,0 +1,571 @@
+/// What a theme's CSS means for the window: its variables become colours, and its rules are laid over the finished frame by
+/// `App.dress`, just before it is measured. Without a theme none of this runs. `css.blood` reads the writing.
+///
+/// A part of the window is found by the keys it was drawn with, so the views know nothing of themes. `PARTS` says which
+/// path has which name. The settings and the login screen are in no path, so no rule reaches them.
+namespace sanguine
+
+/// Every part with a name, by its path from the window. `*` is any one key, as for the rows of a list. The first name is the
+/// part's own, the others it shares.
+const PARTS: [(str, str); 53] = [
+    ("", "window"),
+    ("title", "title-bar"), ("title/side", "library-button icon-button"), ("title/left/back", "back-button icon-button"), ("title/left/forward", "forward-button icon-button"),
+    ("title/left/grip/at/brand", "brand"), ("title/left/grip/at/brand/logo", "logo"), ("title/left/grip/at/brand/name", "brand-name"),
+    ("title/find/search", "search"), ("title/profile", "profile-button icon-button"),
+    ("title/minimize", "window-button icon-button"), ("title/maximize", "window-button icon-button"), ("title/close", "window-button icon-button"),
+    ("body/side", "sidebar"), ("body/side/hold_home/home", "home-row sidebar-row"), ("body/side/hold_home/home/name/t", "sidebar-name"),
+    ("body/side/lists_head/heading/words/t", "library-heading"), ("body/side/lists_head/at/hold_new/new", "new-button icon-button"),
+    ("body/side/covers/lists/*/row", "playlist-row sidebar-row"), ("body/side/covers/lists/*/row/face/art", "playlist-cover cover"), ("body/side/covers/lists/*/row/name/t", "playlist-name sidebar-name"),
+    ("body/page", "page"), ("body/page/header", "page-header"), ("body/page/header/light", "page-light"), ("body/page/header/cover/art/photo/art", "page-cover cover"),
+    ("body/page/header/words/name/t", "page-title"), ("body/page/header/buttons/play", "play-button"), ("body/page/header/buttons/more", "more-button icon-button"),
+    ("body/page/thead", "song-header"), ("body/page/thead/bar", "song-header-bar"),
+    ("body/page/songs_area/songs/*/cells", "song-row"), ("body/page/songs_area/songs/*/cells/n/rest/room/num", "song-number"), ("body/page/songs_area/songs/*/cells/what/art", "song-cover cover"),
+    ("body/page/songs_area/songs/*/cells/what/song/title", "song-title"), ("body/page/songs_area/songs/*/cells/what/song/artist", "song-artist"), ("body/page/songs_area/songs/*/cells/album_cell/album", "song-album"),
+    ("body/page/songs_area/songs/*/cells/tools/like", "like-button icon-button"), ("body/page/songs_area/songs/*/cells/time/t", "song-time"), ("body/page/songs_area/songs/*/rule", "song-line"),
+    ("body/panel/inside", "queue"), ("body/panel/inside/head/t", "queue-title"),
+    ("player", "player-bar"), ("player/now", "now-playing"), ("player/now/song/cover/art", "now-cover cover"), ("player/now/song/*/title", "now-title"), ("player/now/song/*/artist", "now-artist"),
+    ("player/middle/controls", "controls"), ("player/middle/controls/toggle", "play-pause"), ("player/middle/progress/seek/track", "progress"),
+    ("player/middle/progress/at", "clock"), ("player/middle/progress/total", "clock"),
+    ("player/right/queue", "queue-button icon-button"), ("menu/window/*", "menu"),
+]
+
+/// A key that a part can have in it, and which part that is.
+struct SkinWay { key: str, to: u64 }
+
+/// A place in the window: the names it has, as bits, and the ways on from there.
+struct SkinSpot { names: [u64; 2] = [0, 0], ways: Vec<SkinWay> = [] }
+
+/// One name with what it has to be: `.song-row.playing`.
+@derive(Copy)
+struct SkinStep { names: [u64; 2] = [0, 0], playing: bool = false }
+
+/// What a rule is for, besides a part as it rests.
+@derive(Copy, Eq)
+enum SkinState { Rest, Hover, Press }
+
+@derive(Copy, Eq)
+enum SkinPlace { No, Before, After }
+
+/// One thing a rule changes.
+enum SkinChange {
+    Ground(ui.Color)
+    Fade(ui.Gradient)
+    Picture(str)
+    Ink(ui.Color)
+    Edge(ui.Color)
+    EdgeWide(f32)
+    Round(ui.CornerRadii)
+    Pad(ui.Insets)
+    /// Of one side: left, top, right or bottom.
+    PadSide(u64, f32)
+    Gap(f32)
+    Wide(f32)
+    High(f32)
+    See(f32)
+    Shadow { down: f32, blur: f32, alpha: f32 }
+    Letters(f32)
+    Weight(u64)
+    Side(ui.TextAlign)
+    Gone
+    Says(str)
+}
+
+struct SkinRule { links: Vec<SkinStep>, state: SkinState, added: SkinPlace, weight: u64, changes: Vec<SkinChange> }
+
+/// A theme, ready to be laid over the window in one look, dark or light.
+pub struct Skin {
+    pub colors: sanguine.theme.Colors
+    pub problems: Vec<sanguine.css.Problem>
+    /// How round corners are, as a part of how round they usually are.
+    round: f32 = 1.0
+    /// The computer's own letters instead of the window's.
+    face: Option<u8> = .None
+    cuts: Vec<SkinRule> = []
+    spots: Vec<SkinSpot> = []
+    names: Vec<str> = []
+    /// The pictures from its folder that are here, by their names.
+    pub pictures: Map<str, ui.ImageId> = Map.new()
+}
+
+/// Its variables, in the order they were set.
+struct Vars { all: Map<str, str> }
+
+const MOST_DEEP: u64 = 8
+
+/// `value` with what its `var()`s stand for, or nothing when one is missing or they go in a circle.
+fn Vars.fill(v: Vars, value: str, deep: u64) -> Option<str> {
+    let at = value.find("var(") ?? { return .Some(value.clone()) }
+    if deep >= MOST_DEEP || value.len() > 1_000 { return .None }
+    let (end, open) = (at + 4, 1u64)
+    while end < value.len() && open > 0 { if value.byte(end) == '(' { open += 1 } else if value.byte(end) == ')' { open -= 1 }; end += 1 }
+    if open > 0 { return .None }
+    let inner = value[at + 4..end - 1].clone()
+    let comma = inner.find(",") ?? inner.len()
+    let name = inner[0..comma].trim().clone()
+    let stands: str = if v.all.get_cloned(name) is .Some(known) { known } else if comma < inner.len() { inner[comma + 1..].trim().clone() } else { return .None }
+    let filled = v.fill(stands, deep + 1) ?? { return .None }
+    v.fill("${value[0..at]}$filled${value[end..]}", deep + 1)
+}
+
+/// Sets the colour called `name`. Answers whether there is one.
+fn put_color(mut c: sanguine.theme.Colors, name: str, to: ui.Color) -> bool {
+    match name {
+        "background" => c.background = to
+        "foreground" => c.foreground = to
+        "card" => c.card = to
+        "sidebar" => c.sidebar = to
+        "primary" => c.primary = to
+        "primary-icon" => c.primary_icon = to
+        "primary-text" => c.primary_text = to
+        "primary-hover" => c.primary_hover = to
+        "primary-foreground" => c.primary_foreground = to
+        "muted" => c.muted = to
+        "muted-foreground" => c.muted_foreground = to
+        "sung" => c.sung = to
+        "disabled" => c.disabled = to
+        "band" => c.band = to
+        "border" => c.border = to
+        "input" => c.input = to
+        "field" => c.field = to
+        "hover" => c.hover = to
+        "pressed" => c.pressed = to
+        "selected" => c.selected = to
+        "destructive" => c.destructive = to
+        "scrim" => c.scrim = to
+        "scrollbar" => { c.bar = to.with_alpha(0.36); c.bar_hover = to.with_alpha(0.52); c.bar_held = to.with_alpha(0.68) }
+        _ => return false
+    }
+    true
+}
+
+const COLOR_NAMES: [str; 23] = ["background", "foreground", "card", "sidebar", "primary", "primary-icon", "primary-text", "primary-hover", "primary-foreground", "muted", "muted-foreground", "sung", "disabled", "band", "border", "input", "field", "hover", "pressed", "selected", "destructive", "scrim", "scrollbar"]
+
+/// The greys between the page and its words, as far apart as they are in the look they replace, and the shades of the main
+/// colour. So a theme that only names those three is whole.
+fn worked_out(had: sanguine.theme.Colors, set: Set<str>, back: ui.Color, ink: ui.Color, main: ui.Color, dark: bool) -> sanguine.theme.Colors {
+    let c = had
+    if set.contains("background") || set.contains("foreground") {
+        c.background = back
+        c.foreground = ink
+        c.card = ui.Color.mix_srgb(back, ink, if dark { 0.02 } else { 0.0 })
+        c.sidebar = if dark { ui.Color.mix_srgb(back, ui.Color.from_rgb(0, 1.0), 0.4) } else { ui.Color.mix_srgb(back, ink, 0.03) }
+        c.muted = ui.Color.mix_srgb(back, ink, 0.09)
+        c.muted_foreground = ui.Color.mix_srgb(back, ink, if dark { 0.62 } else { 0.6 })
+        c.sung = ui.Color.mix_srgb(back, ink, 0.4)
+        c.disabled = ui.Color.mix_srgb(back, ink, 0.29)
+        c.band = ui.Color.mix_srgb(back, ink, 0.035)
+        c.border = ui.Color.mix_srgb(back, ink, 0.09)
+        c.input = ui.Color.mix_srgb(back, ink, if dark { 0.17 } else { 0.12 })
+        c.field = ui.Color.mix_srgb(back, ink, if dark { 0.05 } else { 0.0 })
+        c.hover = ui.Color.mix_srgb(back, ink, 0.055)
+        c.pressed = ui.Color.mix_srgb(back, ink, 0.12)
+        c.bar = ink.with_alpha(0.36)
+        c.bar_hover = ink.with_alpha(0.52)
+        c.bar_held = ink.with_alpha(0.68)
+    }
+    if set.contains("primary") {
+        c.primary = main
+        c.primary_icon = main
+        c.primary_text = main
+        c.primary_hover = ui.Color.mix_srgb(main, ui.Color.from_rgb(0, 1.0), 0.15)
+        // Whichever of the two is read better on it.
+        c.primary_foreground = ui.Color.from_rgb(if brightness_of(main) > 0.18 { 0x0a0a0a } else { 0xffffff }, 1.0)
+    }
+    c
+}
+
+fn select_shades(mut c: sanguine.theme.Colors) {
+    c.selected_hover = ui.Color.mix_srgb(c.selected, c.foreground, 0.05)
+    c.selected_pressed = ui.Color.mix_srgb(c.selected, c.foreground, 0.1)
+}
+
+/// The window's parts as places with ways between them.
+fn spots_of(mut names: Vec<str>) -> Vec<SkinSpot> {
+    let spots = [SkinSpot {}]
+    for (path, called) in PARTS {
+        let at: u64 = 0
+        for key in path.split("/") {
+            if key == "" { continue }
+            let next = spots[at].ways.find_index { w => w.key == key }
+            at = if next is .Some(n) { spots[at].ways[n].to } else {
+                let to = spots.len()
+                spots.push(SkinSpot {})
+                spots[at].ways.push(SkinWay { key: key.clone(), to })
+                to
+            }
+        }
+        for name in called.split(" ") {
+            let bit = place_of(names, name) ?? { names.push(name.clone()); names.len() - 1 }
+            spots[at].names[bit / 64] = spots[at].names[bit / 64] | (1u64 << (bit % 64))
+        }
+    }
+    spots
+}
+
+fn place_of(names: Vec<str>, name: str) -> Option<u64> { for i in 0..names.len() { if names[i] == name { return .Some(i) } }; .None }
+
+/// Reads one selector, such as `.sidebar .cover:hover`. What is wrong with it comes back in words.
+fn cut_of(selector: str, names: Vec<str>) -> Result<SkinRule, str> {
+    let cut = SkinRule { links: [], state: .Rest, added: .No, weight: 0, changes: [] }
+    let steps = sanguine.css.parts_at(selector, ' ')
+    if steps.len() == 0 { return .Err("A rule needs the name of a part before its {.") }
+    for i in 0..steps.len() {
+        let step = steps[i]
+        if step == ">" || step == "+" || step == "~" { return .Err("“$step” isn’t known here. Leave a space between parts instead.") }
+        let (link, rest) = (SkinStep {}, step.clone())
+        let last = i + 1 == steps.len()
+        for (words, added) in [("::before", SkinPlace.Before), ("::after", SkinPlace.After)] {
+            if rest.ends_with(words) { if !last { return .Err("“$words” only goes at the end.") }; cut.added = added; rest = rest[0..rest.len() - words.len()].clone() }
+        }
+        for (words, state) in [(":hover", SkinState.Hover), (":active", SkinState.Press), (":focus-visible", SkinState.Press)] {
+            if rest.ends_with(words) { if !last { return .Err("“$words” only works on the last part of a rule.") }; cut.state = state; cut.weight += 1; rest = rest[0..rest.len() - words.len()].clone() }
+        }
+        if !rest.starts_with(".") || rest.contains(":") || rest.contains("[") || rest.contains("#") { return .Err("“${sanguine.css.quoted(step)}” isn’t known here. Parts are written like .sidebar.") }
+        for name in rest[1..].clone().split(".") {
+            cut.weight += 1
+            if name == "playing" { link.playing = true; continue }
+            let bit = place_of(names, name) ?? { return .Err("There is no part called “.${sanguine.css.quoted(name)}”.") }
+            link.names[bit / 64] = link.names[bit / 64] | (1u64 << (bit % 64))
+        }
+        cut.links.push(link)
+    }
+    .Ok(cut)
+}
+
+/// One to four lengths, as CSS has them for sides or corners.
+fn four(value: str) -> Option<[f32; 4]> {
+    let n = sanguine.css.parts_at(value, ' ')
+    if n.len() == 0 || n.len() > 4 { return .None }
+    let out: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let from: [[u64; 4]; 4] = [[0, 0, 0, 0], [0, 1, 0, 1], [0, 1, 2, 1], [0, 1, 2, 3]]
+    for i in 0..4u64 { out[i] = std.f32.clamp(sanguine.css.length(n[from[n.len() - 1][i]]) ?? { return .None }, 0.0, 400.0) }
+    .Some(out)
+}
+
+fn gradient(value: str) -> Option<ui.Gradient> {
+    let n = sanguine.css.parts_at(sanguine.css.inside_of(value, "linear-gradient") ?? { return .None }, ',')
+    let (turned, from) = if n.len() == 3 { (n[0].clone(), 1u64) } else if n.len() == 2 { ("to bottom", 0u64) } else { return .None }
+    let (first, second) = (sanguine.css.color(n[from]) ?? { return .None }, sanguine.css.color(n[from + 1]) ?? { return .None })
+    match turned {
+        "to bottom" | "180deg" => .Some(ui.Gradient { from: first, to: second, vertical: true })
+        "to top" | "0deg" => .Some(ui.Gradient { from: second, to: first, vertical: true })
+        "to right" | "90deg" => .Some(ui.Gradient { from: first, to: second, vertical: false })
+        "to left" | "270deg" => .Some(ui.Gradient { from: second, to: first, vertical: false })
+        _ => .None
+    }
+}
+
+/// The words between quotation marks of either kind.
+fn unquoted(value: str) -> Option<str> {
+    let n = value.len()
+    if n >= 2 && (value.byte(0) == '"' || value.byte(0) == '\'') && value.byte(n - 1) == value.byte(0) { .Some(value[1..n - 1].clone()) } else { .None }
+}
+
+/// The name of a picture beside the theme's file. One can't lead out of its folder or to the web.
+fn picture_name(value: str) -> Option<str> {
+    let inner = sanguine.css.inside_of(value, "url") ?? { return .None }
+    let name = unquoted(inner) ?? inner
+    let plain = if name.starts_with("./") { name[2..].clone() } else { name }
+    let low = std.text.lower(plain)
+    if plain == "" || plain.starts_with(".") || plain.contains("/") || plain.contains("\\") || plain.contains(":") || !(low.ends_with(".png") || low.ends_with(".gif") || low.ends_with(".jpg") || low.ends_with(".jpeg")) { .None } else { .Some(plain) }
+}
+
+const NO_SUCH: str = "isn’t something that can be changed here."
+
+fn only(move c: SkinChange) -> Result<Vec<SkinChange>, str> { let all: Vec<SkinChange> = []; all.push(move c); .Ok(all) }
+
+/// What `name: value` changes. In words what is wrong, otherwise.
+fn changes_of(name: str, value: str, state: SkinState) -> Result<Vec<SkinChange>, str> {
+    let bad: Result<Vec<SkinChange>, str> = .Err("“${sanguine.css.quoted(value)}” isn’t a value for “$name”.")
+    if state != .Rest && !(name == "background" || name == "background-color" || name == "color" || name == "border-color" || name == "opacity") { return .Err("“$name” can’t change under the pointer. Only colors and opacity can.") }
+    match name {
+        "background" | "background-color" | "background-image" => {
+            if value == "none" { return only(.Ground(ui.Color.clear())) }
+            if value.starts_with("url") { return if state != .Rest { bad } else if picture_name(value) is .Some(file) { only(.Picture(file)) } else { .Err("A picture has to be a PNG, JPEG or GIF beside the theme’s file.") } }
+            if value.starts_with("linear-gradient") { return if state == .Rest && gradient(value) is .Some(g) { only(.Fade(g)) } else { bad } }
+            if sanguine.css.color(value) is .Some(c) { only(.Ground(c)) } else { bad }
+        }
+        "color" => if sanguine.css.color(value) is .Some(c) { only(.Ink(c)) } else { bad }
+        "border-color" => if sanguine.css.color(value) is .Some(c) { only(.Edge(c)) } else { bad }
+        "border-width" => if sanguine.css.length(value) is .Some(n) { only(.EdgeWide(std.f32.clamp(n, 0.0, 20.0))) } else { bad }
+        "border" => {
+            if value == "none" || value == "0" { return only(.EdgeWide(0.0)) }
+            let all: Vec<SkinChange> = []
+            for part in sanguine.css.parts_at(value, ' ') {
+                if part == "solid" { continue }
+                if sanguine.css.length(part) is .Some(n) { all.push(.EdgeWide(std.f32.clamp(n, 0.0, 20.0))) } else if sanguine.css.color(part) is .Some(c) { all.push(.Edge(c)) } else { return bad }
+            }
+            .Ok(all)
+        }
+        "border-radius" => if four(value) is .Some(r) { only(.Round(ui.CornerRadii.new(r[0], r[1], r[2], r[3]))) } else { bad }
+        "padding" => if four(value) is .Some(p) { only(.Pad(ui.Insets { left: p[3], top: p[0], right: p[1], bottom: p[2] })) } else { bad }
+        "padding-left" | "padding-top" | "padding-right" | "padding-bottom" => {
+            let side: u64 = match name { "padding-left" => 0, "padding-top" => 1, "padding-right" => 2, _ => 3 }
+            if sanguine.css.length(value) is .Some(n) { only(.PadSide(side, std.f32.clamp(n, 0.0, 400.0))) } else { bad }
+        }
+        "gap" => if sanguine.css.length(value) is .Some(n) { only(.Gap(std.f32.clamp(n, 0.0, 400.0))) } else { bad }
+        "width" => if sanguine.css.length(value) is .Some(n) { only(.Wide(std.f32.clamp(n, 0.0, 2_000.0))) } else { bad }
+        "height" => if sanguine.css.length(value) is .Some(n) { only(.High(std.f32.clamp(n, 0.0, 2_000.0))) } else { bad }
+        "opacity" => if sanguine.css.share(value) is .Some(n) { only(.See(n)) } else { bad }
+        "font-size" => if sanguine.css.length(value) is .Some(n) { only(.Letters(std.f32.clamp(n, 6.0, 48.0))) } else { bad }
+        "font-weight" => match value { "400" | "normal" => only(.Weight(0)), "500" => only(.Weight(1)), "600" | "700" | "bold" => only(.Weight(2)), _ => bad }
+        "text-align" => match value { "left" => only(.Side(.Left)), "center" => only(.Side(.Center)), "right" => only(.Side(.Right)), _ => bad }
+        "display" => if value == "none" { only(.Gone) } else { bad }
+        "content" => if unquoted(value) is .Some(words) && words.len() <= 200 { only(.Says(words)) } else { bad }
+        "box-shadow" => {
+            if value == "none" { return only(.Shadow { down: 0.0, blur: 0.0, alpha: 0.0 }) }
+            let n = sanguine.css.parts_at(value, ' ')
+            if n.len() != 4 { return .Err("A shadow is written like “0 4px 12px rgb(0 0 0 / 40%)”.") }
+            let (down, blur, c) = (sanguine.css.length(n[1]) ?? { return bad }, sanguine.css.length(n[2]) ?? { return bad }, sanguine.css.color(n[3]) ?? { return bad })
+            only(.Shadow { down: std.f32.clamp(down, 0.0, 60.0), blur: std.f32.clamp(blur, 0.0, 60.0), alpha: c.a })
+        }
+        _ => .Err("“${sanguine.css.quoted(name)}” $NO_SUCH")
+    }
+}
+
+/// Makes a theme of `sheet` for the dark look or the light one.
+pub fn Skin.from_sheet(sheet: sanguine.css.Sheet, dark: bool) -> Skin {
+    let names: Vec<str> = []
+    let spots = spots_of(mut names)
+    let told = sanguine.css.Sheet { problems: sheet.problems.clone() }
+    let vars = Vars { all: Map.new() }
+    let now = [r.clone() for r in sheet.rules if match r.when { .Always => true, .Dark => dark, .Light => !dark, .Never => false }]
+    for r in now { if r.selector == ":root" { for x in r.sets { if x.name.starts_with("--") { vars.all.insert(x.name.clone(), x.value.clone()) } else { told.wrong(x.line, "Only variables such as --primary can be set on :root.") } } } }
+
+    let (plain, set) = (sanguine.theme.colors(dark), Set.new<str>())
+    let own = plain
+    for name in COLOR_NAMES {
+        let value = vars.all.get_cloned("--$name") ?? { continue }
+        let line = line_of(now, "--$name")
+        if sanguine.css.color(vars.fill(value, 0) ?? "") is .Some(c) { let _ = put_color(mut own, name, c); set.insert(name.clone()) } else { told.wrong(line, "“${sanguine.css.quoted(value)}” isn’t a color.") }
+    }
+    let c = worked_out(plain, set, own.background, own.foreground, own.primary, brightness_of(own.background) < 0.18)
+    c.selected = ui.Color.mix_srgb(c.background, c.foreground, if dark { 0.16 } else { 0.1 })
+    // What it names itself counts over what was worked out.
+    for name in COLOR_NAMES { if set.contains(name) && sanguine.css.color(vars.fill(vars.all.get_cloned("--$name") ?? "", 0) ?? "") is .Some(to) { let _ = put_color(mut c, name, to) } }
+    select_shades(mut c)
+    let skin = Skin { colors: if set.len() == 0 { plain } else { c }, problems: [], spots, names }
+    if vars.all.get_view("--radius") is .Some(v) { if sanguine.css.length(v) is .Some(n) { skin.round = std.f32.clamp(n, 0.0, 40.0) / 9.0 } else { told.wrong(line_of(now, "--radius"), "“${sanguine.css.quoted(v)}” isn’t a length.") } }
+    if vars.all.get_view("--font") is .Some(v) { match v { "monospace" => skin.face = .Some(ui.FACE_MONO), "system-ui" => skin.face = .Some(ui.FACE_REGULAR), _ => told.wrong(line_of(now, "--font"), "“${sanguine.css.quoted(v)}” isn’t a font. Use monospace or system-ui.") } }
+
+    for r in now {
+        if r.selector == ":root" { continue }
+        for one in sanguine.css.parts_at(r.selector, ',') {
+            let cut = match cut_of(one, skin.names) { .Ok(cut) => cut, .Err(why) => { told.wrong(r.line, why); continue } }
+            for x in r.sets {
+                if x.name.starts_with("--") { told.wrong(x.line, "Variables can only be set on :root."); continue }
+                let value = vars.fill(x.value, 0) ?? { told.wrong(x.line, "“${sanguine.css.quoted(x.value)}” has a variable that isn’t set."); continue }
+                match changes_of(x.name, value, cut.state) { .Ok(some) => { for c in move some { cut.changes.push(move c) } }, .Err(why) => told.wrong(x.line, why) }
+            }
+            if cut.changes.len() > 0 { skin.cuts.push(move cut) }
+        }
+    }
+    // Of two for one part the one that says more about it counts, and of equal ones the later.
+    skin.cuts.sort_by { (a: SkinRule, b: SkinRule) -> Ordering => a.weight.cmp(b.weight) }
+    skin.problems = told.problems.clone()
+    skin
+}
+
+fn line_of(rules: Vec<sanguine.css.Rule>, name: str) -> u64 {
+    let line: u64 = 1
+    for r in rules { for x in r.sets { if x.name == name { line = x.line } } }
+    line
+}
+
+/// The names of the pictures it asks for.
+pub fn Skin.wants(k: Skin) -> Vec<str> {
+    let out: Vec<str> = []
+    for cut in k.cuts { for c in cut.changes { if c is .Picture(name) && !out.contains(name) { out.push(name.clone()) } } }
+    out
+}
+
+/// The colours the window has now.
+pub fn App.colors(s: App) -> sanguine.theme.Colors { if s.skin is .Some(k) { k.colors } else { sanguine.theme.colors(s.dark) } }
+
+/// Those of the settings: the theme's, unless its words are hard to read on what is under them.
+fn App.settings_colors(s: App) -> sanguine.theme.Colors {
+    let c = s.colors()
+    let plain = sanguine.theme.colors(s.dark)
+    let ok = c.background.a == 1.0 && c.card.a == 1.0 && c.sidebar.a == 1.0 && c.field.a == 1.0
+    for under in [c.background, c.card, c.sidebar, c.field, c.hover] {
+        if apart(c.foreground, under) < 4.5 || apart(c.muted_foreground, under) < 3.0 { return plain }
+    }
+    if ok && apart(c.primary_foreground, c.primary) >= 3.0 { c } else { plain }
+}
+
+/// How far apart two colours are in brightness, as WCAG counts it: 4.5 is enough for words.
+fn apart(a: ui.Color, b: ui.Color) -> f32 {
+    let (x, y) = (brightness_of(a), brightness_of(b))
+    (std.f32.max(x, y) + 0.05) / (std.f32.min(x, y) + 0.05)
+}
+
+/// What a theme puts into the part called `name`, before or after all else in it. The part is a row or a column.
+fn adds(mut v: ui.View<Msg>, s: App, k: Look, name: str, after: bool) {
+    let .Some(skin) = s.skin else { return }
+    let bit = place_of(skin.names, name) ?? { return }
+    let (found, words) = (false, "")
+    for cut in skin.cuts {
+        if cut.added != (if after { SkinPlace.After } else { SkinPlace.Before }) || cut.links[cut.links.len() - 1].names[bit / 64] & (1u64 << (bit % 64)) == 0 { continue }
+        for c in cut.changes { if c is .Says(w) { found = true; words = w.clone() } }
+    }
+    if !found { return }
+    let key = if after { "::after" } else { "::before" }
+    if words == "" { v.rect(key, ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 } }) } else { v.text(key, words, k.quiet) }
+    // It says nothing to a screen reader, as it is only for the looks.
+    v.decorative()
+}
+
+/// What is known of a node of the frame while a theme is laid over it.
+@derive(Copy)
+struct Dressed { spot: Option<u64> = .None, names: [u64; 2] = [0, 0], playing: bool = false, added: SkinPlace = .No, kept: bool = false }
+
+fn SkinStep.fits(l: SkinStep, d: Dressed) -> bool { l.names[0] & d.names[0] == l.names[0] && l.names[1] & d.names[1] == l.names[1] && (!l.playing || d.playing) }
+
+/// Which part of the window each node of a frame is.
+fn known_parts(decl: ui.engine.Decl, spots: Vec<SkinSpot>) -> Vec<Dressed> {
+    let n = decl.len()
+    let all: Vec<Dressed> = Vec.with_capacity(n)
+    for i in 0..n {
+        let up = decl.parent[i]
+        if up == ui.NO_NODE { all.push(Dressed { spot: .Some(0), names: spots[0].names }); continue }
+        let over = all[up.to_u64()]
+        let (id, from) = (decl.id[i], decl.id[up.to_u64()])
+        // What has to stay readable whatever a theme does.
+        if over.kept || up == 0u32 && (id == from.child("settings") || id == from.child("login") || id == from.child("toasts") || id == from.child("inspector")) { all.push(Dressed { kept: true }); continue }
+        let d = Dressed {}
+        if over.spot is .Some(at) {
+            let any: Option<u64> = .None
+            for w in spots[at].ways { if w.key == "*" { any = .Some(w.to) } else if from.child(w.key) == id { d.spot = .Some(w.to) } }
+            if d.spot is .None { d.spot = any }
+            if from.child("::before") == id { d = Dressed { names: over.names, added: .Before } } else if from.child("::after") == id { d = Dressed { names: over.names, added: .After } }
+            if d.added == .No && d.spot is .Some(to) { d.names = spots[to].names }
+        }
+        all.push(d)
+    }
+    all
+}
+
+/// Lays the theme over the frame just drawn. `playing` is the look of a playing song's title, by which its row is known.
+fn dress(mut v: ui.View<Msg>, skin: Skin, playing: ui.StyleId) {
+    let n = v.decl.len()
+    let all = known_parts(v.decl, skin.spots)
+    let on = v.lookup_style(playing)
+    if place_of(skin.names, "song-title") is .Some(bit) {
+        for i in 0..n {
+            if all[i].names[bit / 64] & (1u64 << (bit % 64)) == 0 || v.decl.style_of(i).color != on.color { continue }
+            let at = i.to_u32()
+            // Up to its row, which is a few steps.
+            for _ in 0..4 { all[at.to_u64()].playing = true; at = v.decl.parent[at.to_u64()]; if at == ui.NO_NODE { break } }
+        }
+    }
+    for i in 0..n {
+        let d = all[i]
+        if d.kept { continue }
+        let had = v.decl.style_of(i)
+        let st = had
+        if skin.round != 1.0 {
+            st.radius *= skin.round
+            if st.radii is .Some(r) { st.radii = .Some(ui.CornerRadii.new(r.tl * skin.round, r.tr * skin.round, r.br * skin.round, r.bl * skin.round)) }
+        }
+        if d.names[0] | d.names[1] != 0 {
+            for cut in skin.cuts {
+                if cut.added != d.added || !cut.links[cut.links.len() - 1].fits(d) || !in_line(all, v.decl.parent, cut, i, d.added) { continue }
+                for c in cut.changes { change(mut v, mut st, i, cut.state, c, skin) }
+            }
+        }
+        if st != had { let id = v.style(st); v.decl.style[i] = v.decl.intern_style(ui.engine.NO_SLOT, v.lookup_style(id)) }
+    }
+}
+
+/// Whether the parts that `cut` names before its last are around node `i`, in that order.
+fn in_line(all: Vec<Dressed>, parent: Vec<u32>, cut: SkinRule, i: u64, added: SkinPlace) -> bool {
+    let left = cut.links.len() - 1
+    let at = parent[i]
+    // What a theme added belongs to the part it is in, which is the last of them.
+    if added != .No && at != ui.NO_NODE { at = parent[at.to_u64()] }
+    while left > 0 && at != ui.NO_NODE {
+        if cut.links[left - 1].fits(all[at.to_u64()]) { left -= 1 }
+        at = parent[at.to_u64()]
+    }
+    left == 0
+}
+
+fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: SkinChange, skin: Skin) {
+    match c {
+        .Ground(to) => match state { .Rest => { st.bg = .Some(to); st.gradient = .None }, .Hover => st.hover_bg = .Some(to), .Press => st.pressed_bg = .Some(to) }
+        .Fade(g) => st.gradient = .Some(g)
+        .Picture(name) => {
+            let id = skin.pictures.lookup(name) ?? { return }
+            // They are drawn in the order of what they are on.
+            let at = v.decl.images.len()
+            while at > 0 && v.decl.images[at - 1].node.to_u64() > i { at -= 1 }
+            v.decl.images.insert(at, ui.engine.ImageAt { node: i.to_u32(), image: id }) ?? ()
+        }
+        .Ink(to) => match state { .Rest => st.color = .Some(to), .Hover => st.hover_color = .Some(to), .Press => st.pressed_color = .Some(to) }
+        .Edge(to) => match state { .Rest => st.border = .Some(to), .Hover => st.hover_border = .Some(to), .Press => st.pressed_border = .Some(to) }
+        .EdgeWide(n) => st.border_w = n
+        .Round(r) => { st.radii = .Some(r); st.corners = .Rounded }
+        .Pad(p) => v.decl.pad[i] = p
+        .PadSide(side, n) => {
+            let p = v.decl.pad_of(i)
+            match side { 0 => p.left = n, 1 => p.top = n, 2 => p.right = n, _ => p.bottom = n }
+            p.specified = true
+            v.decl.pad[i] = p
+        }
+        .Gap(n) => v.decl.gap[i] = n
+        .Wide(n) => v.decl.w[i] = .Fixed { pt: n }
+        .High(n) => v.decl.h[i] = .Fixed { pt: n }
+        .See(n) => match state { .Rest => st.opacity = n, .Hover => st.hover_opacity = .Some(n), .Press => st.pressed_opacity = .Some(n) }
+        .Shadow { down, blur, alpha } => { st.shadow_dy = down; st.shadow_blur = blur; st.shadow_alpha = alpha }
+        .Letters(n) => {
+            let was = st.font.effective_pt()
+            // Room that was measured for the letters it had.
+            if v.decl.w[i] is .Fixed { pt } { v.decl.w[i] = .Fixed { pt: std.f32.ceil(pt * n / was) } }
+            if v.decl.h[i] is .Fixed { pt } && n * 1.35 > pt { v.decl.h[i] = .Fixed { pt: std.f32.ceil(n * 1.35) } }
+            st.font = ui.Font.aligned(n, st.font.face, st.font.align)
+            v.decl.font[i] = st.font
+        }
+        .Weight(w) => { st.font.face = if st.font.face >= INTER { INTER + w.to_u8() } else { [ui.FACE_REGULAR, ui.FACE_MEDIUM, ui.FACE_SEMIBOLD][w] }; v.decl.font[i] = st.font }
+        .Side(a) => { st.text_align = .Some(a); st.font.align = a; v.decl.font[i] = st.font }
+        .Gone => {
+            v.decl.w[i] = .Fixed { pt: 0.0 }
+            v.decl.h[i] = .Fixed { pt: 0.0 }
+            v.decl.min_w[i] = 0.0
+            v.decl.min_h[i] = 0.0
+            v.decl.pad[i] = ui.Insets.zero()
+            st.opacity = 0.0
+            st.hover_opacity = .None
+            st.pressed_opacity = .None
+            st.clip_children = true
+        }
+        .Says(_) => ()
+    }
+}
+
+/// The part under the pointer while parts are looked for: where it is, its name as a rule has it, and the part around it.
+@derive(Eq)
+pub struct Inspected { pub at: ui.Rect, pub name: str, pub within: str }
+
+/// The innermost part with a name at `x`, `y` in the frame that shows.
+pub fn part_at(scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<Inspected> {
+    let names: Vec<str> = []
+    let spots = spots_of(mut names)
+    let decl = scene.slab.v.decl
+    let all = known_parts(decl, spots)
+    let found: Option<u64> = .None
+    for i in 0..all.len() {
+        if all[i].kept || all[i].names[0] | all[i].names[1] == 0 { continue }
+        let r = scene.slab.laid.target[i]
+        // What is drawn later lies on top, and is further in.
+        if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { found = .Some(i) }
+    }
+    let i = found ?? { return .None }
+    let at = decl.parent[i]
+    while at != ui.NO_NODE && all[at.to_u64()].names[0] | all[at.to_u64()].names[1] == 0 { at = decl.parent[at.to_u64()] }
+    .Some(Inspected { at: scene.slab.laid.target[i], name: first_of(names, all[i]), within: if at == ui.NO_NODE { "" } else { first_of(names, all[at.to_u64()]) } })
+}
+
+fn first_of(names: Vec<str>, d: Dressed) -> str {
+    for bit in 0..names.len() { if d.names[bit / 64] & (1u64 << (bit % 64)) != 0 { return ".${names[bit]}" } }
+    ""
+}
