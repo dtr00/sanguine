@@ -35,6 +35,22 @@ pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_
 #[cfg(unix)]
 pub use unpacked::{apart, exchange, prepare, replace, restore};
 
+/// Picking a file, and saying where one goes, with the system's own dialogs.
+pub mod dialog {
+    pub use super::os::dialog::{open, save};
+
+    /// `path`, ending in `end` however it was typed.
+    pub fn ending(path: std::path::PathBuf, end: &str) -> std::path::PathBuf {
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(end)) {
+            return path;
+        }
+        let mut name = path.into_os_string();
+        name.push(".");
+        name.push(end);
+        name.into()
+    }
+}
+
 /// The same for a desktop Sanguine can't ask or tell anything yet. The settings leave out what these can't do.
 #[cfg(not(target_os = "linux"))]
 pub mod desktop {
@@ -199,6 +215,17 @@ pub async fn open_in_browser(url: &str) -> bool {
     let Ok(mut child) = os::browser(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
     match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
         Ok(ended) => ended.is_ok_and(|s| s.success()),
+        Err(_) => true,
+    }
+}
+
+/// Opens a file in the program the person writes text with. Answers whether one was found.
+pub async fn edit_text(file: &Path) -> bool {
+    use std::process::Stdio;
+    let Ok(mut child) = os::editor(file).await.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
+    match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
+        Ok(ended) => ended.is_ok_and(|s| s.success()),
+        // It is the editor itself.
         Err(_) => true,
     }
 }

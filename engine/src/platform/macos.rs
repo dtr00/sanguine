@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod dialog;
 pub mod media;
 
 pub fn data_home() -> PathBuf {
@@ -28,6 +29,13 @@ pub fn give_memory_back() {
 pub fn browser(url: &str) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("open");
     command.arg(url);
+    command
+}
+
+/// The command that opens `file` in the editor for plain text.
+pub async fn editor(file: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("open");
+    command.arg("-t").arg(file);
     command
 }
 

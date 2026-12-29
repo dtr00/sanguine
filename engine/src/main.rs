@@ -43,6 +43,7 @@ mod signin;
 mod songs;
 mod sound;
 mod sync;
+mod themes;
 mod tuning;
 mod update;
 mod ws;
@@ -449,6 +450,15 @@ async fn serve() {
     {
         return update::helper::finish(std::path::Path::new(orders)).await;
     }
+    if let [_, what, from, to] = args.as_slice()
+        && what == "pack-theme"
+    {
+        if let Err(why) = themes::pack_by_hand(std::path::Path::new(from), std::path::Path::new(to)) {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let dir = data_dir();
     // Only this user may read the folder, because the saved sign-in is in it.
     let private = platform::make_private(&dir);
@@ -496,6 +506,7 @@ async fn serve() {
         tell(Tell::Sound { needs_key: true, why: "" });
     }
     let mut running = None;
+    let mut worn: Option<tokio::task::JoinHandle<()>> = None;
     match shared.cache.credentials() {
         Some(c) => {
             // Before the home page, which has artists on it.
@@ -640,6 +651,28 @@ async fn serve() {
             }
             Ask::OpenReleases => {
                 tokio::spawn(platform::open_in_browser(update::RELEASES));
+            }
+            Ask::AddTheme => {
+                tokio::spawn(themes::add());
+            }
+            Ask::ReplaceTheme => themes::replace(),
+            Ask::RemoveTheme { id } => themes::remove(&id),
+            Ask::ExportTheme { id, own } => {
+                tokio::spawn(async move { themes::export(&id, own).await });
+            }
+            Ask::ShowTheme { id } => {
+                tokio::spawn(async move { themes::show(&id).await });
+            }
+            Ask::MoreThemes => {
+                tokio::spawn(themes::more());
+            }
+            Ask::ThemePicture => {
+                tokio::spawn(themes::picture());
+            }
+            Ask::WearTheme { id, own } => {
+                if let Some(old) = worn.replace(tokio::spawn(themes::watch(themes::Worn { id, own }))) {
+                    old.abort();
+                }
             }
             ask => requests::answer(&shared, ask),
         }

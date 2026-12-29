@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod dialog;
 pub mod media;
 
 fn local_app_data() -> PathBuf {
@@ -57,6 +58,13 @@ pub fn give_memory_back() {
 pub fn browser(url: &str) -> tokio::process::Command {
     let mut command = super::quiet("rundll32");
     command.args(["url.dll,FileProtocolHandler", url]);
+    command
+}
+
+/// The command that opens `file` in the editor every Windows has. What opens CSS is often the browser.
+pub async fn editor(file: &Path) -> tokio::process::Command {
+    let mut command = super::quiet("notepad.exe");
+    command.arg(file);
     command
 }
 

@@ -1,0 +1,456 @@
+//! The person's themes: a folder for each, and one for their own changes, which lie over the one that is chosen. The window
+//! reads them by itself. The engine adds, packs and removes them, and says when one was changed in another program.
+
+pub mod pack;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+
+use crate::protocol::{Tell, ThemeNews};
+use crate::{lock, platform, tell};
+use pack::{CSS, ENDING, Fault, Part};
+
+/// The folder of the person's own changes. No theme can have this name, as one never starts with a dot.
+const OWN: &str = ".own";
+
+/// Where people find more themes.
+const MORE: &str = "https://github.com/dtr00/sanguine/tree/main/themes";
+
+fn root() -> PathBuf {
+    // As the window has it.
+    #[cfg(not(test))]
+    return platform::data_home().join("themes");
+    #[cfg(test)]
+    std::env::temp_dir().join(format!("sanguine-themes-tests-{}-{:?}", std::process::id(), std::thread::current().id()))
+}
+
+/// The folder of theme `id`, or of the person's own changes for "". Nothing for what can't be one.
+fn folder(id: &str) -> Option<PathBuf> {
+    match id {
+        "" => Some(root().join(OWN)),
+        _ => (id == plain_id(id)).then(|| root().join(id)),
+    }
+}
+
+/// `name` as a folder can be called: small letters, digits and lines between them.
+fn plain_id(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+        if out.len() == 48 {
+            break;
+        }
+    }
+    let out = out.trim_end_matches('-');
+    // Names Windows keeps for itself, and those without a letter that is known here.
+    if out.is_empty() || matches!(out, "con" | "prn" | "aux" | "nul") || (out.len() == 4 && (out.starts_with("com") || out.starts_with("lpt"))) {
+        format!("theme-{out}").trim_end_matches('-').into()
+    } else {
+        out.into()
+    }
+}
+
+/// What a theme's CSS says it is called, as `@name` in its first comment.
+fn said_name(css: &str) -> Option<String> {
+    let head = css.trim_start_matches('\u{feff}').trim_start().strip_prefix("/*")?.split("*/").next()?;
+    let line = head.lines().find_map(|l| l.trim_start_matches([' ', '*', '\t']).strip_prefix("@name "))?;
+    let name: String = line.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+    (!name.is_empty()).then_some(name)
+}
+
+fn css_of(parts: &[Part]) -> &str {
+    parts.iter().find(|p| p.name == CSS).and_then(|p| std::str::from_utf8(&p.bytes).ok()).unwrap_or_default()
+}
+
+/// A theme that was read and passed, waiting for the person to say whether it may take the place of one they have.
+static WAITING: Mutex<Option<(String, Vec<Part>)>> = Mutex::new(None);
+
+/// Has the person pick a file and adds the theme in it.
+pub async fn add() {
+    match platform::dialog::open("Add theme", &[ENDING, "zip", "css"]).await {
+        Ok(Some(file)) => add_file(&file, false),
+        Ok(None) => {}
+        Err(e) => no_dialog(&e),
+    }
+}
+
+/// Adds the theme that waits in place of the one with its name.
+pub fn replace() {
+    let Some((id, parts)) = lock(&WAITING).take() else { return };
+    say_added(&id, put(&id, &parts));
+}
+
+fn add_file(file: &Path, over: bool) {
+    let (id, name, parts) = match read(file) {
+        Ok(read) => read,
+        Err(fault) => return refuse(fault),
+    };
+    if !over && folder(&id).is_some_and(|f| f.exists()) {
+        *lock(&WAITING) = Some((id.clone(), parts));
+        return tell(Tell::Theme { news: ThemeNews::There, id, name, why: "" });
+    }
+    say_added(&id, put(&id, &parts));
+}
+
+/// The theme in `file`: the name of its folder, what it is called, and what is in it.
+fn read(file: &Path) -> Result<(String, String, Vec<Part>), Fault> {
+    let about = std::fs::metadata(file).map_err(|_| Fault::Disk)?;
+    if !about.is_file() {
+        return Err(Fault::Broken);
+    }
+    if about.len() > pack::MOST_PACKED as u64 {
+        return Err(Fault::TooLarge);
+    }
+    let bytes = std::fs::read(file).map_err(|_| Fault::Disk)?;
+    let named = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let parts = pack::open(&named, &bytes)?;
+    let stem = named.rsplit_once('.').map_or(named.as_str(), |(stem, _)| stem);
+    let name = said_name(css_of(&parts)).unwrap_or_else(|| stem.to_string());
+    Ok((plain_id(&name), name, parts))
+}
+
+fn say_added(id: &str, done: Result<(), Fault>) {
+    match done {
+        Ok(()) => tell(Tell::Theme { news: ThemeNews::Added, id: id.into(), name: String::new(), why: "" }),
+        Err(fault) => refuse(fault),
+    }
+}
+
+fn refuse(fault: Fault) {
+    log::warn!("this theme isn't added: {fault:?}");
+    tell(Tell::Theme { news: ThemeNews::Refused, id: String::new(), name: String::new(), why: fault.word() });
+}
+
+/// Puts a theme in its folder. It is written beside it first, so there is all of it or nothing, and the old one until then.
+fn put(id: &str, parts: &[Part]) -> Result<(), Fault> {
+    let to = folder(id).ok_or(Fault::Name)?;
+    let (new, old) = (root().join(".new"), root().join(".old"));
+    let clear = |dir: &Path| if dir.exists() { std::fs::remove_dir_all(dir) } else { Ok(()) };
+    let written = || -> std::io::Result<()> {
+        clear(&new)?;
+        clear(&old)?;
+        std::fs::create_dir_all(&new)?;
+        for p in parts {
+            std::fs::write(new.join(&p.name), &p.bytes)?;
+        }
+        if to.exists() {
+            std::fs::rename(&to, &old)?;
+        }
+        std::fs::rename(&new, &to).inspect_err(|_| {
+            let _ = std::fs::rename(&old, &to);
+        })
+    };
+    let done = written();
+    let _ = clear(&new);
+    if done.is_ok() {
+        let _ = clear(&old);
+    }
+    done.map_err(|e| {
+        log::error!("writing a theme: {e}");
+        Fault::Disk
+    })
+}
+
+pub fn remove(id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    let done = folder(id).ok_or(std::io::ErrorKind::NotFound.into()).and_then(std::fs::remove_dir_all);
+    match done {
+        Ok(()) => tell(Tell::Theme { news: ThemeNews::Removed, id: id.into(), name: String::new(), why: "" }),
+        Err(e) => {
+            log::error!("removing a theme: {e}");
+            tell(Tell::Notice { why: "Couldn’t remove the theme", fix: "Close programs that use its files, then try again", of: None });
+        }
+    }
+}
+
+/// Has the person say where, and saves theme `id` there as one file, or with `own` their changes over it.
+pub async fn export(id: &str, own: bool) {
+    let parts = match gather(id, own) {
+        Ok(parts) => parts,
+        Err(fault) => {
+            log::error!("packing a theme: {fault:?}");
+            return tell(Tell::Theme { news: ThemeNews::Unsaved, id: String::new(), name: String::new(), why: fault.word() });
+        }
+    };
+    let called = said_name(css_of(&parts)).filter(|_| !own).unwrap_or_else(|| "My theme".into());
+    let safe: String = called.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '-' }).collect();
+    let to = match platform::dialog::save("Export theme", &format!("{}.{ENDING}", safe.trim()), ENDING).await {
+        Ok(Some(to)) => to,
+        Ok(None) => return,
+        Err(e) => return no_dialog(&e),
+    };
+    let done = save(parts, &to, own);
+    if let Err(e) = &done {
+        log::error!("saving a theme: {e}");
+    }
+    let (news, why) = if done.is_ok() { (ThemeNews::Saved, "") } else { (ThemeNews::Unsaved, Fault::Disk.word()) };
+    tell(Tell::Theme { news, id: String::new(), name: String::new(), why });
+}
+
+/// Writes `parts` to the file `to`. A look of one's own is called after that.
+fn save(mut parts: Vec<Part>, to: &Path, own: bool) -> std::io::Result<()> {
+    if own {
+        let stem = to.file_stem().map(|s| s.to_string_lossy().replace("*/", "")).unwrap_or_default();
+        if let Some(css) = parts.iter_mut().find(|p| p.name == CSS) {
+            let mut all = format!("/* @name {stem} */\n").into_bytes();
+            all.append(&mut css.bytes);
+            css.bytes = all;
+        }
+    }
+    let packed = pack::pack(&parts)?;
+    let beside = to.with_extension("part");
+    std::fs::write(&beside, packed)?;
+    std::fs::rename(&beside, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(&beside);
+    })
+}
+
+/// What is in theme `id`, or in none for "", and with `own` the person's changes after it.
+fn gather(id: &str, own: bool) -> Result<Vec<Part>, Fault> {
+    let mut parts = if id.is_empty() { vec![Part { name: CSS.into(), bytes: Vec::new() }] } else { pack::from_folder(&folder(id).ok_or(Fault::Name)?)? };
+    let mine = folder("").filter(|f| own && f.join(CSS).exists());
+    let Some(mine) = mine else { return Ok(parts) };
+    let mut added = pack::from_folder(&mine)?;
+    let mut css = String::from(css_of(&added));
+    for p in added.iter_mut().filter(|p| p.name != CSS) {
+        // Two pictures of one name: the person's gets another, and their CSS asks for it by that.
+        if parts.iter().any(|q| q.name.eq_ignore_ascii_case(&p.name) && q.bytes != p.bytes) {
+            let other = format!("own-{}", p.name);
+            css = css.replace(&p.name, &other);
+            p.name = other;
+        }
+    }
+    parts.iter_mut().filter(|p| p.name == CSS).for_each(|p| {
+        p.bytes.extend(b"\n");
+        p.bytes.extend(css.as_bytes());
+    });
+    for p in added {
+        if !parts.iter().any(|q| q.name.eq_ignore_ascii_case(&p.name)) {
+            parts.push(p);
+        }
+    }
+    // It has to come in again elsewhere.
+    pack::open("", &pack::pack(&parts).map_err(|_| Fault::Disk)?)
+}
+
+/// Has the person pick a picture and puts it beside their own changes. The window hears what it is called there.
+pub async fn picture() {
+    let file = match platform::dialog::open("Choose picture", &["png", "jpg", "jpeg", "gif"]).await {
+        Ok(Some(file)) => file,
+        Ok(None) => return,
+        Err(e) => return no_dialog(&e),
+    };
+    match keep_picture(&file) {
+        Ok(name) => tell(Tell::Theme { news: ThemeNews::Picture, id: String::new(), name, why: "" }),
+        Err(fault) => tell(Tell::Theme { news: ThemeNews::Unused, id: String::new(), name: String::new(), why: fault.word() }),
+    }
+}
+
+fn keep_picture(file: &Path) -> Result<String, Fault> {
+    let own = folder("").ok_or(Fault::Disk)?;
+    if std::fs::metadata(file).map_err(|_| Fault::Disk)?.len() > pack::MOST_PACKED as u64 {
+        return Err(Fault::TooLarge);
+    }
+    let bytes = std::fs::read(file).map_err(|_| Fault::Disk)?;
+    let named = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (stem, end) = named.rsplit_once('.').ok_or(Fault::Kind)?;
+    let (stem, end) = (plain_id(stem), end.to_ascii_lowercase());
+    // Another picture of that name stays as it is.
+    let name = (1..100)
+        .map(|n| if n == 1 { format!("{stem}.{end}") } else { format!("{stem}-{n}.{end}") })
+        .find(|name| std::fs::read(own.join(name)).map_or(true, |there| there == bytes))
+        .ok_or(Fault::TooMany)?;
+    pack::fits(&name, &bytes)?;
+    std::fs::create_dir_all(&own).and_then(|()| std::fs::write(own.join(&name), &bytes)).map_err(|_| Fault::Disk)?;
+    Ok(name)
+}
+
+/// Shows the files of theme `id`, or opens the person's own CSS in the program they write text with.
+pub async fn show(id: &str) {
+    let Some(at) = folder(id) else { return };
+    if !id.is_empty() {
+        platform::open_in_browser(&at.to_string_lossy()).await;
+        return;
+    }
+    let css = at.join(CSS);
+    if !css.exists() {
+        let start = "/* Your changes. Each save shows in Sanguine at once. The names of all parts are on\n   https://github.com/dtr00/sanguine/blob/main/docs/themes.md */\n";
+        if std::fs::create_dir_all(&at).and_then(|()| std::fs::write(&css, start)).is_err() {
+            return tell(Tell::Notice { why: "Couldn’t open your changes", fix: "Try again", of: None });
+        }
+    }
+    if !platform::edit_text(&css).await {
+        tell(Tell::Notice { why: "Couldn’t open a text editor", fix: "Open the file in your own", of: None });
+        platform::open_in_browser(&at.to_string_lossy()).await;
+    }
+}
+
+pub async fn more() {
+    platform::open_in_browser(MORE).await;
+}
+
+fn no_dialog(e: &std::io::Error) {
+    log::error!("no file dialog: {e}");
+    tell(Tell::Notice { why: "Couldn’t open the file dialog", fix: "Try again", of: None });
+}
+
+/// What the window looks like: the theme that is chosen, if any, and whether the person's own changes lie over it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Worn {
+    pub id: String,
+    pub own: bool,
+}
+
+/// When each file of what is worn was last written, and how large it is.
+fn stamp(worn: &Worn) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
+    let mut out = Vec::new();
+    for dir in [(!worn.id.is_empty()).then(|| folder(&worn.id)).flatten(), worn.own.then(|| folder("")).flatten()].into_iter().flatten() {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten().take(200) {
+            if let Ok(about) = e.metadata() {
+                out.push((e.path(), about.modified().ok(), about.len()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Tells the window whenever a file of what it wears is saved. Without a theme nothing is looked at.
+pub async fn watch(worn: Worn) {
+    if worn.id.is_empty() && !worn.own {
+        return;
+    }
+    let mut last = stamp(&worn);
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let now = stamp(&worn);
+        if now != last {
+            last = now;
+            tell(Tell::Theme { news: ThemeNews::Changed, id: String::new(), name: String::new(), why: "" });
+        }
+    }
+}
+
+/// `sanguine-engine pack-theme <folder> <file>`: makes the one file of a theme from its folder, for `scripts/pack-themes`.
+pub fn pack_by_hand(from: &Path, to: &Path) -> Result<(), String> {
+    let parts = pack::from_folder(from).map_err(|f| format!("{} isn’t a theme: {f:?}", from.display()))?;
+    pack::pack(&parts).and_then(|bytes| std::fs::write(to, bytes)).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(name: &str, bytes: &[u8]) -> Part {
+        Part { name: name.into(), bytes: bytes.into() }
+    }
+
+    const GIF: &[u8] = b"GIF89a\x01\0\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x01\0\0;";
+
+    /// An empty folder of its own for each test, as each runs on a thread of its own.
+    fn fresh() -> PathBuf {
+        let _ = std::fs::remove_dir_all(root());
+        std::fs::create_dir_all(root()).unwrap();
+        root()
+    }
+
+    #[test]
+    fn a_name_becomes_a_folder_that_leads_nowhere() {
+        for (name, id) in [
+            ("Dusk", "dusk"),
+            ("  My  Theme! ", "my-theme"),
+            ("../../etc", "etc"),
+            ("..", "theme"),
+            ("", "theme"),
+            ("夜", "theme"),
+            ("CON", "theme-con"),
+            ("a/b\\c", "a-b-c"),
+        ] {
+            assert_eq!(plain_id(name), id);
+        }
+        for id in ["..", "../x", "a/b", ".own", "A", "a b", "-a"] {
+            assert_eq!(folder(id), None, "{id}");
+        }
+        assert_eq!(said_name("/*\n * @name  Dusk \n */ a{}"), Some("Dusk".into()));
+        assert_eq!(said_name("a{} /* @name Late */"), None);
+    }
+
+    #[test]
+    fn a_theme_is_added_whole_or_not_at_all() {
+        let root = fresh();
+        put("dusk", &[part(CSS, b"one"), part("a.gif", GIF)]).unwrap();
+        put("dusk", &[part(CSS, b"two")]).unwrap();
+        assert_eq!(std::fs::read(root.join("dusk/theme.css")).unwrap(), b"two");
+        assert!(!root.join("dusk/a.gif").exists());
+        // One that can't be written leaves the old one as it was.
+        assert_eq!(put("dusk", &[part(CSS, b"three"), part("no/such/folder", b"x")]), Err(Fault::Disk));
+        assert_eq!(std::fs::read(root.join("dusk/theme.css")).unwrap(), b"two");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_look_goes_out_and_comes_in_again() {
+        let root = fresh();
+        put("dusk", &[part(CSS, b"/* @name Dusk */ .a{}"), part("a.gif", GIF)]).unwrap();
+        let own = root.join(OWN);
+        std::fs::create_dir_all(&own).unwrap();
+        let other = [GIF, b" "].concat();
+        std::fs::write(own.join("a.gif"), &other).unwrap();
+        std::fs::write(own.join(CSS), ".b{background:url(a.gif)}").unwrap();
+        let file = root.join("Night out.sanguine-theme");
+        save(gather("dusk", true).unwrap(), &file, true).unwrap();
+        let (id, name, parts) = read(&file).unwrap();
+        assert_eq!((id.as_str(), name.as_str()), ("night-out", "Night out"));
+        assert!(css_of(&parts).contains(".b{background:url(own-a.gif)}"));
+        assert_eq!(parts.iter().find(|p| p.name == "own-a.gif").unwrap().bytes, other);
+        assert_eq!(parts.iter().find(|p| p.name == "a.gif").unwrap().bytes, GIF);
+        // The theme alone is as it came.
+        assert_eq!(gather("dusk", false).unwrap(), pack::from_folder(&root.join("dusk")).unwrap());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_picture_is_kept_beside_what_is_there() {
+        let root = fresh();
+        let file = root.join("My Cat.GIF");
+        std::fs::write(&file, GIF).unwrap();
+        assert_eq!(keep_picture(&file), Ok("my-cat.gif".into()));
+        assert_eq!(keep_picture(&file), Ok("my-cat.gif".into()));
+        std::fs::write(&file, [GIF, b" "].concat()).unwrap();
+        assert_eq!(keep_picture(&file), Ok("my-cat-2.gif".into()));
+        std::fs::write(&file, b"not a picture").unwrap();
+        assert_eq!(keep_picture(&file), Err(Fault::Picture));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_saved_file_is_noticed() {
+        let root = fresh();
+        put("dusk", &[part(CSS, b"one")]).unwrap();
+        let worn = Worn { id: "dusk".into(), own: false };
+        let before = stamp(&worn);
+        assert_eq!(stamp(&worn), before);
+        std::fs::write(root.join("dusk/theme.css"), "longer").unwrap();
+        assert_ne!(stamp(&worn), before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The files people download from GitHub are made from the folders beside them.
+    #[test]
+    fn the_packed_examples_are_what_their_folders_are() {
+        let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../themes");
+        for name in ["arcade", "dusk", "newsprint"] {
+            let parts = pack::from_folder(&all.join(name)).unwrap();
+            let packed = std::fs::read(all.join(format!("{name}.{ENDING}"))).unwrap_or_default();
+            assert_eq!(pack::open("", &packed), Ok(parts), "run scripts/pack-themes");
+        }
+    }
+}

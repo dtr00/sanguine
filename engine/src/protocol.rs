@@ -26,6 +26,30 @@ pub enum Ask {
     CheckUpdates,
     /// Open the page with every version in the browser.
     OpenReleases,
+    /// Have the person pick a theme's file and add it, put the one that waits in the place of one they have, remove one, or
+    /// save one as a file: with `own` the person's own changes over it, for "" those alone.
+    AddTheme,
+    ReplaceTheme,
+    RemoveTheme {
+        id: String,
+    },
+    ExportTheme {
+        id: String,
+        own: bool,
+    },
+    /// Show the files of a theme, or for "" open the person's own changes in a text editor.
+    ShowTheme {
+        id: String,
+    },
+    /// Open the page with themes to add.
+    MoreThemes,
+    /// Have the person pick a picture for their own changes.
+    ThemePicture,
+    /// The theme that shows, or "", and whether the person's own changes do. The window hears when their files change.
+    WearTheme {
+        id: String,
+        own: bool,
+    },
     /// Send the songs of a playlist, album or artist, or of `liked`.
     Load {
         id: String,
@@ -642,6 +666,23 @@ pub enum Status {
     Paused,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeNews {
+    Added,
+    /// There is one of that name already.
+    There,
+    Refused,
+    Removed,
+    Saved,
+    Unsaved,
+    /// A file of what shows was saved in another program.
+    Changed,
+    /// A picture was put beside the person's own changes, or can't be used.
+    Picture,
+    Unused,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Tell {
@@ -838,6 +879,16 @@ pub enum Tell {
         fix: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]
         of: Option<Ask>,
+    },
+    /// What became of a theme. `why` is one of the words of `themes::pack::Fault`.
+    Theme {
+        news: ThemeNews,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        id: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        name: String,
+        #[serde(skip_serializing_if = "str::is_empty")]
+        why: &'static str,
     },
     Me(Me),
     /// The photos known of artists: the address of each artist, and of their photo.

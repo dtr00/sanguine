@@ -1,0 +1,10 @@
+#!/bin/sh
+# Makes the one file that Sanguine's Import takes from each folder in themes/. Run it after changing one of them; a test of the
+# engine sees that both agree.
+set -e
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+for folder in "$here"/themes/*/; do
+    name=$(basename "$folder")
+    (cd "$here/engine" && cargo run --quiet -- pack-theme "$folder" "$here/themes/$name.sanguine-theme")
+    echo "themes/$name.sanguine-theme"
+done

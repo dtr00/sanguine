@@ -13,7 +13,7 @@
   --glass: rgb(24 16 44 / 84%);
 }
 
-.window { background-image: url("dusk.png"); }
+.window { background-image: url("dusk.jpg"); }
 .page, .queue { background: var(--glass); border-color: rgb(255 255 255 / 5%); border-radius: 22px; }
 .page-light { display: none; }
 .song-header-bar { background: rgb(255 255 255 / 1%); }
