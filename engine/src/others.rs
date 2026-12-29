@@ -1111,14 +1111,18 @@ pub mod tests {
             requests::answer(&self.shared, ask);
         }
 
+        /// Waits until all that was asked is over. Windows alone takes 2 seconds to say that nobody is at an address, and the
+        /// engine gives a device 4 to answer.
         pub async fn done(&self) {
-            for _ in 0..200 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-                if !lock(&self.shared.others.line).busy {
-                    return;
+            let over = async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    if !lock(&self.shared.others.line).busy {
+                        return;
+                    }
                 }
-            }
-            panic!("it never ends");
+            };
+            tokio::time::timeout(Duration::from_secs(10), over).await.expect("it ends");
         }
 
         pub fn nothing_asked(&self) -> bool {
