@@ -530,7 +530,8 @@ pub fn Skin.wants(k: Skin) -> Vec<str> {
 /// The colours the window has now.
 pub fn App.colors(s: App) -> sanguine.theme.Colors { if s.skin is .Some(k) { k.colors } else { sanguine.theme.colors(s.dark) } }
 
-/// Those of the settings: the theme's, unless its words are hard to read on what is under them.
+/// Those of the settings: the theme's, unless its words are hard to read on what is under them. Its accents alone give way to the
+/// words' colour, or to the usual red.
 fn App.settings_colors(s: App) -> sanguine.theme.Colors {
     let c = s.colors()
     let plain = sanguine.theme.colors(s.dark)
@@ -538,7 +539,13 @@ fn App.settings_colors(s: App) -> sanguine.theme.Colors {
     for under in [c.background, c.card, c.sidebar, c.field, c.hover] {
         if apart(c.foreground, under) < 4.5 || apart(c.muted_foreground, under) < 3.0 { return plain }
     }
-    if ok && apart(c.primary_foreground, c.primary) >= 3.0 { c } else { plain }
+    if !ok || apart(c.primary_foreground, c.primary) < 3.0 { return plain }
+    for under in [c.background, c.card, c.sidebar, c.field, c.hover] {
+        if c.primary_text.a != 1.0 || apart(c.primary_text, under) < 3.0 { c.primary_text = c.foreground }
+        if c.primary_icon.a != 1.0 || apart(c.primary_icon, under) < 2.0 { c.primary_icon = c.foreground }
+        if c.destructive.a != 1.0 || apart(c.destructive, under) < 2.0 { c.destructive = if apart(plain.destructive, under) < 2.0 { c.foreground } else { plain.destructive } }
+    }
+    c
 }
 
 /// `c` with the opacity that makes it look here as it does in a browser, which mixes the shades of pixels and not their light.

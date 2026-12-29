@@ -257,6 +257,9 @@ fn forget_theme_pictures(mut l: Live, all: bool) needs { ui.WindowHost } {
 /// How many covers the window may hold beside the pictures of a theme that has some.
 fn room_for_covers(l: Live) -> u64 { sanguine.platform.pictures() - (if l.asked.len() > 0 { sanguine.MOST_FRAMES } else { 0 }) }
 
+/// Notes which covers are wanted, the most important first, as many as there may be.
+fn want_covers(mut l: Live) { l.pics.want(l.s.wanted_covers(std.num.min(sanguine.WANTED_COVERS, room_for_covers(l))), l.s.clock) }
+
 fn take_theme_picture(mut l: Live, name: str, read: Option<sanguine.theme_files.Frames>) needs { ui.WindowHost } {
     // It may have been let go of on its way.
     if !l.asked.contains(name) { return }
@@ -264,6 +267,8 @@ fn take_theme_picture(mut l: Live, name: str, read: Option<sanguine.theme_files.
         l.s.say_failed("A picture of your theme can’t be shown", "", .None)
         return
     }
+    // Covers that show can be more than there is room for beside it.
+    want_covers(mut l)
     for key in l.pics.excess(l.pics.room(l.s.clock, l.s.frame.unseen), room_for_covers(l)) { forget_picture(mut l, key) }
     let used: u64 = 0
     for other in l.asked.items_view().to_vec() { if other != name && l.s.theme_pictures.get_view(other) is .Some(p) { used += p.frames.len() } }
@@ -547,7 +552,7 @@ fn follow_up(mut l: Live, asks: std.sync.Channel<sanguine.player.Ask>, covers: s
     if fresh {
         l.stamp = move now
         l.pics.search(l.s.words(), l.s.searches_back())
-        l.pics.want(l.s.wanted_covers(), l.s.clock)
+        want_covers(mut l)
     }
     for f in l.pics.next() { fetch(asks, covers, f) }
     // Every song played, artist opened and row passed brings pictures. Past a point, those seen longest ago are let go.

@@ -182,4 +182,11 @@ test "see-through words don't pass for readable ones" {
         s.skin = .Some(css_of(":root { --$name: #00000000 }"))
         assert s.settings_colors() == sanguine.theme.colors(true)
     }
+    for name in ["primary-text", "primary-icon", "destructive"] {
+        s.skin = .Some(css_of(":root { --$name: transparent }"))
+        let c = s.settings_colors()
+        for ink in [c.primary_text, c.primary_icon, c.destructive] { assert ink.a == 1.0 && apart(ink, c.card) >= 2.0 }
+    }
+    // The usual colours are readable as they are.
+    for dark in [true, false] { s.dark = dark; s.skin = .None; assert s.settings_colors() == sanguine.theme.colors(dark) }
 }
