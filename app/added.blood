@@ -398,7 +398,9 @@ pub fn App.follow_parts(mut s: App, scene: ui.Scene<Msg>) -> bool {
         }
         if !s.inspector.released && s.inspector.picked.clone() is .Some(it) && it.added != "" && s.grip_at(x, y) is .Some(g) { s.grab(it, g, x, y); changed = true }
     } else if at is .Some((x, y)) && s.inspector.carried is .None {
-        let found = part_at(s, scene, x, y)
+        // By a corner it is about that, and not about what lies under it.
+        let by_corner = (s.grip_at(x, y) is .Some(g)) && g != .Whole
+        let found = if by_corner { Option<Inspected>.None } else { part_at(s, scene, x, y) }
         if found != s.inspector.over { s.inspector.over = found; changed = true }
     }
     changed

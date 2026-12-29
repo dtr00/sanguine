@@ -332,3 +332,20 @@ test "exporting asks who made it, keeps the name for the next time, and takes no
     on(mut s, .ExportLook)
     assert s.themes.signing is .None && s.asks[n] == .ExportTheme { id: "dusk", own: false, maker: "" }
 }
+
+test "each question about a theme shows over the settings, and has the keys" {
+    for which in 0..3u64 {
+        let s = real()
+        s.themes.list = [ThemeInfo { id: "dusk", name: "Dusk", shades: [ui.Color.from_rgb(0, 1.0), ui.Color.from_rgb(0, 1.0), ui.Color.from_rgb(0, 1.0), ui.Color.from_rgb(0, 1.0)] }]
+        s.themes.mine = ":root { --primary: #ff8057; }"
+        on(mut s, .ByKey(.OpenSettings))
+        on(mut s, .ShowSettings(.Themes))
+        if which == 0 { on(mut s, .ExportLook) } else if which == 1 { on(mut s, .AskRemoveTheme("dusk")) } else { s.hear_theme("there", "dusk", "Dusk", "") }
+        s.by_key = true
+        let key = ["export_theme", "remove_theme", "over_theme"][which]
+        let w = opened(s, OPEN_W, OPEN_H)
+        let r = w.rect_of(ui.key("root").child(key).child("dim").child("middle").child("panel")) ?? ui.Rect.zero()
+        assert r.w == DIALOG_W && r.h > 90.0
+        assert !(s.dialog_focus() is .None) && s.dialog_focus() != .Some(s.settings_focus())
+    }
+}
