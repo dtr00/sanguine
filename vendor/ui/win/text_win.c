@@ -176,10 +176,17 @@ static uint64_t hash_utf8_bytes(const uint8_t *s, uint32_t len) {
     return h;
 }
 
+// Zeroes the first `size` bytes of a block from ui_pages_new. NULL when their pages couldn't be had again, and it is freed.
+static void *pages_cleared(void *p, size_t size) {
+    if (ui_pages_clear(p, size)) return p;
+    ui_pages_free(p, 0u);
+    return NULL;
+}
+
 static void clear_shape_cache(UiText *t) {
     if (!t) return;
     if (t->sc_entries) memset(t->sc_entries, 0, sizeof(ShapeCacheEntry) * SHAPE_CACHE_SLOTS);
-    if (!ui_pages_clear(t->sc_glyphs, (size_t)t->sc_glyph_used * sizeof(ShapedGlyph))) t->sc_glyphs = NULL;
+    t->sc_glyphs = pages_cleared(t->sc_glyphs, (size_t)t->sc_glyph_used * sizeof(ShapedGlyph));
     t->sc_glyph_used = 0u;
     t->sc_text_used = 0u;
 }
@@ -401,7 +408,7 @@ static void forget_glyphs(UiText *t) {
     clear_shape_cache(t);
     memset(t->glyphs, 0, sizeof(t->glyphs));
     // By giving its pages back: written, all of it would stay in memory, and most windows fill little of it.
-    if (!ui_pages_clear(t->atlas, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM)) t->atlas = NULL;
+    t->atlas = pages_cleared(t->atlas, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM);
     t->shelf_x = 1u;
     t->shelf_y = 1u;
     t->shelf_h = 0u;
@@ -1074,6 +1081,7 @@ static uint32_t shape_cached(
             || t->sc_glyph_used + n > SHAPE_CACHE_GLYPH_CAP
             || t->sc_text_used + utf8_len > SHAPE_CACHE_TEXT_CAP) {
             clear_shape_cache(t);
+            if (!t->sc_glyphs) return n;
             empty_ix = home & (SHAPE_CACHE_SLOTS - 1u);
         }
         uint32_t t_off = t->sc_text_used;

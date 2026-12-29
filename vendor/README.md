@@ -21,7 +21,7 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   `-DUI_LINUX_SOFT=0` with `BLOOD_CC=scripts/wgpu-cc`.
 - On Windows, too, the window is drawn on the processor by default (`ui/win/soft_win.c`), and GDI hands what changed to the desktop.
   Blood's copy draws with Direct3D 12, whose driver took more memory than all the rest of the window: 41 MB of its own at rest on
-  a computer without a graphics card, where it is now 12. That renderer is still there behind `-DUI_WIN_SOFT=0`,
+  a computer without a graphics card, where it is now 13. That renderer is still there behind `-DUI_WIN_SOFT=0`,
   which `smoke_win.c` and `smoke_shell_win.c` need as well. What both systems
   share of drawing this way is in `ui/soft_types.inc` and `ui/soft_scene.inc`, and `ui/win/pages_win.h` and `ui/win/threads_win.h`
   stand in for Linux's calls. A window that animates makes each frame as the desktop begins on its next picture, told by a
