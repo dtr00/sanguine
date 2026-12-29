@@ -207,7 +207,7 @@ fn App.set_style(mut s: App, property: str, value: Option<str>, step: str) {
 
 /// The colour `property` has now, for the strips to start from.
 fn App.shade_now(s: App, property: str) -> ui.Color {
-    if sanguine.css.color(s.style_of(property)) is .Some(c) { return c }
+    if s.themes.own && !s.themes.off && sanguine.css.color(s.style_of(property)) is .Some(c) { return c }
     let c = s.colors()
     match property { "--foreground" | "color" => c.foreground, "--primary" => c.primary, "border-color" => c.border, "background" => if s.inspector.picked is .Some(it) && it.name.contains("play") { c.primary } else { c.muted }, _ => c.background }
 }

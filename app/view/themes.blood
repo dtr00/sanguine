@@ -92,7 +92,8 @@ fn main_colors(mut v: ui.View<Msg>, s: App, k: Look) {
             for i in 0..MAIN_COLORS.len() {
                 let (words, property, does) = MAIN_COLORS[i]
                 if i > 0 { v.rect("above_$i", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line }) }
-                let own = s.style_of(property)
+                // Changes that aren't worn show in no color here either.
+                let own = if s.themes.own && !s.themes.off { s.style_of(property) } else { "" }
                 v.row(words, ui.Box { gap: 9.0, align: .Center, pad: ui.Insets { left: 0.0, top: GROUP_PAD - WORDS_TOP, right: 0.0, bottom: GROUP_PAD - WORDS_END } }) { mut v =>
                     v.col("words", ui.Box { gap: 5.0 }) { mut v =>
                         v.text_box("name", words, .Fill, .Fixed { pt: PAIR_H }, k.strong)
