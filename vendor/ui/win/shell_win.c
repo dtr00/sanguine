@@ -1959,6 +1959,39 @@ static DWORD ms_until(uint64_t when, uint64_t now) {
     return ms > 2000uLL ? 2000u : (DWORD)ms;
 }
 
+// There are no fds to watch on Windows: the one thing a window can listen to here is the bell (`ui.BELL`), which any thread
+// rings with blood_ui_ring_bell. One watch at a time, heard once until it is rearmed. That it was rung is kept here, not
+// among the events, until a poll hands it out: a full inbox would lose it, and with it the rearming.
+#define UI_BELL_FD INT32_MAX
+static struct { SRWLOCK mu; uint64_t host, handle; uint32_t kind; bool armed, rung; } g_bell = { .mu = SRWLOCK_INIT };
+
+static bool bell_due_locked(uint64_t host) { return host != 0uLL && g_bell.host == host && g_bell.armed && g_bell.rung; }
+static bool bell_due(uint64_t host) {
+    AcquireSRWLockShared(&g_bell.mu);
+    bool due = bell_due_locked(host);
+    ReleaseSRWLockShared(&g_bell.mu);
+    return due;
+}
+// Wakes the window that is to hear the bell, if it was rung for one.
+static void bell_wakes(void) {
+    AcquireSRWLockShared(&g_bell.mu);
+    uint64_t host = bell_due_locked(g_bell.host) ? g_bell.host : 0uLL;
+    ReleaseSRWLockShared(&g_bell.mu);
+    BORROW_SHELL(s, host);
+    if (s) signal_wake(s);
+}
+static bool take_bell(uint64_t host, HostEvent *ev) {
+    AcquireSRWLockExclusive(&g_bell.mu);
+    bool due = bell_due_locked(host);
+    if (due) {
+        g_bell.armed = g_bell.rung = false;
+        *ev = (HostEvent){ .kind = g_bell.kind, .a = UI_BELL_FD, .t_ns = mono_ns() };
+    }
+    bool tells = due && g_bell.kind != 0u;
+    ReleaseSRWLockExclusive(&g_bell.mu);
+    return tells;
+}
+
 static uint64_t drain_inbox(WinShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
     uint64_t written = 0uLL;
     AcquireSRWLockExclusive(&s->mu);
@@ -1969,6 +2002,7 @@ static uint64_t drain_inbox(WinShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
         ev_buf[written++] = popped;
         s->head = (s->head + 1u) % INBOX_CAP;
     }
+    if (written < ev_cap && take_bell(s->self_handle, &ev_buf[written])) written++;
     written = ui_inbox_finish_drain_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, s->head, s->tail, ev_buf, written, ev_cap);
     if (s->quit_pending) (void)flush_quit_locked(s);
     ReleaseSRWLockExclusive(&s->mu);
@@ -2268,6 +2302,10 @@ uint64_t blood_ui_adopt(uint64_t host) {
         return 0uLL;
     }
     if (ui_shell_core_live_active(&s->core)) return 0uLL;
+    // Whoever takes the window over watches the bell anew.
+    AcquireSRWLockExclusive(&g_bell.mu);
+    if (g_bell.host == host) g_bell.host = 0uLL;
+    ReleaseSRWLockExclusive(&g_bell.mu);
     for (uint32_t i = 0u; i < MAX_HOTKEYS; i++) {
         if (s->hotkeys[i].used) {
             if (!s->headless && s->hwnd) (void)UnregisterHotKey(s->hwnd, (int)s->hotkeys[i].id);
@@ -2553,7 +2591,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
     if (s->headless) {
         AcquireSRWLockExclusive(&s->mu);
         bool custom = s->custom_headless;
-        bool empty = (s->head == s->tail) && !s->quit_pending;
+        bool empty = (s->head == s->tail) && !s->quit_pending && !bell_due(s->self_handle);
         bool explicit_wake = s->wake_signaled;
         s->wake_signaled = false;
         if (empty && !explicit_wake && s->wake_event) (void)ResetEvent(s->wake_event);
@@ -2573,7 +2611,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
 
     uint64_t now = mono_ns();
     AcquireSRWLockExclusive(&s->mu);
-    bool empty = (s->head == s->tail) && !s->quit_pending;
+    bool empty = (s->head == s->tail) && !s->quit_pending && !bell_due(s->self_handle);
     bool explicit_wake = s->wake_signaled;
     s->wake_signaled = false;
     if (empty && !explicit_wake && s->wake_event) (void)ResetEvent(s->wake_event);
@@ -3711,22 +3749,7 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     return n;
 }
 
-// 44. blood_ui_watch_fd. There are no fds to watch on Windows: the one thing a window can listen to here is the bell
-// (`ui.BELL`), which any thread rings with blood_ui_ring_bell. One watch at a time, heard once until it is rearmed.
-#define UI_BELL_FD INT32_MAX
-static struct { SRWLOCK mu; uint64_t host, handle; uint32_t kind; bool armed, rung; } g_bell = { .mu = SRWLOCK_INIT };
-
-// Whether the bell was rung while someone waits for it. Asked under the lock: the event is sent after it is let go.
-static bool bell_due_locked(void) {
-    if (!g_bell.host || !g_bell.armed || !g_bell.rung) return false;
-    g_bell.armed = g_bell.rung = false;
-    return true;
-}
-static void bell_heard(uint64_t host, uint32_t kind) {
-    BORROW_SHELL(s, host);
-    if (s && push_event_shell(s, (HostEvent){ .kind = kind, .a = UI_BELL_FD, .t_ns = mono_ns() })) signal_wake(s);
-}
-
+// 44. blood_ui_watch_fd: of `ui.BELL` alone, see g_bell.
 uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) {
     if (fd != UI_BELL_FD || !host) return 0uLL;
     AcquireSRWLockExclusive(&g_bell.mu);
@@ -3734,9 +3757,8 @@ uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) {
     g_bell.kind = event_kind;
     g_bell.armed = true;
     uint64_t handle = ++g_bell.handle;
-    bool due = bell_due_locked();
     ReleaseSRWLockExclusive(&g_bell.mu);
-    if (due) bell_heard(host, event_kind);
+    bell_wakes();
     return handle;
 }
 
@@ -3745,11 +3767,8 @@ uint64_t blood_ui_rearm_fd(uint64_t watch) {
     AcquireSRWLockExclusive(&g_bell.mu);
     bool ours = watch != 0uLL && g_bell.host && g_bell.handle == watch;
     if (ours) g_bell.armed = true;
-    bool due = ours && bell_due_locked();
-    uint64_t host = g_bell.host;
-    uint32_t kind = g_bell.kind;
     ReleaseSRWLockExclusive(&g_bell.mu);
-    if (due) bell_heard(host, kind);
+    if (ours) bell_wakes();
     return ours ? 1uLL : 0uLL;
 }
 
@@ -3765,11 +3784,8 @@ uint64_t blood_ui_unwatch_fd(uint64_t watch) {
 void blood_ui_ring_bell(void) {
     AcquireSRWLockExclusive(&g_bell.mu);
     g_bell.rung = true;
-    bool due = bell_due_locked();
-    uint64_t host = g_bell.host;
-    uint32_t kind = g_bell.kind;
     ReleaseSRWLockExclusive(&g_bell.mu);
-    if (due) bell_heard(host, kind);
+    bell_wakes();
 }
 
 // 47. blood_ui_font_features (unsupported on Windows; returns 0 cleanly)

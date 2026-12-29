@@ -246,7 +246,7 @@ pub struct FdWake { priv handle: u64 }
 /// otherwise it wakes `poll` without enqueueing an event. Returns `None` on a closed or hostless
 /// `Window.headless()` shell (open native `SurfaceMode.Headless` shells on Linux and macOS are supported),
 /// when `fd < 0` or closed/invalid, when the per-process watch table (256) is full, or when the
-/// host does not support FD watches (e.g. Windows). `Window.close` does not cancel active
+/// host does not support FD watches (Windows, but for `ui.BELL`). `Window.close` does not cancel active
 /// watches; call `FdWake.close` explicitly (even after closing the window) to release the slot
 /// and duplicated descriptor. Adopting the host resets its watches.
 @budget(max_heap_allocs: 0)
