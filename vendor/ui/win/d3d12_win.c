@@ -25,6 +25,7 @@
 #define COBJMACROS
 #endif
 #include "ui_win.h"
+#if !UI_WIN_SOFT
 #include "../ui_clips.h"
 #include "shaders_dxil.inc"
 
@@ -2118,7 +2119,7 @@ UiText *ui_gpu_text(UiGpu *g) { return g ? g->text : NULL; }
 void   *ui_gpu_swapchain(UiGpu *g) { return g ? (void *)g->swapchain : NULL; }
 uint64_t ui_gpu_swapchain_gen(const UiGpu *g) { return g ? g->swapchain_gen : 0uLL; }
 
-void *ui_gpu_frame_latency_handle(const UiGpu *g) {
+void *ui_gpu_frame_latency_handle(UiGpu *g) {
     if (!g || g->device_lost || !g->swapchain_waitable || !g->frame_waitable || g->frame_latency_ready) {
         return NULL;
     }
@@ -2160,3 +2161,4 @@ uint64_t ui_gpu_debug_error_count(const UiGpu *g) {
     COM_RELEASE(iq);
     return bad;
 }
+#endif

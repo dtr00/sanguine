@@ -1,0 +1,14 @@
+/// Waking a window from another thread where it can't watch a socket.
+namespace ui
+
+/// What `Shell.fd` is given on Windows to hear of `ring_bell`, in place of a file descriptor. Elsewhere it is none.
+pub const BELL: i32 = 2147483647
+
+/// The bell of the window that listens to `BELL`. Any thread may ring it.
+pub shareable extern service BellHost {
+    priv fn ring() = "blood_ui_ring_bell"
+}
+
+/// Wakes the window that listens to `BELL`, once for however many times it is rung before the window looks. Rung while
+/// none listens, it is heard by the next that does. Does nothing on hosts other than Windows.
+pub fn ring_bell() needs { ui.BellHost } { ui.BellHost.ring() }

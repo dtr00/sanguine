@@ -1,5 +1,5 @@
-// Internal C interface for Blood's owned Windows D3D12 + DirectWrite renderer (pkg/ui/win/).
-// Shared between d3d12_win.c, text_win.c, smoke_win.c, and the Win32/DComp shell (shell_win.c).
+// Internal C interface for Blood's owned Windows renderers and DirectWrite text (pkg/ui/win/).
+// Shared between soft_win.c, d3d12_win.c, text_win.c, smoke_win.c, and the Win32/DComp shell (shell_win.c).
 #pragma once
 #include "../ui_host_abi.h"
 #include <math.h>
@@ -7,6 +7,11 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+
+// Draws on the processor (soft_win.c), with no graphics driver in the process, unless a build says 0 (d3d12_win.c).
+#ifndef UI_WIN_SOFT
+#  define UI_WIN_SOFT 1
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -91,7 +96,10 @@ typedef struct UiText UiText;
 UiText        *ui_text_create(float scale);
 void           ui_text_destroy(UiText *t);
 void           ui_text_set_scale(UiText *t, float scale);
-void           ui_text_begin_frame(UiText *t);
+// Starts the atlas over, and answers true, when a glyph has not fit or the scale or a face has changed since the last call.
+bool           ui_text_begin_frame(UiText *t);
+// Forgets the shaped words kept from earlier pages, when there are many.
+void           ui_text_rest(UiText *t);
 bool           ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
 bool           ui_text_has_icon_face(const UiText *t);
 uint32_t       ui_text_shape(
@@ -186,8 +194,13 @@ uint64_t ui_gpu_swapchain_gen(const UiGpu *g);
 // Frame-latency waitable swapchain hook: returns the DXGI waitable HANDLE (opaque void*) while
 // the next onscreen present still needs to consume a semaphore token (else NULL when headless,
 // device-lost, non-waitable, or already acquired), and marks that token acquired after a wait.
-void    *ui_gpu_frame_latency_handle(const UiGpu *g);
+// The processor renderer answers a timer set for the desktop's next picture instead.
+void    *ui_gpu_frame_latency_handle(UiGpu *g);
 void     ui_gpu_note_frame_latency_ready(UiGpu *g);
+// The processor renderer only (soft_win.c).
+int      ui_gpu_rest_due(const UiGpu *g, bool unseen);
+void     ui_gpu_rest(UiGpu *g, bool unseen);
+bool     ui_gpu_paint(UiGpu *g, void *dc, int x0, int y0, int x1, int y1);
 // Diagnostics & DXGI_ERROR_DEVICE_REMOVED recovery hook.
 bool     ui_gpu_is_warp(const UiGpu *g);
 uint64_t ui_gpu_device_removed_count(const UiGpu *g);
@@ -202,10 +215,15 @@ uint64_t ui_gpu_debug_error_count(const UiGpu *g);
 // Windows capability mask & internal Win32 shell / UIA / IME / Clipboard hooks
 // (UI_CAP_GLASS stays unset until D3D12 implements per-quad QUAD_FROST blur.)
 // -----------------------------------------------------------------------------
+#if UI_WIN_SOFT
+#  define UI_CAP_WIN_DRAWS UI_CAP_WHOLE_FADES
+#else
+#  define UI_CAP_WIN_DRAWS UI_CAP_EXTERNAL_TEX
+#endif
 #define UI_CAP_WIN_ALL (        \
     UI_CAP_TRIS               | \
     UI_CAP_HOTKEYS            | \
-    UI_CAP_EXTERNAL_TEX       | \
+    UI_CAP_WIN_DRAWS          | \
     UI_CAP_UI_SCALE           | \
     UI_CAP_PANEL_ORIGIN       | \
     UI_CAP_LAYER_OVERLAY      | \

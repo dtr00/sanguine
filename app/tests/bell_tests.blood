@@ -1,0 +1,52 @@
+/// That the bell wakes a window where it can't listen to a socket, on Windows, however much else waits for it.
+namespace sanguine
+
+priv const RUNG: u32 = 0x4001u32
+
+/// Takes in all that waits. Answers how much that was, and how often the bell is among it.
+priv fn hear_all(sh: ui.Window) -> (u64, u64) needs { ui.WindowHost } {
+    let evs: [ui.engine.HostEvent; 32] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
+    let (all, rung): (u64, u64) = (0, 0)
+    loop {
+        let n = ui.WindowHost.poll(sh.core.host_handle(), 0, mut evs)
+        if n == 0 { return (all, rung) }
+        all += n
+        for i in 0..n { if evs[i].kind == RUNG && evs[i].a == ui.BELL { rung += 1 } }
+    }
+}
+
+test "a bell is heard once, and also when it rings into a full inbox" {
+    provide { ui.WindowHost, ui.BellHost } {
+        if !sanguine.platform.wakes_on_bell() { return }
+        let sh = ui.Window.open(200.0, 100.0, "bell", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
+        assert sh.is_open()
+        let _ = sh.post_event(ui.engine.EV_KEY, 0, 65, 0)
+        let _ = hear_all(sh)
+        // Rung before anyone listens, it is heard by who does then.
+        ui.ring_bell()
+        ui.ring_bell()
+        let .Some(watch) = sh.watch_fd(ui.BELL, RUNG) else { assert false; return }
+        assert hear_all(sh).1 == 1
+        // Not again before it is rearmed.
+        ui.ring_bell()
+        assert hear_all(sh).1 == 0
+        assert watch.rearm()
+        assert hear_all(sh).1 == 1
+        // Keys don't become one, so these fill the inbox.
+        assert watch.rearm()
+        for i in 0..600u64 { let _ = sh.post_event(ui.engine.EV_KEY, 0, 65 + (i % 20).to_i32(), 0) }
+        ui.ring_bell()
+        let (all, rung) = hear_all(sh)
+        assert all > 200
+        assert rung == 1
+        assert watch.rearm()
+        ui.ring_bell()
+        assert hear_all(sh).1 == 1
+        // One that is let go of hears nothing.
+        assert watch.rearm()
+        watch.close()
+        ui.ring_bell()
+        assert hear_all(sh).1 == 0
+        sh.close()
+    }
+}

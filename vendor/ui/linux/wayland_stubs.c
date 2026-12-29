@@ -26,6 +26,11 @@ uint64_t blood_linux_icon(uint64_t handle, const uint8_t *rgba, size_t len, uint
 }
 #endif
 
+#ifndef _WIN32
+// A window here listens to a file descriptor instead (blood_ui_watch_fd).
+void blood_ui_ring_bell(void) {}
+#endif
+
 #ifndef __linux__
 // `ui.rest_thread_stack` gives nothing back on hosts other than Linux.
 void blood_linux_rest_stack(void) {}

@@ -34,9 +34,9 @@ pub fn beside(flavor: std.path.PathFlavor, program: str, name: str) -> str {
     std.path.join_in(flavor, std.path.parent_in(flavor, program) ?? ".", name)
 }
 
-/// Whether the window can be woken by a socket. Windows' window layer can't watch one, so there
-/// the window looks for news on a timer instead.
-pub fn wakes_on_socket() -> bool { !(std.os.target() is .Windows) }
+/// Whether the window can be woken by a socket. Windows' window layer can't watch one, and has a bell for it instead.
+pub fn wakes_on_socket() -> bool { !wakes_on_bell() }
+pub fn wakes_on_bell() -> bool { std.os.target() is .Windows }
 
 /// The file that shows what the program `pid` writes, where the system has one that can be waited on. With
 /// it the engine's task sleeps until the engine says something. Without it, it looks on a timer.
@@ -44,21 +44,24 @@ pub fn output_of(pid: u32) -> Option<str> {
     if std.os.target() is .Linux { .Some("/proc/$pid/fd/1") } else { .None }
 }
 
-/// How many pictures the window may hold. Its own drawing on Linux has room for 1,024, and the graphics card's elsewhere for
+/// Whether the window draws itself on the processor, by our own drawing, instead of on the graphics card.
+fn draws_itself() -> bool { !(std.os.target() is .MacOs) }
+
+/// How many pictures the window may hold. Its own drawing has room for 1,024, and the graphics card's for
 /// 256. The rest is room for new ones to arrive before old ones go, and for the logo.
-pub fn pictures() -> u64 { if std.os.target() is .Linux { 960 } else { 230 } }
+pub fn pictures() -> u64 { if draws_itself() { 960 } else { 230 } }
 
 /// How many bytes the window keeps a picture of `n` pixels in: its own drawing keeps large ones in half the room.
-pub fn picture_bytes(n: u64, small: bool) -> u64 { if !(std.os.target() is .Linux) { n * 4 } else if small { n * 3 } else { n * 3 / 2 } }
+pub fn picture_bytes(n: u64, small: bool) -> u64 { if !draws_itself() { n * 4 } else if small { n * 3 } else { n * 3 / 2 } }
 
 /// How often the window looks for news where nothing can wake it.
 pub const LOOK_MS: i64 = 50
 
-/// Whether the window mixes the pixels of soft light finely and puts grain over them: its own drawing on Linux does.
-pub fn fine_light() -> bool { std.os.target() is .Linux }
+/// Whether the window mixes the pixels of soft light finely and puts grain over them: its own drawing does.
+pub fn fine_light() -> bool { draws_itself() }
 
-/// Whether a line shows between two triangles side by side, as each has soft edges: our own drawing on Linux gives them none.
-pub fn shows_seams() -> bool { !(std.os.target() is .Linux) }
+/// Whether a line shows between two triangles side by side, as each has soft edges: our own drawing gives them none.
+pub fn shows_seams() -> bool { !draws_itself() }
 
 /// What a new window's frame is like before the window can say so itself, so that its first picture is right.
 pub fn first_frame() -> ui.FrameState {

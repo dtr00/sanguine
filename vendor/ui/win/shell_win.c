@@ -108,6 +108,7 @@ static inline int win_lparam_y(LPARAM lp) { return (int)(short)(uint16_t)((lp >>
 // -----------------------------------------------------------------------------
 // Pure C23 DirectComposition COM vtables (exact x86_64-pc-windows-msvc layout)
 // -----------------------------------------------------------------------------
+#if !UI_WIN_SOFT
 typedef struct BloodDCompDevice BloodDCompDevice;
 typedef struct BloodDCompTarget BloodDCompTarget;
 typedef struct BloodDCompVisual BloodDCompVisual;
@@ -171,6 +172,7 @@ static const GUID DCOMP_IID_Device =
     { 0xC37EA93Au, 0xE7AAu, 0x450Du, { 0xB1u, 0x6Fu, 0x97u, 0x46u, 0xCBu, 0x04u, 0x07u, 0xF3u } };
 
 STDAPI DCompositionCreateDevice(IUnknown *dxgiDevice, REFIID iid, void **dcompositionDevice);
+#endif
 
 // -----------------------------------------------------------------------------
 // Optional dynamic DPI & Shcore helpers (graceful on older Windows builds)
@@ -316,12 +318,14 @@ typedef struct WinShell {
     uint16_t          pending_high_surrogate;
     char              title[256];
 
+#if !UI_WIN_SOFT
     // DirectComposition & D3D12
     BloodDCompDevice *dcomp_dev;
     BloodDCompTarget *dcomp_target;
     BloodDCompVisual *dcomp_visual;
     void             *bound_swapchain;
     uint64_t          bound_swapchain_gen;
+#endif
     UiGpu            *gpu;
     UiWinA11y        *a11y;
     bool              com_init;
@@ -768,6 +772,10 @@ static void apply_dwm_attributes(WinShell *s) {
 }
 
 static bool sync_dcomp_swapchain(WinShell *s) {
+#if UI_WIN_SOFT
+    (void)s;
+    return false;
+#else
     if (!s || !s->uses_dcomp || !s->dcomp_dev || !s->dcomp_visual || !s->gpu) return false;
     void *sc = ui_gpu_swapchain(s->gpu);
     uint64_t gen = ui_gpu_swapchain_gen(s->gpu);
@@ -780,6 +788,7 @@ static bool sync_dcomp_swapchain(WinShell *s) {
     s->bound_swapchain = sc;
     s->bound_swapchain_gen = gen;
     return true;
+#endif
 }
 
 static void sync_ime_windows(WinShell *s) {
@@ -983,6 +992,14 @@ static uint64_t toggle_fullscreen_shell(WinShell *s) {
     return 1uLL;
 }
 
+// Has the app hand over a frame although nothing changed, as Linux's host does for a window that is seen again.
+static void request_repaint(WinShell *s) {
+    (void)push_event_shell(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)(s->w_pt * 16u), .b = (int32_t)(s->h_pt * 16u), .t_ns = mono_ns() });
+}
+
+// Whether nobody sees the window.
+static bool shell_unseen(const WinShell *s) { return s->hidden || (s->hwnd && IsIconic(s->hwnd)); }
+
 static void resize_gpu_for_shell(WinShell *s) {
     if (!s || !s->gpu) return;
     (void)ui_gpu_resize(s->gpu, s->w_pt, s->h_pt, effective_scale(s));
@@ -1152,7 +1169,13 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         }
 
         case WM_SIZE: {
-            if (wp == SIZE_MINIMIZED) return 0;
+            if (wp == SIZE_MINIMIZED) {
+#if UI_WIN_SOFT
+                // The app looks whether it is seen when it next draws.
+                request_repaint(s);
+#endif
+                return 0;
+            }
             uint32_t px_w = (uint32_t)LOWORD(lp);
             uint32_t px_h = (uint32_t)HIWORD(lp);
             if (px_w == 0u || px_h == 0u) return 0;
@@ -1200,6 +1223,18 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             }
             return 0;
         }
+
+#if UI_WIN_SOFT
+        case WM_PAINT: {
+            // Drawing between frames, the window shows its last picture. One that has put it away is asked to draw again.
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(hwnd, &ps);
+            bool shown = !s->gpu || ui_gpu_paint(s->gpu, dc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
+            (void)EndPaint(hwnd, &ps);
+            if (!shown) request_repaint(s);
+            return 0;
+        }
+#endif
 
         case WM_SETTINGCHANGE:
             if (lp != 0 && wcscmp((const wchar_t *)lp, L"ImmersiveColorSet") == 0) {
@@ -1552,6 +1587,9 @@ static void parse_win_cmdline(WinShell *s) {
 }
 
 static void release_dcomp(WinShell *s) {
+#if UI_WIN_SOFT
+    (void)s;
+#else
     if (!s) return;
     if (s->dcomp_target) {
         (void)s->dcomp_target->lpVtbl->SetRoot(s->dcomp_target, NULL);
@@ -1574,6 +1612,7 @@ static void release_dcomp(WinShell *s) {
     s->bound_swapchain = NULL;
     s->bound_swapchain_gen = 0uLL;
     s->uses_dcomp = false;
+#endif
 }
 
 bool ui_win_clamp_rect_to_work(
@@ -1691,11 +1730,15 @@ static bool init_windowed_surface(WinShell *s) {
     if (s->ignores_mouse) ex_base |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
     if (s->is_panel || s->is_overlay) ex_base |= WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
 
+#if UI_WIN_SOFT
+    const bool try_dcomp = false;
+#else
     // Try DirectComposition first for tear-free SwapChainForComposition + vibrancy.
     BloodDCompDevice *dcomp_dev = NULL;
     bool try_dcomp = SUCCEEDED(DCompositionCreateDevice(NULL, &DCOMP_IID_Device, (void **)&dcomp_dev)) && dcomp_dev != NULL;
+#endif
 
-    for (int attempt = 0; attempt < 2; attempt++) {
+    for (int attempt = try_dcomp ? 0 : 1; attempt < 2; attempt++) {
         bool use_dcomp = (attempt == 0) && try_dcomp;
         DWORD ex_style = ex_base | (use_dcomp ? (DWORD)WS_EX_NOREDIRECTIONBITMAP : 0u);
 
@@ -1745,6 +1788,7 @@ static bool init_windowed_surface(WinShell *s) {
 
         apply_dwm_attributes(s);
 
+#if !UI_WIN_SOFT
         if (use_dcomp) {
             BloodDCompTarget *target = NULL;
             BloodDCompVisual *visual = NULL;
@@ -1786,7 +1830,9 @@ static bool init_windowed_surface(WinShell *s) {
             DestroyWindow(hwnd);
             s->hwnd = NULL;
             continue;
-        } else {
+        }
+#endif
+        {
             UiWinSurface surf = {
                 .kind = UI_WIN_SURFACE_HWND,
                 .hwnd = hwnd,
@@ -1795,7 +1841,9 @@ static bool init_windowed_surface(WinShell *s) {
             UiGpu *gpu = ui_gpu_create(&surf, s->w_pt, s->h_pt, effective_scale(s));
             if (gpu) {
                 s->gpu = gpu;
+#if !UI_WIN_SOFT
                 if (dcomp_dev) (void)dcomp_dev->lpVtbl->Release(dcomp_dev);
+#endif
                 return true;
             }
             tl_win_creating_hwnd = NULL;
@@ -1804,7 +1852,9 @@ static bool init_windowed_surface(WinShell *s) {
         }
     }
 
+#if !UI_WIN_SOFT
     if (dcomp_dev) (void)dcomp_dev->lpVtbl->Release(dcomp_dev);
+#endif
     return false;
 }
 
@@ -1905,6 +1955,39 @@ static DWORD ms_until(uint64_t when, uint64_t now) {
     return ms > 2000uLL ? 2000u : (DWORD)ms;
 }
 
+// There are no fds to watch on Windows: the one thing a window can listen to here is the bell (`ui.BELL`), which any thread
+// rings with blood_ui_ring_bell. One watch at a time, heard once until it is rearmed. That it was rung is kept here, not
+// among the events, until a poll hands it out: a full inbox would lose it, and with it the rearming.
+#define UI_BELL_FD INT32_MAX
+static struct { SRWLOCK mu; uint64_t host, handle; uint32_t kind; bool armed, rung; } g_bell = { .mu = SRWLOCK_INIT };
+
+static bool bell_due_locked(uint64_t host) { return g_bell.host == host && g_bell.armed && g_bell.rung; }
+static bool bell_due(uint64_t host) {
+    AcquireSRWLockShared(&g_bell.mu);
+    bool due = bell_due_locked(host);
+    ReleaseSRWLockShared(&g_bell.mu);
+    return due;
+}
+// Wakes the window that is to hear the bell, if it was rung for one.
+static void bell_wakes(void) {
+    AcquireSRWLockShared(&g_bell.mu);
+    uint64_t host = bell_due_locked(g_bell.host) ? g_bell.host : 0uLL;
+    ReleaseSRWLockShared(&g_bell.mu);
+    BORROW_SHELL(s, host);
+    if (s) signal_wake(s);
+}
+static bool take_bell(uint64_t host, HostEvent *ev) {
+    AcquireSRWLockExclusive(&g_bell.mu);
+    bool due = bell_due_locked(host);
+    if (due) {
+        g_bell.armed = g_bell.rung = false;
+        *ev = (HostEvent){ .kind = g_bell.kind, .a = UI_BELL_FD, .t_ns = mono_ns() };
+    }
+    bool tells = due && g_bell.kind != 0u;
+    ReleaseSRWLockExclusive(&g_bell.mu);
+    return tells;
+}
+
 static uint64_t drain_inbox(WinShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
     uint64_t written = 0uLL;
     AcquireSRWLockExclusive(&s->mu);
@@ -1915,6 +1998,7 @@ static uint64_t drain_inbox(WinShell *s, HostEvent *ev_buf, uint64_t ev_cap) {
         ev_buf[written++] = popped;
         s->head = (s->head + 1u) % INBOX_CAP;
     }
+    if (written < ev_cap && take_bell(s->self_handle, &ev_buf[written])) written++;
     written = ui_inbox_finish_drain_quit(&s->quit_pending, &s->quit_pending_mods, &s->quit_pending_ns, s->head, s->tail, ev_buf, written, ev_cap);
     if (s->quit_pending) (void)flush_quit_locked(s);
     ReleaseSRWLockExclusive(&s->mu);
@@ -2214,6 +2298,10 @@ uint64_t blood_ui_adopt(uint64_t host) {
         return 0uLL;
     }
     if (ui_shell_core_live_active(&s->core)) return 0uLL;
+    // Whoever takes the window over watches the bell anew.
+    AcquireSRWLockExclusive(&g_bell.mu);
+    if (g_bell.host == host) g_bell.host = 0uLL;
+    ReleaseSRWLockExclusive(&g_bell.mu);
     for (uint32_t i = 0u; i < MAX_HOTKEYS; i++) {
         if (s->hotkeys[i].used) {
             if (!s->headless && s->hwnd) (void)UnregisterHotKey(s->hwnd, (int)s->hotkeys[i].id);
@@ -2344,7 +2432,8 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
 uint64_t blood_linux_frame(uint64_t host, uint64_t act) {
     (void)act;
     BORROW_SHELL(s, host);
-    return s && !s->headless && s->hwnd && !s->is_panel && !s->fullscreen ? 8uLL : 0uLL;
+    if (!s || s->headless || !s->hwnd) return 0uLL;
+    return (!s->is_panel && !s->fullscreen ? 8uLL : 0uLL) | (IsIconic(s->hwnd) ? 4uLL : 0uLL);
 }
 
 // 4b. blood_ui_set_title
@@ -2498,7 +2587,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
     if (s->headless) {
         AcquireSRWLockExclusive(&s->mu);
         bool custom = s->custom_headless;
-        bool empty = (s->head == s->tail) && !s->quit_pending;
+        bool empty = (s->head == s->tail) && !s->quit_pending && !bell_due(s->self_handle);
         bool explicit_wake = s->wake_signaled;
         s->wake_signaled = false;
         if (empty && !explicit_wake && s->wake_event) (void)ResetEvent(s->wake_event);
@@ -2518,7 +2607,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
 
     uint64_t now = mono_ns();
     AcquireSRWLockExclusive(&s->mu);
-    bool empty = (s->head == s->tail) && !s->quit_pending;
+    bool empty = (s->head == s->tail) && !s->quit_pending && !bell_due(s->self_handle);
     bool explicit_wake = s->wake_signaled;
     s->wake_signaled = false;
     if (empty && !explicit_wake && s->wake_event) (void)ResetEvent(s->wake_event);
@@ -2530,10 +2619,19 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
     }
     bool frame_ready_woke = false;
     if (empty && !explicit_wake && !ui_shell_core_is_closing(&s->core)) {
+#if UI_WIN_SOFT
+        // As long as the caller allows, but a window that has stopped drawing rests: nothing else wakes it for that.
+        DWORD timeout = wait_ms > 60000uLL ? 60000u : (DWORD)wait_ms;
+        bool unseen = shell_unseen(s);
+        int rest = ui_gpu_rest_due(s->gpu, unseen);
+        if (rest == 0) ui_gpu_rest(s->gpu, unseen);
+        else if (rest > 0 && (DWORD)rest < timeout) timeout = (DWORD)rest;
+#else
         DWORD timeout = wait_ms > 2000uLL ? 2000u : (DWORD)wait_ms;
+#endif
         HANDLE frame_ev = NULL;
         if (drive_ticks) {
-            if (!s->hidden && (!s->hwnd || !IsIconic(s->hwnd))) {
+            if (!shell_unseen(s)) {
                 frame_ev = (HANDLE)ui_gpu_frame_latency_handle(s->gpu);
             }
             if (frame_ev) {
@@ -3157,7 +3255,8 @@ uint64_t blood_ui_present_frame(
     BORROW_SHELL(s, host);
     if (!s || !s->gpu) return 0uLL;
     bool offscreen_only = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
-    if (s->hidden && !s->headless && !offscreen_only) {
+    // Nobody sees a minimized window either, and a frame would take back what it has put away. Restored, it is asked for one.
+    if ((UI_WIN_SOFT ? shell_unseen(s) : s->hidden) && !s->headless && !offscreen_only) {
         if ((flags & 1uLL) == 0uLL) s->animating = false;
         return 0uLL;
     }
@@ -3370,7 +3469,7 @@ uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t scale_milli) {
     s->w_pt = nw < 1L ? 1u : (nw > 16384L ? 16384u : (uint32_t)nw);
     s->h_pt = nh < 1L ? 1u : (nh > 16384L ? 16384u : (uint32_t)nh);
     resize_gpu_for_shell(s);
-    (void)push_event_shell(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)(s->w_pt * 16u), .b = (int32_t)(s->h_pt * 16u), .t_ns = mono_ns() });
+    request_repaint(s);
     return 1uLL;
 }
 
@@ -3644,22 +3743,43 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     return n;
 }
 
-// 44. blood_ui_watch_fd (unsupported on Windows; returns 0 cleanly)
+// 44. blood_ui_watch_fd: of `ui.BELL` alone, see g_bell.
 uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) {
-    (void)host; (void)fd; (void)event_kind;
-    return 0uLL;
+    if (fd != UI_BELL_FD || !host) return 0uLL;
+    AcquireSRWLockExclusive(&g_bell.mu);
+    g_bell.host = host;
+    g_bell.kind = event_kind;
+    g_bell.armed = true;
+    uint64_t handle = ++g_bell.handle;
+    ReleaseSRWLockExclusive(&g_bell.mu);
+    bell_wakes();
+    return handle;
 }
 
-// 45. blood_ui_rearm_fd (unsupported on Windows; returns 0 cleanly)
+// 45. blood_ui_rearm_fd
 uint64_t blood_ui_rearm_fd(uint64_t watch) {
-    (void)watch;
-    return 0uLL;
+    AcquireSRWLockExclusive(&g_bell.mu);
+    bool ours = watch != 0uLL && g_bell.host && g_bell.handle == watch;
+    if (ours) g_bell.armed = true;
+    ReleaseSRWLockExclusive(&g_bell.mu);
+    if (ours) bell_wakes();
+    return ours ? 1uLL : 0uLL;
 }
 
-// 46. blood_ui_unwatch_fd (unsupported on Windows; returns 0 cleanly)
+// 46. blood_ui_unwatch_fd
 uint64_t blood_ui_unwatch_fd(uint64_t watch) {
-    (void)watch;
-    return 0uLL;
+    AcquireSRWLockExclusive(&g_bell.mu);
+    bool ours = watch != 0uLL && g_bell.host && g_bell.handle == watch;
+    if (ours) g_bell.host = 0uLL;
+    ReleaseSRWLockExclusive(&g_bell.mu);
+    return ours ? 1uLL : 0uLL;
+}
+
+void blood_ui_ring_bell(void) {
+    AcquireSRWLockExclusive(&g_bell.mu);
+    g_bell.rung = true;
+    ReleaseSRWLockExclusive(&g_bell.mu);
+    bell_wakes();
 }
 
 // 47. blood_ui_font_features (unsupported on Windows; returns 0 cleanly)
