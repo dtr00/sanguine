@@ -62,7 +62,6 @@ windows = { version = "0.61", features = ["Foundation", "Media", "Storage_Stream
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "objc2-core-foundation"] }
 
 # Some tests run the player's loop on more than one thread.
 [dev-dependencies]

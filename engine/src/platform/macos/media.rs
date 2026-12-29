@@ -7,14 +7,14 @@
 use std::cell::RefCell;
 use std::ffi::{CStr, c_void};
 use std::ptr::NonNull;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, OnceLock};
+use std::thread::Thread;
 
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{class, msg_send};
-use objc2_foundation::{NSSize, NSString};
+use objc2::{Encode, Encoding, class, msg_send};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::protocol::{Ask, Song, Status};
@@ -36,13 +36,18 @@ pub fn run(engine: fn()) {
         std::process::exit(if ended.is_ok() { 0 } else { 101 });
     };
     // As much room as the first thread has.
+    let _ = FIRST.set(std::thread::current());
     std::thread::Builder::new().stack_size(8 << 20).spawn(ends).expect("a thread for the engine");
     loop {
-        // SAFETY: a plain call. It comes back only when there is nothing to wait for.
+        // Until there is work, and again if macOS ever has nothing more to wait for.
+        std::thread::park();
+        // SAFETY: a plain call.
         unsafe { CFRunLoopRun() };
-        std::thread::park_timeout(std::time::Duration::from_secs(1));
     }
 }
+
+/// The program's first thread, which sleeps until it is given something to do.
+static FIRST: OnceLock<Thread> = OnceLock::new();
 
 /// Has the program's first thread do `work`, after what it was given before.
 fn on_first_thread(work: impl FnOnce() + Send + 'static) {
@@ -55,6 +60,9 @@ fn on_first_thread(work: impl FnOnce() + Send + 'static) {
     let work: Box<Work> = Box::new(Box::new(work));
     // SAFETY: the system's own queue, and a box that `act` takes back.
     unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(work).cast(), act) };
+    if let Some(first) = FIRST.get() {
+        first.unpark();
+    }
 }
 
 pub fn start(shared: &Arc<crate::Shared>, keys: UnboundedSender<Ask>) {
@@ -100,6 +108,25 @@ impl crate::platform::panel::Panel for Panel {
 }
 
 type Object = Retained<AnyObject>;
+
+/// `CGSize`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Size {
+    width: f64,
+    height: f64,
+}
+
+// SAFETY: it is laid out as the system's own is.
+unsafe impl Encode for Size {
+    const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+}
+
+fn words(text: &str) -> Option<Object> {
+    const UTF_8: usize = 4;
+    // SAFETY: the bytes are copied, and are in the encoding that is named.
+    unsafe { msg_send![msg_send![class!(NSString), alloc], initWithBytes: text.as_ptr().cast::<c_void>(), length: text.len(), encoding: UTF_8] }
+}
 
 /// `MPNowPlayingPlaybackState`.
 const PLAYING: usize = 1;
@@ -179,8 +206,10 @@ impl Shown {
             // SAFETY: a dictionary that can be changed. A name that isn't in it is passed over.
             unsafe { msg_send![&self.about, removeObjectForKey: &*self.names.picture] }
         }
-        for (name, words) in [(&self.names.title, &song.title), (&self.names.artist, &song.artist), (&self.names.album, &song.album)] {
-            self.put(name, &NSString::from_str(words));
+        for (name, text) in [(&self.names.title, &song.title), (&self.names.artist, &song.artist), (&self.names.album, &song.album)] {
+            if let Some(words) = words(text) {
+                self.put(name, &words);
+            }
         }
     }
 
@@ -191,8 +220,8 @@ impl Shown {
             let data: Object = msg_send![class!(NSData), dataWithBytes: file.as_ptr().cast::<c_void>(), length: file.len()];
             let image: Option<Object> = msg_send![msg_send![image, alloc], initWithData: &*data];
             let Some(image) = image else { return };
-            let size: NSSize = msg_send![&image, size];
-            let hand_out = RcBlock::new(move |_: NSSize| Retained::as_ptr(&image).cast_mut());
+            let size: Size = msg_send![&image, size];
+            let hand_out = RcBlock::new(move |_: Size| Retained::as_ptr(&image).cast_mut());
             let artwork: Option<Object> = msg_send![msg_send![artwork, alloc], initWithBoundsSize: size, requestHandler: &*hand_out];
             if let Some(artwork) = artwork {
                 self.put(&self.names.picture, &artwork);

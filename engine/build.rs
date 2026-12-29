@@ -11,6 +11,10 @@ fn main() {
         // The tests never open the panel, so the linker would say that they need none of these.
         println!("cargo:rustc-link-arg-bins=/IGNORE:4199");
     }
+    // The same on macOS: a library that is only named, as Foundation is for the panel, isn't loaded at the start.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-dead_strip_dylibs");
+    }
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         println!("cargo:rustc-link-arg-bins=-Wl,-z,pack-relative-relocs");
