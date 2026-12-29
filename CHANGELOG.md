@@ -2,6 +2,12 @@
 
 What people who use Sanguine notice, a line for each change. The settings, the update button and the releases show these lines.
 
+## Unreleased
+
+### Changed
+
+- On Windows, Sanguine takes far less memory, and next to no processor time
+
 ## 0.1.0-alpha.6 (2026-12-29)
 
 ### Fixed

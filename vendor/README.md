@@ -19,6 +19,15 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   what both renderers share. Lines mix their edges in sRGB, as a browser does, so that they look equally
   thick in light and dark. The graphics-card renderer above is still there behind
   `-DUI_LINUX_SOFT=0` with `BLOOD_CC=scripts/wgpu-cc`.
+- On Windows, too, the window is drawn on the processor by default (`ui/win/soft_win.c`), and GDI hands what changed to the desktop.
+  Blood's copy draws with Direct3D 12, whose driver took more memory than all the rest of the window: 41 MB of its own at rest on
+  a computer without a graphics card, where it is now 12. That renderer is still there behind `-DUI_WIN_SOFT=0`. What both systems
+  share of drawing this way is in `ui/soft_types.inc` and `ui/soft_scene.inc`, and `ui/win/pages_win.h` and `ui/win/threads_win.h`
+  stand in for Linux's calls. A window that animates makes each frame as the desktop begins on its next picture, told by a
+  timer of its own (`ui_gpu_frame_latency_handle`), and one that has drawn nothing new for ten seconds rests, as on Linux.
+  `ui/win/text_win.c` takes its sheet of glyphs and its shaped words by the page, where clearing them wrote to all 4 MB.
+- `ui.ring_bell` (`ui/window/bell.blood`) wakes a window on Windows from another thread: `Shell.fd` is given `ui.BELL` there, as the
+  host has no socket to listen to (`blood_ui_watch_fd` in `ui/win/shell_win.c`). Looking on a timer drew the window 20 times a second.
 - `ui/soft_raster.inc` keeps the soft shadows it has worked out (`shadow_map`), skips the empty rows around
   a box, and draws in blocks that start at the last box covering them (`covers`), so that fades and slides
   fit a 240 Hz screen.
@@ -36,7 +45,7 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   The glyph sheet, the lists of glyphs and clips, the pictures of fading layers and X11's picture of the window
   come by the page from the system (`ui/linux/pages_linux.h`) instead of from `malloc`, and those only partly
   written are kept off 2 MB pages: with transparent huge pages set to "always", the first glyph took 2 MB.
-  A window that has drawn nothing new for ten seconds rests (`ui_gpu_rest` in `ui/linux/soft_linux.inc`, asked from
+  A window that has drawn nothing new for ten seconds rests (`ui_gpu_rest` in `ui/soft_scene.inc`, asked from
   `blood_linux_poll`): it hands freed memory back to the system, with its spare pictures of the window and the block
   X11's changed rows are packed into for sending (kept from frame to frame while it draws), and when nobody sees it (hidden, taken
   off the screen on X11, or on Wayland shown none of its frames, as when minimized) it also lets go of its pictures of the window, its kept shadows and
@@ -76,7 +85,7 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
 - Tab passes by a node marked `decorative` (`ui/routing/routes.blood`), so the dimmed window around a
   dialog can be clicked without being a stop.
 - A frame that differs from the last one only in which part of themselves its lines show, as the level meter's
-  do 30 times a second, is not listed again: `lines_moved` in `ui/linux/soft_linux.inc` takes the lines over and
+  do 30 times a second, is not listed again: `lines_moved` in `ui/soft_scene.inc` takes the lines over and
   marks their tiles as changed, when `scene_sig` says that all else is the same. A frame the same as the last
   one is not listed again either. Of a straight line only the stretch between where each end was and is counts as
   changed (`touch_line`), and only those places are drawn again, not the tiles they lie on (`draw_spots`), where the
@@ -94,7 +103,7 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
 - `Style.pulse` is a box that keeps fading half of the way to another colour and back, all of them in step, for the shapes that stand in for what is
   still coming. Its quad is marked (`QUAD_PULSE`) and carries both colours. When nothing else moves,
   `Window.sway` changes only the `fill` of those in the frame already made, 10 times a second, and `boxes_pulsed` in
-  `ui/linux/soft_linux.inc` takes that over and has only the tiles they lie on drawn again, where the colour comes out another one. It stops when none shows.
+  `ui/soft_scene.inc` takes that over and has only the tiles they lie on drawn again, where the colour comes out another one. It stops when none shows.
 - `ui.frame_state` also says when Wayland shows none of the window's frames (`unseen`), and when X11 has
   taken the window off the screen (`x11_unmapped` in `ui/linux/x11_linux.c`).
 - A clickable part without words, such as an icon, is named for screen readers by what `View.describe` says
@@ -216,7 +225,7 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   build the window again; the frame after them shows the same place.
 - A frame that draws more than four blocks of 192 pixels square, as covers fading in while a page of them scrolls, is
   shared out block by block to three more threads (`par_begin` and `par_end` in `ui/soft_threads.inc`, called from
-  `ui/linux/soft_linux.inc`). Each block is drawn by the same call as on one thread, into pixels of its own, so the
+  `ui/soft_scene.inc`). Each block is drawn by the same call as on one thread, into pixels of its own, so the
   picture is the same; the pieces `ui/soft_scroll.inc` draws of a scrolled picture never overlap for that reason.
   The blocks a soft shadow reaches into are drawn by the window's own thread, as each kept shadow is filled in as it
   is drawn; a frame with a fading layer is drawn on one thread. The tables of glyph inks are kept per thread. The

@@ -1,6 +1,6 @@
 // Checks vendor/ui/soft_scroll.inc: that a picture brought up to date by moving what scrolled is, to the pixel, the one
 // drawn afresh. Run with scripts/tests/scroll. Made-up windows scroll at random under all that can lie over a list.
-// So is one where only a few lines sway, as the level meter's do (lines_moved and draw_spots in soft_linux.inc), and a
+// So is one where only a few lines sway, as the level meter's do (lines_moved and draw_spots in soft_scene.inc), and a
 // window whose lines keep swaying still rests.
 #include "../../vendor/ui/linux/wgpu_linux.c"
 
