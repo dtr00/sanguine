@@ -283,3 +283,26 @@ test "a main color shows what the window has, also while the changes are off" {
     assert sanguine.css.hex_text(s.shade_now("--primary")) == sanguine.css.hex_text(s.colors().primary)
     assert sanguine.css.hex_text(s.shade_now("--primary")) != "#ff8057"
 }
+
+test "the keys reach the window after a press in the panel, and Escape backs out a step at a time" {
+    let b = Bench.new(inspecting(660.0, 374.0))
+    b.w.input_with(mut b.s, .Move { x: 230.0, y: 176.0 }, show, update_into)
+    b.w.input_with(mut b.s, .Down { x: 230.0, y: 176.0 }, show, update_into)
+    b.w.input_with(mut b.s, .Up { x: 230.0, y: 176.0 }, show, update_into)
+    b.after(300)
+    assert b.s.inspector.mixing == "background" && !b.w.focused().is_none()
+    on(mut b.s, .Mix { part: 1, to: 0.9 })
+    on(mut b.s, .StyleDone)
+    b.after(20)
+    assert b.s.themes.mine != ""
+    b.w.input_with(mut b.s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, show, update_into)
+    assert b.s.themes.mine == ""
+    b.w.input_with(mut b.s, .Key { key: .Escape }, show, update_into)
+    b.after(20)
+    assert b.s.inspector.mixing == "" && b.s.inspector.picked is .Some(_)
+    b.w.input_with(mut b.s, .Key { key: .Escape }, show, update_into)
+    b.after(20)
+    assert b.s.inspector.picked is .None && b.s.inspector.open
+    b.w.input_with(mut b.s, .Key { key: .Escape }, show, update_into)
+    assert !b.s.inspector.open
+}

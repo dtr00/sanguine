@@ -72,3 +72,37 @@ test "a rule changes the parts it names in the window" {
     assert wide && rows > 5
     assert s.skin is .Some(k) && k.problems.len() == 1
 }
+
+/// The grounds of the song rows under `css`: at rest, under the pointer and pressed.
+priv fn row_grounds(css: str) -> [Option<ui.Color>; 3] {
+    let s = sanguine.dev.made_up.app()
+    s.frame.drawn_by_app = true
+    s.skin = .Some(css_of(".song-row { height: 41px } $css"))
+    let w = ui.Scene.open<Msg>(512, OPEN_W, OPEN_H)
+    s.view_w = OPEN_W
+    s.view_h = OPEN_H
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, show)
+    // The second, as the first may be the one that plays.
+    let seen: u64 = 0
+    for i in 0..w.slab.laid.target.len() {
+        let st = w.slab.v.decl.style_of(i)
+        if w.slab.laid.target[i].h != 41.0 || st.hover_bg is .None { continue }
+        seen += 1
+        if seen == 2 { return [st.bg, st.hover_bg, st.pressed_bg] }
+    }
+    [.None, .None, .None]
+}
+
+test "a color given to a part stays under the pointer, a shade lighter, unless a rule says what it is there" {
+    let blue = ui.Color.from_rgb(0x19252e, 1.0)
+    let plain = row_grounds("")
+    let own = row_grounds(".song-row { background: #19252e }")
+    let both = row_grounds(".song-row:hover { background: #ff0000 } .song-row { background: #19252e }")
+    assert plain[1] is .Some(_) && own[0] == .Some(blue) && own[1] != plain[1]
+    let (Some(over), Some(ground)) = (own[1], own[0]) else { assert false; return }
+    // Still blue, and nearer to it than to anything else.
+    assert over.b > over.r && over.b > blue.b && over.b - blue.b < 0.08 && ground == blue
+    assert both[1] == .Some(ui.Color.from_rgb(0xff0000, 1.0))
+    assert row_grounds(".song-row { background: transparent }")[1] == plain[1]
+}

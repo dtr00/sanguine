@@ -20,6 +20,11 @@ fn inspector(mut v: ui.View<Msg>, s: App) {
     let (wide, high) = (v.width(), v.height())
     v.stack("inspector", ui.Box { h: .Fixed { pt: 0.0 } }) { mut v =>
         v.stack("over", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+            // Nothing behind this hears a key, so what counts here too is said again.
+            v.key(.Escape, ui.Mods {}, .ByKey(.ClearSearch))
+            v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+            zoom_keys(mut v)
+            theme_keys(mut v, s)
             v.rect("window", ui.Box { h: .Fill })
             v.on_input { move e => points(e) }
             v.decorative()
@@ -31,11 +36,18 @@ fn inspector(mut v: ui.View<Msg>, s: App) {
                 let tall = std.f32.min(s.panel_tall(it), high - TITLE_H - PANEL_EDGE)
                 v.row("place", ui.Box { pad: ui.Insets { left: std.f32.round(left), top: TITLE_H, right: 0.0, bottom: 0.0 } }) { mut v =>
                     v.col("panel", ui.Box { w: .Fixed { pt: PANEL_WIDE }, h: .Fixed { pt: tall }, style: raised }) { mut v => part_panel(mut v, s, k, it) }
-                    // What is beside its parts is still the panel, and not the window under it.
-                    v.on_input { move _e => .Send(.LeavePart) }
+                    // What is beside its parts is still the panel, and not the window under it. The keys go on to the window.
+                    v.on_input { move e => over_panel(e) }
                 }
             } else { asks_for_part(mut v, s, k, raised) }
         }
+    }
+}
+
+fn over_panel(e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Key { .. } | .KeyUp { .. } | .Mods | .Text { .. } => .Pass
+        _ => .Send(.LeavePart)
     }
 }
 
@@ -196,8 +208,8 @@ fn panel_body(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected, own: Vec<sang
     }
     measure_line(mut v, k, "Opacity", "opacity", if sanguine.css.share(value_in(own, "opacity")) is .Some(n) { .Some(n * 100.0) } else { .None }, 100.0, 0.0, 100.0, "%")
     if still && !it.bare {
-        panel_line(mut v, k, "Picture") { mut v =>
-            if value_in(own, "background-image") == "" { word_button(mut v, "choose", "Choose picture", BUTTON, k.outline, .PartPicture(.Ground)) } else { word_button(mut v, "less", "Remove picture", BUTTON, k.outline, .Unstyle("background-image")) }
+        panel_line(mut v, k, "Background picture") { mut v =>
+            if value_in(own, "background-image") == "" { word_button(mut v, "choose", "Choose", BUTTON, k.outline, .PartPicture(.Ground)) } else { word_button(mut v, "less", "Remove", BUTTON, k.outline, .Unstyle("background-image")) }
         }
     }
     if still {
@@ -248,7 +260,7 @@ fn panel_body(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected, own: Vec<sang
 
 fn panel_line(mut v: ui.View<Msg>, k: Look, words: str, control: |mut ui.View<Msg>| -> ()) {
     v.row(words, ui.Box { h: .Fixed { pt: PANEL_LINE }, align: .Center, justify: .SpaceBetween }) { mut v =>
-        v.text_box("t", words, .Fixed { pt: 79.0 }, .Fixed { pt: ONE_LINE }, k.quiet)
+        v.text_box("t", words, .Fixed { pt: if words.len() > 12 { 150.0 } else { 79.0 } }, .Fixed { pt: ONE_LINE }, k.quiet)
         control(mut v)
     }
 }

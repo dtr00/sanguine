@@ -38,7 +38,7 @@ A theme's folder has `theme.css` with its pictures (PNG, JPEG, GIF) and fonts (T
 ## Selectors
 
 - `.sidebar`, and `.sidebar .cover` for a cover in the sidebar, and `.cover, .card` for both
-- `:hover`, and `:active` for the moment something is pressed or has the keyboard
+- `:hover`, and `:active` for the moment something is pressed or has the keyboard. Without them, a part keeps the color you gave it, a shade lighter or darker
 - `.song-row.playing` for the song that plays
 - `.sidebar::before` and `.sidebar::after` to add something, with `content: "words"`, or `content: ""` with a picture, a color or a size. These parts can hold additions: `.window` `.title-bar` `.sidebar` `.page` `.page-header` `.queue` `.player-bar`
 - `@media (prefers-color-scheme: dark)` and `light`, for one look alone

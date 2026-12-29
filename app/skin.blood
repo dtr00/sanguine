@@ -682,15 +682,42 @@ fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
         }
         let ink = if v.decl.parent[i] == ui.NO_NODE { Option<ui.Color>.None } else { all[v.decl.parent[i].to_u64()].ink }
         let (own_ink, fit) = (Option<ui.Color>.None, Fit.Cover)
+        // What it has at rest, and whether a rule says what becomes of that under the pointer and when it is pressed.
+        let (ground, edge) = (Option<ui.Color>.None, false)
+        let said = SkinSaid {}
         if d.names[0] | d.names[1] != 0 {
             for cut in skin.cuts {
                 if cut.added != d.added || !cut.links[cut.links.len() - 1].fits(d) || !in_line(all, v.decl.parent, cut, i, d.added) { continue }
                 for c in cut.changes {
                     if (c is .Ink(to)) && cut.state == .Rest { own_ink = .Some(to) }
                     if c is .Fit(to) { fit = to }
+                    match (c, cut.state) {
+                        (.Ground(to), .Rest) => ground = .Some(to)
+                        (.Ground(_), .Hover) => said.ground_over = true
+                        (.Ground(_), .Press) => said.ground_down = true
+                        (.Ink(_), .Hover) => said.ink_over = true
+                        (.Ink(_), .Press) => said.ink_down = true
+                        (.Edge(_), .Rest) => edge = true
+                        (.Edge(_), .Hover) => said.edge_over = true
+                        (.Edge(_), .Press) => said.edge_down = true
+                        _ => ()
+                    }
                     change(mut v, mut st, i, cut.state, c, s, skin)
                 }
             }
+        }
+        // A colour of its own stays under the pointer, with the shade the look has there.
+        if ground is .Some(to) && to.a > 0.0 {
+            if !said.ground_over && st.hover_bg is .Some(_) { st.hover_bg = .Some(as_browser(shaded(to, skin.colors, OVER), skin.colors.background)) }
+            if !said.ground_down && st.pressed_bg is .Some(_) { st.pressed_bg = .Some(as_browser(shaded(to, skin.colors, DOWN), skin.colors.background)) }
+        }
+        if own_ink is .Some(_) {
+            if !said.ink_over { st.hover_color = .None }
+            if !said.ink_down { st.pressed_color = .None }
+        }
+        if edge {
+            if !said.edge_over { st.hover_border = .None }
+            if !said.edge_down { st.pressed_border = .None }
         }
         // The words in a part take its colour, as in a browser, and so do the lines of an icon.
         all[i].ink = if own_ink is .None { ink } else { own_ink }
@@ -699,6 +726,18 @@ fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
         if fit != .Cover { for im in mut v.decl.images { if im.node.to_u64() == i && im.shape > 0.0 { if fit == .Whole { im.whole = true } else { im.shape = 0.0 } } } }
         if st != had { let id = v.style(st); v.decl.style[i] = v.decl.intern_style(ui.engine.NO_SLOT, v.lookup_style(id)) }
     }
+}
+
+/// How much of the words' colour is in the ground of what is under the pointer, and of what is pressed.
+const OVER: f32 = 0.07
+const DOWN: f32 = 0.12
+
+/// What a theme says of a part under the pointer, and pressed.
+struct SkinSaid { ground_over: bool = false, ground_down: bool = false, ink_over: bool = false, ink_down: bool = false, edge_over: bool = false, edge_down: bool = false }
+
+/// `c` with a little of the words' colour in it, or of the page's where it is close to that of the words.
+fn shaded(c: ui.Color, look: sanguine.theme.Colors, much: f32) -> ui.Color {
+    ui.Color.mix_srgb(c, if apart(c, look.foreground) >= apart(c, look.background) { look.foreground } else { look.background }, much)
 }
 
 /// Whether the parts that `cut` names before its last are around node `i`, in that order.
