@@ -1,7 +1,7 @@
 // The drawing itself, in plain C with no operating system in it: quads, triangles, pictures,
 // strokes and letters by the same maths as linux/shaders.wgsl.inc, blended in linear light (lines
 // aside, see `blend_line`) onto BGRA sRGB pixels, and the tile fingerprints that say which parts of
-// a frame changed. A host defines UiGpu, SoftImage, Cmd and InkLut, includes this, and shows the
+// a frame changed. A host defines SoftHost, includes soft_types.inc and this, and shows the
 // pixels its own way (linux/soft_linux.inc, win/soft_win.c).
 
 static float   dec8[256];

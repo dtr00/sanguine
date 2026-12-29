@@ -179,7 +179,7 @@ static uint64_t hash_utf8_bytes(const uint8_t *s, uint32_t len) {
 static void clear_shape_cache(UiText *t) {
     if (!t) return;
     if (t->sc_entries) memset(t->sc_entries, 0, sizeof(ShapeCacheEntry) * SHAPE_CACHE_SLOTS);
-    if (t->sc_glyphs && t->sc_glyph_used && !ui_pages_clear(t->sc_glyphs, (size_t)t->sc_glyph_used * sizeof(ShapedGlyph))) t->sc_glyphs = NULL;
+    if (!ui_pages_clear(t->sc_glyphs, (size_t)t->sc_glyph_used * sizeof(ShapedGlyph))) t->sc_glyphs = NULL;
     t->sc_glyph_used = 0u;
     t->sc_text_used = 0u;
 }

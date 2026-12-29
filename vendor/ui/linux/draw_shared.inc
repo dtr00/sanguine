@@ -1,4 +1,4 @@
-// Shared by the graphics card renderer (wgpu_linux.c) and the processor one (soft_linux.inc).
+// Shared by the graphics card renderer (wgpu_linux.c) and the processor one (soft_linux.inc, ../win/soft_win.c).
 static uint32_t shape_layer_glyphs(
     UiText *text, const TextRun *runs, uint32_t run_count,
     const uint8_t *text_bytes, uint64_t text_len, bool overlay,

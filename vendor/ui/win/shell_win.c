@@ -992,12 +992,13 @@ static uint64_t toggle_fullscreen_shell(WinShell *s) {
     return 1uLL;
 }
 
-#if UI_WIN_SOFT
 // Has the app hand over a frame although nothing changed, as Linux's host does for a window that is seen again.
 static void request_repaint(WinShell *s) {
     (void)push_event_shell(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)(s->w_pt * 16u), .b = (int32_t)(s->h_pt * 16u), .t_ns = mono_ns() });
 }
-#endif
+
+// Whether nobody sees the window.
+static bool shell_unseen(const WinShell *s) { return s->hidden || (s->hwnd && IsIconic(s->hwnd)); }
 
 static void resize_gpu_for_shell(WinShell *s) {
     if (!s || !s->gpu) return;
@@ -1228,12 +1229,9 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             // Drawing between frames, the window shows its last picture. One that has put it away is asked to draw again.
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
-            if (dc) ui_gpu_paint(s->gpu, dc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
+            bool shown = !s->gpu || ui_gpu_paint(s->gpu, dc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
             (void)EndPaint(hwnd, &ps);
-            if (s->gpu && !ui_gpu_has_picture(s->gpu)) {
-                ui_gpu_retire_swapchain(s->gpu);
-                request_repaint(s);
-            }
+            if (!shown) request_repaint(s);
             return 0;
         }
 #endif
@@ -1732,18 +1730,16 @@ static bool init_windowed_surface(WinShell *s) {
     if (s->ignores_mouse) ex_base |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
     if (s->is_panel || s->is_overlay) ex_base |= WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
 
-#if !UI_WIN_SOFT
+#if UI_WIN_SOFT
+    const bool try_dcomp = false;
+#else
     // Try DirectComposition first for tear-free SwapChainForComposition + vibrancy.
     BloodDCompDevice *dcomp_dev = NULL;
     bool try_dcomp = SUCCEEDED(DCompositionCreateDevice(NULL, &DCOMP_IID_Device, (void **)&dcomp_dev)) && dcomp_dev != NULL;
 #endif
 
-    for (int attempt = UI_WIN_SOFT; attempt < 2; attempt++) {
-#if UI_WIN_SOFT
-        const bool use_dcomp = false;
-#else
+    for (int attempt = try_dcomp ? 0 : 1; attempt < 2; attempt++) {
         bool use_dcomp = (attempt == 0) && try_dcomp;
-#endif
         DWORD ex_style = ex_base | (use_dcomp ? (DWORD)WS_EX_NOREDIRECTIONBITMAP : 0u);
 
         RECT wr = { 0, 0, (LONG)s->w_pt, (LONG)s->h_pt };
@@ -1834,7 +1830,7 @@ static bool init_windowed_surface(WinShell *s) {
             DestroyWindow(hwnd);
             s->hwnd = NULL;
             continue;
-        } else
+        }
 #endif
         {
             UiWinSurface surf = {
@@ -1965,7 +1961,7 @@ static DWORD ms_until(uint64_t when, uint64_t now) {
 #define UI_BELL_FD INT32_MAX
 static struct { SRWLOCK mu; uint64_t host, handle; uint32_t kind; bool armed, rung; } g_bell = { .mu = SRWLOCK_INIT };
 
-static bool bell_due_locked(uint64_t host) { return host != 0uLL && g_bell.host == host && g_bell.armed && g_bell.rung; }
+static bool bell_due_locked(uint64_t host) { return g_bell.host == host && g_bell.armed && g_bell.rung; }
 static bool bell_due(uint64_t host) {
     AcquireSRWLockShared(&g_bell.mu);
     bool due = bell_due_locked(host);
@@ -2626,7 +2622,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
 #if UI_WIN_SOFT
         // As long as the caller allows, but a window that has stopped drawing rests: nothing else wakes it for that.
         DWORD timeout = wait_ms > 60000uLL ? 60000u : (DWORD)wait_ms;
-        bool unseen = s->hidden || (s->hwnd && IsIconic(s->hwnd));
+        bool unseen = shell_unseen(s);
         int rest = ui_gpu_rest_due(s->gpu, unseen);
         if (rest == 0) ui_gpu_rest(s->gpu, unseen);
         else if (rest > 0 && (DWORD)rest < timeout) timeout = (DWORD)rest;
@@ -2635,7 +2631,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
 #endif
         HANDLE frame_ev = NULL;
         if (drive_ticks) {
-            if (!s->hidden && (!s->hwnd || !IsIconic(s->hwnd))) {
+            if (!shell_unseen(s)) {
                 frame_ev = (HANDLE)ui_gpu_frame_latency_handle(s->gpu);
             }
             if (frame_ev) {
@@ -3260,7 +3256,7 @@ uint64_t blood_ui_present_frame(
     if (!s || !s->gpu) return 0uLL;
     bool offscreen_only = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
     // Nobody sees a minimized window either, and a frame would take back what it has put away. Restored, it is asked for one.
-    if ((s->hidden || (UI_WIN_SOFT && s->hwnd && IsIconic(s->hwnd))) && !s->headless && !offscreen_only) {
+    if ((UI_WIN_SOFT ? shell_unseen(s) : s->hidden) && !s->headless && !offscreen_only) {
         if ((flags & 1uLL) == 0uLL) s->animating = false;
         return 0uLL;
     }
@@ -3335,11 +3331,9 @@ uint64_t blood_ui_present_frame(
         flags
     );
     win_oob_filter_free(&oob_owned);
-#if !UI_WIN_SOFT
     if (!offscreen_only && s->uses_dcomp) {
         (void)sync_dcomp_swapchain(s);
     }
-#endif
     if (!offscreen_only && !s->headless && s->live_frame_limit > 0) {
         s->live_frames_presented++;
         if (s->live_frames_presented >= (uint32_t)s->live_frame_limit && !s->live_quit_sent) {
@@ -3475,7 +3469,7 @@ uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t scale_milli) {
     s->w_pt = nw < 1L ? 1u : (nw > 16384L ? 16384u : (uint32_t)nw);
     s->h_pt = nh < 1L ? 1u : (nh > 16384L ? 16384u : (uint32_t)nh);
     resize_gpu_for_shell(s);
-    (void)push_event_shell(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)(s->w_pt * 16u), .b = (int32_t)(s->h_pt * 16u), .t_ns = mono_ns() });
+    request_repaint(s);
     return 1uLL;
 }
 

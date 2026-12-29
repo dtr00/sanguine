@@ -1,5 +1,5 @@
-// Internal C interface for Blood's owned Windows D3D12 + DirectWrite renderer (pkg/ui/win/).
-// Shared between d3d12_win.c, text_win.c, smoke_win.c, and the Win32/DComp shell (shell_win.c).
+// Internal C interface for Blood's owned Windows renderers and DirectWrite text (pkg/ui/win/).
+// Shared between soft_win.c, d3d12_win.c, text_win.c, smoke_win.c, and the Win32/DComp shell (shell_win.c).
 #pragma once
 #include "../ui_host_abi.h"
 #include <math.h>
@@ -98,7 +98,7 @@ void           ui_text_destroy(UiText *t);
 void           ui_text_set_scale(UiText *t, float scale);
 // Starts the atlas over, and answers true, when a glyph has not fit or the scale or a face has changed since the last call.
 bool           ui_text_begin_frame(UiText *t);
-// Gives back what text needs only while it is being shaped.
+// Forgets the shaped words kept from earlier pages, when there are many.
 void           ui_text_rest(UiText *t);
 bool           ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
 bool           ui_text_has_icon_face(const UiText *t);
@@ -194,14 +194,13 @@ uint64_t ui_gpu_swapchain_gen(const UiGpu *g);
 // Frame-latency waitable swapchain hook: returns the DXGI waitable HANDLE (opaque void*) while
 // the next onscreen present still needs to consume a semaphore token (else NULL when headless,
 // device-lost, non-waitable, or already acquired), and marks that token acquired after a wait.
+// The processor renderer answers a timer set for the desktop's next picture instead.
 void    *ui_gpu_frame_latency_handle(UiGpu *g);
 void     ui_gpu_note_frame_latency_ready(UiGpu *g);
 // The processor renderer only (soft_win.c).
 int      ui_gpu_rest_due(const UiGpu *g, bool unseen);
 void     ui_gpu_rest(UiGpu *g, bool unseen);
-void     ui_gpu_retire_swapchain(UiGpu *g);
-void     ui_gpu_paint(UiGpu *g, void *dc, int x0, int y0, int x1, int y1);
-bool     ui_gpu_has_picture(const UiGpu *g);
+bool     ui_gpu_paint(UiGpu *g, void *dc, int x0, int y0, int x1, int y1);
 // Diagnostics & DXGI_ERROR_DEVICE_REMOVED recovery hook.
 bool     ui_gpu_is_warp(const UiGpu *g);
 uint64_t ui_gpu_device_removed_count(const UiGpu *g);

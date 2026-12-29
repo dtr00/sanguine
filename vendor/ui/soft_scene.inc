@@ -1,7 +1,6 @@
 // Turns a frame into what is to be drawn, and keeps what lasts from one to the next, for every host that draws on the
-// processor (soft_types.inc). Before this a host defines take_buf and drop_buf, show_buf, which shows the changed tiles of a picture and
-// answers how many there were, and what it puts away when the window rests: host_rest, host_rest_unseen, host_give_back and
-// seen_again.
+// processor (soft_types.inc). Before this a host defines take_buf and drop_buf, show_buf, which shows the changed tiles of a
+// picture and answers how many there were, host_rest and host_give_back for when the window rests, and seen_again.
 // UI_SOFT_TRACE=1 prints what each frame took, and when the window rests.
 static bool soft_trace(void) {
     static int trace = -1;
@@ -53,6 +52,40 @@ static void drop_image(SoftImage *im) {
     memset(im, 0, sizeof(*im));
 }
 
+// What every host's renderer begins with, but for the size in pixels, which the host knows (configure_targets). False when
+// something couldn't be had: scene_close then frees the rest.
+static bool scene_open(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
+    make_tables();
+    g->max_dim = SOFT_MAX_DIM;
+    g->width_pt = width_pt ? width_pt : 1u; g->height_pt = height_pt ? height_pt : 1u;
+    g->scale = isfinite(scale) && scale >= 0.25f ? scale : 1.0f;
+    g->drawn_ns = now_ns();
+    g->glyphs = ui_pages_new(MAX_GLYPHS * sizeof(GlyphInst), true);
+    g->clips = ui_pages_new(MAX_CLIPS * sizeof(ClipRect), true);
+    g->imgs = calloc(MAX_IMAGE_INSTS, sizeof(ImageInst));
+    g->text = ui_text_create(g->scale);
+    return g->glyphs && g->clips && g->imgs && g->text;
+}
+
+static void scene_close(UiGpu *g) {
+    par_rest();
+    ui_text_destroy(g->text);
+    for (int i = 0; i < MAX_BUFS; i++) drop_buf(&g->bufs[i]);
+    for (uint32_t i = 0; i < MAX_IMAGES + UI_MAX_EXTERNAL; i++) drop_image(&g->images[i]);
+    free(g->quads); free(g->tris); free(g->strokes); free(g->imgs);
+    ui_pages_free(g->glyphs, MAX_GLYPHS * sizeof(GlyphInst)); ui_pages_free(g->clips, MAX_CLIPS * sizeof(ClipRect));
+    free(g->cmds); free(g->want); free(g->shown); free(g->listed);
+    drop_layers(g);
+    drop_roll(&g->roll_spare);
+    free(g->lines);
+}
+
+static void scene_size(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
+    if (width_pt) g->width_pt = width_pt;
+    if (height_pt) g->height_pt = height_pt;
+    if (isfinite(scale) && scale >= 0.25f && scale != g->scale) { g->scale = scale; ui_text_set_scale(g->text, scale); }
+}
+
 // How long, in milliseconds, until the window should rest if it draws nothing new: 0 when it is time, -1 when
 // there is nothing more to put away.
 int ui_gpu_rest_due(const UiGpu *g, bool unseen) {
@@ -67,21 +100,19 @@ void ui_gpu_retire_swapchain(UiGpu *g) {
     if (g && g->shown) memset(g->shown, 0, (size_t)g->rows * g->cols * 8u);
 }
 
-// Puts away what a window that draws nothing new can do without; fonts' pages and faces come back as letters need
-// them. One nobody sees also lets go of its picture, which the desktop has a copy of, the kept shadows and
-// Fontconfig's list, and draws all of itself once when seen again. A seen one keeps those: its next frame may be
-// a pointer moving over it.
+// Puts away what a window that draws nothing new can do without, and what the host can load again (host_rest). One nobody
+// sees also lets go of its picture, which the desktop has a copy of, and the kept shadows, and draws all of itself once
+// when seen again. A seen one keeps those: its next frame may be a pointer moving over it.
 void ui_gpu_rest(UiGpu *g, bool unseen) {
     if (!g || g->away || (g->resting && !unseen)) return;
     g->resting = true;
     for (int i = 0; i < MAX_BUFS; i++) drop_roll(&g->bufs[i].roll);
     drop_roll(&g->roll_spare);
     par_rest();
-    host_rest(g);
+    host_rest(g, unseen);
     for (int i = 0; i < MAX_BUFS; i++) if (i != g->front && g->bufs[i].used && !g->bufs[i].busy) drop_buf(&g->bufs[i]);
     if (unseen) {
         g->away = true;
-        host_rest_unseen();
         forget_shadows();
         bool kept = false;
         for (int i = 0; i < MAX_BUFS; i++) {

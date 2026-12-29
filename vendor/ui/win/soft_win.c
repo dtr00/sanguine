@@ -100,8 +100,7 @@ static uint32_t show_buf(UiGpu *g, SoftBuf *b) {
     return changed;
 }
 
-static void host_rest(UiGpu *g) { ui_text_rest(g->text); }
-static void host_rest_unseen(void) {}
+static void host_rest(UiGpu *g, bool unseen) { (void)unseen; ui_text_rest(g->text); }
 static void host_give_back(void) { (void)HeapCompact(GetProcessHeap(), 0); }
 static void seen_again(void) {}
 
@@ -114,17 +113,8 @@ static void seen_again(void) {}
 UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale) {
     UiGpu *g = calloc(1, sizeof(*g));
     if (!g) return NULL;
-    make_tables();
     g->os.hwnd = surf && surf->kind != UI_WIN_SURFACE_HEADLESS ? (HWND)surf->hwnd : NULL;
-    g->max_dim = SOFT_MAX_DIM;
-    g->width_pt = width_pt ? width_pt : 1u; g->height_pt = height_pt ? height_pt : 1u;
-    g->scale = isfinite(scale) && scale >= 0.25f ? scale : 1.0f;
-    g->drawn_ns = now_ns();
-    g->glyphs = ui_pages_new(MAX_GLYPHS * sizeof(GlyphInst), true);
-    g->clips = ui_pages_new(MAX_CLIPS * sizeof(ClipRect), true);
-    g->imgs = calloc(MAX_IMAGE_INSTS, sizeof(ImageInst));
-    g->text = ui_text_create(g->scale);
-    if (!g->glyphs || !g->clips || !g->imgs || !g->text || !ui_gpu_resize(g, width_pt, height_pt, scale)) {
+    if (!scene_open(g, width_pt, height_pt, scale) || !ui_gpu_resize(g, width_pt, height_pt, scale)) {
         fprintf(stderr, "ui: could not build the renderer\n");
         ui_gpu_destroy(g);
         return NULL;
@@ -134,25 +124,14 @@ UiGpu *ui_gpu_create(const UiWinSurface *surf, uint32_t width_pt, uint32_t heigh
 
 void ui_gpu_destroy(UiGpu *g) {
     if (!g) return;
-    par_rest();
-    ui_text_destroy(g->text);
-    for (int i = 0; i < MAX_BUFS; i++) drop_buf(&g->bufs[i]);
-    for (uint32_t i = 0; i < MAX_IMAGES + UI_MAX_EXTERNAL; i++) drop_image(&g->images[i]);
+    scene_close(g);
     if (g->os.frame) (void)CloseHandle(g->os.frame);
-    free(g->quads); free(g->tris); free(g->strokes); free(g->imgs);
-    ui_pages_free(g->glyphs, 0); ui_pages_free(g->clips, 0);
-    free(g->cmds); free(g->want); free(g->shown); free(g->listed);
-    drop_layers(g);
-    drop_roll(&g->roll_spare);
-    free(g->lines);
     free(g);
 }
 
 bool ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
     if (!g) return false;
-    if (width_pt) g->width_pt = width_pt;
-    if (height_pt) g->height_pt = height_pt;
-    if (isfinite(scale) && scale >= 0.25f && scale != g->scale) { g->scale = scale; ui_text_set_scale(g->text, scale); }
+    scene_size(g, width_pt, height_pt, scale);
     // The picture is exactly the window's pixels: a window is seldom whole points when it is zoomed or the screen is scaled.
     RECT rc;
     if (g->os.hwnd && GetClientRect(g->os.hwnd, &rc) && rc.right > 0 && rc.bottom > 0) { g->fit_w = (uint32_t)rc.right; g->fit_h = (uint32_t)rc.bottom; }
@@ -174,15 +153,15 @@ uint64_t ui_gpu_render(
     return render_scene(g, tris, tri_count, quads, quad_count, runs, run_count, text_bytes, text_len, strokes, stroke_count, images, image_count, clips, clip_count, sidebar_w_pt, !(flags & UI_PRESENT_OFFSCREEN));
 }
 
-// Windows asks for the window's picture again, as when it was made larger: the last one, for as long as it fits.
-void ui_gpu_paint(UiGpu *g, void *dc, int x0, int y0, int x1, int y1) {
-    const SoftBuf *b = g ? &g->bufs[g->front] : NULL;
-    if (!b || !b->used) return;
+// Windows asks for the window's picture again, as when it was made larger: the last one, for as long as it fits. False when
+// there is none.
+bool ui_gpu_paint(UiGpu *g, void *dc, int x0, int y0, int x1, int y1) {
+    const SoftBuf *b = &g->bufs[g->front];
+    if (!b->used) return false;
     x0 = maxi(x0, 0); y0 = maxi(y0, 0); x1 = mini(x1, (int)b->w); y1 = mini(y1, (int)b->h);
-    if (x0 < x1 && y0 < y1) show_rect(g, &(Showing){ (HDC)dc, b }, x0, y0, x1, y1);
+    if (dc && x0 < x1 && y0 < y1) show_rect(g, &(Showing){ (HDC)dc, b }, x0, y0, x1, y1);
+    return true;
 }
-// Whether there is a picture to show again without drawing one.
-bool ui_gpu_has_picture(const UiGpu *g) { return g && g->bufs[g->front].used; }
 
 bool ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight) {
     return g && ui_text_register_face(g->text, face, spec, spec_len, weight);

@@ -185,20 +185,18 @@ static uint32_t show_buf(UiGpu *g, SoftBuf *b) {
     return changed;
 }
 
-// Fonts' pages and faces come back as letters need them.
-static void host_rest(UiGpu *g) {
+// Fonts' pages and faces, and Fontconfig's list, come back as letters need them.
+static void host_rest(UiGpu *g, bool unseen) {
 #if UI_LINUX_HAS_TEXT
     ui_letters_rest();
     ui_faces_rest();
+    if (unseen) ui_fonts_rest();
+#else
+    (void)unseen;
 #endif
     free(g->os.xtmp);
     g->os.xtmp = NULL; g->os.xtmp_size = 0;
     if (g->os.queue) wl_display_dispatch_queue_pending(g->os.dpy, g->os.queue);
-}
-static void host_rest_unseen(void) {
-#if UI_LINUX_HAS_TEXT
-    ui_fonts_rest();
-#endif
 }
 static void host_give_back(void) {
 #ifdef __GLIBC__
@@ -220,20 +218,11 @@ static void seen_again(void) {
 UiGpu *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale) {
     UiGpu *g = calloc(1, sizeof(*g));
     if (!g) return NULL;
-    make_tables();
     g->os.kind = surf ? surf->kind : UI_SURFACE_HEADLESS;
-    g->max_dim = SOFT_MAX_DIM;
-    g->width_pt = width_pt ? width_pt : 1u; g->height_pt = height_pt ? height_pt : 1u;
-    g->scale = isfinite(scale) && scale >= 0.25f ? scale : 1.0f;
-    g->drawn_ns = now_ns();
     bool ok = true;
     if (g->os.kind == UI_SURFACE_WAYLAND) { g->os.dpy = surf->display; g->os.surf = surf->wl_surface; ok = open_wl(g); }
     else if (g->os.kind == UI_SURFACE_XCB) { g->os.xc = surf->display; g->os.xwin = surf->xcb_window; ok = open_x11(g); }
-    g->glyphs = ui_pages_new(MAX_GLYPHS * sizeof(GlyphInst), true);
-    g->clips = ui_pages_new(MAX_CLIPS * sizeof(ClipRect), true);
-    g->imgs = calloc(MAX_IMAGE_INSTS, sizeof(ImageInst));
-    g->text = ui_text_create(g->scale);
-    if (!ok || !g->glyphs || !g->clips || !g->imgs || !g->text || !configure_targets(g)) {
+    if (!scene_open(g, width_pt, height_pt, scale) || !ok || !configure_targets(g)) {
         fprintf(stderr, "ui: could not build the renderer\n");
         ui_gpu_destroy(g);
         return NULL;
@@ -246,18 +235,12 @@ void ui_gpu_destroy(UiGpu *g) {
 #if UI_LINUX_MEASURE_DIRECT_HB
     ui_measure_forget_text(g->text);
 #endif
-    ui_text_destroy(g->text);
-    for (int i = 0; i < MAX_BUFS; i++) drop_buf(&g->bufs[i]);
-    for (uint32_t i = 0; i < MAX_IMAGES + UI_MAX_EXTERNAL; i++) drop_image(&g->images[i]);
+    // The pictures first, which Wayland knows by these.
+    scene_close(g);
     if (g->os.shm) wl_shm_destroy(g->os.shm);
     if (g->os.queue) wl_event_queue_destroy(g->os.queue);
     if (g->os.xgc) xcb_free_gc(g->os.xc, g->os.xgc);
-    free(g->quads); free(g->tris); free(g->strokes); free(g->imgs);
-    ui_pages_free(g->glyphs, MAX_GLYPHS * sizeof(GlyphInst)); ui_pages_free(g->clips, MAX_CLIPS * sizeof(ClipRect));
-    free(g->cmds); free(g->want); free(g->shown); free(g->listed); free(g->os.xtmp);
-    drop_layers(g);
-    drop_roll(&g->roll_spare);
-    free(g->lines);
+    free(g->os.xtmp);
     free(g);
 }
 
@@ -275,9 +258,7 @@ void ui_gpu_fit(UiGpu *g, uint32_t px_w, uint32_t px_h) { if (g) { g->fit_w = px
 
 void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
     if (!g) return;
-    if (width_pt) g->width_pt = width_pt;
-    if (height_pt) g->height_pt = height_pt;
-    if (isfinite(scale) && scale >= 0.25f && scale != g->scale) { g->scale = scale; ui_text_set_scale(g->text, scale); }
+    scene_size(g, width_pt, height_pt, scale);
     configure_targets(g);
 }
 

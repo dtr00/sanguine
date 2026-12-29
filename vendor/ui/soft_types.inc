@@ -1,6 +1,6 @@
 // What a renderer on the processor keeps, for every system that draws this way: soft_raster.inc draws it, and soft_scene.inc
-// turns a frame into what is to be drawn. A host (linux/soft_linux.inc, win/soft_win.c) first defines SoftHost, all that is
-// its own, and shows the pictures.
+// turns a frame into what is to be drawn. A host (linux/soft_linux.inc, win/soft_win.c) first defines SoftHost, what
+// else it keeps, and shows the pictures.
 // The window is split into tiles. Each tile keeps a fingerprint of everything drawn on it, so a
 // frame redraws only the tiles whose fingerprint changed: a clock tick costs one small patch.
 #define MAX_GLYPHS      32768u
@@ -37,7 +37,7 @@ typedef struct { uint64_t *v; int n, h, x[ROLL_STRIPS + 1]; } Roll;
 
 // One picture the desktop can show, and the fingerprint of every tile now in it.
 typedef struct {
-    void     *wl;       // Wayland's name for it
+    void     *wl;       // Wayland's wl_buffer, NULL on other hosts
     uint32_t *px;
     uint64_t *hash;
     size_t    size;
