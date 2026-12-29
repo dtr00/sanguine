@@ -440,7 +440,6 @@ fn main() {
 // pool of memory of its own.
 #[tokio::main(flavor = "current_thread")]
 async fn serve() {
-    platform::keep_pipes();
     let args: Vec<_> = std::env::args_os().collect();
     let log = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).build();
     log::set_max_level(log.filter());

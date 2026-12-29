@@ -30,7 +30,7 @@ pub use linux::{desktop, in_own_scope};
 pub use macos::media::run;
 pub use os::{DOWNLOAD, NEEDED_BESIDE, OLD, SYSTEM, updatable, window_in};
 #[cfg(windows)]
-pub use os::{apart, exchange, keep_pipes, prepare, replace, restore};
+pub use os::{apart, exchange, prepare, replace, restore, run};
 pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_left_over, tied_to_us};
 #[cfg(unix)]
 pub use unpacked::{apart, exchange, prepare, replace, restore};
@@ -69,15 +69,11 @@ pub fn in_own_scope(_program: &Path) -> Option<tokio::process::Command> {
     None
 }
 
-/// Runs the whole engine. Only macOS wants the program's first thread for itself.
-#[cfg(not(target_os = "macos"))]
+/// Runs the whole engine. The others have something to do for it first.
+#[cfg(target_os = "linux")]
 pub fn run(engine: fn()) {
     engine();
 }
-
-/// Only Windows passes the pipes to the window on to every program the engine starts.
-#[cfg(not(windows))]
-pub fn keep_pipes() {}
 
 /// A network card of this computer: its address, and how much of that is the network's.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -180,10 +176,11 @@ pub fn make_private(dir: &Path) -> std::io::Result<()> {
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// A helper program run out of sight: on Windows it would otherwise flash a console window.
+/// A helper program run out of sight: on Windows it would otherwise flash a console window. It gets no pipe to the window, which
+/// would think the engine there for as long as another program held one.
 pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
-    #[allow(unused_mut)]
     let mut command = tokio::process::Command::new(program);
+    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     command
