@@ -836,9 +836,9 @@ priv fn emit_images_before(decl: ui.engine.Decl, shown: ui.engine.Shown, limit_n
         if node >= limit_node { break }
         bands.img_cur += 1u64
         if node < n && !im.image.is_none() {
-            let clip = safe_clip(shown.clip[node])
+            let (clip, radii) = if im.shape > 0.0 && !im.whole { box_clip(shown, node) } else { (safe_clip(shown.clip[node]), shown.clip_radii_at(node)) }
             if touches_clip(shown.presented[node], clip, 0.0) {
-                let at = shown.presented[node]
+                let at = if im.shape > 0.0 { shaped(shown.presented[node], im.shape, im.whole) } else { shown.presented[node] }
                 let alpha = shown.alpha[node]
                 let overlay = shown.style_at(node).overlay
                 let band: u32 = if at.w > 0.0 && at.h > 0.0 && alpha > 0.0 {
@@ -849,10 +849,35 @@ priv fn emit_images_before(decl: ui.engine.Decl, shown: ui.engine.Shown, limit_n
                 let flags: u32 = (if overlay { ui.engine.QUAD_OVERLAY } else { 0u32 })
                     | (band << ui.engine.IMAGE_DRAW_BAND_SHIFT)
                 let inst = ui.engine.image_inst(at, clip, im.image, flags, alpha)
-                fb.images.push(apply_image_clip(inst, clip, shown.clip_radii_at(node), mut fb))
+                fb.images.push(apply_image_clip(inst, clip, radii, mut fb))
             }
         }
     }
+}
+
+/// The box around the middle of `r` in which a picture `shape` times as wide as high covers all of `r`, or with `whole` lies in it.
+@budget(max_heap_allocs: 0)
+priv fn shaped(r: ui.Rect, shape: f32, whole: bool) -> ui.Rect {
+    if r.w <= 0.0 || r.h <= 0.0 { return r }
+    let wide = (r.w / r.h > shape) == whole
+    let (w, h) = if wide { (r.h * shape, r.h) } else { (r.w, r.w / shape) }
+    ui.Rect.new(r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0, w, h)
+}
+
+/// What cuts off a picture that covers node `i`: the node's own box with its corners, inside what cuts off the node.
+@budget(max_heap_allocs: 0)
+priv fn box_clip(shown: ui.engine.Shown, i: u64) -> (ui.Rect, [f32; 4]) {
+    let (r, over) = (shown.presented[i], safe_clip(shown.clip[i]))
+    let st = shown.style_at(i)
+    let (left, top) = (std.f32.max(r.x, over.x), std.f32.max(r.y, over.y))
+    let (right, foot) = (std.f32.min(r.x + r.w, over.x + over.w), std.f32.min(r.y + r.h, over.y + over.h))
+    let cut = ui.Rect.new(left, top, std.f32.max(right - left, 0.0), std.f32.max(foot - top, 0.0))
+    // Where something else cuts it, those corners are the ones that show.
+    if cut != r { return (cut, shown.clip_radii_at(i)) }
+    let c = st.radii ?? ui.CornerRadii.new(st.radius, st.radius, st.radius, st.radius)
+    let most = std.f32.min(r.w, r.h) / 2.0
+    if st.corners is .Capsule | .Circle { return (cut, [most, most, most, most]) }
+    (cut, [std.f32.min(c.tl, most), std.f32.min(c.tr, most), std.f32.min(c.br, most), std.f32.min(c.bl, most)])
 }
 
 @inline

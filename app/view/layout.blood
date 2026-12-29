@@ -113,6 +113,7 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         v.key(.Escape, ui.Mods {}, .ByKey(.ClearSearch))
         v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
         zoom_keys(mut v)
+        theme_keys(mut v, s)
         // First, to start from the corner of the window. It is drawn over the rest all the same.
         toasts(mut v, s, k)
         inspector(mut v, s)
@@ -123,7 +124,7 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         let renaming = rename_playlist(mut v, s, k)
         let clearing = clear_cache(mut v, s, k)
         let leaving = sign_out(mut v, s, k)
-        let asking = delete_playlist(mut v, s, k) || naming || renaming || setting || clearing || leaving
+        let asking = delete_playlist(mut v, s, k) || naming || renaming || setting || clearing || leaving || replace_theme(mut v, s, k) || remove_theme(mut v, s, k)
         // Over the dialogs, for the icons in them.
         link_tip(mut v, s, k)
         notes_card(mut v, s, k)
@@ -135,7 +136,16 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         }
         player_bar(mut v, s, k)
     }
-    if s.skin is .Some(skin) { dress(mut v, skin, k.strong_on) }
+    dress(mut v, s, k.strong_on)
+}
+
+/// The keys that turn themes off, in any state the window is in, and those of the inspector.
+fn theme_keys(mut v: ui.View<Msg>, s: App) {
+    v.key(.F { n: 12 }, ui.Mods { cmd: true, shift: true }, .ByKey(.FlipThemes))
+    if !s.inspector.open { return }
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .ByKey(.UndoOwn))
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .ByKey(.RedoOwn))
+    v.key(.Char { ch: 'y' }, ui.Mods { cmd: true }, .ByKey(.RedoOwn))
 }
 
 /// The keys that zoom, for the window and for a dialog over it. A `=` is a `+` without Shift, and on some
@@ -185,6 +195,9 @@ pub fn stay_id() -> ui.Id { ui.key("root").child("sign_out").child("dim").child(
 
 /// Where the key for the sound is pasted.
 pub fn key_id() -> ui.Id { ui.key("root").child("login").child("middle").child("step ${Step.Key}").child("key").child("key_text") }
+
+/// What keeps the themes as they are, in the question `key` about one.
+pub fn keep_theme_id(key: str) -> ui.Id { ui.key("root").child(key).child("dim").child("middle").child("panel").child("buttons").child("cancel") }
 
 /// What keeps the cache, in the question whether to clear it.
 pub fn keep_cache_id() -> ui.Id { ui.key("root").child("clear_cache").child("dim").child("middle").child("panel").child("buttons").child("cancel") }

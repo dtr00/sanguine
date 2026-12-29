@@ -4,18 +4,20 @@ namespace sanguine.css
 
 /// What is wrong on a line, for the person who wrote it.
 @derive(Eq, Show)
-pub struct Problem { pub line: u64, pub words: str }
+pub struct Problem { pub line: u64, pub words: str, pub own: bool = false }
 
-/// `name: value`, as it was written.
+/// `name: value`, as it was written, and where in the text it starts and ends, with its `;`.
 @derive(Eq, Show)
-pub struct Setting { pub line: u64, pub name: str, pub value: str }
+pub struct Setting { pub line: u64, pub name: str, pub value: str, pub from: u64 = 0, pub to: u64 = 0 }
 
 /// When a rule counts: always, or only in the dark or the light look.
 @derive(Copy, Eq, Show)
 pub enum When { Always, Dark, Light, Never }
 
+/// `own` is for the person's own changes, which count over a theme. It goes `from` the first letter of its selector `to` its `}`,
+/// and the `@media` around it, if any, from `opens` to `closes`, which is 0 while it isn't closed.
 @derive(Eq, Show)
-pub struct Rule { pub line: u64, pub selector: str, pub when: When, pub sets: Vec<Setting> }
+pub struct Rule { pub line: u64, pub selector: str, pub when: When, pub sets: Vec<Setting>, pub own: bool = false, pub from: u64 = 0, pub to: u64 = 0, pub opens: u64 = 0, pub closes: u64 = 0 }
 
 pub struct Sheet {
     pub rules: Vec<Rule> = []
@@ -30,7 +32,15 @@ pub const MOST_PROBLEMS: u64 = 50
 /// The most of what was written that is said again in a problem.
 const MOST_QUOTED: u64 = 40
 
-pub fn Sheet.wrong(mut s: Sheet, line: u64, move words: str) { if s.problems.len() < MOST_PROBLEMS { s.problems.push(Problem { line, words }) } }
+pub fn Sheet.wrong(mut s: Sheet, line: u64, move words: str, own: bool = false) { if s.problems.len() < MOST_PROBLEMS { s.problems.push(Problem { line, words, own }) } }
+
+/// A theme with the person's own changes after it.
+pub fn Sheet.with_own(move s: Sheet, own: Sheet) -> Sheet {
+    let all = move s
+    for r in own.rules { let one = r.clone(); one.own = true; all.rules.push(one) }
+    for p in own.problems { all.problems.push(Problem { own: true, ..p.clone() }) }
+    all
+}
 
 /// The start of `text`, for a problem.
 pub fn quoted(text: str) -> str {
@@ -108,7 +118,7 @@ pub fn read(text: str) -> Sheet {
     let p = Place { at: 0, line: 1 }
     // A file may start with a mark for its encoding.
     if b.len >= 3 && b[0] == 0xEFu8 && b[1] == 0xBBu8 && b[2] == 0xBFu8 { p.at = 3 }
-    let (when, inside, settings): (When, bool, u64) = (.Always, false, 0)
+    let (when, inside, settings, around): (When, bool, u64, u64) = (.Always, false, 0, 0)
     while true {
         p.skip_space(b)
         if p.at >= b.len { break }
@@ -120,6 +130,7 @@ pub fn read(text: str) -> Sheet {
         if mark == '}' {
             p.step(b)
             if head != "" { sheet.wrong(line, "“${quoted(head)}” isn’t part of a rule.") } else if !inside { sheet.wrong(line, "This } closes nothing.") }
+            if inside { for r in mut sheet.rules { if r.opens == around && r.closes == 0 && !(r.when is .Always) { r.closes = p.at } } }
             inside = false
             when = .Always
             continue
@@ -132,6 +143,7 @@ pub fn read(text: str) -> Sheet {
         if head.starts_with("@media") && !inside {
             p.step(b)
             inside = true
+            around = from
             when = when_of(head["@media".len()..].trim()) ?? .Never
             if when is .Never { sheet.wrong(line, "Only prefers-color-scheme: dark or light can be asked for with @media.") }
             continue
@@ -145,7 +157,7 @@ pub fn read(text: str) -> Sheet {
         p.step(b)
         let sets = read_settings(mut sheet, mut p, b)
         settings += sets.len()
-        if !(when is .Never) { sheet.rules.push(Rule { line, selector: head, when, sets }) }
+        if !(when is .Never) { sheet.rules.push(Rule { line, selector: head, when, sets, from, to: p.at, opens: around }) }
     }
     sheet
 }
@@ -165,13 +177,15 @@ fn read_settings(mut sheet: Sheet, mut p: Place, b: [u8]) -> Vec<Setting> {
             p.skip_block(b)
             continue
         }
+        // The `}` isn't a part of what is before it.
+        let ends = p.at + (if mark == ';' { 1u64 } else { 0u64 })
         if p.at < b.len { p.step(b) } else { sheet.wrong(p.line, "The last rule has no } at its end.") }
         if words != "" {
             let at = words.find(":") ?? words.len()
             if at == words.len() { sheet.wrong(line, "“${quoted(words)}” needs a colon and a value.") } else {
                 let name = words[0..at].trim()
                 // Names of one's own keep their capitals.
-                sets.push(Setting { line, name: if name.starts_with("--") { name } else { std.text.lower(name) }, value: words[at + 1..].trim() })
+                sets.push(Setting { line, name: if name.starts_with("--") { name } else { std.text.lower(name) }, value: words[at + 1..].trim(), from, to: ends })
             }
         }
         if mark == '}' || p.at >= b.len { return sets }
@@ -309,3 +323,87 @@ fn color_in(text: str, deep: u64) -> Option<ui.Color> {
     }
     .None
 }
+
+/// Whether rule `r` is the one that changes of `selector` go into.
+fn Rule.holds(r: Rule, selector: str, when: When) -> bool { r.selector == selector && r.when == when }
+
+/// What `text` sets `name` to for `selector`, or nothing. The last one counts.
+pub fn value_of(text: str, selector: str, when: When, name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for r in read(text).rules { if r.holds(selector, when) { for x in r.sets { if x.name == name { found = .Some(x.value.clone()) } } } }
+    found
+}
+
+/// `text` with `name` set to `value` for `selector`, or without it for no value. All else stays as it was written, notes and all.
+pub fn with_value(text: str, selector: str, when: When, name: str, value: Option<str>) -> str {
+    let sheet = read(text)
+    let (rule, line): (Option<u64>, Option<(u64, u64)>) = (.None, .None)
+    for i in 0..sheet.rules.len() {
+        if !sheet.rules[i].holds(selector, when) { continue }
+        rule = .Some(i)
+        for x in sheet.rules[i].sets { if x.name == name { line = .Some((x.from, x.to)) } }
+    }
+    let Some(to) = value else {
+        let Some((from, end)) = line else { return text.clone() }
+        // With the empty room before it.
+        while from > 0 && is_space(text.byte(from - 1)) { from -= 1 }
+        let less = "${text[0..from]}${text[end..]}"
+        // Another one before it would count now.
+        if value_of(less, selector, when, name) is .Some(_) { return with_value(less, selector, when, name, .None) }
+        return without_empty(less, selector, when)
+    }
+    if line is .Some((from, end)) { return "${text[0..from]}$name: $to;${text[end..]}" }
+    if rule is .Some(i) {
+        let r = sheet.rules[i]
+        // Before its `}`, after the last thing in it.
+        let end = r.to
+        if end > 0 && end <= text.len() && text.byte(end - 1) == '}' {
+            let at = end - 1
+            while at > r.from && is_space(text.byte(at - 1)) { at -= 1 }
+            let mark = text.byte(at - 1)
+            let pad = if when is .Always { "  " } else { "    " }
+            return "${text[0..at]}${if mark == ';' || mark == '{' || mark == '/' { "" } else { ";" }}\n$pad$name: $to;\n${if when is .Always { "" } else { "  " }}}${text[end..]}"
+        }
+    }
+    let before = if text.trim() == "" { "" } else { "${text.trim_end()}\n\n" }
+    match when {
+        .Dark | .Light => "${before}@media (prefers-color-scheme: ${if when is .Dark { "dark" } else { "light" }}) {\n  $selector {\n    $name: $to;\n  }\n}\n"
+        _ => "$before$selector {\n  $name: $to;\n}\n"
+    }
+}
+
+/// `text` without the rules for `selector` that nothing is left in, and without an `@media` that has nothing but them.
+fn without_empty(text: str, selector: str, when: When) -> str {
+    let sheet = read(text)
+    for r in sheet.rules {
+        if !r.holds(selector, when) || r.sets.len() > 0 || r.to <= r.from { continue }
+        // Someone's note in it is kept.
+        if text[r.from..r.to].contains("/*") { continue }
+        let alone = r.closes > r.opens
+        if alone { alone = !shares(sheet.rules, r) }
+        let (from, to) = if alone && !text[r.opens..r.closes].contains("/*") { (r.opens, r.closes) } else { (r.from, r.to) }
+        while from > 0 && is_space(text.byte(from - 1)) { from -= 1 }
+        let rest = "${text[0..from]}${text[to..]}"
+        return without_empty(if rest.trim() == "" { "" } else { rest }, selector, when)
+    }
+    text.clone()
+}
+
+/// `text` without anything that `selector` is given, in any look.
+pub fn without_rule(text: str, selector: str) -> str {
+    let out = text.clone()
+    for r in read(text).rules { if r.selector == selector { for x in r.sets { out = with_value(out, selector, r.when, x.name, .None) } } }
+    out
+}
+
+/// `c` as CSS has it, such as `#e11d48`, or `#e11d4880` when it is see-through.
+pub fn hex_text(c: ui.Color) -> str {
+    let out = "#"
+    let parts: Vec<u8> = [ui.linear_to_srgb_u8(c.r), ui.linear_to_srgb_u8(c.g), ui.linear_to_srgb_u8(c.b)]
+    if c.a < 0.998 { parts.push(std.f32.round(ui.clamp01(c.a) * 255.0).to_u8()) }
+    for p in parts { for half in [p / 16, p % 16] { out.push_byte(if half < 10 { '0' + half } else { 'a' + half - 10 }) } }
+    out
+}
+
+/// Whether another rule is in the same `@media` as `r`.
+fn shares(rules: Vec<Rule>, r: Rule) -> bool { rules.find_index { o => o.from != r.from && o.from > r.opens && o.to < r.closes } is .Some(_) }

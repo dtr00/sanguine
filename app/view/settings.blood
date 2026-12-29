@@ -167,10 +167,10 @@ fn all_settings(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
             v.text_box("about", page.about(), .Fill, .Fixed { pt: ONE_LINE }, k.quiet)
         }
         if page == .Blocked { blocked_list(mut v, s, k); return }
-        if page == .Themes { theme_list(mut v, s, k); theme_faults(mut v, s, k) }
+        if page == .Themes { theme_list(mut v, s, k); theme_faults(mut v, s, k); main_colors(mut v, s, k) }
         let from: u64 = 0
         while from < all.len() {
-            if all[from].section == THEME_SECTION { from += 1; continue }
+            if all[from].section == THEME_SECTION || all[from].section == SHADES_SECTION { from += 1; continue }
             let to = from + 1
             while to < all.len() && all[to].section == all[from].section { to += 1 }
             section_of(mut v, s, k, all, from, to, roomy)

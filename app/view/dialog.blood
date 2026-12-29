@@ -43,6 +43,7 @@ fn over_window(mut v: ui.View<Msg>, s: App, k: Look, key: str, open: bool, w: ui
                     v.key(.Escape, ui.Mods {}, .ByKey(.ClearSearch))
                     v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
                     zoom_keys(mut v)
+                    theme_keys(mut v, s)
                     body(mut v)
                 }
             }
@@ -101,6 +102,16 @@ fn sign_out(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
 
 fn clear_cache(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
     dialog(mut v, s, k, "clear_cache", s.clearing, "Clear cache?", "Clear cache", true, true, .ClearCache, "Deletes saved songs, pictures and your play history from this computer. You can’t undo this.")
+}
+
+fn replace_theme(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
+    let name = if s.themes.over is .Some((_, name)) { name } else { "" }
+    dialog(mut v, s, k, "over_theme", s.themes.over is .Some(_), "Replace “$name”?", "Replace theme", true, true, .ReplaceTheme, "Deletes the theme you have with this name.")
+}
+
+fn remove_theme(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
+    let name = if s.themes.leaving is .Some((_, name)) { name } else { "" }
+    dialog(mut v, s, k, "remove_theme", s.themes.leaving is .Some(_), "Remove “$name”?", "Remove theme", true, true, .RemoveTheme, "Deletes this theme from your computer permanently.")
 }
 
 /// The field for a name: a new playlist's, or with `again` the one that is renamed.

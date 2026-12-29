@@ -436,6 +436,8 @@ fn App.dialog_focus(s: App) -> Option<ui.Id> {
     if s.deleting is .Some(_) { return .Some(keep_id()) }
     if s.leaving_account { return .Some(stay_id()) }
     if s.clearing { return .Some(keep_cache_id()) }
+    if s.themes.over is .Some(_) { return .Some(keep_theme_id("over_theme")) }
+    if s.themes.leaving is .Some(_) { return .Some(keep_theme_id("remove_theme")) }
     if s.settings { .Some(s.settings_focus()) } else { .None }
 }
 
@@ -450,6 +452,7 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     s.end_picks()
     s.keep_place()
     let _ = s.tend_toasts()
+    s.keep_skin()
 }
 
 /// Whether what is being done was asked for with the keyboard: a shortcut, or the part that shows it has the keys. That
@@ -575,7 +578,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.after(std.time.millis(0), .DialogDrawn)
         }
         .CloseSettings => s.shut_settings(mut cmds)
-        .ShowSettings(page) => { s.settings_page = page; s.settings_query = ""; s.settings_scroll = 0.0 }
+        .ShowSettings(page) => { if page == .Themes { s.themes.lists = true }; s.inspector.mixing = ""; s.settings_page = page; s.settings_query = ""; s.settings_scroll = 0.0 }
         .FindSetting(text) => { s.settings_query = text; s.found_scroll = 0.0 }
         .SetTheme(theme) => { s.theme = theme; s.take_look() }
         .CloseHides(on) => s.close_hides = on
@@ -653,6 +656,65 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Open(i) => { if i < s.library.playlists.len() { s.open_new(i) } }
         .OpenReleases => s.ask(.OpenReleases)
+        .WearTheme(id) => s.wear(id)
+        .WearOwn(on) => { s.themes.own = on; s.themes.off = false; s.restyled(); s.tell_worn() }
+        .FlipThemes => s.flip_themes()
+        .AddTheme => s.ask(.AddTheme)
+        .ReplaceTheme => { if s.themes.over is .Some(_) { s.themes.over = .None; s.ask(.ReplaceTheme); cmds.after(std.time.millis(0), .DialogDrawn) } }
+        .AskRemoveTheme(id) => { s.themes.leaving = .Some((id.clone(), s.theme_name(id))); cmds.after(std.time.millis(0), .DialogDrawn) }
+        .RemoveTheme => { if std.mem.replace(mut s.themes.leaving, .None) is .Some((id, _)) { s.ask(.RemoveTheme(id)); cmds.after(std.time.millis(0), .DialogDrawn) } }
+        .ExportTheme(id) => s.ask(.ExportTheme { id, own: false })
+        .ExportLook => s.ask(.ExportTheme { id: s.themes.chosen.clone(), own: s.themes.own })
+        .ShowTheme(id) => s.ask(.ShowTheme(id))
+        .MoreThemes => s.ask(.MoreThemes)
+        .Customize => {
+            s.shut_settings(mut cmds)
+            s.themes.off = false
+            s.restyled()
+            s.inspector = Inspector { open: true }
+        }
+        .EndCustomize => { s.inspector = Inspector {}; s.themes.step = "" }
+        .PointPart { x, y } => { s.inspector.at = .Some((x, y)); s.inspector.pressed = false }
+        .PressPart { x, y } => { s.inspector.at = .Some((x, y)); s.inspector.pressed = true }
+        .LeavePart => { s.inspector.at = .None; s.inspector.over = .None }
+        .DropPart => { s.inspector = Inspector { open: true } }
+        .StyleHover(on) => { s.inspector.hovering = on; if s.inspector.mixing != "" { s.open_mixer(s.inspector.mixing.clone()) } }
+        .MixColor(property) => { if s.inspector.mixing == property { s.inspector.mixing = "" } else { s.open_mixer(property) } }
+        .Mix { part, to } => { let name = "mix ${s.inspector.mixing}"; s.mix(part, to, name) }
+        .PickShade(c) => {
+            let (property, value) = (s.inspector.mixing.clone(), sanguine.css.hex_text(ui.Color.from_rgb(c, 1.0)))
+            s.set_style(property, .Some(value), "")
+            s.open_mixer(property)
+        }
+        .TypeShade(text) => {
+            s.inspector.shade = text.clone()
+            let property = s.inspector.mixing.clone()
+            if sanguine.css.color(text.trim()) is .Some(_) { s.set_style(property, .Some(text.trim()), "type $property"); s.open_mixer(property); s.inspector.shade = text }
+        }
+        .Style { property, value } => s.set_style(property, .Some(value), "")
+        .SlideStyle { property, to, unit } => { let name = "slide $property"; s.set_style(property, .Some("${std.f32.round(to).to_u64()}$unit"), name) }
+        .StyleDone => s.themes.step = ""
+        .Unstyle(property) => { s.set_style(property, .None, ""); if s.inspector.mixing == property { s.open_mixer(property) } }
+        .TypeCss(text) => s.inspector.typed = text
+        .AddCss => { if s.inspector.typed.trim() != "" && !s.add_css() { s.say_failed("Couldn’t use this line. Write it like padding: 12px.", "", .None) } }
+        .ResetPart => {
+            if s.inspector.picked is .Some(it) {
+                let css = s.themes.mine.clone()
+                for end in ["", ":hover", "::before", "::after"] { css = sanguine.css.without_rule(css, "${it.name}$end") }
+                s.change_own(css, "")
+                s.inspector.mixing = ""
+            }
+        }
+        .CopyPart => { if s.inspector.picked is .Some(it) { s.clip = it.name.clone() } }
+        .PartPicture(what) => { s.inspector.picture = what; s.ask(.ThemePicture) }
+        .StartWords => s.inspector.adding = if s.inspector.adding is .None { .Some("") } else { .None }
+        .TypeWords(text) => s.inspector.adding = .Some(text)
+        .AddWords => {
+            if s.inspector.adding is .Some(words) && words.trim() != "" { s.add_to_part([("content", quoted_css(words.trim())), ("font-size", "24px")]) }
+            s.inspector.adding = .None
+        }
+        .StepOwn(on) => s.step_own(on)
+        .ScrollPanel(by) => s.inspector.scroll = std.f32.max(s.inspector.scroll + by, 0.0)
         .CheckUpdates => { if s.update_check != .Looking && !(s.update.step is .Downloading | .Restarting) { s.checked(.Looking); s.ask(.CheckUpdates) } }
         .LookForUpdates(on) => { if s.kept.clone() is .Some(k) { k.updates = on; s.set_kept(k) } }
         .UpdateSanguine => {
@@ -681,6 +743,12 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         // Escape backs out of one thing at a time: a carried playlist, a dialog, what is selected, the strip, the lyrics, then the search.
         .ClearSearch => {
             if s.undo_side() {
+                return
+            } else if s.asks_theme() {
+                s.themes.over = .None
+                s.themes.leaving = .None
+                cmds.after(std.time.millis(0), .DialogDrawn)
+            } else if s.step_out() {
                 return
             } else if s.notes.open {
                 s.shut_notes()

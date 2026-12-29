@@ -50,7 +50,10 @@ enum SkinPlace { No, Before, After }
 enum SkinChange {
     Ground(ui.Color)
     Fade(ui.Gradient)
+    /// By its name, after `own/` for one of the person's own.
     Picture(str)
+    /// Whether a picture covers the part, is in it whole, or is stretched over it.
+    Fit(Fit)
     Ink(ui.Color)
     Edge(ui.Color)
     EdgeWide(f32)
@@ -66,9 +69,38 @@ enum SkinChange {
     Letters(f32)
     Weight(u64)
     Side(ui.TextAlign)
+    Face(u8)
+    /// Lies free over its part instead of in its line, so far from a side of it: left, top, right or bottom.
+    Free
+    From(u64, f32)
     Gone
     Says(str)
 }
+
+@derive(Copy, Eq)
+enum Fit { Cover, Whole, Stretch }
+
+/// A picture of a theme, with when each of its frames ends, in ms, for one that moves.
+pub struct ThemePicture { pub frames: Vec<ui.ImageId> = [], pub ends: Vec<u64> = [], pub shape: f32 = 1.0 }
+
+/// Which frame shows at `now` ms.
+fn ThemePicture.frame(p: ThemePicture, now: u64) -> u64 {
+    let n = p.ends.len()
+    if n < 2 || p.ends[n - 1] == 0 { return 0 }
+    let at = now % p.ends[n - 1]
+    for i in 0..n { if at < p.ends[i] { return i } }
+    0
+}
+
+/// In how many ms the next one is due, or nothing for a picture that is still.
+fn ThemePicture.next_in(p: ThemePicture, now: u64) -> Option<u64> {
+    let n = p.ends.len()
+    if n < 2 || p.ends[n - 1] == 0 { return .None }
+    .Some(p.ends[p.frame(now)] - now % p.ends[n - 1])
+}
+
+/// The weight of the person's own rules over any theme's.
+const OWN_WEIGHT: u64 = 1_000
 
 struct SkinRule { links: Vec<SkinStep>, state: SkinState, added: SkinPlace, weight: u64, changes: Vec<SkinChange> }
 
@@ -83,8 +115,6 @@ pub struct Skin {
     cuts: Vec<SkinRule> = []
     spots: Vec<SkinSpot> = []
     names: Vec<str> = []
-    /// The pictures from its folder that are here, by their names.
-    pub pictures: Map<str, ui.ImageId> = Map.new()
 }
 
 /// Its variables, in the order they were set.
@@ -275,15 +305,22 @@ const NO_SUCH: str = "isn’t something that can be changed here."
 fn only(move c: SkinChange) -> Result<Vec<SkinChange>, str> { let all: Vec<SkinChange> = []; all.push(move c); .Ok(all) }
 
 /// What `name: value` changes. In words what is wrong, otherwise.
-fn changes_of(name: str, value: str, state: SkinState) -> Result<Vec<SkinChange>, str> {
+fn changes_of(name: str, value: str, state: SkinState, own: bool = false) -> Result<Vec<SkinChange>, str> {
     let bad: Result<Vec<SkinChange>, str> = .Err("“${sanguine.css.quoted(value)}” isn’t a value for “$name”.")
     if state != .Rest && !(name == "background" || name == "background-color" || name == "color" || name == "border-color" || name == "opacity") { return .Err("“$name” can’t change under the pointer. Only colors and opacity can.") }
     match name {
         "background" | "background-color" | "background-image" => {
             if value == "none" { return only(.Ground(ui.Color.clear())) }
-            if value.starts_with("url") { return if state != .Rest { bad } else if picture_name(value) is .Some(file) { only(.Picture(file)) } else { .Err("A picture has to be a PNG, JPEG or GIF beside the theme’s file.") } }
+            if value.starts_with("url") { return if state != .Rest { bad } else if picture_name(value) is .Some(file) { only(.Picture(if own { "own/$file" } else { file })) } else { .Err("A picture has to be a PNG, JPEG or GIF beside the theme’s file.") } }
             if value.starts_with("linear-gradient") { return if state == .Rest && gradient(value) is .Some(g) { only(.Fade(g)) } else { bad } }
             if sanguine.css.color(value) is .Some(c) { only(.Ground(c)) } else { bad }
+        }
+        "background-size" => match value { "cover" => only(.Fit(.Cover)), "contain" => only(.Fit(.Whole)), "100% 100%" => only(.Fit(.Stretch)), _ => bad }
+        "font-family" => match value { "monospace" => only(.Face(ui.FACE_MONO)), "system-ui" | "sans-serif" => only(.Face(ui.FACE_REGULAR)), "Inter" | "\"Inter\"" => only(.Face(INTER)), _ => bad }
+        "position" => match value { "absolute" => only(.Free), "static" | "relative" => .Ok([]), _ => bad }
+        "left" | "top" | "right" | "bottom" => {
+            let side: u64 = match name { "left" => 0, "top" => 1, "right" => 2, _ => 3 }
+            if sanguine.css.length(value) is .Some(n) { only(.From(side, std.f32.clamp(n, -400.0, 2_000.0))) } else { bad }
         }
         "color" => if sanguine.css.color(value) is .Some(c) { only(.Ink(c)) } else { bad }
         "border-color" => if sanguine.css.color(value) is .Some(c) { only(.Edge(c)) } else { bad }
@@ -330,7 +367,7 @@ pub fn Skin.from_sheet(sheet: sanguine.css.Sheet, dark: bool) -> Skin {
     let told = sanguine.css.Sheet { problems: sheet.problems.clone() }
     let vars = Vars { all: Map.new() }
     let now = [r.clone() for r in sheet.rules if match r.when { .Always => true, .Dark => dark, .Light => !dark, .Never => false }]
-    for r in now { if r.selector == ":root" { for x in r.sets { if x.name.starts_with("--") { vars.all.insert(x.name.clone(), x.value.clone()) } else { told.wrong(x.line, "Only variables such as --primary can be set on :root.") } } } }
+    for r in now { if r.selector == ":root" { for x in r.sets { if x.name.starts_with("--") { vars.all.insert(x.name.clone(), x.value.clone()) } else { told.wrong(x.line, "Only variables such as --primary can be set on :root.", r.own) } } } }
 
     let (plain, set) = (sanguine.theme.colors(dark), Set.new<str>())
     let own = plain
@@ -351,12 +388,13 @@ pub fn Skin.from_sheet(sheet: sanguine.css.Sheet, dark: bool) -> Skin {
     for r in now {
         if r.selector == ":root" { continue }
         for one in sanguine.css.parts_at(r.selector, ',') {
-            let cut = match cut_of(one, skin.names) { .Ok(cut) => cut, .Err(why) => { told.wrong(r.line, why); continue } }
+            let cut = match cut_of(one, skin.names) { .Ok(cut) => cut, .Err(why) => { told.wrong(r.line, why, r.own); continue } }
             for x in r.sets {
-                if x.name.starts_with("--") { told.wrong(x.line, "Variables can only be set on :root."); continue }
-                let value = vars.fill(x.value, 0) ?? { told.wrong(x.line, "“${sanguine.css.quoted(x.value)}” has a variable that isn’t set."); continue }
-                match changes_of(x.name, value, cut.state) { .Ok(some) => { for c in move some { cut.changes.push(move c) } }, .Err(why) => told.wrong(x.line, why) }
+                if x.name.starts_with("--") { told.wrong(x.line, "Variables can only be set on :root.", r.own); continue }
+                let value = vars.fill(x.value, 0) ?? { told.wrong(x.line, "“${sanguine.css.quoted(x.value)}” has a variable that isn’t set.", r.own); continue }
+                match changes_of(x.name, value, cut.state, r.own) { .Ok(some) => { for c in move some { cut.changes.push(move c) } }, .Err(why) => told.wrong(x.line, why, r.own) }
             }
+            if r.own { cut.weight += OWN_WEIGHT }
             if cut.changes.len() > 0 { skin.cuts.push(move cut) }
         }
     }
@@ -393,10 +431,36 @@ fn App.settings_colors(s: App) -> sanguine.theme.Colors {
     if ok && apart(c.primary_foreground, c.primary) >= 3.0 { c } else { plain }
 }
 
+/// `c` with the opacity that makes it look here as it does in a browser, which mixes the shades of pixels and not their light.
+/// What is under it isn't known, so it is taken for the page, or for white under a dark colour on a dark page.
+fn as_browser(c: ui.Color, page: ui.Color) -> ui.Color {
+    if c.a <= 0.0 || c.a >= 1.0 { return c }
+    let own = brightness_of(c)
+    let near = std.f32.abs(own - brightness_of(page)) < 0.1
+    let under = if !near { page } else if own < 0.5 { ui.Color.from_rgb(0xffffff, 1.0) } else { ui.Color.from_rgb(0, 1.0) }
+    let far = own - brightness_of(under)
+    if std.f32.abs(far) < 0.02 { return c }
+    let looks = brightness_of(ui.Color.over_srgb(under, c, c.a))
+    c.with_alpha(ui.clamp01((looks - brightness_of(under)) / far))
+}
+
 /// How far apart two colours are in brightness, as WCAG counts it: 4.5 is enough for words.
 fn apart(a: ui.Color, b: ui.Color) -> f32 {
     let (x, y) = (brightness_of(a), brightness_of(b))
     (std.f32.max(x, y) + 0.05) / (std.f32.min(x, y) + 0.05)
+}
+
+/// Its pictures that move: when the next frame of any that is asked for is due, in ms from `now`.
+pub fn App.theme_moves_in(s: App, now: u64) -> Option<u64> {
+    let .Some(k) = s.skin else { return .None }
+    if s.themes.calm || s.frame.unseen || s.theme_pictures.len() == 0 { return .None }
+    let soonest: Option<u64> = .None
+    for name in k.wants() {
+        let .Some(p) = s.theme_pictures.get_view(name) else { continue }
+        if p.next_in(now) is .Some(ms) { soonest = .Some(std.num.min(ms, soonest ?? ms)) }
+    }
+    // Never more than 50 a second, whatever a picture asks for.
+    if soonest is .Some(ms) { .Some(std.num.max(ms, 20)) } else { .None }
 }
 
 /// What a theme puts into the part called `name`, before or after all else in it. The part is a row or a column.
@@ -417,7 +481,10 @@ fn adds(mut v: ui.View<Msg>, s: App, k: Look, name: str, after: bool) {
 
 /// What is known of a node of the frame while a theme is laid over it.
 @derive(Copy)
-struct Dressed { spot: Option<u64> = .None, names: [u64; 2] = [0, 0], playing: bool = false, added: SkinPlace = .No, kept: bool = false }
+struct Dressed { spot: Option<u64> = .None, names: [u64; 2] = [0, 0], playing: bool = false, added: SkinPlace = .No, kept: bool = false, ink: Option<ui.Color> = .None, draws: bool = false }
+
+/// The parts whose icon takes the colour they are given.
+const DRAWS: [str; 3] = ["icon-button", "play-pause", "play-button"]
 
 fn SkinStep.fits(l: SkinStep, d: Dressed) -> bool { l.names[0] & d.names[0] == l.names[0] && l.names[1] & d.names[1] == l.names[1] && (!l.playing || d.playing) }
 
@@ -446,7 +513,8 @@ fn known_parts(decl: ui.engine.Decl, spots: Vec<SkinSpot>) -> Vec<Dressed> {
 }
 
 /// Lays the theme over the frame just drawn. `playing` is the look of a playing song's title, by which its row is known.
-fn dress(mut v: ui.View<Msg>, skin: Skin, playing: ui.StyleId) {
+fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
+    let .Some(skin) = s.skin else { return }
     let n = v.decl.len()
     let all = known_parts(v.decl, skin.spots)
     let on = v.lookup_style(playing)
@@ -458,6 +526,9 @@ fn dress(mut v: ui.View<Msg>, skin: Skin, playing: ui.StyleId) {
             for _ in 0..4 { all[at.to_u64()].playing = true; at = v.decl.parent[at.to_u64()]; if at == ui.NO_NODE { break } }
         }
     }
+    for name in DRAWS {
+        if place_of(skin.names, name) is .Some(bit) { for d in mut all { if d.names[bit / 64] & (1u64 << (bit % 64)) != 0 { d.draws = true } } }
+    }
     for i in 0..n {
         let d = all[i]
         if d.kept { continue }
@@ -467,12 +538,23 @@ fn dress(mut v: ui.View<Msg>, skin: Skin, playing: ui.StyleId) {
             st.radius *= skin.round
             if st.radii is .Some(r) { st.radii = .Some(ui.CornerRadii.new(r.tl * skin.round, r.tr * skin.round, r.br * skin.round, r.bl * skin.round)) }
         }
+        let ink = if v.decl.parent[i] == ui.NO_NODE { Option<ui.Color>.None } else { all[v.decl.parent[i].to_u64()].ink }
+        let (own_ink, fit) = (Option<ui.Color>.None, Fit.Cover)
         if d.names[0] | d.names[1] != 0 {
             for cut in skin.cuts {
                 if cut.added != d.added || !cut.links[cut.links.len() - 1].fits(d) || !in_line(all, v.decl.parent, cut, i, d.added) { continue }
-                for c in cut.changes { change(mut v, mut st, i, cut.state, c, skin) }
+                for c in cut.changes {
+                    if (c is .Ink(to)) && cut.state == .Rest { own_ink = .Some(to) }
+                    if c is .Fit(to) { fit = to }
+                    change(mut v, mut st, i, cut.state, c, s, skin)
+                }
             }
         }
+        // The words in a part take its colour, as in a browser, and so do the lines of an icon.
+        all[i].ink = if own_ink is .None { ink } else { own_ink }
+        if own_ink is .None && ink is .Some(to) && v.decl.text_len[i] > 0 { st.color = .Some(to); st.hover_color = .None; st.pressed_color = .None }
+        if own_ink is .Some(to) && d.draws { icons_in(mut v, i, to) }
+        if fit != .Cover { for im in mut v.decl.images { if im.node.to_u64() == i && im.shape > 0.0 { if fit == .Whole { im.whole = true } else { im.shape = 0.0 } } } }
         if st != had { let id = v.style(st); v.decl.style[i] = v.decl.intern_style(ui.engine.NO_SLOT, v.lookup_style(id)) }
     }
 }
@@ -490,19 +572,32 @@ fn in_line(all: Vec<Dressed>, parent: Vec<u32>, cut: SkinRule, i: u64, added: Sk
     left == 0
 }
 
-fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: SkinChange, skin: Skin) {
+/// Gives the icon in part `i` the colour `to`. Each of its lines keeps how opaque it is.
+fn icons_in(mut v: ui.View<Msg>, i: u64, to: ui.Color) {
+    let end = v.decl.end[i]
+    for rec in v.decl.canvases {
+        if rec.node.to_u64() < i || rec.node >= end { continue }
+        for n in rec.from.to_u64()..rec.to.to_u64() { v.decl.strokes[n] = v.decl.strokes[n].inked(to) }
+    }
+}
+
+fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: SkinChange, s: App, skin: Skin) {
+    let page = skin.colors.background
     match c {
-        .Ground(to) => match state { .Rest => { st.bg = .Some(to); st.gradient = .None }, .Hover => st.hover_bg = .Some(to), .Press => st.pressed_bg = .Some(to) }
-        .Fade(g) => st.gradient = .Some(g)
+        .Ground(plain) => { let to = as_browser(plain, page); match state { .Rest => { st.bg = .Some(to); st.gradient = .None }, .Hover => st.hover_bg = .Some(to), .Press => st.pressed_bg = .Some(to) } }
+        .Fade(g) => st.gradient = .Some(ui.Gradient { from: as_browser(g.from, page), to: as_browser(g.to, page), vertical: g.vertical })
         .Picture(name) => {
-            let id = skin.pictures.lookup(name) ?? { return }
+            let .Some(p) = s.theme_pictures.get_view(name) else { return }
+            if p.frames.len() == 0 { return }
+            let id = p.frames[std.num.min(p.frame(if s.themes.calm { 0 } else { v.now_ns / 1_000_000 }), p.frames.len() - 1)]
+            let shape = p.shape
             // They are drawn in the order of what they are on.
             let at = v.decl.images.len()
             while at > 0 && v.decl.images[at - 1].node.to_u64() > i { at -= 1 }
-            v.decl.images.insert(at, ui.engine.ImageAt { node: i.to_u32(), image: id }) ?? ()
+            v.decl.images.insert(at, ui.engine.ImageAt { node: i.to_u32(), image: id, shape }) ?? ()
         }
         .Ink(to) => match state { .Rest => st.color = .Some(to), .Hover => st.hover_color = .Some(to), .Press => st.pressed_color = .Some(to) }
-        .Edge(to) => match state { .Rest => st.border = .Some(to), .Hover => st.hover_border = .Some(to), .Press => st.pressed_border = .Some(to) }
+        .Edge(plain) => { let to = as_browser(plain, page); match state { .Rest => st.border = .Some(to), .Hover => st.hover_border = .Some(to), .Press => st.pressed_border = .Some(to) } }
         .EdgeWide(n) => st.border_w = n
         .Round(r) => { st.radii = .Some(r); st.corners = .Rounded }
         .Pad(p) => v.decl.pad[i] = p
@@ -538,13 +633,21 @@ fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: Sk
             st.pressed_opacity = .None
             st.clip_children = true
         }
-        .Says(_) => ()
+        .Face(face) => {
+            let heavy = if st.font.face >= INTER { st.font.face - INTER } else { 0 }
+            st.font.face = if face == INTER { INTER + heavy } else if face == ui.FACE_REGULAR { [ui.FACE_REGULAR, ui.FACE_MEDIUM, ui.FACE_SEMIBOLD][std.num.min(heavy, 2).to_u64()] } else { face }
+            // These letters are wider than the ones its room was measured for.
+            if face == ui.FACE_MONO { if v.decl.w[i] is .Fixed { pt } { v.decl.w[i] = .Fixed { pt: std.f32.ceil(pt * 1.15) } } }
+            v.decl.font[i] = st.font
+        }
+        .Fit(_) | .Free | .From(_, _) | .Says(_) => ()
     }
 }
 
-/// The part under the pointer while parts are looked for: where it is, its name as a rule has it, and the part around it.
+/// The part under the pointer while parts are looked for: where it is, its name as a rule has it, and the part around it. One
+/// with `words` has some of its own, and a `bare` one is nothing but them, without a ground or an edge.
 @derive(Eq)
-pub struct Inspected { pub at: ui.Rect, pub name: str, pub within: str }
+pub struct Inspected { pub at: ui.Rect, pub name: str, pub within: str, pub id: ui.Id = ui.Id.none(), pub words: bool = false, pub bare: bool = false }
 
 /// The innermost part with a name at `x`, `y` in the frame that shows.
 pub fn part_at(scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<Inspected> {
@@ -562,7 +665,7 @@ pub fn part_at(scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<Inspected> {
     let i = found ?? { return .None }
     let at = decl.parent[i]
     while at != ui.NO_NODE && all[at.to_u64()].names[0] | all[at.to_u64()].names[1] == 0 { at = decl.parent[at.to_u64()] }
-    .Some(Inspected { at: scene.slab.laid.target[i], name: first_of(names, all[i]), within: if at == ui.NO_NODE { "" } else { first_of(names, all[at.to_u64()]) } })
+    .Some(Inspected { id: decl.id[i], words: decl.text_len[i] > 0, bare: decl.kind[i] is .Text, at: scene.slab.laid.target[i], name: first_of(names, all[i]), within: if at == ui.NO_NODE { "" } else { first_of(names, all[at.to_u64()]) } })
 }
 
 fn first_of(names: Vec<str>, d: Dressed) -> str {

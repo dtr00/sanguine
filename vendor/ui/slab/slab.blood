@@ -919,7 +919,13 @@ pub struct Decl {
 
 /// Node `node` shows uploaded image `image`, stretched over its rect.
 @derive(Eq, Copy)
-pub struct ImageAt { node: u32, image: ui.ImageId }
+pub struct ImageAt {
+    node: u32
+    image: ui.ImageId
+    /// How wide it is for its height, to fill the box with its middle, or with `whole` to be in it entirely. 0 stretches it.
+    shape: f32 = 0.0
+    whole: bool = false
+}
 
 /// Node `node` carries shared tag `tag`: the node that takes the tag next grows out of its rect.
 @derive(Eq, Copy)

@@ -44,7 +44,7 @@ fn shot_after(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.Bac
     if !sh.is_open() { return false }
     for i in 0..FONTS.len() { let _ = sh.font(sanguine.INTER + i.to_u8(), FONTS[i], 0) }
     let s = s.clone()
-    if std.sys.Env.var("SANGUINE_SHOT_THEME") is .Some(file) { s.skin = .Some(themed(mut sh, file, s.dark, width, height)) }
+    if std.sys.Env.var("SANGUINE_SHOT_THEME") is .Some(file) { wear(mut s, mut sh, file) }
     s.art.insert(sanguine.LOGO_KEY.clone(), sh.upload_image(sanguine.LOGO, sanguine.LOGO_SIDE, sanguine.LOGO_SIDE))
     s.art.insert(sanguine.LOGO_LARGE_KEY.clone(), sh.upload_image(sanguine.logo_large(), sanguine.LOGO_LARGE_SIDE, sanguine.LOGO_LARGE_SIDE))
     s.view_w = width
@@ -83,24 +83,15 @@ fn shot_after(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.Bac
     ok
 }
 
-/// The theme in `file`, with its pictures cut to the shape of the window. What is wrong with it is printed.
-fn themed(mut sh: ui.Window, file: str, dark: bool, width: f32, height: f32) -> sanguine.Skin needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } {
-    let skin = sanguine.Skin.from_sheet(sanguine.css.read(std.sys.Fs.read_text(file) ?? ""), dark)
+/// Has `s` wear the theme in `file`, with its pictures. What is wrong with it is printed.
+fn wear(mut s: sanguine.App, mut sh: ui.Window, file: str) needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } {
+    let skin = sanguine.Skin.from_sheet(sanguine.css.read(std.sys.Fs.read_text(file) ?? ""), s.dark)
     for p in skin.problems { std.sys.Stdio.eprintln("$file line ${p.line}: ${p.words}") }
     for name in skin.wants() {
-        let bytes = std.sys.Fs.read(std.path.join(std.path.parent(file) ?? ".", name)) ?? { continue }
-        let read: Option<image.Image> = try image.decode(bytes, image.Caps.default())
-        let img = move read ?? { continue }
-        // The middle of it, as wide and as high as the window is.
-        let (w, h) = (img.w.to_f32(), img.h.to_f32())
-        let part = std.f32.min(w / width, h / height)
-        let (cw, ch) = ((width * part).to_u64(), (height * part).to_u64())
-        let (x0, y0) = ((img.w.to_u64() - cw) / 2, (img.h.to_u64() - ch) / 2)
-        let cut: Vec<u8> = []
-        for y in 0..ch { for x in 0..cw * 4 { cut.push(img.pixels[((y + y0) * img.w.to_u64() + x0) * 4 + x]) } }
-        skin.pictures.insert(name.clone(), sh.upload_image(cut, cw, ch))
+        let Some(f) = sanguine.theme_files.picture(std.path.join(std.path.parent(file) ?? ".", name)) else { continue }
+        s.theme_pictures.insert(name.clone(), sanguine.ThemePicture { frames: [sh.upload_image(f.frames[0], f.w, f.h)], shape: f.w.to_f32() / f.h.to_f32() })
     }
-    skin
+    s.skin = .Some(move skin)
 }
 
 /// A made-up cover: a disc of one colour on another.
@@ -977,7 +968,7 @@ fn theme_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs,
         sanguine.ThemeInfo { id: "newsprint", name: "Newsprint", by: "Sanguine", shades: [ui.Color.from_rgb(0xf4efe4, 1.0), ui.Color.from_rgb(0xe9e2d2, 1.0), ui.Color.from_rgb(0x1c1a17, 1.0), ui.Color.from_rgb(0xb3261e, 1.0)] },
     ]
     let mine = ".song-row { border-radius: 12px; background: #1c2a4a }\n.play-pause { border-radius: 12px; opacity: 90% }\n"
-    for name in ["none", "some", "chosen", "wrong", "point", "part", "color", "part-chosen"] {
+    for name in ["none", "some", "chosen", "wrong", "shade", "point", "part", "color", "part-chosen", "words"] {
         for look in ["", "-light"] {
             for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
                 let s = sanguine.dev.made_up.app()
@@ -987,23 +978,23 @@ fn theme_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs,
                 s.dark = look == ""
                 if name != "none" { s.themes.list = some.clone() }
                 if name == "wrong" || name.starts_with("part") || name == "color" { s.themes.mine = mine.clone() }
+                if name == "wrong" { s.themes.mine = "/* a */\n.sidbar { color: red }\n.cover { border-radius: 12 }\n.play-pause { float: left }\n" }
                 if name == "chosen" || name == "wrong" || name == "part-chosen" {
-                    let id = if look == "" { "arcade" } else { "newsprint" }
-                    s.themes.chosen = id.clone()
-                    s.skin = .Some(sanguine.Skin.from_sheet(sanguine.css.read(std.sys.Fs.read_text("themes/$id/theme.css") ?? ""), s.dark))
+                    s.themes.chosen = if look == "" { "arcade" } else { "newsprint" }
+                    s.themes.css = std.sys.Fs.read_text("themes/${s.themes.chosen}/theme.css") ?? ""
                 }
-                if (name.starts_with("part") || name == "color") && s.themes.chosen == "" { s.skin = .Some(sanguine.Skin.from_sheet(sanguine.css.read(mine), s.dark)) }
-                if name == "wrong" {
-                    s.themes.faults = [
-                        sanguine.ThemeFault { line: 4, words: "There is no part called “.sidbar”." },
-                        sanguine.ThemeFault { line: 11, words: "“12” isn’t a value for “border-radius”." },
-                        sanguine.ThemeFault { of: s.themes.chosen.clone(), line: 27, words: "“float” isn’t something that can be changed here." },
-                    ]
-                }
+                s.themes.turn += 1
+                s.keep_skin()
                 let cmds = ui.Cmds.new<sanguine.Msg>()
-                if name == "none" || name == "some" || name == "chosen" || name == "wrong" {
+                if name == "none" || name == "some" || name == "chosen" || name == "wrong" || name == "shade" {
                     sanguine.update(mut s, .ByKey(.OpenSettings), mut cmds)
                     sanguine.update(mut s, .ShowSettings(.Themes), mut cmds)
+                    if name == "shade" {
+                        s.settings_tall = 1_500.0
+                        sanguine.update(mut s, .MixColor("--primary"), mut cmds)
+                        sanguine.update(mut s, .PickShade(0xe11d48), mut cmds)
+                        sanguine.update(mut s, .Roll { area: .Settings, by: 330.0 }, mut cmds)
+                    }
                 } else {
                     s.inspector.open = true
                     let scene = ui.Scene.open<sanguine.Msg>(512, w, h)
@@ -1011,9 +1002,9 @@ fn theme_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs,
                     s.view_w = w
                     s.view_h = h
                     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, paint)
-                    let at = sanguine.part_at(scene, w - 380.0, 440.0)
+                    let at = if name == "words" { sanguine.part_at(scene, 480.0, 103.0) } else { sanguine.part_at(scene, w - 380.0, 440.0) }
                     if name == "point" { s.inspector.over = at } else { s.inspector.picked = at }
-                    if name == "color" { s.inspector.mixing = "background" }
+                    if name == "color" { sanguine.update(mut s, .MixColor("background"), mut cmds) }
                 }
                 s.by_key = true
                 ok = shot_at(s, std.path.join(dir, "themes-$name$size$look.png"), w, h, .Scale1x) && ok

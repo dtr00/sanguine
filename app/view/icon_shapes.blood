@@ -61,6 +61,8 @@ fn stroke_glyph(mut c: ui.canvas.Ctx, g: Glyph, o: f32, k: f32, line: ui.canvas.
         .Info => strokes(mut c, o, k, INFO_LINES, line)
         .Alert => strokes(mut c, o, k, ALERT_LINES, line)
         .Check => strokes(mut c, o, k, CHECK_LINES, line)
+        .Undo => strokes(mut c, o, k, UNDO_LINES, line)
+        .Redo => strokes(mut c, o, k, REDO_LINES, line)
         .Palette => strokes(mut c, o, k, PALETTE_LINES, line)
         .Pick => strokes(mut c, o, k, PICK_LINES, line)
         .Down => strokes(mut c, o, k, DOWN_LINES, line)
@@ -650,6 +652,18 @@ const ALERT_LINES: [f32; 48] = [
 
 const CHECK_LINES: [f32; 16] = [
     12.5, 3.75, 12.5, 3.75, 5.62, 10.62, 5.62, 10.62, 5.62, 10.62, 5.62, 10.62, 2.5, 7.5, 2.5, 7.5
+];
+
+const UNDO_LINES: [f32; 48] = [
+    5.62, 8.68, 5.62, 8.68, 2.5, 5.5, 2.5, 5.5, 2.5, 5.5, 2.5, 5.5, 5.62, 2.38, 5.62, 2.38, 2.5, 5.5, 2.5, 5.5, 9.06,
+    5.5, 9.06, 5.5, 9.06, 5.5, 10.96, 5.5, 12.5, 7.07, 12.5, 9.0, 12.5, 9.0, 12.5, 10.93, 10.96, 12.5, 9.06, 12.5,
+    9.06, 12.5, 9.06, 12.5, 6.88, 12.5, 6.88, 12.5
+];
+
+const REDO_LINES: [f32; 48] = [
+    9.38, 8.68, 9.38, 8.68, 12.5, 5.5, 12.5, 5.5, 12.5, 5.5, 12.5, 5.5, 9.38, 2.38, 9.38, 2.38, 12.5, 5.5, 12.5, 5.5,
+    5.94, 5.5, 5.94, 5.5, 5.94, 5.5, 4.04, 5.5, 2.5, 7.07, 2.5, 9.0, 2.5, 9.0, 2.5, 10.93, 4.04, 12.5, 5.94, 12.5,
+    5.94, 12.5, 5.94, 12.5, 8.12, 12.5, 8.12, 12.5
 ];
 
 const PALETTE_LINES: [f32; 216] = [

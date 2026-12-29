@@ -33,8 +33,8 @@ fn theme_list(mut v: ui.View<Msg>, s: App, k: Look) {
             v.rect("above", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line })
             v.row("more", ui.Box { gap: 9.0, align: .Center, pad: ui.Insets { left: GROUP_PAD - 5.0, top: 13.0, right: GROUP_PAD - 5.0, bottom: 8.0 } }) { mut v =>
                 v.text_box("t", if s.themes.list.len() == 0 { "Themes you add appear here." } else { "Themes others made are on GitHub." }, .Fill, .Hug, k.hint)
-                word_button(mut v, "browse", "Browse themes", BUTTON, k.ghost, .Wake)
-                word_button(mut v, "add", "Add theme", BUTTON, if s.themes.list.len() == 0 { k.primary } else { k.outline }, .Wake)
+                word_button(mut v, "browse", "Browse themes", BUTTON, k.ghost, .MoreThemes)
+                word_button(mut v, "add", "Add theme", BUTTON, if s.themes.list.len() == 0 { k.primary } else { k.outline }, .AddTheme)
             }
         }
     }
@@ -52,10 +52,10 @@ fn theme_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, t: ThemeInfo) {
             v.text_box("by", says, .Fill, .Fixed { pt: PAIR_H }, if on && n > 0 { k.wrong } else { k.hint })
         }
         if on { icon(mut v, "on", .Check, BUTTON, k.c.primary_icon) }
-        if t.id != "" { icon_button(mut v, "more", k.icon_round, BUTTON, .Wake) { mut c => paint(mut c, .More, BUTTON, k.c.muted_foreground, 1.0) }; v.describe(0, "More options") }
+        if t.id != "" { more_button(mut v, s, k, BUTTON, .Theme(t.id.clone()), nothing_else) }
     }
-    v.on_click(.Wake)
-    if on { v.describe(ui.SELECTED, "") }
+    v.on_click(.WearTheme(t.id.clone()))
+    v.describe(if on { ui.SELECTED } else { 0 }, t.name)
 }
 
 /// The lines that aren't used, each with where it is and why.
@@ -81,4 +81,31 @@ fn theme_faults(mut v: ui.View<Msg>, s: App, k: Look) {
 
 const FAULTS_SHOWN: u64 = 5
 
-fn App.theme_name(s: App, id: str) -> str { for t in s.themes.list { if t.id == id { return t.name.clone() } }; id.clone() }
+/// The colours most of the window is made of, for the look it has now, with the strips under the one that is open.
+fn main_colors(mut v: ui.View<Msg>, s: App, k: Look) {
+    v.col("shades", ui.Box { gap: 9.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("t", SHADES_SECTION, k.strong)
+            v.text("look", if s.dark { "For the dark look" } else { "For the light look" }, k.hint)
+        }
+        v.col("card", ui.Box { style: k.group }) { mut v =>
+            for i in 0..MAIN_COLORS.len() {
+                let (words, property, does) = MAIN_COLORS[i]
+                if i > 0 { v.rect("above_$i", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line }) }
+                let own = s.style_of(property)
+                v.row(words, ui.Box { gap: 9.0, align: .Center, pad: ui.Insets { left: 0.0, top: GROUP_PAD - WORDS_TOP, right: 0.0, bottom: GROUP_PAD - WORDS_END } }) { mut v =>
+                    v.col("words", ui.Box { gap: 5.0 }) { mut v =>
+                        v.text_box("name", words, .Fill, .Fixed { pt: PAIR_H }, k.strong)
+                        v.text_box("does", does, .Fill, .Hug, k.hint)
+                    }
+                    if own != "" {
+                        icon_button(mut v, "back", k.icon_round, BUTTON, .Unstyle(property.clone())) { mut c => paint(mut c, .Again, BUTTON, k.c.muted_foreground, 1.0) }
+                        v.describe(0, "Reset ${std.text.lower(words)} color")
+                    }
+                    shade_button(mut v, k, words, property, .Some(s.shade_now(property)), if own == "" { sanguine.css.hex_text(s.shade_now(property)) } else { own })
+                }
+                if s.inspector.mixing == property { mixer(mut v, s, k, 634.0) }
+            }
+        }
+    }
+}

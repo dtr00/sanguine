@@ -130,6 +130,15 @@ pub enum Ask {
     Ready
     /// Opens the page with every version in the browser.
     OpenReleases
+    AddTheme
+    ReplaceTheme
+    RemoveTheme { id: str }
+    ExportTheme { id: str, own: bool }
+    ShowTheme { id: str }
+    MoreThemes
+    ThemePicture
+    /// What shows, for its files to be watched.
+    WearTheme { id: str, own: bool }
     Connect
     SignOut
     Load { id: str }
@@ -290,6 +299,14 @@ pub fn Ask.encode(a: Ask) -> str {
         .CheckUpdates => object("check_updates", [])
         .Ready => object("ready", [])
         .OpenReleases => object("open_releases", [])
+        .AddTheme => object("add_theme", [])
+        .ReplaceTheme => object("replace_theme", [])
+        .RemoveTheme(id) => object("remove_theme", [("id", std.json.encode(id))])
+        .ExportTheme { id, own } => object("export_theme", [("id", std.json.encode(id)), ("own", "$own")])
+        .ShowTheme(id) => object("show_theme", [("id", std.json.encode(id))])
+        .MoreThemes => object("more_themes", [])
+        .ThemePicture => object("theme_picture", [])
+        .WearTheme { id, own } => object("wear_theme", [("id", std.json.encode(id)), ("own", "$own")])
         .Load(id) => object("load", [("id", std.json.encode(id))])
         .Guess(id) => object("guess", [("id", std.json.encode(id))])
         .Warm { ids, seen, front, open, held } => object("warm", [("ids", std.json.encode(ids)), ("seen", "$seen"), ("front", "$front"), ("open", std.json.encode(open)), ("held", std.json.encode(held))])

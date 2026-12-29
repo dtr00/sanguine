@@ -1,4 +1,6 @@
-/// The themes on this computer, and the person's own changes, which lie over whichever is chosen. The engine keeps the files.
+/// The themes on this computer, and the person's own changes, which lie over whichever is chosen. The engine adds, packs and
+/// removes files; the window reads them (`theme_files.blood`), and writes only the person's own CSS. `view/themes.blood` draws
+/// the page of the settings, and `view/inspector.blood` the panel that changes a part.
 namespace sanguine
 
 @derive(Eq)
@@ -11,19 +13,45 @@ pub struct ThemeInfo {
     pub shades: Vec<ui.Color> = []
 }
 
-/// A line that isn't used, and in which file: a theme's name, or "" for one's own changes.
+/// A line that isn't used, and in which file: a theme, or "" for one's own changes.
 @derive(Eq, Show)
 pub struct ThemeFault { pub of: str = "", pub line: u64, pub words: str }
 
 pub struct Themes {
     pub list: Vec<ThemeInfo> = []
-    /// The one that is chosen, or "" for Sanguine's own look.
+    /// The one that is chosen, or "" for Sanguine's own look, and its CSS.
     pub chosen: str = ""
+    pub css: str = ""
     /// Whether the person's own changes are shown, and their CSS.
     pub own: bool = true
     pub mine: str = ""
     pub faults: Vec<ThemeFault> = []
+    /// Whether all of it is turned off by the keys, or for this once by `--no-theme`, which isn't kept.
+    pub off: bool = false
+    pub once: bool = false
+    /// Whether pictures hold still, as the system asks for less motion.
+    pub calm: bool = false
+    /// Goes up with each change, and at which one, in which look, `App.skin` was made.
+    pub turn: u64 = 1
+    pub made: u64 = 0
+    pub made_dark: bool = true
+    /// What the window is to do with the files: write the person's own CSS, read what is worn, and read the list.
+    pub writes: bool = false
+    pub reads: bool = false
+    pub lists: bool = false
+    /// The person's own CSS before each step, and after those that were taken back.
+    pub before: Vec<str> = []
+    pub after: Vec<str> = []
+    /// What the step that is being made changes, or "" between steps.
+    pub step: str = ""
+    /// A theme that would take the place of one there is, and the one to be removed, by id and name.
+    pub over: Option<(str, str)> = .None
+    pub leaving: Option<(str, str)> = .None
 }
+
+/// What a picture that is being picked is for.
+@derive(Copy, Eq, Show)
+pub enum PictureFor { Nothing, Ground, Addition }
 
 /// What is known of the part of the window that is being changed.
 pub struct Inspector {
@@ -32,29 +60,48 @@ pub struct Inspector {
     pub picked: Option<Inspected> = .None
     /// Whether what is changed counts only while the pointer is on it.
     pub hovering: bool = false
-    /// The colour whose strips are open, by its property.
+    /// The colour whose strips are open, by its property, and where they are.
     pub mixing: str = ""
-    /// CSS being typed.
+    pub hue: f32 = 0.0
+    pub strength: f32 = 0.0
+    pub lightness: f32 = 0.0
+    /// CSS being typed, a colour being typed, and words to add.
     pub typed: str = ""
+    pub shade: str = ""
+    pub adding: Option<str> = .None
+    /// Where the pointer is, and whether it was just pressed there. The window looks up what is under it.
+    pub at: Option<(f32, f32)> = .None
+    pub pressed: bool = false
+    pub picture: PictureFor = .Nothing
+    pub scroll: f32 = 0.0
 }
 
 /// The section that `theme_list` draws itself. It is here for a search to find.
 const THEME_SECTION: str = "Theme"
+const SHADES_SECTION: str = "Main colors"
 
-/// Where themes to add are.
-pub const THEMES_PAGE: str = "https://github.com/dtr00/sanguine/tree/main/themes"
+/// The most steps that can be taken back.
+const MOST_STEPS: u64 = 100
 
 /// The keys that turn a theme off and on.
 fn way_back() -> Vec<str> { if std.os.target() is .MacOs { ["⌘", "⇧", "F12"] } else { ["Ctrl", "Shift", "F12"] } }
 
+/// The colours that make up most of the window.
+const MAIN_COLORS: [(str, str, str); 3] = [("Background", "--background", "Changes the page and everything around it."), ("Text", "--foreground", "Changes the words and icons."), ("Accent", "--primary", "Changes buttons, sliders and the playing song.")]
+
+fn App.worn_when(s: App) -> sanguine.css.When { if s.dark { .Dark } else { .Light } }
+
+fn App.has_look(s: App) -> bool { s.themes.mine.trim() != "" || s.themes.chosen != "" }
+
 fn App.theme_settings(s: App) -> Vec<Setting> {
     let all: Vec<Setting> = []
     all.push(Setting { section: THEME_SECTION, name: "Theme", does: "Choose a theme.", control: .Nothing })
-    all.push(Setting { section: "Your changes", name: "Customize", does: "Point at any part of the window to change it.", control: .Press { words: "Start customizing", does: .Wake } })
-    all.push(Setting { section: "Your changes", name: "Custom CSS", does: "Write your changes in a text editor.", control: .Press { words: "Open file", does: .Wake } })
-    if s.themes.mine != "" { all.push(Setting { section: "Your changes", name: "Use your changes", does: "Show your changes on top of the theme.", control: .Switch { on: s.themes.own, does: .Wake } }) }
-    if s.themes.mine != "" || s.themes.chosen != "" {
-        all.push(Setting { section: "Sharing", name: "Export", does: "Save this look as one file to share.", control: .Press { words: "Export theme", does: .Wake } })
+    all.push(Setting { section: "Your changes", name: "Customize", does: "Point at any part of the window to change it.", control: .Press { words: "Start customizing", does: .Customize } })
+    all.push(Setting { section: "Your changes", name: "Custom CSS", does: "Write your changes in a text editor.", control: .Press { words: "Open file", does: .ShowTheme("") } })
+    if s.themes.mine.trim() != "" { all.push(Setting { section: "Your changes", name: "Use your changes", does: "Show your changes on top of the theme.", control: .Switch { on: s.themes.own, does: .WearOwn(!s.themes.own) } }) }
+    for (name, _, does) in MAIN_COLORS { all.push(Setting { section: SHADES_SECTION, name: name.clone(), does: does.clone(), control: .Nothing }) }
+    if s.has_look() {
+        all.push(Setting { section: "Sharing", name: "Export", does: "Save this look as one file to share.", control: .Press { words: "Export theme", does: .ExportLook } })
         all.push(Setting { section: "Original look", name: "Turn off themes", does: "Switch between your theme and the original look.", control: .Keys { names: way_back() } })
     }
     all
@@ -62,7 +109,213 @@ fn App.theme_settings(s: App) -> Vec<Setting> {
 
 /// What CSS calls a part, as people would: `.song-row` is "Song row".
 fn part_words(name: str) -> str {
+    if name == ".play-pause" { return "Play button" }
+    if name == ".play-button" { return "Page’s play button" }
     let words = std.text.replace(name[1..].clone(), "-", " ")
     if words == "" { return words }
     "${std.text.upper(words[0..1].clone())}${words[1..]}"
+}
+
+fn App.theme_name(s: App, id: str) -> str { for t in s.themes.list { if t.id == id { return t.name.clone() } }; id.clone() }
+
+/// Makes the look again if anything it comes from has changed. Without a theme there is nothing to make.
+pub fn App.keep_skin(mut s: App) {
+    if s.themes.made == s.themes.turn && s.themes.made_dark == s.dark { return }
+    s.themes.made = s.themes.turn
+    s.themes.made_dark = s.dark
+    let own = if s.themes.own { s.themes.mine.clone() } else { "" }
+    if s.themes.css.trim() == "" && own.trim() == "" { s.skin = .None; s.themes.faults = []; return }
+    let skin = Skin.from_sheet(sanguine.css.read(s.themes.css).with_own(sanguine.css.read(own)), s.dark)
+    s.themes.faults = [ThemeFault { of: if p.own { "" } else { s.themes.chosen.clone() }, line: p.line, words: p.words.clone() } for p in skin.problems]
+    s.skin = if s.themes.off { .None } else { .Some(move skin) }
+}
+
+fn App.restyled(mut s: App) { s.themes.turn += 1 }
+
+/// Wears theme `id`, or none for "". The window reads its files.
+fn App.wear(mut s: App, id: str) {
+    s.themes.chosen = id.clone()
+    s.themes.off = false
+    s.themes.once = false
+    s.themes.reads = true
+    s.tell_worn()
+}
+
+/// Has the engine say when a file of what shows is saved elsewhere.
+pub fn App.tell_worn(mut s: App) { s.ask(.WearTheme { id: if s.themes.off { "" } else { s.themes.chosen.clone() }, own: !s.themes.off && s.themes.own && s.themes.mine != "" }) }
+
+/// Turns everything off, or on again.
+fn App.flip_themes(mut s: App) {
+    if !s.has_look() { return }
+    s.themes.off = !s.themes.off
+    s.themes.once = false
+    s.inspector = Inspector {}
+    s.restyled()
+    s.tell_worn()
+    if s.themes.off { s.toast(Toast { id: 0, words: "Themes turned off", button: "Turn on", deeds: [Deed { does: .Some(.FlipThemes) }] }) } else { s.say("Themes turned on", "") }
+}
+
+/// Takes in the person's own CSS as it is now, as the next step or, with the same `step` as before, as more of that one.
+fn App.change_own(mut s: App, move css: str, step: str) {
+    if css == s.themes.mine { return }
+    if step == "" || step != s.themes.step {
+        s.themes.before.push(s.themes.mine.clone())
+        if s.themes.before.len() > MOST_STEPS { s.themes.before = s.themes.before.slice(1, s.themes.before.len()) }
+        s.themes.after = []
+    }
+    s.themes.step = step.clone()
+    let first = s.themes.mine.trim() == ""
+    s.themes.mine = move css
+    s.themes.own = true
+    s.themes.off = false
+    s.themes.writes = true
+    s.restyled()
+    if first { s.tell_worn() }
+}
+
+/// One step back, or with `on` forward again.
+fn App.step_own(mut s: App, on: bool) {
+    let next = if on { s.themes.after.pop() ?? { return } } else { s.themes.before.pop() ?? { return } }
+    if on { s.themes.before.push(s.themes.mine.clone()) } else { s.themes.after.push(s.themes.mine.clone()) }
+    s.themes.mine = next
+    s.themes.step = ""
+    s.themes.writes = true
+    s.restyled()
+    if s.inspector.mixing != "" { s.open_mixer(s.inspector.mixing.clone()) }
+}
+
+/// What a property is set on: a main colour on the window, and all else on the part that is picked.
+fn App.styled(s: App, property: str) -> (str, sanguine.css.When) {
+    if property.starts_with("--") { return (":root", s.worn_when()) }
+    let name = if s.inspector.picked is .Some(it) { it.name.clone() } else { "" }
+    (if s.inspector.hovering { "$name:hover" } else { name }, .Always)
+}
+
+fn App.style_of(s: App, property: str) -> str {
+    let (on, when) = s.styled(property)
+    sanguine.css.value_of(s.themes.mine, on, when, property) ?? ""
+}
+
+/// Sets `property` of what is being changed, or takes it away. Dragging is one step, which `step` names.
+fn App.set_style(mut s: App, property: str, value: Option<str>, step: str) {
+    let (on, when) = s.styled(property)
+    if on == "" || on == ":hover" { return }
+    s.change_own(sanguine.css.with_value(s.themes.mine, on, when, property, value), step)
+}
+
+/// The colour `property` has now, for the strips to start from.
+fn App.shade_now(s: App, property: str) -> ui.Color {
+    if sanguine.css.color(s.style_of(property)) is .Some(c) { return c }
+    let c = s.colors()
+    match property { "--foreground" | "color" => c.foreground, "--primary" => c.primary, "border-color" => c.border, "background" => if s.inspector.picked is .Some(it) && it.name.contains("play") { c.primary } else { c.muted }, _ => c.background }
+}
+
+fn App.open_mixer(mut s: App, property: str) {
+    let c = s.shade_now(property)
+    let (h, st, l) = sanguine.css.to_hsl(c)
+    // A grey has no hue, and black and white no strength, so those stay where they were.
+    if st > 0.01 && l > 0.01 && l < 0.99 { s.inspector.hue = h; s.inspector.strength = st }
+    if st <= 0.01 && s.inspector.mixing != property { s.inspector.strength = 0.0 }
+    s.inspector.lightness = l
+    s.inspector.mixing = property.clone()
+    s.inspector.shade = sanguine.css.hex_text(c)
+}
+
+/// Moves strip `part` (hue, strength or lightness) to `to`, from 0 to 1.
+fn App.mix(mut s: App, part: u64, to: f32, step: str) {
+    let at = ui.clamp01(to)
+    match part { 0 => s.inspector.hue = at * 359.9, 1 => s.inspector.strength = at, _ => s.inspector.lightness = at }
+    // On black, white or grey the hue alone would change nothing.
+    if part == 0 {
+        if s.inspector.strength < 0.05 { s.inspector.strength = 0.8 }
+        s.inspector.lightness = std.f32.clamp(s.inspector.lightness, 0.08, 0.92)
+    }
+    let c = sanguine.css.from_hsl(s.inspector.hue, s.inspector.strength, s.inspector.lightness, 1.0)
+    s.inspector.shade = sanguine.css.hex_text(c)
+    let property = s.inspector.mixing.clone()
+    s.set_style(property, .Some(s.inspector.shade.clone()), step)
+}
+
+fn App.mixed_at(s: App, part: u64) -> f32 { match part { 0 => s.inspector.hue / 359.9, 1 => s.inspector.strength, _ => s.inspector.lightness } }
+
+/// Takes a line of CSS that was typed, such as `padding: 12px`. Answers whether it is one that works.
+fn App.add_css(mut s: App) -> bool {
+    let line = s.inspector.typed.trim()
+    let whole = if line.ends_with(";") { line[0..line.len() - 1].trim() } else { line }
+    let at = whole.find(":") ?? { return false }
+    let (name, value) = (std.text.lower(whole[0..at].trim()), whole[at + 1..].trim())
+    if name.contains("{") || name.contains("}") || value.contains("{") || value.contains("}") || value.contains(";") || value.contains("/*") { return false }
+    if !(changes_of(name, value, if s.inspector.hovering { .Hover } else { .Rest }) is .Ok(_)) && !value.contains("var(") { return false }
+    s.set_style(name, .Some(value), "")
+    s.inspector.typed = ""
+    true
+}
+
+/// Puts `content` at the end of the part, or of the closest one around it that can hold something.
+fn App.add_to_part(mut s: App, values: Vec<(str, str)>) {
+    let .Some(it) = s.inspector.picked else { return }
+    let name = if holds_more(it.name) { it.name.clone() } else if holds_more(it.within) { it.within.clone() } else { ".sidebar" }
+    // Where there is something at its end already, it goes to the start.
+    let taken = sanguine.css.value_of(s.themes.mine, "$name::after", .Always, "content") is .Some(_)
+    let on = "$name::${if taken { "before" } else { "after" }}"
+    let css = s.themes.mine.clone()
+    for (property, value) in values { css = sanguine.css.with_value(css, on, .Always, property, .Some(value.clone())) }
+    s.change_own(css, "")
+}
+
+/// The parts that something can be put into.
+pub const HOLDERS: [str; 7] = [".sidebar", ".page", ".title-bar", ".player-bar", ".queue", ".page-header", ".window"]
+
+fn holds_more(name: str) -> bool { for one in HOLDERS { if one == name { return true } }; false }
+
+/// Words as CSS has them between quotes. What would end them there is left out.
+fn quoted_css(words: str) -> str {
+    let out = ""
+    for c in words.chars() { if c != '"' && c != '\\' && c != '\n' && c != '\r' { std.text.push_char(mut out, c) } }
+    "\"$out\""
+}
+
+/// Whether anything of a theme is asked about.
+fn App.asks_theme(s: App) -> bool { (s.themes.over is .Some(_)) || (s.themes.leaving is .Some(_)) }
+
+/// What a theme's file has wrong with it, and what to do.
+fn theme_fault(why: str) -> str {
+    match why {
+        "no_css" => "This file has no theme.css in it. Choose another one."
+        "too_large" => "This theme is too large. Choose one under 12 MB."
+        "too_many" => "This theme has too many files. Choose one with 40 or fewer."
+        "name" => "This theme has a file with a name that isn’t allowed. Ask its maker for another copy."
+        "kind" => "This theme has files other than CSS, pictures and fonts. Ask its maker for another copy."
+        "picture" => "A picture in this theme is damaged or too large. Ask its maker for another copy."
+        "font" => "A font in this theme is damaged. Ask its maker for another copy."
+        "disk" => "Couldn’t read or save the file. Check your free space, then try again."
+        _ => "This file isn’t a theme, or it’s damaged. Choose another one."
+    }
+}
+
+/// Takes in what became of a theme.
+pub fn App.hear_theme(mut s: App, news: str, id: str, name: str, why: str) {
+    match news {
+        "added" => { s.themes.over = .None; s.themes.lists = true; s.wear(id); s.say("Theme added", "") }
+        "there" => s.themes.over = .Some((id.clone(), name.clone()))
+        "refused" => { s.themes.over = .None; s.say_failed(theme_fault(why), "", .None) }
+        "removed" => { s.themes.lists = true; if s.themes.chosen == id { s.wear("") }; s.say("Theme removed", "") }
+        "saved" => s.say("Theme exported", "")
+        "unsaved" => s.say_failed(if why == "disk" { "Couldn’t save the theme. Choose another folder, then try again." } else { "Couldn’t export the theme. Remove pictures you don’t use, then try again." }, "", .None)
+        "changed" => s.themes.reads = true
+        "unused" => s.say_failed(if why == "too_large" || why == "picture" { "Couldn’t use the picture. Choose a PNG, JPEG or GIF under 8 MB." } else { "Couldn’t read the picture. Choose another one." }, "", .None)
+        "picture" => match std.mem.replace(mut s.inspector.picture, .Nothing) {
+            .Ground => s.set_style("background-image", .Some("url(\"$name\")"), "")
+            .Addition => s.add_to_part([("content", "\"\""), ("background-image", "url(\"$name\")"), ("background-size", "contain"), ("width", "160px"), ("height", "100px")])
+            .Nothing => ()
+        }
+        _ => ()
+    }
+}
+
+/// Closes one thing of the inspector: words being added, the strips, the panel, and then all of it. Answers whether there was any.
+fn App.step_out(mut s: App) -> bool {
+    if !s.inspector.open { return false }
+    if s.inspector.adding is .Some(_) { s.inspector.adding = .None } else if s.inspector.mixing != "" { s.inspector.mixing = "" } else if s.inspector.picked is .Some(_) { s.inspector.picked = .None } else { s.inspector = Inspector {} }
+    true
 }

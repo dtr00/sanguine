@@ -26,6 +26,8 @@ pub enum About {
     Setting { picks: Picker }
     /// Where to listen.
     Devices
+    /// A theme in the settings.
+    Theme { id: str }
 }
 
 /// One line of a menu. `parted` from the one before it by a thin line, where another group begins.
@@ -367,6 +369,7 @@ fn App.menu_for(mut s: App, about: About) -> (Vec<Choice>, Vec<Choice>) {
         .List(id) => return (match s.library.find(id) { .Some(i) => s.list_choices(i), .None => [] }, if s.gives_songs(id) { s.many_lists(id) } else { [] })
         .Page { id, name, cover } => return (s.page_choices(id, name, cover), if s.gives_songs(id) { s.many_lists(id) } else { [] })
         .Setting(picks) => return (s.picks(picks), [])
+        .Theme(id) => return ([choice(.Download, "Export theme", .ExportTheme(id.clone())), choice(.Drive, "Show files", .ShowTheme(id.clone())), choice(.Trash, "Remove theme", .AskRemoveTheme(id.clone()))], [])
         .Devices => return (s.device_choices(s.others.list, s.others.near), [])
         .Picked => return if s.menu.songs.len() == 0 { ([], []) } else { (s.many_choices(s.menu.songs, false), s.many_lists("")) }
         .PickedComing => return if s.menu.songs.len() == 0 { ([], []) } else { (s.many_choices(s.menu.songs, true), s.many_lists("")) }

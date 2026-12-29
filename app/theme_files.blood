@@ -1,0 +1,121 @@
+/// The files of themes, for the window: reading what is worn and what there is, and writing the person's own CSS. They are
+/// strangers' files, so each is read only as far as it may be long, and never through a link.
+namespace sanguine.theme_files
+
+/// The folder in that of the themes with the person's own changes. No theme can be called that.
+const OWN: str = ".own"
+const CSS: str = "theme.css"
+const MOST_THEMES: u64 = 200
+
+pub fn folder_of(root: str, id: str) -> str { std.path.join(root, if id == "" { OWN } else { id }) }
+
+fn text_in(path: str) -> str needs { std.sys.Fs } {
+    let read: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded_nofollow(path, sanguine.css.MOST_BYTES + 1)
+    let bytes = move read ?? { return "" }
+    std.text.from_utf8_slice(bytes.view_of()) ?? ""
+}
+
+/// The CSS of theme `id`, or the person's own for "".
+pub fn css_of(root: str, id: str) -> str needs { std.sys.Fs } {
+    // It comes from a file of choices, which anyone can have written in.
+    if id.contains("/") || id.contains("\\") || id.starts_with(".") { return "" }
+    text_in(std.path.join(folder_of(root, id), CSS))
+}
+
+/// Writes the person's own CSS, all of it or nothing. Answers whether it could.
+pub fn write_own(root: str, css: str) -> bool needs { std.sys.Fs } {
+    let folder = folder_of(root, "")
+    let _ = std.sys.Fs.make_dir_all(folder) ?? ()
+    let done: Option<()> = try std.sys.Fs.write_atomic(std.path.join(folder, CSS), std.bytes.of_str(css))
+    done is .Some(_)
+}
+
+/// What a theme's CSS says after `@name ` or `@author ` in its first comment.
+pub fn said(css: str, what: str) -> str {
+    let end = css.find("*/") ?? { return "" }
+    if !css.trim().starts_with("/*") { return "" }
+    for line in css[0..end].clone().split("\n") {
+        let at = line.find(what) ?? { continue }
+        let words = line[at + what.len()..].trim()
+        return if words.len() > 60 { words[0..words.floor_char_boundary(60)].clone() } else { words }
+    }
+    ""
+}
+
+/// Every theme there is, by name.
+pub fn list(root: str, dark: bool) -> Vec<sanguine.ThemeInfo> needs { std.sys.Fs } {
+    let none: Vec<std.sys.DirEntry> = []
+    let out: Vec<sanguine.ThemeInfo> = []
+    for entry in std.sys.Fs.list(root) ?? none {
+        if out.len() == MOST_THEMES { break }
+        let id = entry.name.clone()
+        let css = css_of(root, id)
+        if css == "" { continue }
+        let name = said(css, "@name ")
+        let c = sanguine.Skin.from_sheet(sanguine.css.read(css), dark).colors
+        out.push(sanguine.ThemeInfo { name: if name == "" { id.clone() } else { name }, id, by: said(css, "@author "), shades: [c.background, c.sidebar, c.foreground, c.primary] })
+    }
+    out.sort_by { (a: sanguine.ThemeInfo, b: sanguine.ThemeInfo) -> Ordering => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+    out
+}
+
+/// A picture of a theme, ready to be shown: its frames, and for one that moves how long each shows, in ms.
+pub struct Frames { pub w: u64, pub h: u64, pub frames: Vec<Vec<u8>>, pub waits: Vec<u64> }
+
+/// The longest side a picture is kept at, and how many pixels all frames of one that moves may come to.
+const LONGEST_SIDE: u64 = 1_920
+const MOST_MOVING: u64 = 6_000_000
+
+/// How many pixels a side of `n` is shrunk to when the longest is `longest` and may be `most`.
+fn side(n: u64, longest: u64, most: u64) -> u32 { std.num.max(if longest <= most { n } else { n * most / longest }, 1).to_u32() }
+
+/// Reads the picture at `path`. The engine measured it when it came, but it may have been put there by hand.
+pub fn picture(path: str) -> Option<Frames> needs { std.sys.Fs } {
+    let read: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded_nofollow(path, 8_388_608)
+    let bytes = move read ?? { return .None }
+    let caps = image.Caps { max_pixels: 8_000_000, ..image.Caps.default() }
+    let low = std.text.lower(path)
+    if low.ends_with(".gif") { return moving(bytes.view_of(), caps) }
+    let whole: Option<image.Image> = if low.ends_with(".png") { try image.png_decode(bytes.view_of(), caps, .Libpng) } else { try image.jpeg_decode_with(bytes.view_of(), caps, image.JpegOptions {}) }
+    let img = move whole ?? { return .None }
+    let (w, h) = (img.w.to_u64(), img.h.to_u64())
+    let longest = std.num.max(w, h)
+    if longest <= LONGEST_SIDE { return .Some(Frames { w, h, frames: [img.pixels.clone()], waits: [] }) }
+    let less: Option<image.Image> = try image.resample(img, side(w, longest, LONGEST_SIDE), side(h, longest, LONGEST_SIDE), .Bilinear)
+    let fit = move less ?? { return .None }
+    .Some(Frames { w: fit.w.to_u64(), h: fit.h.to_u64(), frames: [fit.pixels.clone()], waits: [] })
+}
+
+fn moving(bytes: [u8], caps: image.Caps) -> Option<Frames> {
+    let opened: Option<image.GifReader> = try image.gif_open(bytes, caps)
+    let r = move opened ?? { return .None }
+    let out = Frames { w: 0, h: 0, frames: [], waits: [] }
+    // Read once to count them, as how large they may be goes by how many there are.
+    let count: u64 = 0
+    while count < 240 {
+        let next: Option<Option<image.GifFrame>> = try image.gif_next(bytes, mut r)
+        let Some(Some(_)) = next else { break }
+        count += 1
+    }
+    let again: Option<image.GifReader> = try image.gif_open(bytes, caps)
+    let r = move again ?? { return .None }
+    for _ in 0..count {
+        let next: Option<Option<image.GifFrame>> = try image.gif_next(bytes, mut r)
+        let Some(Some(frame)) = next else { break }
+        let whole = r.frame()
+        let (w, h) = (whole.w.to_u64(), whole.h.to_u64())
+        let part: f32 = std.f32.min(1.0, std.f32.sqrt(MOST_MOVING.to_f32() / (std.num.max(w * h * count, 1)).to_f32()))
+        let (tw, th) = (std.num.max((w.to_f32() * part).to_u64(), 1), std.num.max((h.to_f32() * part).to_u64(), 1))
+        if tw == w && th == h { out.frames.push(whole.pixels.clone()) } else {
+            let less: Option<image.Image> = try image.resample(whole, tw.to_u32(), th.to_u32(), .Bilinear)
+            let fit = move less ?? { return .None }
+            out.frames.push(fit.pixels.clone())
+        }
+        out.w = tw
+        out.h = th
+        // As browsers do with one that says next to nothing.
+        let wait = frame.delay_ms.to_u64()
+        out.waits.push(if wait < 20 { 100 } else { wait })
+    }
+    if out.frames.len() == 0 { .None } else { .Some(out) }
+}
