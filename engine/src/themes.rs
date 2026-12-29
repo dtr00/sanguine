@@ -271,22 +271,23 @@ fn new_beside(to: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
-/// `css` with `to` wherever it asks for the file `from`. Words that are only shown stay.
+/// `css` with `to` wherever the file name `from` stands by itself: in a url( ), or in a variable or its fallback, which can come to be
+/// in one. Words that are only shown stay as they are.
 fn with_file(css: &str, from: &str, to: &str) -> String {
-    let mut out = String::with_capacity(css.len());
-    let mut rest = css;
-    while let Some(at) = rest.find(from) {
-        let (before, after) = (&rest[..at], &rest[at + from.len()..]);
-        let head = before.strip_suffix("./").unwrap_or(before).trim_end_matches(|c: char| "\"'".contains(c) || c.is_ascii_whitespace());
-        // In a url( ), or as what a variable stands for, which can come to be in one.
-        let variable = head.strip_suffix(':').map(|h| h.trim_end().rsplit(|c: char| ";{/".contains(c) || c.is_ascii_whitespace()).next().unwrap_or_default());
-        let asks = head.ends_with("url(") || variable.is_some_and(|v| v.starts_with("--"));
-        let ends = after.is_empty() || after.starts_with(|c: char| ")\"';}".contains(c) || c.is_ascii_whitespace());
-        out.push_str(before);
-        out.push_str(if asks && ends { to } else { from });
-        rest = after;
+    let (mut out, mut done) = (String::with_capacity(css.len()), 0);
+    for (at, _) in css.match_indices(from) {
+        let (before, after) = (&css[..at], &css[at + from.len()..]);
+        let edge = |c: char| "()\"':,;{}".contains(c) || c.is_ascii_whitespace();
+        let alone = before.strip_suffix("./").unwrap_or(before).ends_with(edge) && (after.is_empty() || after.starts_with(edge));
+        let line = before.rsplit([';', '{', '}']).next().unwrap_or_default();
+        let shown = line.split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("content"));
+        if alone && !shown {
+            out.push_str(&css[done..at]);
+            out.push_str(to);
+            done = at + from.len();
+        }
     }
-    out + rest
+    out + &css[done..]
 }
 
 /// What is in theme `id`, or in none for "", and with `own` the person's changes after it.
@@ -512,10 +513,10 @@ mod tests {
 
     #[test]
     fn a_file_gets_its_new_name_wherever_it_is_asked_for() {
-        let css = ":root{--picture: a.gif;--b:\"./a.gif\"}.c{background:url(var(--picture))}.d{background:url(\n a.gif )}.e::after{content:\"a.gif\"}.f{background:url(ba.gif)}";
+        let css = ":root{--picture: a.gif;--b:\"./a.gif\"}.c{background:url(var(--picture))}.d{background:url(\n a.gif )}.e::after{content:\"a.gif\"}.f{background:url(ba.gif)}.g{background:url(var(--none,a.gif))}.h{--i:var(--none, \"a.gif\")}";
         assert_eq!(
             with_file(css, "a.gif", "z.gif"),
-            ":root{--picture: z.gif;--b:\"./z.gif\"}.c{background:url(var(--picture))}.d{background:url(\n z.gif )}.e::after{content:\"a.gif\"}.f{background:url(ba.gif)}"
+            ":root{--picture: z.gif;--b:\"./z.gif\"}.c{background:url(var(--picture))}.d{background:url(\n z.gif )}.e::after{content:\"a.gif\"}.f{background:url(ba.gif)}.g{background:url(var(--none,z.gif))}.h{--i:var(--none, \"z.gif\")}"
         );
     }
 
