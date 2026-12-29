@@ -169,6 +169,7 @@ static void damage_rect(UiGpu *g, void *ctx, int x0, int y0, int x1, int y1) {
         xcb_put_image(g->os.xc, XCB_IMAGE_FORMAT_Z_PIXMAP, g->os.xwin, g->os.xgc, (uint16_t)w, (uint16_t)n, (int16_t)x0, (int16_t)y, 0, g->os.xdepth, (uint32_t)w * (uint32_t)n * 4u, (uint8_t *)tmp);
     }
 }
+
 static uint32_t show_buf(UiGpu *g, SoftBuf *b) {
     uint32_t changed = 0;
     if (g->os.kind == UI_SURFACE_WAYLAND) {

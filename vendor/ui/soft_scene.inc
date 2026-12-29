@@ -126,7 +126,6 @@ void ui_gpu_release_image(UiGpu *g, uint32_t image) {
 UiText *ui_gpu_text(UiGpu *g) { return g ? g->text : NULL; }
 void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) { if (g) g->icon_run_prefix = count; }
 
-
 static bool room(void **p, uint32_t *cap, uint64_t need, size_t stride) {
     if (need <= *cap) return true;
     uint64_t c = *cap ? *cap : 256u;
