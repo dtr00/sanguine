@@ -77,7 +77,7 @@ fn App.settings_on(s: App, p: SettingsPage) -> Vec<Setting> {
             if s.computer.notifies && s.kept is .Some(k) { all.push(Setting { section: "Notifications", name: "Song changes", does: "Show a notification when the song changes.", control: .Switch { on: k.notify, does: .Notify(!k.notify) } }) }
         }
         .Appearance => {
-            all.push(Setting { section: "Colors", name: "Mode", does: "Choose light or dark colors, or follow your system.", control: .Pick(.Theme), also: "theme" })
+            all.push(Setting { section: "Colors", name: "Mode", does: "Choose light or dark colors.", control: .Pick(.Theme), also: "theme" })
             all.push(Setting { section: "Size", name: "Zoom level", does: "Adjust the size of text and everything else.", control: .Pick(.Zoom) })
             all.push(Setting { section: "Size", name: "Page width", does: "Choose how much of a wide window pages fill.", control: .Pick(.Width) })
             all.push(Setting { section: "Library", name: "Compact library", does: "Show more playlists at once, without their covers.", control: .Switch { on: s.compact, does: .Compact(!s.compact) } })
