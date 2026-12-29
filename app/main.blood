@@ -2,13 +2,13 @@
 namespace sanguine
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.WaylandHost, ui.MemoryHost } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.WaylandHost, ui.MemoryHost, ui.BellHost } {
         let .Some(data) = sanguine.platform.data_home() else {
             std.sys.Stdio.eprintln("sanguine: can't find your home folder")
             return 1
         }
-        // Background tasks ring `bell` and the window listens on `ear`. Where the window can't
-        // listen to a socket, or one can't be made, there is neither and it looks for news on a timer.
+        // Background tasks ring `bell` and the window listens on `ear`. On Windows, whose window can't listen to a socket,
+        // there is neither, and the window has a bell of its own. Where a socket can't be made it looks for news on a timer.
         let (bell, ear): (Option<std.os.Fd>, Option<std.os.Fd>) = if sanguine.platform.wakes_on_socket() {
             try {
                 let (b, e) = std.sys.Unix.pair_nonblocking()?
@@ -129,7 +129,7 @@ pub fn turn(
     events: std.sync.Channel<sanguine.bridge.Event>,
     ear: Option<std.os.Fd>,
 ) -> bool needs { ui.WindowHost, ui.WaylandHost, std.sys.Net, std.sys.Clock, std.sys.Fs } {
-    let ear_fd: Option<i32> = match ear { .Some(fd) => .Some(fd.borrow().raw_fd()), .None => .None }
+    let ear_fd: Option<i32> = match ear { .Some(fd) => .Some(fd.borrow().raw_fd()), .None => if sanguine.platform.wakes_on_bell() { .Some(ui.BELL) } else { .None } }
     l.s.now_ms = (std.sys.Clock.wall().ns / 1_000_000).to_u64()
     if l.s.sing() { l.r.invalidate(ui.app.MAIN) }
     lay_lyrics(mut l)

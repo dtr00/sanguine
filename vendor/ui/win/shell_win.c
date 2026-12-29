@@ -3703,22 +3703,65 @@ uint64_t blood_ui_ime_commit(uint64_t host, uint8_t *out, uint64_t out_cap) {
     return n;
 }
 
-// 44. blood_ui_watch_fd (unsupported on Windows; returns 0 cleanly)
+// 44. blood_ui_watch_fd. There are no fds to watch on Windows: the one thing a window can listen to here is the bell
+// (`ui.BELL`), which any thread rings with blood_ui_ring_bell. One watch at a time, heard once until it is rearmed.
+#define UI_BELL_FD INT32_MAX
+static struct { SRWLOCK mu; uint64_t host, handle; uint32_t kind; bool armed, rung; } g_bell = { .mu = SRWLOCK_INIT };
+
+// Whether the bell was rung while someone waits for it. Asked under the lock: the event is sent after it is let go.
+static bool bell_due_locked(void) {
+    if (!g_bell.host || !g_bell.armed || !g_bell.rung) return false;
+    g_bell.armed = g_bell.rung = false;
+    return true;
+}
+static void bell_heard(uint64_t host, uint32_t kind) {
+    BORROW_SHELL(s, host);
+    if (s && push_event_shell(s, (HostEvent){ .kind = kind, .a = UI_BELL_FD, .t_ns = mono_ns() })) signal_wake(s);
+}
+
 uint64_t blood_ui_watch_fd(uint64_t host, int32_t fd, uint32_t event_kind) {
-    (void)host; (void)fd; (void)event_kind;
-    return 0uLL;
+    if (fd != UI_BELL_FD || !host) return 0uLL;
+    AcquireSRWLockExclusive(&g_bell.mu);
+    g_bell.host = host;
+    g_bell.kind = event_kind;
+    g_bell.armed = true;
+    uint64_t handle = ++g_bell.handle;
+    bool due = bell_due_locked();
+    ReleaseSRWLockExclusive(&g_bell.mu);
+    if (due) bell_heard(host, event_kind);
+    return handle;
 }
 
-// 45. blood_ui_rearm_fd (unsupported on Windows; returns 0 cleanly)
+// 45. blood_ui_rearm_fd
 uint64_t blood_ui_rearm_fd(uint64_t watch) {
-    (void)watch;
-    return 0uLL;
+    AcquireSRWLockExclusive(&g_bell.mu);
+    bool ours = watch != 0uLL && g_bell.host && g_bell.handle == watch;
+    if (ours) g_bell.armed = true;
+    bool due = ours && bell_due_locked();
+    uint64_t host = g_bell.host;
+    uint32_t kind = g_bell.kind;
+    ReleaseSRWLockExclusive(&g_bell.mu);
+    if (due) bell_heard(host, kind);
+    return ours ? 1uLL : 0uLL;
 }
 
-// 46. blood_ui_unwatch_fd (unsupported on Windows; returns 0 cleanly)
+// 46. blood_ui_unwatch_fd
 uint64_t blood_ui_unwatch_fd(uint64_t watch) {
-    (void)watch;
-    return 0uLL;
+    AcquireSRWLockExclusive(&g_bell.mu);
+    bool ours = watch != 0uLL && g_bell.host && g_bell.handle == watch;
+    if (ours) g_bell.host = 0uLL;
+    ReleaseSRWLockExclusive(&g_bell.mu);
+    return ours ? 1uLL : 0uLL;
+}
+
+void blood_ui_ring_bell(void) {
+    AcquireSRWLockExclusive(&g_bell.mu);
+    g_bell.rung = true;
+    bool due = bell_due_locked();
+    uint64_t host = g_bell.host;
+    uint32_t kind = g_bell.kind;
+    ReleaseSRWLockExclusive(&g_bell.mu);
+    if (due) bell_heard(host, kind);
 }
 
 // 47. blood_ui_font_features (unsupported on Windows; returns 0 cleanly)

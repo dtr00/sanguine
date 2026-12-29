@@ -34,9 +34,9 @@ pub fn beside(flavor: std.path.PathFlavor, program: str, name: str) -> str {
     std.path.join_in(flavor, std.path.parent_in(flavor, program) ?? ".", name)
 }
 
-/// Whether the window can be woken by a socket. Windows' window layer can't watch one, so there
-/// the window looks for news on a timer instead.
-pub fn wakes_on_socket() -> bool { !(std.os.target() is .Windows) }
+/// Whether the window can be woken by a socket. Windows' window layer can't watch one, and has a bell for it instead.
+pub fn wakes_on_socket() -> bool { !wakes_on_bell() }
+pub fn wakes_on_bell() -> bool { std.os.target() is .Windows }
 
 /// The file that shows what the program `pid` writes, where the system has one that can be waited on. With
 /// it the engine's task sleeps until the engine says something. Without it, it looks on a timer.

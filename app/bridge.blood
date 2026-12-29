@@ -373,10 +373,10 @@ priv fn read_player(p: std.json.Cursor) -> sanguine.player.Player fails { std.js
     }
 }
 
-/// Queues `event` and rings the window's socket if it has one.
-pub fn post(out: std.sync.Channel<Event>, wake: Option<std.os.Fd>, move event: Event) needs { std.sys.Net } {
+/// Queues `event` and wakes the window, by its socket if it has one.
+pub fn post(out: std.sync.Channel<Event>, wake: Option<std.os.Fd>, move event: Event) needs { std.sys.Net, ui.BellHost } {
     match out.try_send(move event) { .Ok(_) => (), .Err(_) => return }
-    if wake is .Some(bell) { ring(bell) }
+    if wake is .Some(bell) { ring(bell) } else { ui.ring_bell() }
 }
 
 priv const MS: u64 = 1_000_000
@@ -385,7 +385,7 @@ priv const LIVELY: u64 = 2_000 * MS
 
 /// Keeps the engine running until `asks` closes, waiting longer after each quick failure.
 pub fn supervise(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>, out: std.sync.Channel<Event>, wake: Option<std.os.Fd>)
-    needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Poll, std.tasks.Tasks } {
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Poll, std.tasks.Tasks, ui.BellHost } {
     let failures: u64 = 0
     while !asks.is_closed() {
         let began = std.sys.Clock.now()
@@ -401,7 +401,7 @@ pub fn supervise(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>
 
 /// One engine process, from start to exit. Answers why it ended.
 priv fn run_once(bin: str, log: str, asks: std.sync.Channel<sanguine.player.Ask>, out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) -> str
-    needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Poll } {
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Poll, ui.BellHost } {
     let cmd = std.sys.command(bin)
     let streams = std.sys.SpawnOptions.piped()
     streams.stderr = .File { path: log.clone() }
@@ -530,7 +530,7 @@ pub fn hush(ear: std.os.Fd) needs { std.sys.Net } {
 }
 
 /// Adds `fresh` to what is held and sends off every complete line. Answers whether one of them asks the window to leave.
-priv fn take_lines(mut held: std.bytes.Bytes, fresh: [u8], out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) -> bool needs { std.sys.Net } {
+priv fn take_lines(mut held: std.bytes.Bytes, fresh: [u8], out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) -> bool needs { std.sys.Net, ui.BellHost } {
     let start: u64 = 0
     let leaves = false
     for i in 0..fresh.len() {
@@ -602,7 +602,7 @@ pub struct CoverJob {
 
 /// Reads each picture the engine fetched and shrinks it to `ART` pixels, or `THUMB` for a small
 /// one, so a big library stays light. The engine does the downloading and keeps the files.
-pub fn load_covers(jobs: std.sync.Channel<CoverJob>, out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) needs { std.sys.Fs, std.sys.Net, ui.MemoryHost } {
+pub fn load_covers(jobs: std.sync.Channel<CoverJob>, out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) needs { std.sys.Fs, std.sys.Net, ui.MemoryHost, ui.BellHost } {
     loop {
         let next = jobs.try_recv()
         let job = match move next {
