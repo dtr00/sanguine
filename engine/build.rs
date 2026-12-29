@@ -8,6 +8,8 @@ fn main() {
             println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{library}.dll");
         }
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
+        // The tests never open the panel, so the linker would say that they need none of these.
+        println!("cargo:rustc-link-arg-bins=/IGNORE:4199");
     }
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
