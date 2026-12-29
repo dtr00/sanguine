@@ -1168,7 +1168,13 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         }
 
         case WM_SIZE: {
-            if (wp == SIZE_MINIMIZED) return 0;
+            if (wp == SIZE_MINIMIZED) {
+#if UI_WIN_SOFT
+                // The app looks whether it is seen when it next draws.
+                request_repaint(s);
+#endif
+                return 0;
+            }
             uint32_t px_w = (uint32_t)LOWORD(lp);
             uint32_t px_h = (uint32_t)HIWORD(lp);
             if (px_w == 0u || px_h == 0u) return 0;
@@ -2392,7 +2398,8 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
 uint64_t blood_linux_frame(uint64_t host, uint64_t act) {
     (void)act;
     BORROW_SHELL(s, host);
-    return s && !s->headless && s->hwnd && !s->is_panel && !s->fullscreen ? 8uLL : 0uLL;
+    if (!s || s->headless || !s->hwnd) return 0uLL;
+    return (!s->is_panel && !s->fullscreen ? 8uLL : 0uLL) | (IsIconic(s->hwnd) ? 4uLL : 0uLL);
 }
 
 // 4b. blood_ui_set_title
@@ -3214,7 +3221,8 @@ uint64_t blood_ui_present_frame(
     BORROW_SHELL(s, host);
     if (!s || !s->gpu) return 0uLL;
     bool offscreen_only = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
-    if (s->hidden && !s->headless && !offscreen_only) {
+    // Nobody sees a minimized window either, and a frame would take back what it has put away. Restored, it is asked for one.
+    if ((s->hidden || (UI_WIN_SOFT && s->hwnd && IsIconic(s->hwnd))) && !s->headless && !offscreen_only) {
         if ((flags & 1uLL) == 0uLL) s->animating = false;
         return 0uLL;
     }

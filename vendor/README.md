@@ -104,7 +104,7 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   still coming. Its quad is marked (`QUAD_PULSE`) and carries both colours. When nothing else moves,
   `Window.sway` changes only the `fill` of those in the frame already made, 10 times a second, and `boxes_pulsed` in
   `ui/soft_scene.inc` takes that over and has only the tiles they lie on drawn again, where the colour comes out another one. It stops when none shows.
-- `ui.frame_state` also says when Wayland shows none of the window's frames (`unseen`), and when X11 has
+- `ui.frame_state` also says when Wayland shows none of the window's frames (`unseen`), when it is minimized on Windows, and when X11 has
   taken the window off the screen (`x11_unmapped` in `ui/linux/x11_linux.c`).
 - A clickable part without words, such as an icon, is named for screen readers by what `View.describe` says
   of it (`ui/a11y.blood`). `Scene.a11y_name` (`ui/step.blood`) reads such a name back, for tests, and
