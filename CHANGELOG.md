@@ -11,6 +11,10 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 - Add themes others made, and export your own as one file to share
 - Write your own CSS, and see each save in the open window at once
 
+### Changed
+
+- The setting for light and dark is called "Mode"
+
 ### Fixed
 
 - Messages about a setting no longer hide behind the settings

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the one file that Sanguine's Import takes from each folder in themes/. Run it after changing one of them; a test of the
+# Makes the one file that Sanguine's “Add theme” takes from each folder in themes/. Run it after changing one of them; a test of the
 # engine sees that both agree.
 set -e
 here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)

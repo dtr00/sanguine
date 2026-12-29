@@ -58,10 +58,20 @@ const SELECTED_LIGHT: f32 = 0.1
 
 pub fn colors(dark: bool) -> Colors {
     let c = plain_colors(dark)
+    select(mut c, dark)
+    c
+}
+
+/// Works out what is selected from the page and its words.
+fn select(mut c: Colors, dark: bool) {
     c.selected = ui.Color.mix_srgb(c.background, c.foreground, if dark { SELECTED_DARK } else { SELECTED_LIGHT })
+    select_over(mut c)
+}
+
+/// The same under the pointer, and pressed.
+fn select_over(mut c: Colors) {
     c.selected_hover = ui.Color.mix_srgb(c.selected, c.foreground, 0.05)
     c.selected_pressed = ui.Color.mix_srgb(c.selected, c.foreground, 0.1)
-    c
 }
 
 fn plain_colors(dark: bool) -> Colors {

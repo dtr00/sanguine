@@ -1,0 +1,131 @@
+/// What a theme or a person adds to the window, a picture, words or a shape: which there are, where they may be, and how they are
+/// drawn in their part, in its line or free over it.
+namespace sanguine
+
+/// The parts that something can be put into.
+pub const HOLDERS: [str; 7] = [".sidebar", ".page", ".title-bar", ".player-bar", ".queue", ".page-header", ".window"]
+
+fn holds_more(name: str) -> bool { for one in HOLDERS { if one == name { return true } }; false }
+
+/// Something a theme adds: before all else in a part, after it, or one of those with a number, `.added-1` and on.
+@derive(Copy, Eq)
+enum SkinPlace { No, Before, After, Nth(u8) }
+
+/// The highest number an addition can have.
+const MOST_ADDED: u64 = 40
+
+fn SkinPlace.key(p: SkinPlace) -> str { match p { .No => "", .Before => "::before", .After => "::after", .Nth(n) => ".added-$n" } }
+
+/// In which order they are drawn in a part.
+fn SkinPlace.rank(p: SkinPlace) -> u64 { match p { .No | .Before => 0, .After => 1, .Nth(n) => 1 + n.to_u64() } }
+
+/// The selector for addition `key` of the part `name`, such as `.sidebar .added-1`.
+fn added_rule(name: str, key: str) -> str { if key.starts_with(".") { "$name $key" } else { "$name$key" } }
+
+fn added_number(step: str) -> Option<u8> {
+    if !step.starts_with(".added-") { return .None }
+    let n = std.num.parse_u64(step[".added-".len()..]) ?? 0
+    if n > 0 && n <= MOST_ADDED && step == ".added-$n" { .Some(n.to_u8()) } else { .None }
+}
+
+/// Which of `HOLDERS` has its name among `bits`.
+fn holder_in(names: Vec<str>, bits: [u64; 2]) -> Option<u64> {
+    for h in 0..HOLDERS.len() { if place_of(names, HOLDERS[h][1..].clone()) is .Some(bit) && has_name(bits, bit) { return .Some(h) } }
+    .None
+}
+
+/// Something a theme puts into a part: its words, or none for a picture or a shape, whether it lies free over the part or
+/// behind what is in it, and how far it is from its left, top, right and bottom.
+struct Addition { words: str = "", picture: str = "", free: bool = false, under: bool = false, from: [Option<(f32, f32)>; 4] = [.None, .None, .None, .None], letters: f32 = 14.0 }
+
+/// An addition, and in which of `HOLDERS` it is.
+pub struct SkinPut { holder: u64, place: SkinPlace, key: str, a: Addition }
+
+/// Everything `skin` adds to the window. What has no `content`, or is hidden, isn't there.
+fn puts_of(skin: Skin) -> Vec<SkinPut> {
+    let (all, there): (Vec<SkinPut>, Vec<bool>) = ([], [])
+    for cut in skin.cuts {
+        if cut.added == .No { continue }
+        let .Some(h) = holder_in(skin.names, cut.links[cut.links.len() - 1].names) else { continue }
+        let at = all.find_index { p => p.holder == h && p.place == cut.added } ?? all.len()
+        if at == all.len() { all.push(SkinPut { holder: h, place: cut.added, key: cut.added.key(), a: Addition {} }); there.push(false) }
+        for c in cut.changes {
+            match c {
+                .Says(w) => { there[at] = true; all[at].a.words = w.clone() }
+                .Gone => there[at] = false
+                .Picture(file) => all[at].a.picture = file.clone()
+                .Plain | .Fade(_) => all[at].a.picture = ""
+                .Free => all[at].a.free = true
+                .InLine => all[at].a.free = false
+                .Under(on) => all[at].a.under = on
+                .From(side, part, n) => all[at].a.from[side] = .Some((part, n))
+                .Loose(side) => all[at].a.from[side] = .None
+                .Letters(n) => all[at].a.letters = n
+                _ => ()
+            }
+        }
+    }
+    let out = [all[i].clone() for i in 0..all.len() if there[i]]
+    out.sort_by { (a: SkinPut, b: SkinPut) -> Ordering => (a.holder * 100 + a.place.rank()).cmp(b.holder * 100 + b.place.rank()) }
+    out
+}
+
+/// Addition `key` of the part called `name`.
+fn App.added_at(s: App, name: str, key: str) -> Option<SkinPut> {
+    let .Some(skin) = s.skin else { return .None }
+    for p in skin.puts { if p.key == key && HOLDERS[p.holder] == name { return .Some(p.clone()) } }
+    .None
+}
+
+/// Whether `p` is being dragged. It is drawn by itself then, over everything.
+fn App.carries(s: App, p: SkinPut) -> bool { (s.inspector.carried is .Some(c)) && !c.flows && c.moved && c.key == p.key && c.name == HOLDERS[p.holder] }
+
+/// What a theme puts into the part called `name`: before all else in it, or `after` it. What lies free is drawn first or last of
+/// all there, so that it is behind the rest or in front of it, takes no room, and is cut off and scrolled with the part.
+fn adds(mut v: ui.View<Msg>, s: App, k: Look, name: str, after: bool) {
+    let .Some(skin) = s.skin else { return }
+    if skin.puts.len() == 0 { return }
+    let mine = [p.clone() for p in skin.puts if HOLDERS[p.holder][1..] == name && !s.carries(p)]
+    if !after { layer(mut v, k, "under", [p.clone() for p in mine if p.a.free && p.a.under]) }
+    for p in mine { if !p.a.free && (p.place == .Before) != after { put_addition(mut v, k, p) } }
+    if after {
+        layer(mut v, k, "over", [p.clone() for p in mine if p.a.free && !p.a.under])
+        if s.inspector.carried is .Some(c) && c.over[1..] == name { layer(mut v, k, "carried", [p.clone() for p in skin.puts if s.carries(p)]) }
+    }
+}
+
+fn layer(mut v: ui.View<Msg>, k: Look, key: str, all: Vec<SkinPut>) {
+    if all.len() == 0 { return }
+    v.stack(key, ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v => for p in all { put_addition(mut v, k, p) } }
+}
+
+fn put_addition(mut v: ui.View<Msg>, k: Look, p: SkinPut) {
+    if p.a.words == "" { v.rect(p.key, ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 } }) } else { v.text(p.key, p.a.words, k.quiet) }
+    // It says nothing to a screen reader, as it is only for the looks.
+    v.decorative()
+}
+
+/// Lays the free additions over their parts, wherever those come to be in this frame.
+fn pin_additions(mut v: ui.View<Msg>, s: App, skin: Skin, all: Vec<Dressed>) {
+    let last = ui.NO_NODE
+    for i in 0..all.len() {
+        let d = all[i]
+        if !d.free { continue }
+        let .Some(at) = skin.puts.find_index { p => p.holder == d.holder.to_u64() && p.place == d.added } else { continue }
+        let box = v.decl.parent[i]
+        if box != last { v.decl.pins.push(ui.engine.Pin { node: box, to: v.decl.parent[box.to_u64()] }); last = box }
+        let a = skin.puts[at].a
+        let (w, h) = if a.words == "" { (fixed_of(v.decl.w[i]), fixed_of(v.decl.h[i])) } else {
+            let font = v.decl.font[i]
+            let pad = v.decl.pad_of(i)
+            (std.f32.ceil(v.measure_text(a.words, font)) + pad.left + pad.right, std.f32.ceil(font.effective_pt() * LINE_PART) + pad.top + pad.bottom)
+        }
+        let from = if s.inspector.carried is .Some(c) && s.carries(skin.puts[at]) { [Option<(f32, f32)>.Some((0.0, c.x)), .Some((0.0, c.y)), .None, .None] } else { a.from }
+        v.decl.pins.push(ui.engine.Pin { node: i.to_u32(), to: box, from, w: .Some(w), h: .Some(h) })
+    }
+}
+
+/// How tall a line is, as a part of its letters' size.
+const LINE_PART: f32 = 1.35
+
+fn fixed_of(l: ui.Sizing) -> f32 { if l is .Fixed { pt } { pt } else { 0.0 } }

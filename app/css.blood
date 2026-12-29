@@ -10,7 +10,7 @@ pub struct Problem { pub line: u64, pub words: str, pub own: bool = false }
 @derive(Eq, Show)
 pub struct Setting { pub line: u64, pub name: str, pub value: str, pub from: u64 = 0, pub to: u64 = 0 }
 
-/// When a rule counts: always, or only in the dark or the light look.
+/// When a rule counts: always, or only in the dark or the light look. `Never` is for an `@media` that isn't known.
 @derive(Copy, Eq, Show)
 pub enum When { Always, Dark, Light, Never }
 
@@ -139,6 +139,7 @@ pub fn read(text: str) -> Sheet {
             if head != "" { sheet.wrong(line, "“${quoted(head)}” isn’t part of a rule.") } else if !inside { sheet.wrong(line, "This } closes nothing.") }
             if inside { for r in mut sheet.rules { if r.opens == around && r.closes == 0 && !(r.when is .Always) { r.closes = p.at } } }
             inside = false
+            around = 0
             when = .Always
             continue
         }
@@ -368,11 +369,25 @@ fn color_in(text: str, deep: u64) -> Option<ui.Color> {
 /// Whether rule `r` is the one that changes of `selector` go into.
 fn Rule.holds(r: Rule, selector: str, when: When) -> bool { r.selector == selector && r.when == when }
 
+/// All that `text` sets for `selector`.
+pub fn settings_of(text: str, selector: str, when: When) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for r in read(text).rules { if r.holds(selector, when) { for x in r.sets { out.push(x.clone()) } } }
+    out
+}
+
 /// What `text` sets `name` to for `selector`, or nothing. The last one counts.
 pub fn value_of(text: str, selector: str, when: When, name: str) -> Option<str> {
     let found: Option<str> = .None
-    for r in read(text).rules { if r.holds(selector, when) { for x in r.sets { if x.name == name { found = .Some(x.value.clone()) } } } }
+    for x in settings_of(text, selector, when) { if x.name == name { found = .Some(x.value.clone()) } }
     found
+}
+
+/// `text` with each of `values` set for `selector` in every look, or taken away for no value.
+pub fn with_values(text: str, selector: str, values: Vec<(str, Option<str>)>) -> str {
+    let out = text.clone()
+    for (name, value) in values { out = with_value(out, selector, .Always, name, value.clone()) }
+    out
 }
 
 /// `text` with `name` set to `value` for `selector`, or without it for no value. All else stays as it was written, notes and all.
@@ -400,7 +415,7 @@ pub fn with_value(text: str, selector: str, when: When, name: str, value: Option
         let r = sheet.rules[i]
         // Before its `}`, after the last thing in it.
         let end = r.to
-        if end > 0 && end <= text.len() && text.byte(end - 1) == '}' {
+        if text.byte(end - 1) == '}' {
             // A last line without its `;` gets one, right after it and not after someone's note.
             let bare = without_comments(text)
             let at = end - 1
@@ -423,7 +438,7 @@ pub fn renamed(text: str, selector: str, to: str) -> str {
     let (out, rules) = (text.clone(), read(text).rules)
     for i in 0..rules.len() {
         let r = rules[rules.len() - 1 - i]
-        if r.selector != selector || r.to <= r.from { continue }
+        if r.selector != selector { continue }
         let at = r.from + (out[r.from..r.to].find(selector) ?? { continue })
         out = "${out[0..at]}$to${out[at + selector.len()..]}"
     }
@@ -449,11 +464,11 @@ fn notes_in(text: str) -> str {
 fn without_empty(text: str, selector: str, when: When) -> str {
     let sheet = read(text)
     for r in sheet.rules {
-        if !r.holds(selector, when) || r.sets.len() > 0 || r.to <= r.from { continue }
+        if !r.holds(selector, when) || r.sets.len() > 0 { continue }
         // Someone's note in it is kept.
         if text[r.from..r.to].contains("/*") { continue }
         // With the `@media` around it, when that has nothing else at all.
-        let (from, to) = if r.closes > r.opens && r.closes <= text.len() && is_alone(text, r) { (r.opens, r.closes) } else { (r.from, r.to) }
+        let (from, to) = if r.closes > r.opens && is_alone(text, r) { (r.opens, r.closes) } else { (r.from, r.to) }
         while from > 0 && is_space(text.byte(from - 1)) { from -= 1 }
         let rest = "${text[0..from]}${text[to..]}"
         return without_empty(if rest.trim() == "" { "" } else { rest }, selector, when)

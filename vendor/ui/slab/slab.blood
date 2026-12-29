@@ -928,9 +928,11 @@ pub struct ImageAt {
     /// How wide it is for its height, to fill the box with its middle, or with `whole` to be in it entirely. 0 stretches it.
     shape: f32 = 0.0
     whole: bool = false
+    /// Cut off by the box itself, with its corners, and not only by what is around it.
+    cut: bool = false
 }
 
-/// Node `node` takes no room where it is declared, and lies over node `to` once that has its place: so far from its left, top,
+/// Node `node` is declared with no size, leaves no gap there, and lies over node `to` once that has its place: so far from its left, top,
 /// right and bottom, each a part of `to`'s length and points after that. A left or a top counts over the other side. Without a
 /// size it covers `to`.
 @derive(Eq, Copy)

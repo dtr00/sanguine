@@ -27,10 +27,10 @@ fn inspector(mut v: ui.View<Msg>, s: App) {
             theme_keys(mut v, s)
             if s.inspector.arrows && s.inspector.picked is .Some(it) && it.added != "" {
                 for (key, dx, dy) in [(ui.KeyIn.Left, -1.0f32, 0.0f32), (ui.KeyIn.Right, 1.0, 0.0), (ui.KeyIn.Up, 0.0, -1.0), (ui.KeyIn.Down, 0.0, 1.0)] {
-                    v.key(key, ui.Mods {}, .Nudge { dx, dy })
-                    v.key(key, ui.Mods { shift: true }, .Nudge { dx: dx * 10.0, dy: dy * 10.0 })
+                    v.key(key, ui.Mods {}, .Styling(.Nudge { dx, dy }))
+                    v.key(key, ui.Mods { shift: true }, .Styling(.Nudge { dx: dx * 10.0, dy: dy * 10.0 }))
                 }
-                for key in [ui.KeyIn.Delete, ui.KeyIn.Backspace] { v.key(key, ui.Mods {}, .DropAdded { name: it.name.clone(), key: it.added.clone() }) }
+                for key in [ui.KeyIn.Delete, ui.KeyIn.Backspace] { v.key(key, ui.Mods {}, .Styling(.DropAdded { name: it.name.clone(), key: it.added.clone() })) }
             }
             v.rect("window", ui.Box { h: .Fill })
             v.on_input { move e => points(e) }
@@ -57,7 +57,7 @@ fn inspector(mut v: ui.View<Msg>, s: App) {
 fn over_panel(e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Key { .. } | .KeyUp { .. } | .Mods | .Text { .. } => .Pass
-        _ => .Send(.LeavePart)
+        _ => .Send(.Styling(.LeavePart))
     }
 }
 
@@ -65,11 +65,11 @@ fn over_panel(e: ui.InputEvent) -> ui.Reply<Msg> {
 fn points(e: ui.InputEvent) -> ui.Reply<Msg> {
     let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
     match e.kind {
-        .Move => .Send(.PointPart { x, y, free: e.mods.cmd })
-        .Down { button: .Left, .. } => .Send(.PressPart { x, y })
-        .Up { button: .Left } => .Send(.LetGo)
-        .Cancel => .Send(.LetSlip)
-        .Leave => .Send(.LeavePart)
+        .Move => .Send(.Styling(.PointPart { x, y, free: e.mods.cmd }))
+        .Down { button: .Left, .. } => .Send(.Styling(.PressPart { x, y }))
+        .Up { button: .Left } => .Send(.Styling(.LetGo))
+        .Cancel => .Send(.Styling(.LetSlip))
+        .Leave => .Send(.Styling(.LeavePart))
         .Wheel { dy, .. } => .Send(.Scroll(dy))
         _ => .Pass
     }
@@ -83,16 +83,16 @@ fn asks_for_part(mut v: ui.View<Msg>, s: App, k: Look, raised: ui.StyleId) {
             icon(mut v, "icon", .Pick, ICON, k.c.muted_foreground)
             v.text_box("t", "Select a part to change it", .Fill, .Fixed { pt: ONE_LINE }, k.strong)
             step_buttons(mut v, s, k)
-            word_button(mut v, "done", "Done", BUTTON, v.style(ui.Style { corners: .Capsule, ..v.lookup_style(k.outline) }), .EndCustomize)
+            word_button(mut v, "done", "Done", BUTTON, v.style(ui.Style { corners: .Capsule, ..v.lookup_style(k.outline) }), .Styling(.EndCustomize))
         }
-        v.on_input { move _e => .Send(.LeavePart) }
+        v.on_input { move _e => .Send(.Styling(.LeavePart)) }
     }
 }
 
 /// One step back and one forward.
 fn step_buttons(mut v: ui.View<Msg>, s: App, k: Look) {
     for (key, g, words, on, forward) in [("undo", Glyph.Undo, "Undo", s.themes.before.len() > 0, false), ("redo", .Redo, "Redo", s.themes.after.len() > 0, true)] {
-        if on { icon_button(mut v, key, k.icon_round, BUTTON, .StepOwn(forward)) { mut c => paint(mut c, g, BUTTON, k.c.foreground, 1.0) }; v.describe(0, words) } else {
+        if on { icon_button(mut v, key, k.icon_round, BUTTON, .Styling(.StepOwn(forward))) { mut c => paint(mut c, g, BUTTON, k.c.foreground, 1.0) }; v.describe(0, words) } else {
             icon(mut v, key, g, BUTTON, k.c.disabled)
             v.describe(ui.DISABLED, words)
         }
@@ -113,7 +113,7 @@ fn part_box(mut v: ui.View<Msg>, k: Look, it: Inspected, named: bool) {
     let ink = ui.Color.from_rgb(POINTED, 1.0)
     let r = it.at
     let box = v.style(ui.Style { bg: if named { .Some(ink.with_alpha(0.08)) } else { .None }, border_w: 2.0, border: .Some(ink), radius: 3.0, overlay: true, blocks_input: false })
-    v.row(if named { "part" } else { "own" }, ui.Box { pad: ui.Insets { left: std.f32.max(std.f32.round(r.x), 0.0), top: std.f32.max(std.f32.round(r.y), 0.0), right: 0.0, bottom: 0.0 } }) { mut v => v.rect("box", ui.Box { w: .Fixed { pt: std.f32.round(r.w) }, h: .Fixed { pt: std.f32.round(r.h) }, style: box }) }
+    mark_at(mut v, if named { "part" } else { "own" }, r, box)
     if !named { return }
     let white = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), font: v.lookup_style(k.strong).font })
     let faint = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xe3f1ff, 1.0)), font: v.lookup_style(k.quiet).font })
@@ -134,11 +134,11 @@ fn part_box(mut v: ui.View<Msg>, k: Look, it: Inspected, named: bool) {
 /// How tall the strips of a colour are.
 const MIXER_H: f32 = 7.0 + 3.0 * 13.0 + 21.0 + BUTTON + 4.0 * 11.0 + 11.0;
 
+fn App.mixing_tall(s: App) -> f32 { if s.inspector.mixing != "" && !s.inspector.mixing.starts_with("--") { MIXER_H + 4.0 } else { 0.0 } }
+
+/// What the person set on `it`, for as it is or for under the pointer.
 fn App.panel_lines(s: App, it: Inspected) -> Vec<sanguine.css.Setting> {
-    let wanted = if s.inspector.hovering { "${it.name}:hover" } else { it.name.clone() }
-    let out: Vec<sanguine.css.Setting> = []
-    for r in sanguine.css.read(s.themes.mine).rules { if r.selector == wanted && r.when == .Always { for x in r.sets { out.push(x.clone()) } } }
-    out
+    sanguine.css.settings_of(s.themes.mine, if it.added != "" { s.rule_of(it.name, it.added) } else if s.inspector.hovering { "${it.name}:hover" } else { it.name.clone() }, .Always)
 }
 
 /// What was put into the part: which addition it is, and what is in it.
@@ -158,9 +158,8 @@ fn App.panel_tall(s: App, it: Inspected) -> f32 {
     if it.added != "" { return s.added_tall(it) }
     let bare: f32 = if !it.bare { 0.0 } else if s.inspector.hovering { 2.0 } else { 5.0 }
     let lines: f32 = 4.0 - bare + (if s.inspector.hovering { 0.0 } else { 5.0 }) + (if it.words && !s.inspector.hovering { 2.0 } else { 0.0 })
-    let mixing = if s.inspector.mixing != "" && !s.inspector.mixing.starts_with("--") { MIXER_H + 4.0 } else { 0.0 }
     let adding = if (s.inspector.adding is .Some(_)) && !s.inspector.hovering { PANEL_LINE + 4.0 + 2.0 * (EMOJI_SIDE + 4.0) } else { 0.0 }
-    PANEL_TOP + 1.0 + 11.0 + 38.0 + lines * PANEL_LINE + (lines + 5.0) * 4.0 + mixing + adding + 11.0 + (s.panel_lines(it).len() + s.added_to(it).len()).to_f32() * 29.0 + BUTTON + 9.0 + PANEL_FOOT
+    PANEL_TOP + 1.0 + 11.0 + 38.0 + lines * PANEL_LINE + (lines + 5.0) * 4.0 + s.mixing_tall() + adding + 11.0 + (s.panel_lines(it).len() + s.added_to(it).len()).to_f32() * 29.0 + BUTTON + 9.0 + PANEL_FOOT
 }
 
 /// How much of what can be changed shows between the panel's head and its foot, in a window `h` tall.
@@ -179,10 +178,10 @@ fn part_panel(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected) {
         step_buttons(mut v, s, k)
         v.spacer("room", .Fill, .Fixed { pt: 1.0 })
         let plain = own.len() == 0 && s.added_to(it).len() == 0
-        word_button(mut v, "reset", "Reset part", BUTTON, if plain { k.waiting } else { k.outline }, .ResetPart)
+        word_button(mut v, "reset", "Reset part", BUTTON, if plain { k.waiting } else { k.outline }, .Styling(.ResetPart))
         if plain { v.describe(ui.DISABLED, "") }
         v.spacer("gap", .Fixed { pt: 5.0 }, .Fixed { pt: 1.0 })
-        word_button(mut v, "done", "Done", BUTTON, k.primary, .EndCustomize)
+        word_button(mut v, "done", "Done", BUTTON, k.primary, .Styling(.EndCustomize))
     }
 }
 
@@ -196,14 +195,14 @@ fn panel_head(mut v: ui.View<Msg>, k: Look, it: Inspected) {
                 let words = if within == "" { own } else { "$own in " }
                 v.text_box("own", words, .Fixed { pt: std.f32.min(snug(mut v, words, k.hint), 170.0) }, .Fixed { pt: PAIR_H }, k.hint)
                 if within != "" {
-                    v.button_box("around", within, .Fixed { pt: std.f32.min(snug(mut v, within, k.link_name), 90.0) }, .Fixed { pt: PAIR_H }, k.link_name, .PickAround)
+                    v.button_box("around", within, .Fixed { pt: std.f32.min(snug(mut v, within, k.link_name), 90.0) }, .Fixed { pt: PAIR_H }, k.link_name, .Styling(.PickAround))
                     v.describe(0, "Select ${std.text.lower(part_words(within))}")
                 }
             }
         }
-        icon_button(mut v, "copy", k.icon_round, BUTTON, .CopyPart) { mut c => paint(mut c, .Link, BUTTON, k.c.muted_foreground, 1.0) }
+        icon_button(mut v, "copy", k.icon_round, BUTTON, .Styling(.CopyPart)) { mut c => paint(mut c, .Link, BUTTON, k.c.muted_foreground, 1.0) }
         v.describe(0, "Copy name")
-        close_button(mut v, k, .DropPart)
+        close_button(mut v, k, .Styling(.DropPart))
     }
     rule(mut v, k)
 }
@@ -224,8 +223,8 @@ fn panel_body(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected, own: Vec<sang
     let still = !s.inspector.hovering
     v.row("when", ui.Box { h: .Fixed { pt: 38.0 }, gap: 5.0 }) { mut v =>
         let fit = ChipFit { gap: 5.0, pad: 11.0 }
-        chip(mut v, k, fit, "Always", still, .StyleHover(false))
-        chip(mut v, k, fit, "Under the pointer", !still, .StyleHover(true))
+        chip(mut v, k, fit, "Always", still, .Styling(.StyleHover(false)))
+        chip(mut v, k, fit, "Under the pointer", !still, .Styling(.StyleHover(true)))
     }
     for (words, property) in [("Background", "background"), ("Text", "color"), ("Border", "border-color")] { if !it.bare || property == "color" { color_line(mut v, s, k, words, property, value_in(own, property)) } }
     if it.words && still {
@@ -239,31 +238,31 @@ fn panel_body(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected, own: Vec<sang
     measure_line(mut v, k, "Opacity", "opacity", if sanguine.css.share(value_in(own, "opacity")) is .Some(n) { .Some(n * 100.0) } else { .None }, 100.0, 0.0, 100.0, "%")
     if still && !it.bare {
         panel_line(mut v, k, "Background picture") { mut v =>
-            if value_in(own, "background-image") == "" { word_button(mut v, "choose", "Choose", BUTTON, k.outline, .PartPicture(.Ground)) } else { word_button(mut v, "less", "Remove", BUTTON, k.outline, .Unstyle("background-image")) }
+            if value_in(own, "background-image") == "" { word_button(mut v, "choose", "Choose", BUTTON, k.outline, .Styling(.PartPicture(.Ground))) } else { word_button(mut v, "less", "Remove", BUTTON, k.outline, .Styling(.Unstyle("background-image"))) }
         }
     }
     if still {
         panel_line(mut v, k, "Add") { mut v =>
             v.row("adds", ui.Box { w: .Hug, gap: 7.0 }) { mut v =>
-                word_button(mut v, "words", "Text or emoji", BUTTON, k.outline, .StartWords)
-                word_button(mut v, "picture", "Picture", BUTTON, k.outline, .PartPicture(.Addition))
+                word_button(mut v, "words", "Text or emoji", BUTTON, k.outline, .Styling(.StartWords))
+                word_button(mut v, "picture", "Picture", BUTTON, k.outline, .Styling(.PartPicture(.Addition)))
             }
         }
         if s.inspector.adding is .Some(words) {
             v.row("adding", ui.Box { h: .Fixed { pt: PANEL_LINE }, gap: 7.0, align: .Center }) { mut v =>
-                v.field("words", "Text or emoji", words, ui.FieldSpec { h: .Fixed { pt: BUTTON }, style: if words == "" { k.field_empty } else { k.field } }) { move text => .TypeWords(text) }
+                v.field("words", "Text or emoji", words, ui.FieldSpec { h: .Fixed { pt: BUTTON }, style: if words == "" { k.field_empty } else { k.field } }) { move text => .Styling(.TypeWords(text)) }
                 v.on_key(.Enter, ui.Mods {}, .ByKey(.AddWords))
-                word_button(mut v, "put", "Add", BUTTON, if words.trim() == "" { k.waiting } else { k.primary }, .AddWords)
+                word_button(mut v, "put", "Add", BUTTON, if words.trim() == "" { k.waiting } else { k.primary }, .Styling(.AddWords))
             }
             let look = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_REGULAR), text_align: .Some(.Center), pad: ui.Insets.xy(0.0, 2.0), ..v.lookup_style(k.icon) })
             for r in 0..EMOJI.len() {
                 v.row("emoji $r", ui.Box { h: .Fixed { pt: EMOJI_SIDE }, justify: .SpaceBetween }) { mut v =>
-                    for one in EMOJI[r] { v.button_box(one, one, .Fixed { pt: EMOJI_SIDE }, .Fixed { pt: EMOJI_SIDE }, look, .PutEmoji(one.clone())) }
+                    for one in EMOJI[r] { v.button_box(one, one, .Fixed { pt: EMOJI_SIDE }, .Fixed { pt: EMOJI_SIDE }, look, .Styling(.PutEmoji(one.clone()))) }
                 }
             }
         }
         let gone = value_in(own, "display") == "none"
-        panel_line(mut v, k, "Hide") { mut v => switch(mut v, s, k, "hide", "Hide", gone, if gone { .Unstyle("display") } else { .Style { property: "display", value: "none" } }) }
+        panel_line(mut v, k, "Hide") { mut v => switch(mut v, s, k, "hide", "Hide", gone, if gone { .Styling(.Unstyle("display")) } else { .Styling(.Style { property: "display", value: "none" }) }) }
     }
     v.spacer("over", .Fill, .Fixed { pt: 5.0 })
     rule(mut v, k)
@@ -272,7 +271,7 @@ fn panel_body(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected, own: Vec<sang
     for i in 0..own.len() {
         v.row("line $i", ui.Box { h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
             v.text_box("t", "${own[i].name}: ${own[i].value}", .Fill, .Fixed { pt: ONE_LINE }, mono)
-            icon_button(mut v, "drop", k.icon_round, 25.0, .Unstyle(own[i].name.clone())) { mut c => paint(mut c, .Close, 25.0, k.c.muted_foreground, 0.8) }
+            icon_button(mut v, "drop", k.icon_round, 25.0, .Styling(.Unstyle(own[i].name.clone()))) { mut c => paint(mut c, .Close, 25.0, k.c.muted_foreground, 0.8) }
             v.describe(0, "Remove ${own[i].name}")
         }
     }
@@ -280,14 +279,14 @@ fn panel_body(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected, own: Vec<sang
     for i in 0..added.len() {
         v.row("added $i", ui.Box { h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
             let wide = std.f32.min(snug(mut v, added[i].1, k.link_name), PANEL_WIDE - 62.0)
-            v.button_box("t", added[i].1, .Fixed { pt: wide }, .Fixed { pt: ONE_LINE }, k.link_name, .PickAdded(added[i].0.clone()))
+            v.button_box("t", added[i].1, .Fixed { pt: wide }, .Fixed { pt: ONE_LINE }, k.link_name, .Styling(.PickAdded(added[i].0.clone())))
             v.describe(0, "Select ${std.text.lower(added[i].1)}")
             v.spacer("rest", .Fill, .Fixed { pt: 1.0 })
-            icon_button(mut v, "drop", k.icon_round, 25.0, .DropAdded { name: it.name.clone(), key: added[i].0.clone() }) { mut c => paint(mut c, .Close, 25.0, k.c.muted_foreground, 0.8) }
+            icon_button(mut v, "drop", k.icon_round, 25.0, .Styling(.DropAdded { name: it.name.clone(), key: added[i].0.clone() })) { mut c => paint(mut c, .Close, 25.0, k.c.muted_foreground, 0.8) }
             v.describe(0, "Remove ${added[i].1}")
         }
     }
-    v.field("css", "padding: 12px", s.inspector.typed, ui.FieldSpec { h: .Fixed { pt: BUTTON }, style: if s.inspector.typed == "" { k.field_empty } else { k.field } }) { move text => .TypeCss(text) }
+    v.field("css", "padding: 12px", s.inspector.typed, ui.FieldSpec { h: .Fixed { pt: BUTTON }, style: if s.inspector.typed == "" { k.field_empty } else { k.field } }) { move text => .Styling(.TypeCss(text)) }
     v.on_key(.Enter, ui.Mods {}, .ByKey(.AddCss))
 }
 
@@ -307,7 +306,7 @@ fn font_line(mut v: ui.View<Msg>, k: Look, value: str) {
     panel_line(mut v, k, "Font") { mut v =>
         v.row("faces", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
             let fit = ChipFit { gap: 4.0, pad: 10.0 }
-            for (words, face) in FACES { chip(mut v, k, fit, words, value == face || value == "" && face == "Inter", if face == "Inter" { .Unstyle("font-family") } else { .Style { property: "font-family", value: face.clone() } }) }
+            for (words, face) in FACES { chip(mut v, k, fit, words, value == face || value == "" && face == "Inter", if face == "Inter" { .Styling(.Unstyle("font-family")) } else { .Styling(.Style { property: "font-family", value: face.clone() }) }) }
         }
     }
 }
@@ -318,7 +317,7 @@ fn shade_button(mut v: ui.View<Msg>, k: Look, words: str, property: str, c: Opti
         v.rect("shade", ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, style: v.style(ui.Style { bg: c, corners: .Circle, border_w: 1.0, border: .Some(k.c.input) }) })
         v.text_box("t", says, .Fill, .Fixed { pt: ONE_LINE }, if c is .None { k.quiet } else { k.strong })
     }
-    v.on_click(.MixColor(property.clone()))
+    v.on_click(.Styling(.MixColor(property.clone())))
     v.describe(0, "$words color")
 }
 
@@ -341,11 +340,11 @@ fn mixer(mut v: ui.View<Msg>, s: App, k: Look, wide: f32) {
         v.row("some", ui.Box { w: .Fixed { pt: std.f32.min(wide, 261.0) }, h: .Fixed { pt: 21.0 }, justify: .SpaceBetween }) { mut v =>
             for i in 0..SWATCHES.len() {
                 v.rect("shade $i", ui.Box { w: .Fixed { pt: 21.0 }, h: .Fixed { pt: 21.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(SWATCHES[i], 1.0)), corners: .Circle, border_w: 1.0, border: .Some(k.c.input), pressed_opacity: .Some(0.7) }) })
-                v.on_click(.PickShade(SWATCHES[i]))
+                v.on_click(.Styling(.PickShade(SWATCHES[i])))
                 v.describe(0, sanguine.css.hex_text(ui.Color.from_rgb(SWATCHES[i], 1.0)))
             }
         }
-        v.field("typed", "Color code", s.inspector.shade, ui.FieldSpec { w: .Fixed { pt: 122.0 }, h: .Fixed { pt: BUTTON }, style: k.field }) { move text => .TypeShade(text) }
+        v.field("typed", "Color code", s.inspector.shade, ui.FieldSpec { w: .Fixed { pt: 122.0 }, h: .Fixed { pt: BUTTON }, style: k.field }) { move text => .Styling(.TypeShade(text)) }
     }
 }
 
@@ -363,8 +362,8 @@ fn mix_strip(mut v: ui.View<Msg>, key: str, words: str, part: u64, colors: Vec<u
         }
     }
     v.on_click(.Wake)
-    v.on_drag { ev => .Some(match ev.kind { .End | .Cancel => .StyleDone, _ => .Mix { part, to: ui.clamp01((ev.x - ev.rect.x - high / 2.0) / (wide - high)) } }) }
-    for (what, by) in [(ui.KeyIn.Right, 0.02f32), (ui.KeyIn.Up, 0.02), (ui.KeyIn.Left, -0.02), (ui.KeyIn.Down, -0.02)] { v.on_key(what, ui.Mods {}, .KeyMix { part, to: ui.clamp01(at + by) }) }
+    v.on_drag { ev => .Some(match ev.kind { .End | .Cancel => .Styling(.StyleDone), _ => .Styling(.Mix { part, to: ui.clamp01((ev.x - ev.rect.x - high / 2.0) / (wide - high)) }) }) }
+    for (what, by) in [(ui.KeyIn.Right, 0.02f32), (ui.KeyIn.Up, 0.02), (ui.KeyIn.Left, -0.02), (ui.KeyIn.Down, -0.02)] { v.on_key(what, ui.Mods {}, .Styling(.KeyMix { part, to: ui.clamp01(at + by) })) }
     v.describe(0, "$words ${std.f32.round(at * 100.0).to_u64()}%")
 }
 
@@ -383,8 +382,8 @@ fn measure_line(mut v: ui.View<Msg>, k: Look, words: str, property: str, value: 
                 slid_part(mut v, "knob", SLIDE_PAST + far - std.f32.floor(KNOB / 2.0), KNOB, KNOB, v.style(ui.Style { bg: .Some(fill), corners: .Circle }))
             }
             v.on_click(.Wake)
-            v.on_drag { ev => .Some(match ev.kind { .End | .Cancel => .StyleDone, _ => .SlideStyle { property: property.clone(), to: least + (most - least) * ui.clamp01((ev.x - ev.rect.x - SLIDE_PAST) / long), unit: unit.clone() } }) }
-            for (what, by) in [(ui.KeyIn.Right, 1.0f32), (ui.KeyIn.Up, 1.0), (ui.KeyIn.Left, -1.0), (ui.KeyIn.Down, -1.0)] { v.on_key(what, ui.Mods {}, .KeyStyle { property: property.clone(), to: std.f32.clamp(at + by, least, most), unit: unit.clone() }) }
+            v.on_drag { ev => .Some(match ev.kind { .End | .Cancel => .Styling(.StyleDone), _ => .Styling(.SlideStyle { property: property.clone(), to: least + (most - least) * ui.clamp01((ev.x - ev.rect.x - SLIDE_PAST) / long), unit: unit.clone() }) }) }
+            for (what, by) in [(ui.KeyIn.Right, 1.0f32), (ui.KeyIn.Up, 1.0), (ui.KeyIn.Left, -1.0), (ui.KeyIn.Down, -1.0)] { v.on_key(what, ui.Mods {}, .Styling(.KeyStyle { property: property.clone(), to: std.f32.clamp(at + by, least, most), unit: unit.clone() })) }
             v.describe(0, "$words $says")
             v.text_box("t", says, .Fixed { pt: 52.0 }, .Fixed { pt: ONE_LINE }, if value is .None { k.hint_right } else { k.strong_right })
         }

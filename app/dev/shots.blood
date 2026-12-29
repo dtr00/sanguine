@@ -991,8 +991,8 @@ fn theme_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs,
                     sanguine.update(mut s, .ShowSettings(.Themes), mut cmds)
                     if name == "shade" {
                         s.settings_tall = 1_500.0
-                        sanguine.update(mut s, .MixColor("--primary"), mut cmds)
-                        sanguine.update(mut s, .PickShade(0xe11d48), mut cmds)
+                        sanguine.update(mut s, .Styling(.MixColor("--primary")), mut cmds)
+                        sanguine.update(mut s, .Styling(.PickShade(0xe11d48)), mut cmds)
                         sanguine.update(mut s, .Roll { area: .Settings, by: 330.0 }, mut cmds)
                     }
                 } else {
@@ -1004,10 +1004,10 @@ fn theme_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs,
                     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, paint)
                     let at = if name == "words" { sanguine.part_at(s, scene, 480.0, 103.0) } else { sanguine.part_at(s, scene, w - 380.0, 440.0) }
                     if name == "point" { s.inspector.over = at } else { s.inspector.picked = at }
-                    if name == "color" { sanguine.update(mut s, .MixColor("background"), mut cmds) }
+                    if name == "color" { sanguine.update(mut s, .Styling(.MixColor("background")), mut cmds) }
                     if name == "emoji" {
-                        sanguine.update(mut s, .StartWords, mut cmds)
-                        sanguine.update(mut s, .PutEmoji("🏍️"), mut cmds)
+                        sanguine.update(mut s, .Styling(.StartWords), mut cmds)
+                        sanguine.update(mut s, .Styling(.PutEmoji("🏍️")), mut cmds)
                     }
                 }
                 s.by_key = true

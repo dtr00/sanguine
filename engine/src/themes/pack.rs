@@ -78,6 +78,17 @@ enum Kind {
     Aside,
 }
 
+impl Kind {
+    /// The most bytes a file of this kind can have.
+    fn most(self) -> usize {
+        match self {
+            Kind::Css => MOST_CSS,
+            Kind::Font => MOST_FONT,
+            Kind::Picture | Kind::Aside => MOST_PICTURE,
+        }
+    }
+}
+
 fn kind_of(name: &str) -> Result<Kind, Fault> {
     if name == CSS {
         return Ok(Kind::Css);
@@ -111,22 +122,20 @@ fn plain(name: &str) -> bool {
 /// Checks the content of one file against what its name says it is.
 fn check(name: &str, bytes: &[u8], kind: Kind) -> Result<(), Fault> {
     match kind {
-        Kind::Css if bytes.len() > MOST_CSS => Err(Fault::TooLarge),
+        _ if bytes.len() > kind.most() => Err(Fault::TooLarge),
         Kind::Css => std::str::from_utf8(bytes).map(|_| ()).map_err(|_| Fault::Broken),
-        Kind::Picture if bytes.len() > MOST_PICTURE => Err(Fault::TooLarge),
         Kind::Picture => picture_fits(name, bytes).map(|_| ()),
-        Kind::Font if bytes.len() > MOST_FONT => Err(Fault::TooLarge),
         Kind::Font => (bytes.len() > 12 && [&b"\x00\x01\x00\x00"[..], b"OTTO", b"true"].contains(&&bytes[..4])).then_some(()).ok_or(Fault::Font),
         Kind::Aside => Ok(()),
     }
 }
 
-/// Whether `bytes` may be a picture called `name` in a theme.
+/// How large the picture `bytes` is, if it may be in a theme as `name`.
 pub fn fits(name: &str, bytes: &[u8]) -> Result<(u32, u32), Fault> {
     if kind_of(name)? != Kind::Picture {
         return Err(Fault::Kind);
     }
-    if bytes.len() > MOST_PICTURE {
+    if bytes.len() > Kind::Picture.most() {
         return Err(Fault::TooLarge);
     }
     picture_fits(name, bytes)
@@ -270,7 +279,7 @@ pub fn from_folder(folder: &std::path::Path) -> Result<Vec<Part>, Fault> {
         if kind == Kind::Aside || (kind != Kind::Css && !css.contains(&name)) {
             continue;
         }
-        if about.len() > MOST_PICTURE as u64 {
+        if about.len() > kind.most() as u64 {
             return Err(Fault::TooLarge);
         }
         taken.take(&name, std::fs::read(entry.path()).map_err(|_| Fault::Disk)?, kind)?;
@@ -389,12 +398,7 @@ fn unpack(b: &[u8]) -> Result<Vec<Part>, Fault> {
         if kind == Kind::Aside {
             continue;
         }
-        let most = match kind {
-            Kind::Css => MOST_CSS,
-            Kind::Font => MOST_FONT,
-            _ => MOST_PICTURE,
-        };
-        taken.take(name, content(b, e, most)?, kind)?;
+        taken.take(name, content(b, e, kind.most())?, kind)?;
     }
     taken.whole()
 }

@@ -5,6 +5,8 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+use super::super::dialog::Pick;
+
 /// Asks for the panel itself, as the script language's own `choose file` leaves the keyboard with the window under it.
 const PANEL: &str = r#"
 ObjC.import("AppKit");
@@ -28,11 +30,11 @@ function run([what, title, name, ends, where]) {
 }"#;
 
 /// The first picture is looked for in the folder for pictures, and later ones where the Mac was left.
-pub async fn open(title: &str, ends: &[&str]) -> io::Result<Option<PathBuf>> {
+pub async fn open(what: Pick) -> io::Result<Option<PathBuf>> {
     static PICKED: AtomicBool = AtomicBool::new(false);
-    let pictures = ends.contains(&"png");
+    let pictures = what == Pick::Picture;
     let place = if pictures && !PICKED.load(Relaxed) { "pictures" } else { "" };
-    let picked = run(&["open", title, "", &ends.join(" "), place]).await;
+    let picked = run(&["open", what.title(), "", &what.ends().join(" "), place]).await;
     if pictures && matches!(picked, Ok(Some(_))) {
         PICKED.store(true, Relaxed);
     }

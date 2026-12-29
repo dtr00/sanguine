@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
+use super::super::dialog::Pick;
 use super::dbus::{self, Bus, Message, Value};
+use crate::lock;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PLACE: &str = "/org/freedesktop/portal/desktop";
@@ -16,13 +18,13 @@ const REQUEST: &str = "org.freedesktop.portal.Request";
 /// Where the last picture came from, as the desktop starts in the home folder each time.
 static CAME_FROM: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-/// Has the person pick a file whose name ends in one of `ends`. Nothing when they think better of it.
-pub async fn open(title: &str, ends: &[&str]) -> io::Result<Option<PathBuf>> {
-    let pictures = ends.contains(&"png");
-    let from = pictures.then(|| CAME_FROM.lock().unwrap().clone().or_else(pictures_folder)).flatten().filter(|d| d.is_dir());
-    let picked = open_from(title, ends, from.as_deref()).await;
+/// Has the person pick a file. Nothing when they think better of it.
+pub async fn open(what: Pick) -> io::Result<Option<PathBuf>> {
+    let pictures = what == Pick::Picture;
+    let from = pictures.then(|| lock(&CAME_FROM).clone().or_else(pictures_folder)).flatten().filter(|d| d.is_dir());
+    let picked = open_from(what, from.as_deref()).await;
     if let (true, Ok(Some(file))) = (pictures, &picked) {
-        *CAME_FROM.lock().unwrap() = file.parent().map(Path::to_path_buf);
+        *lock(&CAME_FROM) = file.parent().map(Path::to_path_buf);
     }
     picked
 }
@@ -43,11 +45,11 @@ fn pictures_in(list: &str, home: &Path) -> Option<PathBuf> {
     }
 }
 
-async fn open_from(title: &str, ends: &[&str], from: Option<&Path>) -> io::Result<Option<PathBuf>> {
-    let name = if ends.contains(&"png") { "Pictures" } else { "Themes" };
+async fn open_from(what: Pick, from: Option<&Path>) -> io::Result<Option<PathBuf>> {
+    let (title, ends) = (what.title(), what.ends());
     let patterns =
         ends.iter().flat_map(|e| [format!("*.{e}"), format!("*.{}", e.to_uppercase())]).map(|p| Value::Struct(vec![Value::U32(0), Value::Str(p)])).collect();
-    let filters = Value::Array("(sa(us))".into(), vec![Value::Struct(vec![Value::str(name), Value::Array("(us)".into(), patterns)])]);
+    let filters = Value::Array("(sa(us))".into(), vec![Value::Struct(vec![Value::str(what.kind()), Value::Array("(us)".into(), patterns)])]);
     let mut options = vec![("filters", filters)];
     if let Some(from) = from {
         // Bytes with a zero after them, as a path needn't be text.

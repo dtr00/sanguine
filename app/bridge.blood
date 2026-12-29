@@ -64,11 +64,12 @@ pub enum Event {
     Listeners { id: str, count: u64 }
     /// Whether the sound is waiting for the person's Soloist key, and what was wrong with the last one.
     Sound { needs_key: bool, why: str }
-    /// Something went wrong. `fix` is what to do about it, or "", and `of` the request it went wrong with.
     /// What became of a theme.
     Theme { news: str, id: str, name: str, why: str }
     /// A picture was picked and is beside the person's changes, so many pixels large.
     Picked { name: str, wide: u64, high: u64 }
+    /// Something went wrong. `fix` is what to do about it, or "", and `of` the request it went wrong with.
+    /// What became of a theme.
     /// A picture of what is worn, or nothing where it can’t be read.
     ThemeFrames { name: str, read: Option<sanguine.theme_files.Frames> }
     Notice { why: str, fix: str, of: Option<sanguine.player.Ask> }

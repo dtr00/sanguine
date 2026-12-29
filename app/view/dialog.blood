@@ -122,12 +122,12 @@ fn export_theme(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
         v.text_box("title", "Export theme", .Fill, .Hug, k.heading)
         v.text_box("what", "Everyone you share it with sees this name. Leave it empty to stay unnamed.", .Fill, .Hug, k.quiet)
         v.col("ask", ui.Box { pad: ui.Insets { left: 0.0, top: 11.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.field("name", "Your name (optional)", typed, ui.FieldSpec { h: .Fixed { pt: 37.0 }, style: if typed == "" { k.field_empty } else { k.field } }) { move text => .TypeMaker(text) }
+            v.field("name", "Your name (optional)", typed, ui.FieldSpec { h: .Fixed { pt: 37.0 }, style: if typed == "" { k.field_empty } else { k.field } }) { move text => .Styling(.TypeMaker(text)) }
         }
         v.row("buttons", ui.Box { gap: 9.0, justify: .End, pad: ui.Insets { left: 0.0, top: 11.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             word_button(mut v, "cancel", "Cancel", BUTTON_TALL, k.outline, .ClearSearch)
             pressed_by_key(mut v, .ClearSearch)
-            word_button(mut v, "go", "Choose folder", BUTTON_TALL, k.primary, .SaveLook)
+            word_button(mut v, "go", "Choose folder", BUTTON_TALL, k.primary, .Styling(.SaveLook))
             pressed_by_key(mut v, .SaveLook)
         }
     }

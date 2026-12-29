@@ -8,7 +8,7 @@ Sanguine can look the way you like. Settings > Themes has it all: colors for the
 
 **To add one:** open its page, download the `.sanguine-theme` file, and select "Add theme" in Settings > Themes.
 
-**If a theme gets in the way:** Ctrl+Shift+F12 (⌘⇧F12 on a Mac) turns themes off and on, and `sanguine --no-theme` starts without one. No theme can change the settings, the login or notices.
+**If a theme gets in the way:** Ctrl+Shift+F12 (⌘⇧F12 on a Mac) turns themes off and on, and `sanguine --no-theme` starts without one. No theme can hide or move the settings, the login or notices, and they take its colors only while those can be read.
 
 ## Make your own
 
@@ -33,13 +33,14 @@ Sanguine can look the way you like. Settings > Themes has it all: colors for the
 
 It is ordinary CSS, read by Sanguine itself and not by a browser, so it knows less than a browser does. A line it can't use is skipped and named in the settings with its number, and the rest works.
 
-A theme's folder has `theme.css` with its pictures (PNG, JPEG, GIF) and fonts (TTF, OTF) beside it. To pack it by hand, zip those files and call the result `something.sanguine-theme`. A theme can take 12 MB packed and 24 MB unpacked, have 40 files, 256 KB of CSS, pictures up to 8 MB and 4096 pixels a side, and 4 fonts. It can't load anything from the web.
+A theme's folder has `theme.css` with its pictures (PNG, JPEG, GIF) and fonts (TTF, OTF) beside it. To pack it by hand, zip those files and call the result `something.sanguine-theme`. A theme can take 12 MB packed and 24 MB unpacked, have 40 files, 256 KB of CSS, pictures up to 8 MB, 4096 pixels a side and 8 million in all, GIFs of up to 240 frames, and 4 fonts of up to 4 MB. It can't load anything from the web.
 
 ## Selectors
 
 - `.sidebar`, and `.sidebar .cover` for a cover in the sidebar, and `.cover, .card` for both
 - `:hover`, and `:active` for the moment something is pressed or has the keyboard. Without them, a part keeps the color you gave it, a shade lighter or darker
 - `.song-row.playing` for the song that plays
+- `.window` for the whole window, which takes only a background and `color`
 - `.sidebar .added-1` to `.sidebar .added-40` to add something, with `content: "words"`, or `content: ""` with a picture, a color or a size. `.sidebar::before` and `.sidebar::after` work too. These parts can hold additions: `.window` `.title-bar` `.sidebar` `.page` `.page-header` `.queue` `.player-bar`
 - `@media (prefers-color-scheme: dark)` and `light`, for one look alone
 - `@font-face { font-family: "Name"; src: url("file.ttf"); }`
@@ -77,7 +78,7 @@ Set them on `:root`. Name the first three and Sanguine works out the rest.
 | Property | Values |
 |---|---|
 | `background` `background-color` | A color, a gradient, `url("picture.png")` or `none` |
-| `background-image` | A gradient or `url("picture.gif")` |
+| `background-image` | A gradient, `url("picture.gif")` or `none` |
 | `background-size` | `cover`, `contain` or `100% 100%` |
 | `color` | A color. The words in the part take it too, and so does the icon of a button |
 | `border` `border-width` `border-color` | `1px solid red` |

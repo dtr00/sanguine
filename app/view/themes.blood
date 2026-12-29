@@ -33,8 +33,8 @@ fn theme_list(mut v: ui.View<Msg>, s: App, k: Look) {
             v.rect("above", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line })
             v.row("more", ui.Box { gap: 9.0, align: .Center, pad: ui.Insets { left: GROUP_PAD - 5.0, top: 13.0, right: GROUP_PAD - 5.0, bottom: 8.0 } }) { mut v =>
                 v.text_box("t", if s.themes.list.len() == 0 { "Themes you add appear here." } else { "Themes others made are on GitHub." }, .Fill, .Hug, k.hint)
-                word_button(mut v, "browse", "Browse themes", BUTTON, k.ghost, .MoreThemes)
-                word_button(mut v, "add", "Add theme", BUTTON, if s.themes.list.len() == 0 { k.primary } else { k.outline }, .AddTheme)
+                word_button(mut v, "browse", "Browse themes", BUTTON, k.ghost, .Styling(.MoreThemes))
+                word_button(mut v, "add", "Add theme", BUTTON, if s.themes.list.len() == 0 { k.primary } else { k.outline }, .Styling(.AddTheme))
             }
         }
     }
@@ -54,7 +54,7 @@ fn theme_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, t: ThemeInfo) {
         if on { icon(mut v, "on", .Check, BUTTON, k.c.primary_icon) }
         if t.id != "" { more_button(mut v, s, k, BUTTON, .Theme(t.id.clone()), nothing_else) }
     }
-    v.on_click(.WearTheme(t.id.clone()))
+    v.on_click(.Styling(.WearTheme(t.id.clone())))
     v.describe(if on { ui.SELECTED } else { 0 }, t.name)
 }
 
@@ -100,7 +100,7 @@ fn main_colors(mut v: ui.View<Msg>, s: App, k: Look) {
                         v.text_box("does", does, .Fill, .Hug, k.hint)
                     }
                     if own != "" {
-                        icon_button(mut v, "back", k.icon_round, BUTTON, .Unstyle(property.clone())) { mut c => paint(mut c, .Again, BUTTON, k.c.muted_foreground, 1.0) }
+                        icon_button(mut v, "back", k.icon_round, BUTTON, .Styling(.Unstyle(property.clone()))) { mut c => paint(mut c, .Again, BUTTON, k.c.muted_foreground, 1.0) }
                         v.describe(0, "Reset ${std.text.lower(words)} color")
                     }
                     shade_button(mut v, k, words, property, .Some(s.shade_now(property)), if own == "" { sanguine.css.hex_text(s.shade_now(property)) } else { own })

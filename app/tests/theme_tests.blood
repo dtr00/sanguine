@@ -5,7 +5,7 @@ priv fn paths_in(scene: ui.Scene<Msg>) -> Vec<bool> {
     let names: Vec<str> = []
     let spots = spots_of(mut names)
     let there = [false for _ in 0..spots.len()]
-    for d in known_parts(scene.slab.v.decl, spots, []) { if d.spot is .Some(at) { there[at] = true } }
+    for d in known_parts(scene.slab.v.decl, spots, [], .None) { if d.spot is .Some(at) { there[at] = true } }
     [there[spot_at(spots, PARTS[i].0)] for i in 0..PARTS.len()]
 }
 
@@ -74,7 +74,7 @@ priv fn inspecting(x: f32, y: f32) -> App {
     s.view_w = OPEN_W
     s.view_h = OPEN_H
     let w = opened(s, OPEN_W, OPEN_H)
-    on(mut s, .Customize)
+    on(mut s, .Styling(.Customize))
     s.inspector.picked = part_at(s, w, x, y)
     s
 }
@@ -82,11 +82,11 @@ priv fn inspecting(x: f32, y: f32) -> App {
 test "a part is changed, taken back and brought again" {
     let s = inspecting(660.0, 374.0)
     assert s.inspector.picked is .Some(it) && it.name == ".song-row" && it.within == ".page"
-    on(mut s, .MixColor("background"))
-    for to in [0.1f32, 0.2, 0.3] { on(mut s, .Mix { part: 0, to }) }
-    on(mut s, .StyleDone)
-    for to in [4.0f32, 9.0, 14.0] { on(mut s, .SlideStyle { property: "border-radius", to, unit: "px" }) }
-    on(mut s, .StyleDone)
+    on(mut s, .Styling(.MixColor("background")))
+    for to in [0.1f32, 0.2, 0.3] { on(mut s, .Styling(.Mix { part: 0, to })) }
+    on(mut s, .Styling(.StyleDone))
+    for to in [4.0f32, 9.0, 14.0] { on(mut s, .Styling(.SlideStyle { property: "border-radius", to, unit: "px" })) }
+    on(mut s, .Styling(.StyleDone))
     let made = s.themes.mine.clone()
     assert sanguine.css.value_of(made, ".song-row", .Always, "border-radius") == .Some("14px")
     // Each drag is one step, however far it went.
@@ -103,45 +103,45 @@ test "a part is changed, taken back and brought again" {
 
 test "what counts under the pointer is kept apart, and a reset takes both away" {
     let s = inspecting(660.0, 374.0)
-    on(mut s, .StyleHover(true))
-    on(mut s, .Style { property: "opacity", value: "50%" })
-    on(mut s, .StyleHover(false))
-    on(mut s, .Style { property: "opacity", value: "90%" })
+    on(mut s, .Styling(.StyleHover(true)))
+    on(mut s, .Styling(.Style { property: "opacity", value: "50%" }))
+    on(mut s, .Styling(.StyleHover(false)))
+    on(mut s, .Styling(.Style { property: "opacity", value: "90%" }))
     assert sanguine.css.value_of(s.themes.mine, ".song-row:hover", .Always, "opacity") == .Some("50%") && s.style_of("opacity") == "90%"
-    on(mut s, .ResetPart)
+    on(mut s, .Styling(.ResetPart))
     assert s.themes.mine == ""
 }
 
 test "a main colour is for the look it was chosen in" {
     let s = real()
-    on(mut s, .MixColor("--primary"))
-    on(mut s, .PickShade(0xe11d48))
+    on(mut s, .Styling(.MixColor("--primary")))
+    on(mut s, .Styling(.PickShade(0xe11d48)))
     assert s.colors().primary == ui.Color.from_rgb(0xe11d48, 1.0)
     s.dark = false
     s.keep_skin()
     assert s.colors().primary == sanguine.theme.colors(false).primary
     s.dark = true
-    on(mut s, .Unstyle("--primary"))
+    on(mut s, .Styling(.Unstyle("--primary")))
     assert s.themes.mine == "" && s.colors() == sanguine.theme.colors(true)
 }
 
 test "only a line that works is taken" {
     let s = inspecting(660.0, 374.0)
     for bad in ["padding", "float: left", "color: nothing", "color: red } .page { display: none", "color: red; gap: 1px", ": red"] {
-        on(mut s, .TypeCss(bad.clone()))
-        on(mut s, .AddCss)
+        on(mut s, .Styling(.TypeCss(bad.clone())))
+        on(mut s, .Styling(.AddCss))
         assert s.themes.mine == "" && s.inspector.typed == bad
     }
-    on(mut s, .TypeCss("padding: 12px;"))
-    on(mut s, .AddCss)
+    on(mut s, .Styling(.TypeCss("padding: 12px;")))
+    on(mut s, .Styling(.AddCss))
     assert s.style_of("padding") == "12px" && s.inspector.typed == ""
 }
 
 test "words that are added can't end their quotes" {
     let s = inspecting(140.0, 640.0)
-    on(mut s, .StartWords)
-    on(mut s, .TypeWords("a\" } .page { display: none } b\\"))
-    on(mut s, .AddWords)
+    on(mut s, .Styling(.StartWords))
+    on(mut s, .Styling(.TypeWords("a\" } .page { display: none } b\\")))
+    on(mut s, .Styling(.AddWords))
     let sheet = sanguine.css.read(s.themes.mine)
     assert sheet.rules.len() == 1 && sheet.rules[0].selector == ".sidebar .added-1" && sheet.problems.len() == 0
 }
@@ -279,7 +279,7 @@ test "a main color shows what the window has, also while the changes are off" {
     s.themes.own = true
     s.keep_skin()
     assert sanguine.css.hex_text(s.shade_now("--primary")) == "#ff8057"
-    on(mut s, .WearOwn(false))
+    on(mut s, .Styling(.WearOwn(false)))
     assert sanguine.css.hex_text(s.shade_now("--primary")) == sanguine.css.hex_text(s.colors().primary)
     assert sanguine.css.hex_text(s.shade_now("--primary")) != "#ff8057"
 }
@@ -291,8 +291,8 @@ test "the keys reach the window after a press in the panel, and Escape backs out
     b.w.input_with(mut b.s, .Up { x: 230.0, y: 176.0 }, show, update_into)
     b.after(300)
     assert b.s.inspector.mixing == "background" && !b.w.focused().is_none()
-    on(mut b.s, .Mix { part: 1, to: 0.9 })
-    on(mut b.s, .StyleDone)
+    on(mut b.s, .Styling(.Mix { part: 1, to: 0.9 }))
+    on(mut b.s, .Styling(.StyleDone))
     b.after(20)
     assert b.s.themes.mine != ""
     b.w.input_with(mut b.s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, show, update_into)
@@ -310,17 +310,17 @@ test "the keys reach the window after a press in the panel, and Escape backs out
 test "exporting asks who made it, keeps the name for the next time, and takes none for an answer" {
     let s = real()
     s.themes.mine = ":root { --primary: #ff8057; }"
-    on(mut s, .ExportLook)
+    on(mut s, .Styling(.ExportLook))
     assert s.asks.len() == 0 && s.themes.signing == .Some("")
     let w = opened(s, OPEN_W, OPEN_H)
     assert w.rect_of(signer_id()) is .Some(_)
-    on(mut s, .SaveLook)
+    on(mut s, .Styling(.SaveLook))
     assert s.asks == [.ExportTheme { id: "", own: true, maker: "" }] && s.themes.signing is .None
-    on(mut s, .ExportLook)
-    on(mut s, .TypeMaker(" Ann\nLee "))
-    on(mut s, .SaveLook)
+    on(mut s, .Styling(.ExportLook))
+    on(mut s, .Styling(.TypeMaker(" Ann\nLee ")))
+    on(mut s, .Styling(.SaveLook))
     assert s.themes.maker == "AnnLee"
-    on(mut s, .ExportLook)
+    on(mut s, .Styling(.ExportLook))
     assert s.themes.signing == .Some("AnnLee")
     // Thinking better of it exports nothing.
     let n = s.asks.len()
@@ -329,7 +329,7 @@ test "exporting asks who made it, keeps the name for the next time, and takes no
     // Someone else's theme without any changes keeps its maker.
     s.themes.mine = ""
     s.themes.chosen = "dusk"
-    on(mut s, .ExportLook)
+    on(mut s, .Styling(.ExportLook))
     assert s.themes.signing is .None && s.asks[n] == .ExportTheme { id: "dusk", own: false, maker: "" }
 }
 
@@ -340,7 +340,7 @@ test "each question about a theme shows over the settings, and has the keys" {
         s.themes.mine = ":root { --primary: #ff8057; }"
         on(mut s, .ByKey(.OpenSettings))
         on(mut s, .ShowSettings(.Themes))
-        if which == 0 { on(mut s, .ExportLook) } else if which == 1 { on(mut s, .AskRemoveTheme("dusk")) } else { s.hear_theme("there", "dusk", "Dusk", "") }
+        if which == 0 { on(mut s, .Styling(.ExportLook)) } else if which == 1 { on(mut s, .Styling(.AskRemoveTheme("dusk"))) } else { s.hear_theme("there", "dusk", "Dusk", "") }
         s.by_key = true
         let key = ["export_theme", "remove_theme", "over_theme"][which]
         let w = opened(s, OPEN_W, OPEN_H)
@@ -364,28 +364,28 @@ test "turned off, a theme isn't even read" {
 
 test "the engine watches the person's file once there is one, or it is open in an editor" {
     let s = real()
-    on(mut s, .ShowTheme(""))
+    on(mut s, .Styling(.ShowTheme("")))
     assert s.asks.contains(.WearTheme { id: "", own: true })
     let t = real()
     t.themes.mine = ".page { color: red }"
-    on(mut t, .WearOwn(false))
+    on(mut t, .Styling(.WearOwn(false)))
     t.asks.clear()
-    on(mut t, .MixColor("--primary"))
-    on(mut t, .PickShade(0xff0000))
+    on(mut t, .Styling(.MixColor("--primary")))
+    on(mut t, .Styling(.PickShade(0xff0000)))
     assert t.themes.own && t.asks.contains(.WearTheme { id: "", own: true })
 }
 
 test "a color that is typed is one step that ends, and a file that can't be read isn't written over" {
     let s = real()
-    on(mut s, .MixColor("--primary"))
-    on(mut s, .TypeShade("#ff0000"))
+    on(mut s, .Styling(.MixColor("--primary")))
+    on(mut s, .Styling(.TypeShade("#ff0000")))
     assert s.themes.writes && s.themes.step != ""
-    on(mut s, .StyleRests(s.themes.turn))
+    on(mut s, .Styling(.StyleRests(s.themes.turn)))
     assert s.themes.step == ""
     let t = real()
     t.themes.unread = true
-    on(mut t, .MixColor("--primary"))
-    on(mut t, .PickShade(0xff0000))
+    on(mut t, .Styling(.MixColor("--primary")))
+    on(mut t, .Styling(.PickShade(0xff0000)))
     assert t.themes.mine == "" && !t.themes.writes && all_said(t) == "Couldn’t read your CSS file. Fix it first."
 }
 

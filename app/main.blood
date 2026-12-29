@@ -149,7 +149,7 @@ fn open_theme(mut l: Live, words: Vec<str>, bare: bool) needs { std.sys.Fs, ui.W
     let fell = !l.s.themes.off && (std.sys.Fs.exists(trying(l)) ?? false)
     if fell { l.s.themes.off = true; let _ = try std.sys.Fs.remove(trying(l)) }
     read_worn(mut l)
-    if fell && l.s.has_look() { l.s.toast(sanguine.Toast { id: 0, tone: .Failed, words: "Your theme is off after an unexpected close", button: "Turn on", deeds: [sanguine.Deed { does: .Some(.FlipThemes) }] }) }
+    if fell && l.s.has_look() { l.s.toast(sanguine.Toast { id: 0, tone: .Failed, words: "Your theme is off after an unexpected close", button: "Turn on", deeds: [sanguine.Deed { does: .Some(.Styling(.FlipThemes)) }] }) }
     l.s.keep_skin()
 }
 
@@ -165,6 +165,15 @@ fn trust_theme(mut l: Live) needs { std.sys.Fs } {
     let _ = try std.sys.Fs.remove(trying(l))
 }
 
+/// Takes `css` for the person's own, as it is in their file now.
+fn take_own(mut l: Live, css: str) {
+    if l.s.themes.made > 0 { l.s.themes.before.push(l.s.themes.mine.clone()); l.s.themes.after = [] }
+    l.s.themes.saved = css.clone()
+    l.s.themes.mine = css.clone()
+    l.s.themes.writes = false
+    l.s.themes.step = ""
+}
+
 /// Reads the CSS of what is worn.
 fn read_worn(mut l: Live) needs { std.sys.Fs, ui.WindowHost } {
     let css = if l.s.themes.chosen == "" { "" } else { sanguine.theme_files.css_of(l.themes, l.s.themes.chosen) ?? "" }
@@ -176,11 +185,7 @@ fn read_worn(mut l: Live) needs { std.sys.Fs, ui.WindowHost } {
     if there is .None { l.s.say_failed("Couldn’t read your CSS file", "", .None) }
     if there is .Some(mine) && mine != l.s.themes.saved {
         // Changed in another program, which can be taken back like any other step. What wasn't saved yet here can be, too.
-        if l.s.themes.made > 0 { l.s.themes.before.push(l.s.themes.mine.clone()); l.s.themes.after = [] }
-        l.s.themes.saved = mine.clone()
-        l.s.themes.mine = mine.clone()
-        l.s.themes.writes = false
-        l.s.themes.step = ""
+        take_own(mut l, mine)
     }
     try_theme(mut l)
     if !l.s.themes.off {
@@ -191,12 +196,18 @@ fn read_worn(mut l: Live) needs { std.sys.Fs, ui.WindowHost } {
     l.s.themes.turn += 1
 }
 
-/// Writes the person's CSS. What another program saved there since it was read is kept as a step before it.
+/// Writes the person's CSS, unless another program has saved something else there since. That stays, and Undo has what was about to be
+/// written.
 fn save_own(mut l: Live) needs { std.sys.Fs } {
     l.s.themes.writes = false
     let there = sanguine.theme_files.css_of(l.themes, "")
     l.s.themes.unread = there is .None
-    if there is .Some(css) && css != l.s.themes.saved { l.s.themes.before.push(css.clone()) }
+    if there is .Some(css) && css != l.s.themes.saved {
+        take_own(mut l, css)
+        l.s.themes.turn += 1
+        l.s.say("Your CSS file changed. Undo to go back.", "")
+        return
+    }
     if there is .Some(_) && sanguine.theme_files.write_own(l.themes, l.s.themes.mine) { l.s.themes.saved = l.s.themes.mine.clone(); return }
     l.s.say_failed(if there is .None { "Couldn’t read your CSS file. Fix it first." } else { "Couldn’t save. Check your free space." }, "", .None)
 }
@@ -207,7 +218,7 @@ fn tend_theme(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>) -
     let t = l.s.themes.turn
     // Not while something is dragged, or each step on the way would be written.
     if l.s.themes.writes && l.s.themes.step == "" { save_own(mut l) }
-    if std.mem.replace(mut l.s.themes.reads, false) { read_worn(mut l); forget_theme_pictures(mut l, true) }
+    if std.mem.replace(mut l.s.themes.reads, false) { read_worn(mut l); l.faces.clear(); forget_theme_pictures(mut l, true) }
     let listed = std.mem.replace(mut l.s.themes.lists, false)
     if listed { l.s.themes.list = sanguine.theme_files.list(l.themes, l.s.dark) }
     l.s.keep_skin()
@@ -243,6 +254,9 @@ fn forget_theme_pictures(mut l: Live, all: bool) needs { ui.WindowHost } {
     }
 }
 
+/// How many covers the window may hold beside the pictures of a theme that has some.
+fn room_for_covers(l: Live) -> u64 { sanguine.platform.pictures() - (if l.asked.len() > 0 { sanguine.MOST_FRAMES } else { 0 }) }
+
 fn take_theme_picture(mut l: Live, name: str, read: Option<sanguine.theme_files.Frames>) needs { ui.WindowHost } {
     // It may have been let go of on its way.
     if !l.asked.contains(name) { return }
@@ -250,6 +264,7 @@ fn take_theme_picture(mut l: Live, name: str, read: Option<sanguine.theme_files.
         l.s.say_failed("A picture of your theme can’t be shown", "", .None)
         return
     }
+    for key in l.pics.excess(l.pics.room(l.s.clock, l.s.frame.unseen), room_for_covers(l)) { forget_picture(mut l, key) }
     let used: u64 = 0
     for other in l.asked.items_view().to_vec() { if other != name && l.s.theme_pictures.get_view(other) is .Some(p) { used += p.frames.len() } }
     // Covers need places, too. One with more frames than there is room for goes by some of them.
@@ -536,7 +551,7 @@ fn follow_up(mut l: Live, asks: std.sync.Channel<sanguine.player.Ask>, covers: s
     }
     for f in l.pics.next() { fetch(asks, covers, f) }
     // Every song played, artist opened and row passed brings pictures. Past a point, those seen longest ago are let go.
-    for key in l.pics.excess(l.pics.room(l.s.clock, l.s.frame.unseen), sanguine.platform.pictures()) { forget_picture(mut l, key) }
+    for key in l.pics.excess(l.pics.room(l.s.clock, l.s.frame.unseen), room_for_covers(l)) { forget_picture(mut l, key) }
     changed
 }
 

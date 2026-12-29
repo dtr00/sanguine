@@ -836,7 +836,7 @@ priv fn emit_images_before(decl: ui.engine.Decl, shown: ui.engine.Shown, limit_n
         if node >= limit_node { break }
         bands.img_cur += 1u64
         if node < n && !im.image.is_none() {
-            let (clip, radii) = if im.shape > 0.0 && !im.whole { box_clip(shown, node) } else { (safe_clip(shown.clip[node]), shown.clip_radii_at(node)) }
+            let (clip, radii) = if im.cut { box_clip(shown, node) } else { (safe_clip(shown.clip[node]), shown.clip_radii_at(node)) }
             if touches_clip(shown.presented[node], clip, 0.0) {
                 let at = if im.shape > 0.0 { shaped(shown.presented[node], im.shape, im.whole) } else { shown.presented[node] }
                 let alpha = shown.alpha[node]

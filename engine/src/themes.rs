@@ -8,7 +8,11 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use crate::protocol::{Tell, ThemeNews};
-use crate::{lock, platform, tell};
+use crate::{
+    lock,
+    platform::{self, dialog::Pick},
+    tell,
+};
 use pack::{CSS, ENDING, Fault, Part};
 
 /// The folder of the person's own changes. No theme can have this name, as one never starts with a dot.
@@ -83,7 +87,7 @@ async fn on_disk<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -
 
 /// Has the person pick a file and adds the theme in it.
 pub async fn add() {
-    match platform::dialog::open("Add theme", &[ENDING, "zip", "css"]).await {
+    match platform::dialog::open(Pick::Theme).await {
         Ok(Some(file)) => {
             on_disk(move || add_file(&file)).await;
         }
@@ -253,8 +257,8 @@ fn with_file(css: &str, from: &str, to: &str) -> String {
     let mut rest = css;
     while let Some(at) = rest.find(from) {
         let (before, after) = (&rest[..at], &rest[at + from.len()..]);
-        let asks = before.strip_suffix("./").unwrap_or(before).trim_end_matches(['"', '\'', ' ']).ends_with("url(");
-        let ends = after.starts_with([')', '"', '\'', ' ']);
+        let asks = before.strip_suffix("./").unwrap_or(before).trim_end_matches(|c: char| "\"'".contains(c) || c.is_ascii_whitespace()).ends_with("url(");
+        let ends = after.starts_with(|c: char| ")\"'".contains(c) || c.is_ascii_whitespace());
         out.push_str(before);
         out.push_str(if asks && ends { to } else { from });
         rest = after;
@@ -297,7 +301,7 @@ fn gather(id: &str, own: bool) -> Result<Vec<Part>, Fault> {
 
 /// Has the person pick a picture and puts it beside their own changes. The window hears what it is called there.
 pub async fn picture() {
-    let file = match platform::dialog::open("Add picture", &["png", "jpg", "jpeg", "gif"]).await {
+    let file = match platform::dialog::open(Pick::Picture).await {
         Ok(Some(file)) => file,
         Ok(None) => return,
         Err(e) => return no_dialog(&e),
@@ -336,16 +340,27 @@ pub async fn show(id: &str) {
         return;
     }
     let css = at.join(CSS);
-    if !css.exists() {
-        let start = "/* Your changes. Each save shows in Sanguine at once. The names of all parts are on\n   https://github.com/dtr00/sanguine/blob/main/themes/README.md */\n";
-        if std::fs::create_dir_all(&at).and_then(|()| std::fs::write(&css, start)).is_err() {
-            return tell(Tell::Notice { why: "Couldn’t open your changes", fix: "Try again", of: None });
-        }
+    let made = {
+        let css = css.clone();
+        on_disk(move || start_own(&at, &css).is_ok()).await
+    };
+    if made != Some(true) {
+        return tell(Tell::Notice { why: "Couldn’t open your changes", fix: "Try again", of: None });
     }
     if !platform::edit_text(&css).await {
         tell(Tell::Notice { why: "Couldn’t open a text editor", fix: "Open the file in your own", of: None });
-        platform::open_in_browser(&at.to_string_lossy()).await;
+        platform::open_in_browser(&css.with_file_name("").to_string_lossy()).await;
     }
+}
+
+/// Makes the file of the person's own changes, with where the names are to be found, unless there is one.
+fn start_own(at: &Path, css: &Path) -> std::io::Result<()> {
+    if css.exists() {
+        return Ok(());
+    }
+    let start = "/* Your changes. Each save shows in Sanguine at once. The names of all parts are on\n   https://github.com/dtr00/sanguine/blob/main/themes/README.md */\n";
+    std::fs::create_dir_all(at)?;
+    std::fs::write(css, start)
 }
 
 pub async fn more() {
@@ -383,10 +398,14 @@ pub async fn watch(worn: Worn) {
     if worn.id.is_empty() && !worn.own {
         return;
     }
-    let mut last = stamp(&worn);
+    let look = || {
+        let worn = worn.clone();
+        on_disk(move || stamp(&worn))
+    };
+    let mut last = look().await;
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let now = stamp(&worn);
+        let now = look().await;
         if now != last {
             last = now;
             tell(Tell::Theme { news: ThemeNews::Changed, id: String::new(), name: String::new(), why: "" });
@@ -461,17 +480,16 @@ mod tests {
         std::fs::create_dir_all(&own).unwrap();
         std::fs::write(own.join("a.gif"), &three).unwrap();
         std::fs::write(own.join("ba.gif"), &two).unwrap();
-        std::fs::write(own.join(CSS), ".c{background:url(\"./a.gif\")} .d{background:url( 'ba.gif' )} .e::after{content:\"a.gif\"}").unwrap();
+        std::fs::write(own.join(CSS), ".c{background:url(\n\t\"./a.gif\"\n)} .d{background:url( 'ba.gif' )} .e::after{content:\"a.gif\"}").unwrap();
         let parts = gather("dusk", true).unwrap();
         let of = |name: &str| parts.iter().find(|p| p.name == name).unwrap().bytes.clone();
         assert_eq!((of("a.gif"), of("own-a.gif"), of("own-2-a.gif"), of("ba.gif")), (one, two.clone(), three, two));
-        assert!(css_of(&parts).ends_with(".c{background:url(\"./own-2-a.gif\")} .d{background:url( 'ba.gif' )} .e::after{content:\"a.gif\"}"));
+        assert!(css_of(&parts).ends_with(".c{background:url(\n\t\"./own-2-a.gif\"\n)} .d{background:url( 'ba.gif' )} .e::after{content:\"a.gif\"}"));
     }
 
     #[test]
     fn an_export_touches_no_other_file() {
         let root = fresh();
-        std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("Night.part"), "mine").unwrap();
         save(vec![part(CSS, b".a{color:red}")], &root.join("Night.sanguine-theme"), None).unwrap();
         assert_eq!(std::fs::read(root.join("Night.part")).unwrap(), b"mine");

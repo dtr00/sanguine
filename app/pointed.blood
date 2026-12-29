@@ -1,0 +1,80 @@
+/// Finding the parts of the window in the frame that shows, for the inspector: what is under the pointer, and where things are.
+namespace sanguine
+
+/// The part under the pointer while parts are looked for: where it is, its name as a rule has it, and the part around it. One
+/// with `words` has some of its own, and a `bare` one is nothing but them, without a ground or an edge. `holder` is the closest
+/// part around it that something can be added to. With `added`, it is that addition of the part `name`.
+@derive(Eq)
+pub struct Inspected { pub at: ui.Rect, pub name: str, pub within: str = "", pub id: ui.Id = ui.Id.none(), pub words: bool = false, pub bare: bool = false, pub letters: f32 = 14.0, pub holder: str = "", pub added: str = "" }
+
+fn named_parts(s: App, decl: ui.engine.Decl) -> (Vec<SkinSpot>, Vec<Dressed>) {
+    let names: Vec<str> = []
+    let spots = spots_of(mut names)
+    let none: Vec<SkinPut> = []
+    let all = known_parts(decl, spots, if s.skin is .Some(k) { k.puts.clone() } else { none }, s.carried_from())
+    (spots, all)
+}
+
+/// The innermost part or addition at `x`, `y` in the frame that shows.
+pub fn part_at(s: App, scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<Inspected> {
+    let decl = scene.slab.v.decl
+    let (spots, all) = named_parts(s, decl)
+    let found: Option<u64> = .None
+    for i in 0..all.len() {
+        if !all[i].named() && all[i].added == .No { continue }
+        if !holds(scene.slab.laid.target[i], x, y) { continue }
+        // No more of what lies free can be seen than is over its part. What is drawn later lies on top, and is further in.
+        if !all[i].free || holds(scene.slab.laid.target[decl.parent[i].to_u64()], x, y) { found = .Some(i) }
+    }
+    if found is .Some(i) { .Some(inspected(scene, spots, all, i)) } else { .None }
+}
+
+fn holds(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+/// The part with a name around the one that is `it`.
+pub fn part_around(s: App, scene: ui.Scene<Msg>, it: Inspected) -> Option<Inspected> {
+    let decl = scene.slab.v.decl
+    let (spots, all) = named_parts(s, decl)
+    for i in 0..all.len() {
+        if it.added != "" { if all[i].named() && spots[all[i].spot ?? 0].own == it.name { return .Some(inspected(scene, spots, all, i)) } else { continue } }
+        if decl.id[i] == it.id { return if part_over(decl, all, i) is .Some(up) { .Some(inspected(scene, spots, all, up)) } else { .None } }
+    }
+    .None
+}
+
+/// Where addition `key` of the part `name` is in the frame that shows.
+pub fn addition_rect(s: App, scene: ui.Scene<Msg>, name: str, key: str) -> Option<ui.Rect> {
+    let (_, all) = named_parts(s, scene.slab.v.decl)
+    for i in 0..all.len() { if all[i].added != .No && all[i].added.key() == key && HOLDERS[all[i].holder.to_u64()] == name { return .Some(scene.slab.laid.target[i]) } }
+    .None
+}
+
+/// Where each part is that something can be added to, of those the frame shows.
+pub fn holder_rects(s: App, scene: ui.Scene<Msg>) -> Map<str, ui.Rect> {
+    let out: Map<str, ui.Rect> = Map.new()
+    let (spots, all) = named_parts(s, scene.slab.v.decl)
+    for i in 0..all.len() { if all[i].named() { let own = spots[all[i].spot ?? 0].own; if holds_more(own) && !out.contains(own) { out.insert(own.clone(), scene.slab.laid.target[i]) } } }
+    out
+}
+
+fn Dressed.named(d: Dressed) -> bool { !d.kept && !d.ghost && d.added == .No && d.names[0] | d.names[1] != 0 }
+
+/// The closest node around `i` that has a name.
+fn part_over(decl: ui.engine.Decl, all: Vec<Dressed>, i: u64) -> Option<u64> {
+    let at = decl.parent[i]
+    while at != ui.NO_NODE { if all[at.to_u64()].named() { return .Some(at.to_u64()) }; at = decl.parent[at.to_u64()] }
+    .None
+}
+
+fn inspected(scene: ui.Scene<Msg>, spots: Vec<SkinSpot>, all: Vec<Dressed>, i: u64) -> Inspected {
+    let decl = scene.slab.v.decl
+    let (at, words, letters) = (scene.slab.laid.target[i], decl.text_len[i] > 0, decl.font[i].effective_pt())
+    if all[i].added != .No {
+        let name = HOLDERS[all[i].holder.to_u64()].clone()
+        return Inspected { id: decl.id[i], at, words, bare: true, letters, name: name.clone(), holder: name, added: all[i].added.key() }
+    }
+    let within = if part_over(decl, all, i) is .Some(up) { spots[all[up].spot ?? 0].own.clone() } else { "" }
+    let (holder, up) = (".window", Option<u64>.Some(i))
+    while up is .Some(n) { let own = spots[all[n].spot ?? 0].own.clone(); if holds_more(own) { holder = own; break }; up = part_over(decl, all, n) }
+    Inspected { id: decl.id[i], words, bare: decl.kind[i] is .Text, letters, at, name: spots[all[i].spot ?? 0].own.clone(), within, holder }
+}

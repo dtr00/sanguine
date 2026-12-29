@@ -175,3 +175,11 @@ test "what has to be read keeps readable colors and letters" {
     }
     assert seen
 }
+
+test "see-through words don't pass for readable ones" {
+    let s = real()
+    for name in ["foreground", "muted-foreground", "primary", "primary-foreground"] {
+        s.skin = .Some(css_of(":root { --$name: #00000000 }"))
+        assert s.settings_colors() == sanguine.theme.colors(true)
+    }
+}

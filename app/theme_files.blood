@@ -60,7 +60,11 @@ pub fn list(root: str, dark: bool) -> Vec<sanguine.ThemeInfo> needs { std.sys.Fs
     out
 }
 
+/// As the engine has them.
 const MOST_FONT: u64 = 4_194_304
+const MOST_PICTURE: u64 = 8_388_608
+const MOST_PIXELS: u64 = 8_000_000
+const MOST_FRAMES: u64 = 240
 
 /// Whether the font at `path` is a file of its own and no larger than one may be. The engine looked when it came, but it may have
 /// been put there by hand.
@@ -76,14 +80,14 @@ pub struct Frames { pub w: u64, pub h: u64, pub frames: Vec<Vec<u8>>, pub waits:
 const LONGEST_SIDE: u64 = 1_920
 const MOST_MOVING: u64 = 6_000_000
 
-/// How many pixels a side of `n` is shrunk to when the longest is `longest` and may be `most`.
-fn side(n: u64, longest: u64, most: u64) -> u32 { std.num.max(if longest <= most { n } else { n * most / longest }, 1).to_u32() }
+/// How many pixels a side of `n` is shrunk to when the longest is `longest`.
+fn side(n: u64, longest: u64) -> u32 { std.num.max(n * LONGEST_SIDE / longest, 1).to_u32() }
 
 /// Reads the picture at `path`. The engine measured it when it came, but it may have been put there by hand.
 pub fn picture(path: str) -> Option<Frames> needs { std.sys.Fs } {
-    let read: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded_nofollow(path, 8_388_608)
+    let read: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded_nofollow(path, MOST_PICTURE)
     let bytes = move read ?? { return .None }
-    let caps = image.Caps { max_pixels: 8_000_000, ..image.Caps.default() }
+    let caps = image.Caps { max_pixels: MOST_PIXELS, ..image.Caps.default() }
     let low = std.text.lower(path)
     if low.ends_with(".gif") { return moving(bytes.view_of(), caps) }
     let whole: Option<image.Image> = if low.ends_with(".png") { try image.png_decode(bytes.view_of(), caps, .Libpng) } else { try image.jpeg_decode_with(bytes.view_of(), caps, image.JpegOptions {}) }
@@ -91,7 +95,7 @@ pub fn picture(path: str) -> Option<Frames> needs { std.sys.Fs } {
     let (w, h) = (img.w.to_u64(), img.h.to_u64())
     let longest = std.num.max(w, h)
     if longest <= LONGEST_SIDE { return .Some(Frames { w, h, frames: [img.pixels.clone()], waits: [] }) }
-    let less: Option<image.Image> = try image.resample(img, side(w, longest, LONGEST_SIDE), side(h, longest, LONGEST_SIDE), .Bilinear)
+    let less: Option<image.Image> = try image.resample(img, side(w, longest), side(h, longest), .Bilinear)
     let fit = move less ?? { return .None }
     .Some(Frames { w: fit.w.to_u64(), h: fit.h.to_u64(), frames: [fit.pixels.clone()], waits: [] })
 }
@@ -102,7 +106,7 @@ fn moving(bytes: [u8], caps: image.Caps) -> Option<Frames> {
     let out = Frames { w: 0, h: 0, frames: [], waits: [] }
     // Read once to count them, as how large they may be goes by how many there are.
     let count: u64 = 0
-    while count < 240 {
+    while count < MOST_FRAMES {
         let next: Option<Option<image.GifFrame>> = try image.gif_next(bytes, mut r)
         let Some(Some(_)) = next else { break }
         count += 1

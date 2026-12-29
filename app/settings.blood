@@ -58,8 +58,8 @@ enum Control {
 }
 
 /// One setting: the heading it is under, its name, and what it does.
-@derive(Eq, Show)
 /// `also` is what else someone may look for it by.
+@derive(Eq, Show)
 struct Setting { section: str, name: str, does: str, control: Control, also: str = "" }
 
 /// What is on page `p`. The page isn't there when this is empty.

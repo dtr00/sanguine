@@ -8,7 +8,7 @@ pub fn inspector_ground() -> ui.Id { ui.key("root").child("inspector").child("ov
 
 /// Puts a box somewhere in the window that only shows.
 fn mark_at(mut v: ui.View<Msg>, key: str, r: ui.Rect, style: ui.StyleId) {
-    v.row(key, ui.Box { pad: ui.Insets { left: std.f32.max(std.f32.round(r.x), 0.0), top: std.f32.max(std.f32.round(r.y), 0.0), right: 0.0, bottom: 0.0 } }) { mut v => v.rect("box", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style }) }
+    v.row(key, ui.Box { pad: ui.Insets { left: std.f32.max(std.f32.round(r.x), 0.0), top: std.f32.max(std.f32.round(r.y), 0.0), right: 0.0, bottom: 0.0 } }) { mut v => v.rect("box", ui.Box { w: .Fixed { pt: std.f32.round(r.w) }, h: .Fixed { pt: std.f32.round(r.h) }, style }) }
 }
 
 /// The corners to resize it by.
@@ -36,26 +36,24 @@ const NAME_WIDE: f32 = 54.0
 fn App.added_lines(s: App, it: Inspected) -> f32 { if s.is_words(it.name, it.added) { 7.0 } else { 5.0 } }
 
 fn App.added_tall(s: App, it: Inspected) -> f32 {
-    let mixing = if s.inspector.mixing != "" && !s.inspector.mixing.starts_with("--") { MIXER_H + 4.0 } else { 0.0 }
     let lines = s.added_lines(it)
-    PANEL_TOP + 1.0 + 11.0 + lines * PANEL_LINE + (lines - 1.0) * 4.0 + mixing + 9.0 + PANEL_FOOT
+    PANEL_TOP + 1.0 + 11.0 + lines * PANEL_LINE + (lines - 1.0) * 4.0 + s.mixing_tall() + 9.0 + PANEL_FOOT
 }
 
 fn added_panel(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected) {
-    let own: Vec<sanguine.css.Setting> = []
-    for r in sanguine.css.read(s.themes.mine).rules { if r.selector == s.rule_of(it.name, it.added) && r.when == .Always { for x in r.sets { own.push(x.clone()) } } }
+    let own = s.panel_lines(it)
     let words = s.is_words(it.name, it.added)
     let a = if s.added_at(it.name, it.added) is .Some(p) { p.a } else { Addition {} }
     panel_head(mut v, k, it)
     panel_middle(mut v, s, k) { mut v =>
         if words {
             let says = s.inspector.adding ?? a.words
-            panel_line(mut v, k, "Text") { mut v => v.field("says", "Text", says, ui.FieldSpec { w: .Fixed { pt: 183.0 }, h: .Fixed { pt: BUTTON }, style: k.field }) { move text => .TypeAdded(text) } }
+            panel_line(mut v, k, "Text") { mut v => v.field("says", "Text", says, ui.FieldSpec { w: .Fixed { pt: 183.0 }, h: .Fixed { pt: BUTTON }, style: k.field }) { move text => .Styling(.TypeAdded(text)) } }
             measure_line(mut v, k, "Text size", "font-size", .Some(a.letters), ADDED_LETTERS, LEAST_LETTERS, 120.0, "px")
             color_line(mut v, s, k, "Color", "color", value_in(own, "color"))
             font_line(mut v, k, value_in(own, "font-family"))
         } else {
-            panel_line(mut v, k, "Picture") { mut v => word_button(mut v, "change", "Change", BUTTON, k.outline, .PartPicture(.Swap)) }
+            panel_line(mut v, k, "Picture") { mut v => word_button(mut v, "change", "Change", BUTTON, k.outline, .Styling(.PartPicture(.Swap))) }
             numbers(mut v, s, k, "Size", [.Wide, .High])
         }
         numbers(mut v, s, k, "Position", [.Across, .Down])
@@ -63,9 +61,9 @@ fn added_panel(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected) {
         named_line(mut v, k, "Layer", NAME_WIDE) { mut v =>
             v.row("places", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
                 let fit = ChipFit { gap: 4.0, pad: 10.0 }
-                chip(mut v, k, fit, "In line", !free, if free { .PutInLine } else { .Wake })
-                chip(mut v, k, fit, "In front", free && !a.under, .PutUnder(false))
-                chip(mut v, k, fit, "Behind", free && a.under, .PutUnder(true))
+                chip(mut v, k, fit, "In line", !free, if free { .Styling(.PutInLine) } else { .Wake })
+                chip(mut v, k, fit, "In front", free && !a.under, .Styling(.PutUnder(false)))
+                chip(mut v, k, fit, "Behind", free && a.under, .Styling(.PutUnder(true)))
             }
         }
         measure_line(mut v, k, "Opacity", "opacity", if sanguine.css.share(value_in(own, "opacity")) is .Some(n) { .Some(n * 100.0) } else { .None }, 100.0, 0.0, 100.0, "%")
@@ -73,9 +71,9 @@ fn added_panel(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected) {
     v.row("ends", ui.Box { h: .Fixed { pt: PANEL_FOOT - 1.0 }, gap: 4.0, align: .Center, pad: ui.Insets { left: 9.0, top: 0.0, right: 13.0, bottom: 0.0 } }) { mut v =>
         step_buttons(mut v, s, k)
         v.spacer("room", .Fill, .Fixed { pt: 1.0 })
-        word_button(mut v, "remove", "Remove", BUTTON, k.outline, .DropAdded { name: it.name.clone(), key: it.added.clone() })
+        word_button(mut v, "remove", "Remove", BUTTON, k.outline, .Styling(.DropAdded { name: it.name.clone(), key: it.added.clone() }))
         v.spacer("gap", .Fixed { pt: 5.0 }, .Fixed { pt: 1.0 })
-        word_button(mut v, "done", "Done", BUTTON, k.primary, .EndCustomize)
+        word_button(mut v, "done", "Done", BUTTON, k.primary, .Styling(.EndCustomize))
     }
 }
 
@@ -89,10 +87,10 @@ fn numbers(mut v: ui.View<Msg>, s: App, k: Look, words: str, which: [Measure; 2]
                 let (n, side) = s.measured(which[i])
                 let typed = if s.inspector.number is .Some((what, text)) && what == which[i] { text.clone() } else { "${std.f32.round(n).to_i64()}" }
                 v.text_box("side $i", side, .Fixed { pt: 49.0 }, .Fixed { pt: ONE_LINE }, k.hint_right)
-                v.field("number $i", side, typed, ui.FieldSpec { w: .Fixed { pt: NUMBER_WIDE }, h: .Fixed { pt: BUTTON }, style: narrow }) { move text => .TypeMeasure { what: which[i], text } }
+                v.field("number $i", side, typed, ui.FieldSpec { w: .Fixed { pt: NUMBER_WIDE }, h: .Fixed { pt: BUTTON }, style: narrow }) { move text => .Styling(.TypeMeasure { what: which[i], text }) }
                 for (key, by) in [(ui.KeyIn.Up, 1.0f32), (ui.KeyIn.Down, -1.0)] {
-                    v.on_key(key, ui.Mods {}, .StepMeasure { what: which[i], by })
-                    v.on_key(key, ui.Mods { shift: true }, .StepMeasure { what: which[i], by: by * 10.0 })
+                    v.on_key(key, ui.Mods {}, .Styling(.StepMeasure { what: which[i], by }))
+                    v.on_key(key, ui.Mods { shift: true }, .Styling(.StepMeasure { what: which[i], by: by * 10.0 }))
                 }
             }
         }

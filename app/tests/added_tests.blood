@@ -22,12 +22,12 @@ priv fn Bench.pulls_from(mut b: Bench, x: f32, y: f32, to_x: f32, to_y: f32) {
 priv fn with_picture() -> Bench {
     let s = real()
     let b = Bench.new(s)
-    on(mut b.s, .Customize)
+    on(mut b.s, .Styling(.Customize))
     b.looks()
     b.presses(140.0, 560.0)
     b.lets_go(140.0, 560.0)
     assert b.s.inspector.picked is .Some(it) && it.name == ".sidebar"
-    on(mut b.s, .PartPicture(.Addition))
+    on(mut b.s, .Styling(.PartPicture(.Addition)))
     b.s.take_picked("cat.png", 800.0, 500.0)
     b.looks()
     b.looks()
@@ -104,7 +104,7 @@ test "with the key held it doesn't go to the middle, and never out of its part" 
     assert b.s.inspector.carried is .Some(c) && !c.across && c.over == ".page"
     b.s.carry_to(page.x + page.w - 1.0, page.y + page.h - 1.0, true)
     assert b.s.inspector.carried is .Some(c) && c.x == page.w - 160.0 && c.y == page.h - 100.0
-    on(mut b.s, .LetSlip)
+    on(mut b.s, .Styling(.LetSlip))
     assert b.s.inspector.carried is .None && b.says(".sidebar .added-1", "position") == ""
 }
 
@@ -118,9 +118,9 @@ test "a corner resizes a picture in its shape, and words by their letters" {
     let s = b.picked_rect()
     b.pulls_from(s.x + s.w, s.y + s.h, s.x + 10.0, s.y + 4.0)
     assert b.says(".sidebar .added-1", "height") == "12px"
-    on(mut b.s, .StartWords)
-    on(mut b.s, .TypeWords("Hello"))
-    on(mut b.s, .AddWords)
+    on(mut b.s, .Styling(.StartWords))
+    on(mut b.s, .Styling(.TypeWords("Hello")))
+    on(mut b.s, .Styling(.AddWords))
     b.looks()
     b.looks()
     assert b.s.inspector.picked is .Some(it) && it.added == ".added-2" && it.at.w > 10.0
@@ -141,14 +141,14 @@ test "the arrow keys move it by one, with Shift by ten, as one step" {
     b.looks()
     assert b.picked_rect() == ui.Rect.new(r.x + 3.0, r.y - 10.0, r.w, r.h)
     assert b.s.themes.before.len() == steps + 1
-    on(mut b.s, .StyleRests(b.s.themes.turn))
+    on(mut b.s, .Styling(.StyleRests(b.s.themes.turn)))
     assert b.s.themes.step == ""
 }
 
 test "one that lies free moves nothing, takes no click, and is cut off at its part's edges" {
     let b = with_picture()
     b.pulls_from(middle_of(b.picked_rect()).0, middle_of(b.picked_rect()).1, 110.0, 300.0)
-    on(mut b.s, .EndCustomize)
+    on(mut b.s, .Styling(.EndCustomize))
     b.looks()
     let plain = Bench.new(real())
     // Every node of the window without it is where it was.
@@ -195,7 +195,7 @@ test "a theme's addition is moved without being copied, and one's own gets anoth
     b.s.themes.css = theirs.clone()
     b.s.themes.chosen = "x"
     b.s.restyled()
-    on(mut b.s, .Customize)
+    on(mut b.s, .Styling(.Customize))
     b.looks()
     let r = addition_rect(b.s, b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
     let (x, y) = middle_of(r)
@@ -258,12 +258,12 @@ test "other words for a theme's text are a change to it, not another one" {
     b.s.themes.css = ".sidebar .added-1 { content: \"A\"; position: absolute; left: 20px; top: 300px; }"
     b.s.themes.chosen = "x"
     b.s.restyled()
-    on(mut b.s, .Customize)
+    on(mut b.s, .Styling(.Customize))
     b.looks()
     let (x, y) = middle_of(addition_rect(b.s, b.w, ".sidebar", ".added-1") ?? ui.Rect.zero())
     b.presses(x, y)
     b.lets_go(x, y)
-    on(mut b.s, .TypeAdded("B"))
+    on(mut b.s, .Styling(.TypeAdded("B")))
     b.looks()
     assert b.s.added_at(".sidebar", ".added-1") is .Some(p) && p.a.words == "B" && !b.s.owns(".sidebar", ".added-1")
     assert own_apart(b.s.themes.mine, b.s.themes.css) == b.s.themes.mine
@@ -271,9 +271,32 @@ test "other words for a theme's text are a change to it, not another one" {
     on(mut b.s, .ByKey(.UndoOwn))
     b.looks()
     assert b.s.inspector.adding is .None && b.s.added_at(".sidebar", ".added-1") is .Some(p) && p.a.words == "A"
-    on(mut b.s, .TypeAdded("C"))
+    on(mut b.s, .Styling(.TypeAdded("C")))
     b.looks()
     b.s.drop_added(".sidebar", ".added-1")
     b.looks()
     assert b.s.skin is .Some(k) && k.puts.len() == 0
+}
+
+test "of two with one number in two parts, the one that is dragged moves" {
+    let b = Bench.new(real())
+    b.s.themes.mine = ".sidebar .added-1 { content: \"A\"; position: absolute; left: 20px; top: 300px; font-size: 40px }\n.page .added-1 { content: \"B\"; position: absolute; right: 9px; bottom: 9px }\n"
+    b.s.restyled()
+    on(mut b.s, .Styling(.Customize))
+    b.looks()
+    let there = addition_rect(b.s, b.w, ".page", ".added-1")
+    let (x, y) = middle_of(addition_rect(b.s, b.w, ".sidebar", ".added-1") ?? ui.Rect.zero())
+    b.presses(x, y)
+    b.goes(x + 30.0, y - 60.0)
+    b.goes(x + 60.0, y - 80.0)
+    let r = addition_rect(b.s, b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
+    assert middle_of(r) == (x + 60.0, y - 80.0) && r.h == std.f32.ceil(40.0 * LINE_PART)
+    assert addition_rect(b.s, b.w, ".page", ".added-1") == there
+}
+
+test "a number is taken by whatever says so" {
+    let s = real()
+    s.themes.css = ".page .page-header .added-1 { content: \"A\" } .sidebar .added-1, .page .added-2 { content: \"B\" }"
+    assert s.free_key(".page-header") == .Some(".added-2") && s.free_key(".page") == .Some(".added-1") && s.free_key(".sidebar") == .Some(".added-2")
+    assert own_apart(".page-header .added-1 { content: \"C\" }", s.themes.css) == ".page-header .added-2 { content: \"C\" }"
 }

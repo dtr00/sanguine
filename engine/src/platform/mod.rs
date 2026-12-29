@@ -46,10 +46,34 @@ pub mod dialog {
     /// Held while one is open. A second would lie over the first, which waits all the same.
     static OPEN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    /// Has the person pick a file whose name ends in one of `ends`. Nothing when they think better of it, or pick one already.
-    pub async fn open(title: &str, ends: &[&str]) -> Result<Option<PathBuf>> {
+    /// What a file is picked for.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Pick {
+        Theme,
+        Picture,
+    }
+
+    impl Pick {
+        pub fn title(self) -> &'static str {
+            if self == Pick::Theme { "Add theme" } else { "Add picture" }
+        }
+
+        /// What files of its kind are called together.
+        #[cfg_attr(target_os = "macos", allow(dead_code))]
+        pub fn kind(self) -> &'static str {
+            if self == Pick::Theme { "Themes" } else { "Pictures" }
+        }
+
+        /// How their names end.
+        pub fn ends(self) -> &'static [&'static str] {
+            if self == Pick::Theme { &["sanguine-theme", "zip", "css"] } else { &["png", "jpg", "jpeg", "gif"] }
+        }
+    }
+
+    /// Has the person pick a file. Nothing when they think better of it, or pick one already.
+    pub async fn open(what: Pick) -> Result<Option<PathBuf>> {
         let Ok(_one) = OPEN.try_lock() else { return Ok(None) };
-        own::open(title, ends).await
+        own::open(what).await
     }
 
     /// Has the person say where a file goes, which is called `name` unless they say otherwise. It always ends in `end`.

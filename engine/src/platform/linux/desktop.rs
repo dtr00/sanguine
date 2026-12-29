@@ -109,10 +109,6 @@ async fn follow_look(bus: &Bus, tell: impl Fn(bool)) -> io::Result<()> {
 /// Whether the desktop's animations are off, by what its portal says of its own settings.
 pub async fn less_motion() -> bool {
     let Ok(bus) = dbus::session().await else { return false };
-    less_motion_by(&bus).await
-}
-
-async fn less_motion_by(bus: &Bus) -> bool {
     let read = async |place: &str, name: &str| {
         let ask = Message::call(PORTAL, "/org/freedesktop/portal/desktop", PORTAL_SETTINGS, "Read", vec![Value::str(place), Value::str(name)]);
         bus.call(ask).await.ok()?.first().map(|v| v.inner().clone())

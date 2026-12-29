@@ -215,3 +215,9 @@ test "only a cover that had to be downloaded fades in" {
         assert w.slab.v.springs.moving == far
     }
 }
+
+test "with less room for covers, those that are out of sight go" {
+    let f = having(["c$i" for i in 0..20u64], 1)
+    f.want(["c3"], 0)
+    assert f.excess(ROOM, 960).len() == 0 && f.excess(ROOM, 5).len() == 15
+}
