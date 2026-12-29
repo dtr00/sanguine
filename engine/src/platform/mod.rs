@@ -75,6 +75,10 @@ pub fn run(engine: fn()) {
     engine();
 }
 
+/// Only Windows passes the pipes to the window on to every program the engine starts.
+#[cfg(not(windows))]
+pub fn keep_pipes() {}
+
 /// A network card of this computer: its address, and how much of that is the network's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Card {

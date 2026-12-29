@@ -319,8 +319,12 @@ pub async fn fetch() -> Result<(), Fail> {
     // Windows ships curl and tar too, and its tar also opens the zip Spotify offers there. Both stop
     // with this task, so a later try never finds one still writing here.
     let archive = new.join(file);
-    let fetched = platform::quiet("curl").args(["-fsSL", "--max-time", "180", "-o"]).arg(&archive).arg(&url).kill_on_drop(true).status().await?;
-    let opened = fetched.success() && platform::quiet("tar").arg("-xf").arg(&archive).arg("-C").arg(&new).kill_on_drop(true).status().await?.success();
+    let done = async |program: &mut tokio::process::Command| {
+        // Without the pipes to the window, which would think the engine there for as long as one of these held them.
+        program.stdin(Stdio::null()).stdout(Stdio::null()).kill_on_drop(true).status().await.map(|s| s.success())
+    };
+    let opened = done(platform::quiet("curl").args(["-fsSL", "--max-time", "180", "-o"]).arg(&archive).arg(&url)).await?
+        && done(platform::quiet("tar").arg("-xf").arg(&archive).arg("-C").arg(&new)).await?;
     let _ = std::fs::remove_file(&archive);
     if !opened || !new.join(platform::PLAYER).exists() {
         let _ = std::fs::remove_dir_all(&new);

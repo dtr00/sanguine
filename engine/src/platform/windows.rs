@@ -26,15 +26,15 @@ unsafe extern "system" {
     fn SetHandleInformation(object: *mut std::ffi::c_void, which: u32, flags: u32) -> i32;
 }
 
-/// Keeps the pipes to the window from every program the engine starts. Windows passes them on to each otherwise, and the window
+/// Keeps the pipes to the window from the programs that aren't given them. Windows passes them on to each otherwise, and the window
 /// learns that the engine ended only when nobody holds them any more: a player that outlived it kept the window from starting
 /// another one.
 pub fn keep_pipes() {
     use std::os::windows::io::AsRawHandle as _;
     const HANDLE_FLAG_INHERIT: u32 = 1;
-    for pipe in [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()] {
+    for pipe in [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle()] {
         // SAFETY: a plain call on the program's own handles, which fails harmlessly for one that isn't there.
-        unsafe { SetHandleInformation(pipe.cast(), HANDLE_FLAG_INHERIT, 0) };
+        unsafe { SetHandleInformation(pipe, HANDLE_FLAG_INHERIT, 0) };
     }
 }
 
