@@ -257,3 +257,9 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   fade themselves at the edges, pixel by pixel in `ui/soft_raster.inc` (`side_fade`, told by corners below zero in its clip)
   and letter by letter on macOS and Windows (`ui_slide_fade`), whose shaders are compiled ahead. The Vulkan renderer cuts
   them off without a fade.
+- A picture can fill its box and keep its shape: `ImageAt.shape` is how wide it is for its height, and `emit_images_before`
+  (`ui/gpu/encode.blood`) draws it over the box's middle and cuts it off at the box and its round corners, or with
+  `whole` puts all of it in the box. For the background pictures of themes. Without a shape it is stretched, as before.
+- `StrokeInst.inked` (`ui/gpu/abi.blood`) gives a line another colour and leaves it as opaque as it was, for a theme that
+  colours an icon after it was drawn.
+- `Decl.focus_ink` is the colour of the line around what has the keyboard, where a theme has other colours.
