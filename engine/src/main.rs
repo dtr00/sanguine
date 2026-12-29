@@ -734,6 +734,7 @@ fn tell_computer(dark: Option<bool>) {
         *look
     };
     tell(Tell::Computer {
+        calm: CALM.load(std::sync::atomic::Ordering::Relaxed),
         version: update::ours().to_string(),
         offset: chrono::Local::now().offset().local_minus_utc() / 60,
         look,
@@ -744,8 +745,15 @@ fn tell_computer(dark: Option<bool>) {
     });
 }
 
+/// Whether the desktop asks for less motion.
+static CALM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 async fn watch_desktop() {
     tell_computer(None);
+    if platform::less_motion().await {
+        CALM.store(true, std::sync::atomic::Ordering::Relaxed);
+        tell_computer(None);
+    }
     platform::desktop::watch_look(|dark| tell_computer(Some(dark))).await;
 }
 

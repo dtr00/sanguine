@@ -41,6 +41,7 @@ fn player_bar(mut v: ui.View<Msg>, s: App, k: Look) {
     let odd = std.f32.round(v.width() - 2.0 * (side + PLAYER_PAD)) % 2.0
     let seek_w = whole_in(odd, std.f32.clamp(v.width() - 2.0 * (side + PLAYER_PAD + CLOCK_W + CLOCK_GAP) - 32.0, 176.0, 616.0))
     v.row("player", ui.Box { h: .Fixed { pt: PLAYER_H }, align: .Center, pad: ui.Insets.xy(PLAYER_PAD, 0.0) }) { mut v =>
+        adds(mut v, s, k, "player-bar", false)
         let heart = s.player.track.uri != ""
         let room = side - PLAYER_ART - CELL_GAP - (if heart { BUTTON } else { 0.0 })
         v.stack("now", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: PLAYER_ART } }) { mut v =>
@@ -94,6 +95,7 @@ fn player_bar(mut v: ui.View<Msg>, s: App, k: Look) {
             volume(mut v, s, k, std.f32.min(side - 4.0 * (BUTTON + gap), 121.0), gap)
         }
         listening_line(mut v, s, k, side)
+        adds(mut v, s, k, "player-bar", true)
     }
 }
 

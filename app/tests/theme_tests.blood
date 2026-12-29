@@ -1,0 +1,219 @@
+namespace sanguine
+
+/// The paths of `PARTS` that are in the frame `scene` shows, for the test that none is out of date.
+priv fn paths_in(scene: ui.Scene<Msg>) -> Vec<bool> {
+    let names: Vec<str> = []
+    let spots = spots_of(mut names)
+    let there = [false for _ in 0..spots.len()]
+    for d in known_parts(scene.slab.v.decl, spots) { if d.spot is .Some(at) { there[at] = true } }
+    [there[spot_at(spots, PARTS[i].0)] for i in 0..PARTS.len()]
+}
+
+priv fn spot_at(spots: Vec<SkinSpot>, path: str) -> u64 {
+    let at: u64 = 0
+    for key in path.split("/") { for w in spots[at].ways { if w.key == key { at = w.to; break } } }
+    at
+}
+
+/// Every screen the pointer's tests go through, and those with parts that none of these has.
+priv fn all_screens() -> Vec<(str, App)> {
+    let out = screens()
+    let queue = real()
+    queue.heard(playing("a", .Playing))
+    let next: Vec<Coming> = []
+    for i in 0..4u64 { next.push(Coming { song: queue.library.song(queue.rows[i % queue.rows.len()]), from: "queue", uid: "u$i" }) }
+    queue.set_queue(move next)
+    on(mut queue, .ToggleQueue)
+    out.push(("queue", move queue))
+    let home = real()
+    on(mut home, .GoHome)
+    out.push(("home", move home))
+    let clear = real()
+    clear.clearing = true
+    out.push(("clear", move clear))
+    let row = real()
+    on(mut row, .OpenMenu { about: .Row(1), x: 500.0, y: 300.0, above: 300.0, by_key: false, from: ui.Id.none() })
+    out.push(("menu", move row))
+    let album = real()
+    on(mut album, .Visit { id: "spotify:album:x", name: "Small Hours", cover: "" })
+    album.set_maker("spotify:album:x", "Ann", "spotify:artist:ann", 2024, "album", .None)
+    out.push(("album", move album))
+    // Only one kind of release, the end of the lyrics, and a device that says why it can't be used.
+    out.push(("singles", artist(10, 0, 1)))
+    let last = singing(true)
+    on(mut last, .Roll { area: .Lyrics, by: 100_000.0 })
+    out.push(("lyrics, their end", move last))
+    let devices = real()
+    devices.take_others(Others { looking: .Done, list: [Other { id: "t", name: "TV", glyph: .Television, why: "offline" }] })
+    on(mut devices, .OpenMenu { about: .Devices, x: 900.0, y: 700.0, above: 700.0, by_key: false, from: ui.Id.none() })
+    out.push(("devices", move devices))
+    out
+}
+
+test "every part with a name is somewhere in the window" {
+    let seen = [false for _ in 0..PARTS.len()]
+    for (_, s) in all_screens() {
+        for wide in [OPEN_W, 1700.0f32] {
+            let one = s.clone()
+            one.frame.drawn_by_app = true
+            one.late = true
+            let w = opened(one, wide, OPEN_H)
+            let there = paths_in(w)
+            for i in 0..there.len() { if there[i] { seen[i] = true } }
+        }
+    }
+    let lost = std.text.join([PARTS[i].0.clone() for i in 0..PARTS.len() if !seen[i]], "\n")
+    let all = lost.split("\n")
+    for i in 0..all.len() { if all[i] != "" { let _ = dbg(all[i].clone()) } }
+    assert lost == ""
+}
+
+/// The window with the inspector open on the part at `x`, `y`.
+priv fn inspecting(x: f32, y: f32) -> App {
+    let s = real()
+    s.view_w = OPEN_W
+    s.view_h = OPEN_H
+    let w = opened(s, OPEN_W, OPEN_H)
+    on(mut s, .Customize)
+    s.inspector.picked = part_at(w, x, y)
+    s
+}
+
+test "a part is changed, taken back and brought again" {
+    let s = inspecting(660.0, 374.0)
+    assert s.inspector.picked is .Some(it) && it.name == ".song-row" && it.within == ".page"
+    on(mut s, .MixColor("background"))
+    for to in [0.1f32, 0.2, 0.3] { on(mut s, .Mix { part: 0, to }) }
+    on(mut s, .StyleDone)
+    for to in [4.0f32, 9.0, 14.0] { on(mut s, .SlideStyle { property: "border-radius", to, unit: "px" }) }
+    on(mut s, .StyleDone)
+    let made = s.themes.mine.clone()
+    assert sanguine.css.value_of(made, ".song-row", .Always, "border-radius") == .Some("14px")
+    // Each drag is one step, however far it went.
+    assert s.themes.before.len() == 2
+    on(mut s, .ByKey(.UndoOwn))
+    assert sanguine.css.value_of(s.themes.mine, ".song-row", .Always, "border-radius") is .None
+    on(mut s, .ByKey(.UndoOwn))
+    on(mut s, .ByKey(.UndoOwn))
+    assert s.themes.mine == "" && s.skin is .None
+    on(mut s, .ByKey(.RedoOwn))
+    on(mut s, .ByKey(.RedoOwn))
+    assert s.themes.mine == made && s.skin is .Some(_)
+}
+
+test "what counts under the pointer is kept apart, and a reset takes both away" {
+    let s = inspecting(660.0, 374.0)
+    on(mut s, .StyleHover(true))
+    on(mut s, .Style { property: "opacity", value: "50%" })
+    on(mut s, .StyleHover(false))
+    on(mut s, .Style { property: "opacity", value: "90%" })
+    assert sanguine.css.value_of(s.themes.mine, ".song-row:hover", .Always, "opacity") == .Some("50%") && s.style_of("opacity") == "90%"
+    on(mut s, .ResetPart)
+    assert s.themes.mine == ""
+}
+
+test "a main colour is for the look it was chosen in" {
+    let s = real()
+    on(mut s, .MixColor("--primary"))
+    on(mut s, .PickShade(0xe11d48))
+    assert s.colors().primary == ui.Color.from_rgb(0xe11d48, 1.0)
+    s.dark = false
+    s.keep_skin()
+    assert s.colors().primary == sanguine.theme.colors(false).primary
+    s.dark = true
+    on(mut s, .Unstyle("--primary"))
+    assert s.themes.mine == "" && s.colors() == sanguine.theme.colors(true)
+}
+
+test "only a line that works is taken" {
+    let s = inspecting(660.0, 374.0)
+    for bad in ["padding", "float: left", "color: nothing", "color: red } .page { display: none", "color: red; gap: 1px", ": red"] {
+        on(mut s, .TypeCss(bad.clone()))
+        on(mut s, .AddCss)
+        assert s.themes.mine == "" && s.inspector.typed == bad
+    }
+    on(mut s, .TypeCss("padding: 12px;"))
+    on(mut s, .AddCss)
+    assert s.style_of("padding") == "12px" && s.inspector.typed == ""
+}
+
+test "words that are added can't end their quotes" {
+    let s = inspecting(140.0, 640.0)
+    on(mut s, .StartWords)
+    on(mut s, .TypeWords("a\" } .page { display: none } b\\"))
+    on(mut s, .AddWords)
+    let sheet = sanguine.css.read(s.themes.mine)
+    assert sheet.rules.len() == 1 && sheet.rules[0].selector == ".sidebar::after" && sheet.problems.len() == 0
+}
+
+test "there is always a way back" {
+    // Everything gone, black on black, and out of place.
+    let s = real()
+    s.themes.mine = ".window, .page, .sidebar, .title-bar, .player-bar { display: none } :root { --background: #000; --foreground: #000; --primary: #000; --muted-foreground: #000 } .menu, .dialog { opacity: 0 }"
+    s.restyled()
+    s.keep_skin()
+    // The settings are as they always are.
+    on(mut s, .ByKey(.OpenSettings))
+    on(mut s, .ShowSettings(.Themes))
+    assert s.settings_colors() == sanguine.theme.colors(true)
+    let w = opened(s, OPEN_W, OPEN_H)
+    assert w.rect_of(settings_id()) is .Some(r) && r.w > 700.0 && r.h > 600.0
+    // And the keys work in them as elsewhere.
+    w.input_with(mut s, .Key { key: .F { n: 12 }, mods: ui.Mods { cmd: true, shift: true } }, show, update_into)
+    assert s.themes.off && s.skin is .None && s.themes.mine != ""
+    w.input_with(mut s, .Key { key: .F { n: 12 }, mods: ui.Mods { cmd: true, shift: true } }, show, update_into)
+    assert !s.themes.off && s.skin is .Some(_)
+}
+
+test "a part keeps its name for screen readers however it looks, and is gone for them only when it is hidden" {
+    let plain = real()
+    plain.heard(playing("a", .Playing))
+    let worn = plain.clone()
+    worn.themes.mine = ".play-pause { opacity: 0 } .shuffle-button { display: none } .sidebar::before { content: \"hello\" } .song-row { opacity: 0 } .song-title { color: red }"
+    worn.restyled()
+    worn.keep_skin()
+    let (a, b) = (opened(plain, OPEN_W, OPEN_H), opened(worn, OPEN_W, OPEN_H))
+    for id in [ui.key("root").child("player").child("middle").child("controls").child("toggle"), search_id(), profile_id(), lyrics_id()] { assert a.a11y_name(id) == b.a11y_name(id) && a.a11y_name(id) != "" }
+    let shuffle = ui.key("root").child("player").child("middle").child("controls").child("shuffle")
+    assert a.a11y_name(shuffle) != "" && b.a11y_name(shuffle) == ""
+}
+
+test "a theme that comes, stays and goes" {
+    let s = real()
+    s.hear_theme("there", "dusk", "Dusk", "")
+    assert s.themes.over == .Some(("dusk", "Dusk")) && s.themes.chosen == ""
+    on(mut s, .ByKey(.ClearSearch))
+    assert s.themes.over is .None && s.asks.len() == 0
+    s.hear_theme("added", "dusk", "", "")
+    assert s.themes.chosen == "dusk" && s.themes.reads && s.themes.lists
+    s.hear_theme("removed", "dusk", "", "")
+    assert s.themes.chosen == ""
+    for why in ["broken", "no_css", "too_large", "too_many", "name", "kind", "picture", "font", "disk"] { assert theme_fault(why).len() < 140 }
+}
+
+test "a moving picture shows each frame for its time and rests with the window" {
+    let s = real()
+    let p = ThemePicture { frames: [ui.ImageId.none(), ui.ImageId.none()], ends: [100, 300], shape: 1.0 }
+    assert [p.frame(n) for n in [0u64, 99, 100, 299, 300, 401]] == [0, 0, 1, 1, 0, 1]
+    assert p.next_in(40) == .Some(60) && p.next_in(100) == .Some(200)
+    s.themes.mine = ".sidebar::after { content: \"\"; background-image: url(a.gif) }"
+    s.restyled()
+    s.keep_skin()
+    s.theme_pictures.insert("own/a.gif", move p)
+    assert s.theme_moves_in(40) == .Some(60)
+    s.frame.unseen = true
+    assert s.theme_moves_in(40) is .None
+    s.frame.unseen = false
+    s.themes.calm = true
+    assert s.theme_moves_in(40) is .None
+}
+
+test "the library can be on the right and the player bar at the top" {
+    let s = real()
+    s.themes.mine = ".sidebar { order: 1 } .player-bar { order: -1 }"
+    s.restyled()
+    s.keep_skin()
+    let w = opened(s, OPEN_W, OPEN_H)
+    let (side, page, player) = (w.rect_of(holder_id(".sidebar")), w.rect_of(holder_id(".page")), w.rect_of(holder_id(".player-bar")))
+    assert side is .Some(a) && page is .Some(b) && player is .Some(c) && a.x >= b.x + b.w && c.y < b.y && a.x + a.w <= OPEN_W && b.y + b.h <= OPEN_H
+}

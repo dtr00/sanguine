@@ -26,6 +26,11 @@ pub fn browser(url: &str) -> tokio::process::Command {
     command
 }
 
+/// GNOME turns its animations off, and KDE gives them no time.
+pub async fn less_motion() -> bool {
+    desktop::less_motion().await
+}
+
 /// The command that opens `file` in the editor for plain text: what opens CSS is often the browser.
 pub async fn editor(file: &Path) -> tokio::process::Command {
     let asked = tokio::process::Command::new("xdg-mime").args(["query", "default", "text/plain"]).stderr(std::process::Stdio::null()).output().await;

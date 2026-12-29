@@ -7,26 +7,83 @@ namespace sanguine
 
 /// Every part with a name, by its path from the window. `*` is any one key, as for the rows of a list. The first name is the
 /// part's own, the others it shares.
-const PARTS: [(str, str); 53] = [
-    ("", "window"),
-    ("title", "title-bar"), ("title/side", "library-button icon-button"), ("title/left/back", "back-button icon-button"), ("title/left/forward", "forward-button icon-button"),
-    ("title/left/grip/at/brand", "brand"), ("title/left/grip/at/brand/logo", "logo"), ("title/left/grip/at/brand/name", "brand-name"),
-    ("title/find/search", "search"), ("title/profile", "profile-button icon-button"),
+const PARTS: [(str, str); 155] = [
+    ("", "window"), ("title", "title-bar"), ("title/side", "library-button icon-button"), ("title/left/back", "back-button icon-button"),
+    ("title/left/forward", "forward-button icon-button"), ("title/left/grip/at/brand", "brand"), ("title/left/grip/at/brand/logo", "logo"),
+    ("title/left/grip/at/brand/name", "brand-name"), ("title/find/search", "search"), ("title/profile", "profile-button icon-button"),
     ("title/minimize", "window-button icon-button"), ("title/maximize", "window-button icon-button"), ("title/close", "window-button icon-button"),
-    ("body/side", "sidebar"), ("body/side/hold_home/home", "home-row sidebar-row"), ("body/side/hold_home/home/name/t", "sidebar-name"),
+    ("body/side", "sidebar"), ("body/side/hold_home/home", "home-row sidebar-row"), ("body/side/hold_home/home/name/t", "home-name sidebar-name"),
     ("body/side/lists_head/heading/words/t", "library-heading"), ("body/side/lists_head/at/hold_new/new", "new-button icon-button"),
-    ("body/side/covers/lists/*/row", "playlist-row sidebar-row"), ("body/side/covers/lists/*/row/face/art", "playlist-cover cover"), ("body/side/covers/lists/*/row/name/t", "playlist-name sidebar-name"),
-    ("body/page", "page"), ("body/page/header", "page-header"), ("body/page/header/light", "page-light"), ("body/page/header/cover/art/photo/art", "page-cover cover"),
-    ("body/page/header/words/name/t", "page-title"), ("body/page/header/buttons/play", "play-button"), ("body/page/header/buttons/more", "more-button icon-button"),
-    ("body/page/thead", "song-header"), ("body/page/thead/bar", "song-header-bar"),
-    ("body/page/songs_area/songs/*/cells", "song-row"), ("body/page/songs_area/songs/*/cells/n/rest/room/num", "song-number"), ("body/page/songs_area/songs/*/cells/what/art", "song-cover cover"),
-    ("body/page/songs_area/songs/*/cells/what/song/title", "song-title"), ("body/page/songs_area/songs/*/cells/what/song/artist", "song-artist"), ("body/page/songs_area/songs/*/cells/album_cell/album", "song-album"),
-    ("body/page/songs_area/songs/*/cells/tools/like", "like-button icon-button"), ("body/page/songs_area/songs/*/cells/time/t", "song-time"), ("body/page/songs_area/songs/*/rule", "song-line"),
-    ("body/panel/inside", "queue"), ("body/panel/inside/head/t", "queue-title"),
-    ("player", "player-bar"), ("player/now", "now-playing"), ("player/now/song/cover/art", "now-cover cover"), ("player/now/song/*/title", "now-title"), ("player/now/song/*/artist", "now-artist"),
-    ("player/middle/controls", "controls"), ("player/middle/controls/toggle", "play-pause"), ("player/middle/progress/seek/track", "progress"),
-    ("player/middle/progress/at", "clock"), ("player/middle/progress/total", "clock"),
-    ("player/right/queue", "queue-button icon-button"), ("menu/window/*", "menu"),
+    ("body/side/covers/lists/*/row", "playlist-row sidebar-row"), ("body/side/covers/lists/*/row/face/art", "playlist-cover cover"),
+    ("body/side/covers/lists/*/row/name/t", "playlist-name sidebar-name"), ("body/side/ask", "sidebar-card card"), ("body/page", "page"),
+    ("body/page/header", "page-header"), ("body/page/header/bones/in/light", "page-light"), ("body/page/header/cover/art/photo/art", "page-cover cover"),
+    ("body/page/header/words/name/t", "page-title"), ("body/page/header/words/by/t", "page-maker"), ("body/page/header/words/by/artist/t", "page-maker"),
+    ("body/page/header/buttons/play", "play-button"), ("body/page/header/buttons/more", "more-button icon-button"), ("body/page/thead", "song-header"),
+    ("body/page/thead/bar", "song-header-bar"), ("body/page/empty/t", "empty-text"), ("body/page/songs_area/songs/*/cells", "song-row"),
+    ("body/page/songs_area/songs/*/cells/what/song/title", "song-title"), ("body/page/songs_area/songs/*/cells/what/song/artist", "song-artist"),
+    ("body/page/songs_area/songs/*/cells/album_cell/album", "song-album"), ("body/page/songs_area/songs/*/cells/what/art", "song-cover cover"),
+    ("body/page/songs_area/songs/*/cells/n/rest/room/num", "song-number"), ("body/page/songs_area/songs/*/cells/tools/like", "like-button icon-button"),
+    ("body/page/songs_area/songs/*/cells/time/t", "song-time"), ("body/page/songs_area/songs/*/rule", "song-line"),
+    ("body/page/artist_area/artist/*/middle/popular/songs/*/cells", "song-row"),
+    ("body/page/artist_area/artist/*/middle/popular/songs/*/cells/song/title", "song-title"),
+    ("body/page/artist_area/artist/*/middle/popular/songs/*/cells/song/art", "song-cover cover"),
+    ("body/page/artist_area/artist/*/middle/popular/songs/*/cells/n/rest/room/num", "song-number"),
+    ("body/page/artist_area/artist/*/middle/popular/songs/*/cells/tools/like", "like-button icon-button"),
+    ("body/page/artist_area/artist/*/middle/popular/songs/*/cells/time/t", "song-time"), ("body/page/found_area/found/*/middle/songs/rows/*/cells", "song-row"),
+    ("body/page/found_area/found/*/middle/songs/rows/*/cells/what/song/title", "song-title"),
+    ("body/page/found_area/found/*/middle/songs/rows/*/cells/what/song/artist", "song-artist"),
+    ("body/page/found_area/found/*/middle/songs/rows/*/cells/what/cover/art", "song-cover cover"),
+
+    ("body/page/found_area/found/*/middle/songs/rows/*/cells/tools/like", "like-button icon-button"),
+    ("body/page/found_area/found/*/middle/songs/rows/*/cells/time/t", "song-time"), ("body/page/home_area/home/*/name/t", "page-title"),
+    ("body/page/home_area/home/*/shortcuts/*/*", "shortcut card"), ("body/page/home_area/home/*/shortcuts/*/*/says/art", "shortcut-cover cover"),
+    ("body/page/home_area/home/*/shortcuts/*/*/says/name", "shortcut-name"), ("body/page/home_area/home/*/head/t", "section-heading"),
+    ("body/page/home_area/home/*/tiles/*", "tile"), ("body/page/home_area/home/*/tiles/*/cover/art", "tile-cover cover"),
+    ("body/page/home_area/home/*/tiles/*/words/name", "tile-name"), ("body/page/home_area/home/*/tiles/*/words/by", "tile-note"),
+    ("body/page/home_area/home/*/tiles/*/cover/corner/play/face", "tile-play"), ("body/page/artist_area/artist/*/header", "page-header"),
+    ("body/page/artist_area/artist/*/bones/in/light", "page-light"), ("body/page/artist_area/artist/*/header/face/photo/art", "page-cover cover"),
+    ("body/page/artist_area/artist/*/header/words/name", "page-title"), ("body/page/artist_area/artist/*/header/words/buttons/play", "play-button"),
+    ("body/page/artist_area/artist/*/header/words/buttons/more", "more-button icon-button"),
+    ("body/page/artist_area/artist/*/middle/popular/head/t", "section-heading"),
+    ("body/page/artist_area/artist/*/middle/cards/latest/head/t", "section-heading"),
+    ("body/page/artist_area/artist/*/middle/cards/latest/card", "release-card card"),
+    ("body/page/artist_area/artist/*/middle/cards/likes/head/t", "section-heading"),
+    ("body/page/artist_area/artist/*/middle/cards/likes/card", "likes-card card"), ("body/page/artist_area/artist/*/kinds/t", "section-heading"),
+    ("body/page/artist_area/artist/*/kinds/*", "chip"), ("body/page/artist_area/artist/*/kinds/chips/*", "chip"),
+    ("body/page/artist_area/artist/*/tiles/*/*", "tile"), ("body/page/artist_area/artist/*/tiles/*/*/cover/art", "tile-cover cover"),
+    ("body/page/artist_area/artist/*/tiles/*/*/words/name", "tile-name"), ("body/page/artist_area/artist/*/tiles/*/*/words/by", "tile-note"),
+    ("body/page/artist_area/artist/*/tiles/*/*/cover/corner/play/face", "tile-play"), ("body/page/chips/*", "chip"),
+    ("body/page/found_area/found/*/middle/top/head/t", "section-heading"), ("body/page/found_area/found/*/middle/top/card", "top-card card"),
+    ("body/page/found_area/found/*/middle/top/card/cover/art", "top-cover cover"), ("body/page/found_area/found/*/middle/songs/head/t", "section-heading"),
+    ("body/page/found_area/found/*/tiles/*/head/t", "section-heading"), ("body/page/found_area/found/*/tiles/*/row/*", "tile"),
+    ("body/page/found_area/found/*/tiles/*/row/*/cover/art", "tile-cover cover"), ("body/page/found_area/found/*/tiles/*/row/*/words/name", "tile-name"),
+    ("body/page/found_area/found/*/tiles/*/row/*/words/by", "tile-note"), ("body/page/found_area/found/*/tiles/*/row/*/cover/corner/play/face", "tile-play"),
+    ("body/page/lyrics_area/lines/*", "lyrics-line"), ("body/page/lyrics_area/lines/*/t", "lyrics-text"), ("body/page/lyrics_area/lines/*/by", "lyrics-source"),
+    ("body/panel/inside", "queue"), ("body/panel/inside/head", "queue-header"), ("body/panel/inside/head/t", "queue-title"),
+    ("body/panel/inside/head/close", "close-button icon-button"), ("body/panel/inside/body/now_head/t", "queue-heading"),
+    ("body/panel/inside/body/next_head/t", "queue-heading"), ("body/panel/inside/body/now", "queue-row queue-now"),
+    ("body/panel/inside/body/now/song/cover/art", "queue-cover cover"), ("body/panel/inside/body/now/song/words/title", "queue-song"),
+    ("body/panel/inside/body/now/song/words/artist", "queue-artist"), ("body/panel/inside/body/next_area/next/*/row", "queue-row"),
+    ("body/panel/inside/body/next_area/next/*/row/song/cover/art", "queue-cover cover"),
+    ("body/panel/inside/body/next_area/next/*/row/song/words/title", "queue-song"),
+    ("body/panel/inside/body/next_area/next/*/row/song/words/artist", "queue-artist"), ("player", "player-bar"), ("player/now", "now-playing"),
+    ("player/now/song/cover/art", "now-cover cover"), ("player/now/song/*/title", "now-title"), ("player/now/song/*/artist", "now-artist"),
+    ("player/now/heart/like", "like-button icon-button"), ("player/middle/controls", "controls"), ("player/middle/controls/toggle", "play-pause"),
+    ("player/middle/controls/shuffle", "shuffle-button icon-button"), ("player/middle/controls/previous", "previous-button icon-button"),
+    ("player/middle/controls/next", "next-button icon-button"), ("player/middle/controls/repeat", "repeat-button icon-button"),
+    ("player/middle/progress/seek/track", "progress"), ("player/middle/progress/at", "clock"), ("player/middle/progress/total", "clock"),
+    ("player/right/lyrics", "lyrics-button icon-button"), ("player/right/queue", "queue-button icon-button"),
+    ("player/right/devices", "devices-button icon-button"), ("player/right/volume", "volume"), ("player/right/volume/mute", "volume-button icon-button"),
+    ("player/right/volume/level/track", "volume-bar"), ("menu/window/*/*", "menu"), ("menu/window/*/*/choices/items/*/side/choice", "menu-row"),
+    ("menu/window/*/*/choices/items/*/side/choice/t", "menu-text"), ("menu/window/*/*/choices/items/*/side/choice/pair/t", "menu-text"),
+    ("new_playlist/dim/middle/panel", "dialog"), ("new_playlist/dim/middle/panel/title", "dialog-title"),
+    ("new_playlist/dim/middle/panel/buttons/go", "dialog-button"), ("rename/dim/middle/panel", "dialog"), ("rename/dim/middle/panel/title", "dialog-title"),
+    ("rename/dim/middle/panel/buttons/go", "dialog-button"), ("delete_playlist/dim/middle/panel", "dialog"),
+    ("delete_playlist/dim/middle/panel/title", "dialog-title"), ("delete_playlist/dim/middle/panel/what", "dialog-text"),
+    ("delete_playlist/dim/middle/panel/buttons/go", "dialog-button"), ("clear_cache/dim/middle/panel", "dialog"),
+    ("clear_cache/dim/middle/panel/title", "dialog-title"), ("clear_cache/dim/middle/panel/what", "dialog-text"),
+    ("clear_cache/dim/middle/panel/buttons/go", "dialog-button"), ("sign_out/dim/middle/panel", "dialog"), ("sign_out/dim/middle/panel/title", "dialog-title"),
+    ("sign_out/dim/middle/panel/what", "dialog-text"), ("sign_out/dim/middle/panel/buttons/go", "dialog-button"),
 ]
 
 /// A key that a part can have in it, and which part that is.
@@ -73,6 +130,11 @@ enum SkinChange {
     /// Lies free over its part instead of in its line, so far from a side of it: left, top, right or bottom.
     Free
     From(u64, f32)
+    /// Where it is in the row or column it is in, for the few that can move.
+    Order(f32)
+    /// The least or the most of its width or height.
+    Least { wide: bool, to: f32 }
+    Most { wide: bool, to: f32 }
     Gone
     Says(str)
 }
@@ -99,6 +161,9 @@ fn ThemePicture.next_in(p: ThemePicture, now: u64) -> Option<u64> {
     .Some(p.ends[p.frame(now)] - now % p.ends[n - 1])
 }
 
+/// Where the letters of a theme's fonts go, after the window's own.
+pub const THEME_FACE: u8 = INTER + 8
+
 /// The weight of the person's own rules over any theme's.
 const OWN_WEIGHT: u64 = 1_000
 
@@ -115,6 +180,8 @@ pub struct Skin {
     cuts: Vec<SkinRule> = []
     spots: Vec<SkinSpot> = []
     names: Vec<str> = []
+    /// The fonts it brings, in the order of their faces.
+    pub fonts: Vec<sanguine.css.Letters> = []
 }
 
 /// Its variables, in the order they were set.
@@ -286,38 +353,34 @@ fn gradient(value: str) -> Option<ui.Gradient> {
     }
 }
 
-/// The words between quotation marks of either kind.
-fn unquoted(value: str) -> Option<str> {
-    let n = value.len()
-    if n >= 2 && (value.byte(0) == '"' || value.byte(0) == '\'') && value.byte(n - 1) == value.byte(0) { .Some(value[1..n - 1].clone()) } else { .None }
-}
+const PICTURES: [str; 4] = ["png", "jpg", "jpeg", "gif"]
 
-/// The name of a picture beside the theme's file. One can't lead out of its folder or to the web.
-fn picture_name(value: str) -> Option<str> {
-    let inner = sanguine.css.inside_of(value, "url") ?? { return .None }
-    let name = unquoted(inner) ?? inner
-    let plain = if name.starts_with("./") { name[2..].clone() } else { name }
-    let low = std.text.lower(plain)
-    if plain == "" || plain.starts_with(".") || plain.contains("/") || plain.contains("\\") || plain.contains(":") || !(low.ends_with(".png") || low.ends_with(".gif") || low.ends_with(".jpg") || low.ends_with(".jpeg")) { .None } else { .Some(plain) }
-}
+/// As faint as a part gets. At nothing at all it would be gone for the keyboard and for screen readers, too.
+const FAINTEST: f32 = 0.004
 
 const NO_SUCH: str = "isn’t something that can be changed here."
 
 fn only(move c: SkinChange) -> Result<Vec<SkinChange>, str> { let all: Vec<SkinChange> = []; all.push(move c); .Ok(all) }
 
 /// What `name: value` changes. In words what is wrong, otherwise.
-fn changes_of(name: str, value: str, state: SkinState, own: bool = false) -> Result<Vec<SkinChange>, str> {
+fn changes_of(name: str, value: str, state: SkinState, own: bool = false, fonts: Vec<sanguine.css.Letters> = []) -> Result<Vec<SkinChange>, str> {
     let bad: Result<Vec<SkinChange>, str> = .Err("“${sanguine.css.quoted(value)}” isn’t a value for “$name”.")
     if state != .Rest && !(name == "background" || name == "background-color" || name == "color" || name == "border-color" || name == "opacity") { return .Err("“$name” can’t change under the pointer. Only colors and opacity can.") }
     match name {
         "background" | "background-color" | "background-image" => {
             if value == "none" { return only(.Ground(ui.Color.clear())) }
-            if value.starts_with("url") { return if state != .Rest { bad } else if picture_name(value) is .Some(file) { only(.Picture(if own { "own/$file" } else { file })) } else { .Err("A picture has to be a PNG, JPEG or GIF beside the theme’s file.") } }
+            if value.starts_with("url") { return if state != .Rest { bad } else if sanguine.css.file_name(value, PICTURES) is .Some(file) { only(.Picture(if own { "own/$file" } else { file })) } else { .Err("A picture has to be a PNG, JPEG or GIF beside the theme’s file.") } }
             if value.starts_with("linear-gradient") { return if state == .Rest && gradient(value) is .Some(g) { only(.Fade(g)) } else { bad } }
             if sanguine.css.color(value) is .Some(c) { only(.Ground(c)) } else { bad }
         }
         "background-size" => match value { "cover" => only(.Fit(.Cover)), "contain" => only(.Fit(.Whole)), "100% 100%" => only(.Fit(.Stretch)), _ => bad }
-        "font-family" => match value { "monospace" => only(.Face(ui.FACE_MONO)), "system-ui" | "sans-serif" => only(.Face(ui.FACE_REGULAR)), "Inter" | "\"Inter\"" => only(.Face(INTER)), _ => bad }
+        "font-family" => match value { "monospace" => only(.Face(ui.FACE_MONO)), "system-ui" | "sans-serif" => only(.Face(ui.FACE_REGULAR)), "Inter" | "\"Inter\"" => only(.Face(INTER)), _ => {
+            let name = sanguine.css.unquoted(value) ?? value
+            if fonts.find_index({ f => f.name == name }) is .Some(i) { only(.Face(THEME_FACE + i.to_u8())) } else { bad }
+        } }
+        "order" => if sanguine.css.number_with(value, "") is .Some(n) { only(.Order(n)) } else { bad }
+        "min-width" | "min-height" => if sanguine.css.length(value) is .Some(n) { only(.Least { wide: name == "min-width", to: std.f32.clamp(n, 0.0, 2_000.0) }) } else { bad }
+        "max-width" | "max-height" => if sanguine.css.length(value) is .Some(n) { only(.Most { wide: name == "max-width", to: std.f32.clamp(n, 1.0, 2_000.0) }) } else { bad }
         "position" => match value { "absolute" => only(.Free), "static" | "relative" => .Ok([]), _ => bad }
         "left" | "top" | "right" | "bottom" => {
             let side: u64 = match name { "left" => 0, "top" => 1, "right" => 2, _ => 3 }
@@ -344,12 +407,12 @@ fn changes_of(name: str, value: str, state: SkinState, own: bool = false) -> Res
         "gap" => if sanguine.css.length(value) is .Some(n) { only(.Gap(std.f32.clamp(n, 0.0, 400.0))) } else { bad }
         "width" => if sanguine.css.length(value) is .Some(n) { only(.Wide(std.f32.clamp(n, 0.0, 2_000.0))) } else { bad }
         "height" => if sanguine.css.length(value) is .Some(n) { only(.High(std.f32.clamp(n, 0.0, 2_000.0))) } else { bad }
-        "opacity" => if sanguine.css.share(value) is .Some(n) { only(.See(n)) } else { bad }
+        "opacity" => if sanguine.css.share(value) is .Some(n) { only(.See(std.f32.max(n, FAINTEST))) } else { bad }
         "font-size" => if sanguine.css.length(value) is .Some(n) { only(.Letters(std.f32.clamp(n, 6.0, 48.0))) } else { bad }
         "font-weight" => match value { "400" | "normal" => only(.Weight(0)), "500" => only(.Weight(1)), "600" | "700" | "bold" => only(.Weight(2)), _ => bad }
         "text-align" => match value { "left" => only(.Side(.Left)), "center" => only(.Side(.Center)), "right" => only(.Side(.Right)), _ => bad }
         "display" => if value == "none" { only(.Gone) } else { bad }
-        "content" => if unquoted(value) is .Some(words) && words.len() <= 200 { only(.Says(words)) } else { bad }
+        "content" => if sanguine.css.unquoted(value) is .Some(words) && words.len() <= 200 { only(.Says(words)) } else { bad }
         "box-shadow" => {
             if value == "none" { return only(.Shadow { down: 0.0, blur: 0.0, alpha: 0.0 }) }
             let n = sanguine.css.parts_at(value, ' ')
@@ -382,9 +445,12 @@ pub fn Skin.from_sheet(sheet: sanguine.css.Sheet, dark: bool) -> Skin {
     // What it names itself counts over what was worked out.
     for name in COLOR_NAMES { if set.contains(name) && sanguine.css.color(vars.fill(vars.all.get_cloned("--$name") ?? "", 0) ?? "") is .Some(to) { let _ = put_color(mut c, name, to) } }
     select_shades(mut c)
-    let skin = Skin { colors: if set.len() == 0 { plain } else { c }, problems: [], spots, names }
+    let skin = Skin { colors: if set.len() == 0 { plain } else { c }, problems: [], spots, names, fonts: sheet.fonts.clone() }
     if vars.all.get_view("--radius") is .Some(v) { if sanguine.css.length(v) is .Some(n) { skin.round = std.f32.clamp(n, 0.0, 40.0) / 9.0 } else { told.wrong(line_of(now, "--radius"), "“${sanguine.css.quoted(v)}” isn’t a length.") } }
-    if vars.all.get_view("--font") is .Some(v) { match v { "monospace" => skin.face = .Some(ui.FACE_MONO), "system-ui" => skin.face = .Some(ui.FACE_REGULAR), _ => told.wrong(line_of(now, "--font"), "“${sanguine.css.quoted(v)}” isn’t a font. Use monospace or system-ui.") } }
+    if vars.all.get_view("--font") is .Some(v) { match v { "monospace" => skin.face = .Some(ui.FACE_MONO), "system-ui" => skin.face = .Some(ui.FACE_REGULAR), _ => {
+        let name = sanguine.css.unquoted(v) ?? v.clone()
+        if sheet.fonts.find_index({ f => f.name == name }) is .Some(i) { skin.face = .Some(THEME_FACE + i.to_u8()) } else { told.wrong(line_of(now, "--font"), "“${sanguine.css.quoted(v)}” isn’t a font. Use monospace or system-ui.") }
+    } } }
 
     for r in now {
         if r.selector == ":root" { continue }
@@ -393,7 +459,7 @@ pub fn Skin.from_sheet(sheet: sanguine.css.Sheet, dark: bool) -> Skin {
             for x in r.sets {
                 if x.name.starts_with("--") { told.wrong(x.line, "Variables can only be set on :root.", r.own); continue }
                 let value = vars.fill(x.value, 0) ?? { told.wrong(x.line, "“${sanguine.css.quoted(x.value)}” has a variable that isn’t set.", r.own); continue }
-                match changes_of(x.name, value, cut.state, r.own) { .Ok(some) => { for c in move some { cut.changes.push(move c) } }, .Err(why) => told.wrong(x.line, why, r.own) }
+                match changes_of(x.name, value, cut.state, r.own, sheet.fonts) { .Ok(some) => { for c in move some { cut.changes.push(move c) } }, .Err(why) => told.wrong(x.line, why, r.own) }
             }
             if r.own { cut.weight += OWN_WEIGHT }
             if cut.changes.len() > 0 { skin.cuts.push(move cut) }
@@ -466,23 +532,85 @@ pub fn App.theme_moves_in(s: App, now: u64) -> Option<u64> {
 
 /// What a theme puts into the part called `name`, before or after all else in it. The part is a row or a column.
 fn adds(mut v: ui.View<Msg>, s: App, k: Look, name: str, after: bool) {
-    let .Some(skin) = s.skin else { return }
-    let bit = place_of(skin.names, name) ?? { return }
-    let (found, words) = (false, "")
+    let .Some(a) = s.addition(".$name", after) else { return }
+    if !a.free { put_addition(mut v, k, a, after) }
+}
+
+/// Something a theme puts into a part: its words, or none for a picture or a shape, whether it lies free over the part, and
+/// how far it is from its left, top, right and bottom.
+struct Addition { words: str, free: bool = false, from: [Option<f32>; 4], wide: f32 = 0.0, high: f32 = 0.0, letters: f32 = 14.0 }
+
+fn App.addition(s: App, name: str, after: bool) -> Option<Addition> {
+    let .Some(skin) = s.skin else { return .None }
+    let bit = place_of(skin.names, name[1..].clone()) ?? { return .None }
+    let (found, a) = (false, Addition { words: "", from: [.None, .None, .None, .None] })
     for cut in skin.cuts {
         if cut.added != (if after { SkinPlace.After } else { SkinPlace.Before }) || cut.links[cut.links.len() - 1].names[bit / 64] & (1u64 << (bit % 64)) == 0 { continue }
-        for c in cut.changes { if c is .Says(w) { found = true; words = w.clone() } }
+        for c in cut.changes {
+            match c {
+                .Says(w) => { found = true; a.words = w.clone() }
+                .Free => a.free = true
+                .From(side, n) => a.from[side] = .Some(n)
+                .Wide(n) => a.wide = n
+                .High(n) => a.high = n
+                .Letters(n) => a.letters = n
+                _ => ()
+            }
+        }
     }
-    if !found { return }
+    if found { .Some(move a) } else { .None }
+}
+
+fn put_addition(mut v: ui.View<Msg>, k: Look, a: Addition, after: bool) {
     let key = if after { "::after" } else { "::before" }
-    if words == "" { v.rect(key, ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 } }) } else { v.text(key, words, k.quiet) }
+    if a.words == "" { v.rect(key, ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 } }) } else { v.text(key, a.words, k.quiet) }
     // It says nothing to a screen reader, as it is only for the looks.
     v.decorative()
 }
 
+/// The additions that lie free over their parts, where those were in the last frame.
+fn floating(mut v: ui.View<Msg>, s: App, k: Look) {
+    if s.skin is .None || s.part_spots.len() == 0 { return }
+    v.stack("floats", ui.Box { h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        for name in HOLDERS {
+            let .Some(r) = s.part_spots.lookup(name) else { continue }
+            for after in [false, true] {
+                let .Some(a) = s.addition(name, after) else { continue }
+                if !a.free { continue }
+                let wide = if a.wide > 0.0 { a.wide } else { std.f32.ceil(v.measure_text(a.words, ui.Font.sized(a.letters, ui.FACE_REGULAR))) }
+                let high = if a.high > 0.0 { a.high } else { std.f32.ceil(a.letters * 1.35) }
+                let x = if a.from[0] is .Some(n) { r.x + n } else if a.from[2] is .Some(n) { r.x + r.w - wide - n } else { r.x }
+                let y = if a.from[1] is .Some(n) { r.y + n } else if a.from[3] is .Some(n) { r.y + r.h - high - n } else { r.y }
+                v.row(name, ui.Box { pad: ui.Insets { left: std.f32.max(std.f32.round(x), 0.0), top: std.f32.max(std.f32.round(y), 0.0), right: 0.0, bottom: 0.0 } }) { mut v => put_addition(mut v, k, a, after) }
+            }
+        }
+    }
+}
+
+/// Whether anything lies free over a part, for the window to look up where the parts are.
+pub fn Skin.floats(k: Skin) -> bool { for cut in k.cuts { for c in cut.changes { if c is .Free { return true } } }; false }
+
+/// The part called `name`, one of `HOLDERS`.
+pub fn holder_id(name: str) -> ui.Id {
+    let root = ui.key("root")
+    match name { ".sidebar" => root.child("body").child("side"), ".page" => root.child("body").child("page"), ".title-bar" => root.child("title"), ".player-bar" => root.child("player"), ".queue" => root.child("body").child("panel").child("inside"), ".page-header" => root.child("body").child("page").child("header"), _ => root }
+}
+
+/// Where a theme puts the part called `name` among those beside it: before them under 0, after them over it.
+fn App.order_of(s: App, name: str) -> f32 {
+    let .Some(skin) = s.skin else { return 0.0 }
+    let bit = place_of(skin.names, name) ?? { return 0.0 }
+    let out: f32 = 0.0
+    for cut in skin.cuts { if cut.added == .No && cut.links.len() == 1 && cut.links[0].names[bit / 64] & (1u64 << (bit % 64)) != 0 { for c in cut.changes { if c is .Order(n) { out = n } } } }
+    out
+}
+
+/// The bits of the names that the part called `name` has.
+fn names_of(spots: Vec<SkinSpot>, name: str) -> [u64; 2] { for p in spots { if p.own == name { return p.names } }; [0, 0] }
+
 /// What is known of a node of the frame while a theme is laid over it.
 @derive(Copy)
-struct Dressed { spot: Option<u64> = .None, names: [u64; 2] = [0, 0], playing: bool = false, added: SkinPlace = .No, kept: bool = false, ink: Option<ui.Color> = .None, draws: bool = false }
+struct Dressed { spot: Option<u64> = .None, names: [u64; 2] = [0, 0], playing: bool = false, added: SkinPlace = .No, kept: bool = false, ink: Option<ui.Color> = .None, draws: bool = false, floats: bool = false, ghost: bool = false }
 
 /// The parts whose icon takes the colour they are given.
 const DRAWS: [str; 3] = ["icon-button", "play-pause", "play-button"]
@@ -499,8 +627,19 @@ fn known_parts(decl: ui.engine.Decl, spots: Vec<SkinSpot>) -> Vec<Dressed> {
         let over = all[up.to_u64()]
         let (id, from) = (decl.id[i], decl.id[up.to_u64()])
         // What has to stay readable whatever a theme does.
-        if over.kept || up == 0u32 && (id == from.child("settings") || id == from.child("login") || id == from.child("toasts") || id == from.child("inspector")) { all.push(Dressed { kept: true }); continue }
+        if over.kept || up == 0u32 && (id == from.child("settings") || id == from.child("login") || id == from.child("toasts") || id == from.child("inspector") || id == from.child("over_theme") || id == from.child("remove_theme")) { all.push(Dressed { kept: true }); continue }
+        // What lies free over a part is drawn apart from it, and named after it.
+        if over.floats {
+            let g = Dressed { ghost: true }
+            for name in HOLDERS { if from.child(name) == id { g.names = names_of(spots, name) } }
+            all.push(g)
+            continue
+        }
+        if up == 0u32 && id == from.child("floats") { all.push(Dressed { floats: true }); continue }
         let d = Dressed {}
+        if over.ghost {
+            if from.child("::before") == id { d = Dressed { names: over.names, added: .Before } } else if from.child("::after") == id { d = Dressed { names: over.names, added: .After } }
+        }
         if over.spot is .Some(at) {
             let any: Option<u64> = .None
             for w in spots[at].ways { if w.key == "*" { any = .Some(w.to) } else if from.child(w.key) == id { d.spot = .Some(w.to) } }
@@ -534,7 +673,7 @@ fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
     }
     for i in 0..n {
         let d = all[i]
-        if d.kept { continue }
+        if d.kept || d.ghost || d.floats { continue }
         let had = v.decl.style_of(i)
         let st = had
         if skin.round != 1.0 {
@@ -638,12 +777,14 @@ fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: Sk
         }
         .Face(face) => {
             let heavy = if st.font.face >= INTER { st.font.face - INTER } else { 0 }
-            st.font.face = if face == INTER { INTER + heavy } else if face == ui.FACE_REGULAR { [ui.FACE_REGULAR, ui.FACE_MEDIUM, ui.FACE_SEMIBOLD][std.num.min(heavy, 2).to_u64()] } else { face }
+            st.font.face = if face == INTER { INTER + std.num.min(heavy, 2) } else if face == ui.FACE_REGULAR { [ui.FACE_REGULAR, ui.FACE_MEDIUM, ui.FACE_SEMIBOLD][std.num.min(heavy, 2).to_u64()] } else { face }
             // These letters are wider than the ones its room was measured for.
             if face == ui.FACE_MONO { if v.decl.w[i] is .Fixed { pt } { v.decl.w[i] = .Fixed { pt: std.f32.ceil(pt * 1.15) } } }
             v.decl.font[i] = st.font
         }
-        .Fit(_) | .Free | .From(_, _) | .Says(_) => ()
+        .Least { wide, to } => if wide { v.decl.min_w[i] = to } else { v.decl.min_h[i] = to }
+        .Most { wide, to } => if wide { v.decl.max_w[i] = to } else { v.decl.max_h[i] = to }
+        .Order(_) | .Fit(_) | .Free | .From(_, _) | .Says(_) => ()
     }
 }
 
@@ -678,7 +819,7 @@ pub fn part_around(scene: ui.Scene<Msg>, it: Inspected) -> Option<Inspected> {
     .None
 }
 
-fn Dressed.named(d: Dressed) -> bool { !d.kept && d.added == .No && d.names[0] | d.names[1] != 0 }
+fn Dressed.named(d: Dressed) -> bool { !d.kept && !d.ghost && d.added == .No && d.names[0] | d.names[1] != 0 }
 
 /// The closest node around `i` that has a name.
 fn part_over(decl: ui.engine.Decl, all: Vec<Dressed>, i: u64) -> Option<u64> {

@@ -20,7 +20,10 @@
 .sidebar::before { content: "> LIBRARY_"; color: var(--primary); }
 .library-heading { color: transparent; }
 .page-light { display: none; }
-.icon-button, .play-pause, .play-button { border-radius: 0; }
+.icon-button, .play-pause, .play-button, .chip, .tile-play, .card { border-radius: 0; }
+.tile:hover { background: #0c3a1e; }
+.section-heading { color: var(--primary); }
+.lyrics-line { border-radius: 0; }
 .playlist-row { border: 1px solid #0f3a20; }
 .playlist-row:hover { background: #0c3a1e; border-color: var(--primary); }
 .song-row.playing { background: #2b2500; }

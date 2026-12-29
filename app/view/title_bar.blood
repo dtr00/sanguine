@@ -53,6 +53,7 @@ fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
     let buttons = title_buttons(s)
     let bare = part == .Controls
     v.row("title", ui.Box { h: .Fixed { pt: TITLE_H }, gap, align: .Center, pad: ui.Insets { left: start, top: if s.frame.lights { LIGHTS_DOWN } else { 0.0 }, right: edge, bottom: 0.0 } }) { mut v =>
+        if !bare { adds(mut v, s, k, "title-bar", false) }
         if bare { hole(mut v, "side") } else {
             let shows = s.side_glyph(v.width())
             let open = turned(mut v, s, "side_open", shows == .SidebarOpen)

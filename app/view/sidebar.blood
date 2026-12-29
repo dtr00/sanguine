@@ -18,7 +18,7 @@ fn sidebar(mut v: ui.View<Msg>, s: App, k: Look) {
     // The parts keep the width they have when it is open, and are cut off by what holds them.
     let full = room - 2.0 * SIDE_EDGE
     // It would lie over a dialog, a menu and the inspector, and take the pointer from them.
-    if !s.has_dialog() && !s.menu.open && !s.inspector.open { seam(mut v, s, k, width) }
+    if !s.has_dialog() && !s.menu.open && !s.inspector.open && !s.library_right() { seam(mut v, s, k, width) }
     v.col("side", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: SIDE_PART_GAP, pad: ui.Insets { left: SIDE_EDGE, top: SIDE_TOP, right: SIDE_EDGE, bottom: SIDE_END } }) { mut v =>
         adds(mut v, s, k, "sidebar", false)
         let rows = side_rows(mut v, s, k, open)

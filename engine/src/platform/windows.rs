@@ -61,6 +61,15 @@ pub fn browser(url: &str) -> tokio::process::Command {
     command
 }
 
+/// "Animation effects" under Accessibility, turned off.
+pub async fn less_motion() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+    let mut on = windows::core::BOOL(1);
+    // SAFETY: Windows writes one BOOL to the place it is given.
+    let asked = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    asked.is_ok() && !on.as_bool()
+}
+
 /// The command that opens `file` in the editor every Windows has. What opens CSS is often the browser.
 pub async fn editor(file: &Path) -> tokio::process::Command {
     let mut command = super::quiet("notepad.exe");

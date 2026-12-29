@@ -230,6 +230,12 @@ pub async fn edit_text(file: &Path) -> bool {
     }
 }
 
+/// Whether the person has asked their desktop for less motion. Where it doesn't say, they haven't.
+pub async fn less_motion() -> bool {
+    let asked = tokio::time::timeout(std::time::Duration::from_secs(3), os::less_motion());
+    asked.await.unwrap_or(false)
+}
+
 /// Stops a running player. Where a program can be asked, it gets a moment to save what it wants to
 /// first; Windows has no such way for one without a window.
 pub async fn stop(child: &mut tokio::process::Child) {

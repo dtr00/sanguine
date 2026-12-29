@@ -130,16 +130,26 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         // Over the dialogs, for the icons in them.
         link_tip(mut v, s, k)
         notes_card(mut v, s, k)
+        floating(mut v, s, k)
+        adds(mut v, s, k, "window", false)
+        // A theme can have the player bar at the top and the library on the right.
+        let (high, right) = (s.order_of("player-bar") < 0.0, s.library_right())
         title_bar(mut v, s, k, if asking { .Behind } else { .Whole })
-        v.row("body", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: 0.0, right: EDGE, bottom: 0.0 } }) { mut v =>
-            sidebar(mut v, s, k)
+        if high { player_bar(mut v, s, k) }
+        v.row("body", ui.Box { h: .Fill, pad: ui.Insets { left: if right { EDGE } else { 0.0 }, top: 0.0, right: if right { 0.0 } else { EDGE }, bottom: if high { EDGE } else { 0.0 } } }) { mut v =>
+            if !right { sidebar(mut v, s, k) }
             page(mut v, s, k)
             side_panel(mut v, s, k)
+            if right { sidebar(mut v, s, k) }
         }
-        player_bar(mut v, s, k)
+        if !high { player_bar(mut v, s, k) }
+        adds(mut v, s, k, "window", true)
     }
     dress(mut v, s, k.strong_on)
 }
+
+/// Whether a theme has the library on the right. Its edge can't be dragged there.
+fn App.library_right(s: App) -> bool { s.order_of("sidebar") > 0.0 }
 
 /// The keys that turn themes off, in any state the window is in, and those of the inspector.
 fn theme_keys(mut v: ui.View<Msg>, s: App) {

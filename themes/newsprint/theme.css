@@ -30,6 +30,7 @@
 .page-title { font-size: 30px; }
 .cover { border-radius: 0; }
 .icon-button, .play-pause { border-radius: 0; }
-.play-button { border-radius: 0; }
+.play-button, .chip, .tile-play { border-radius: 0; }
+.section-heading { color: var(--primary); }
 .song-row.playing { background: color-mix(in srgb, var(--primary) 12%, var(--background)); }
 .song-header-bar { background: transparent; }

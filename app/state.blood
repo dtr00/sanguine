@@ -510,6 +510,8 @@ pub struct App {
     pub skin: Option<Skin> = .None
     /// The pictures of what is worn that are here, by the names `Skin.wants` has.
     pub theme_pictures: Map<str, ThemePicture> = Map.new()
+    /// Where the parts are that something lies free over.
+    pub part_spots: Map<str, ui.Rect> = Map.new()
     /// The themes there are and one's own changes, and what is being changed by pointing at it.
     pub themes: Themes = Themes {}
     pub inspector: Inspector = Inspector {}

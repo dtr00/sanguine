@@ -114,7 +114,7 @@ fn App.added_to(s: App, it: Inspected) -> Vec<(str, str)> {
     if s.inspector.hovering { return out }
     for end in ["::before", "::after"] {
         let words = sanguine.css.value_of(s.themes.mine, "${it.name}$end", .Always, "content") ?? { continue }
-        out.push((end.clone(), if (unquoted(words) ?? "") == "" { "Added picture" } else { "Added ${unquoted(words) ?? ""}" }))
+        out.push((end.clone(), if (sanguine.css.unquoted(words) ?? "") == "" { "Added picture" } else { "Added ${sanguine.css.unquoted(words) ?? ""}" }))
     }
     out
 }

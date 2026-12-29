@@ -916,6 +916,9 @@ pub enum Tell {
         version: String,
         offset: i32,
         look: &'static str,
+        /// Whether the desktop asks for less motion, for the moving pictures of themes.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        calm: bool,
         at_login: &'static str,
         notifies: bool,
         updates: bool,

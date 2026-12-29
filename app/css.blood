@@ -19,8 +19,13 @@ pub enum When { Always, Dark, Light, Never }
 @derive(Eq, Show)
 pub struct Rule { pub line: u64, pub selector: str, pub when: When, pub sets: Vec<Setting>, pub own: bool = false, pub from: u64 = 0, pub to: u64 = 0, pub opens: u64 = 0, pub closes: u64 = 0 }
 
+/// A font from the folder: what the CSS calls it, and its file.
+@derive(Eq, Show)
+pub struct Letters { pub name: str, pub file: str, pub own: bool = false }
+
 pub struct Sheet {
     pub rules: Vec<Rule> = []
+    pub fonts: Vec<Letters> = []
     pub problems: Vec<Problem> = []
 }
 
@@ -29,6 +34,7 @@ pub const MOST_BYTES: u64 = 262_144
 pub const MOST_RULES: u64 = 1_000
 pub const MOST_SETTINGS: u64 = 8_000
 pub const MOST_PROBLEMS: u64 = 50
+pub const MOST_FONTS: u64 = 4
 /// The most of what was written that is said again in a problem.
 const MOST_QUOTED: u64 = 40
 
@@ -38,6 +44,7 @@ pub fn Sheet.wrong(mut s: Sheet, line: u64, move words: str, own: bool = false) 
 pub fn Sheet.with_own(move s: Sheet, own: Sheet) -> Sheet {
     let all = move s
     for r in own.rules { let one = r.clone(); one.own = true; all.rules.push(one) }
+    for f in own.fonts { all.fonts.push(Letters { own: true, ..f.clone() }) }
     for p in own.problems { all.problems.push(Problem { own: true, ..p.clone() }) }
     all
 }
@@ -148,6 +155,15 @@ pub fn read(text: str) -> Sheet {
             if when is .Never { sheet.wrong(line, "Only prefers-color-scheme: dark or light can be asked for with @media.") }
             continue
         }
+        if head == "@font-face" {
+            p.step(b)
+            let (name, file) = ("", "")
+            for x in read_settings(mut sheet, mut p, b) {
+                if x.name == "font-family" { name = unquoted(x.value) ?? x.value.clone() } else if x.name == "src" { file = file_name(x.value, ["ttf", "otf"]) ?? "" }
+            }
+            if name == "" || file == "" { sheet.wrong(line, "A font needs a font-family and a src with a TTF or OTF beside the theme’s file.") } else if sheet.fonts.len() == MOST_FONTS { sheet.wrong(line, "A theme can have $MOST_FONTS fonts, so this one isn’t used.") } else { sheet.fonts.push(Letters { name, file }) }
+            continue
+        }
         if head.starts_with("@") {
             sheet.wrong(line, "“${quoted(head)}” isn’t known here.")
             p.skip_block(b)
@@ -238,10 +254,34 @@ pub fn share(text: str) -> Option<f32> {
     if number_with(text, "") is .Some(n) { .Some(ui.clamp01(n)) } else { .None }
 }
 
-const NAMED: [(str, u32); 22] = [
-    ("black", 0x000000), ("white", 0xffffff), ("red", 0xff0000), ("green", 0x008000), ("blue", 0x0000ff), ("yellow", 0xffff00), ("orange", 0xffa500), ("purple", 0x800080),
-    ("pink", 0xffc0cb), ("gray", 0x808080), ("grey", 0x808080), ("silver", 0xc0c0c0), ("gold", 0xffd700), ("cyan", 0x00ffff), ("magenta", 0xff00ff), ("teal", 0x008080),
-    ("navy", 0x000080), ("maroon", 0x800000), ("lime", 0x00ff00), ("indigo", 0x4b0082), ("crimson", 0xdc143c), ("tomato", 0xff6347),
+const NAMED: [(str, u32); 148] = [
+    ("aliceblue", 0xf0f8ff), ("antiquewhite", 0xfaebd7), ("aqua", 0x00ffff), ("aquamarine", 0x7fffd4), ("azure", 0xf0ffff), ("beige", 0xf5f5dc),
+    ("bisque", 0xffe4c4), ("black", 0x000000), ("blanchedalmond", 0xffebcd), ("blue", 0x0000ff), ("blueviolet", 0x8a2be2), ("brown", 0xa52a2a),
+    ("burlywood", 0xdeb887), ("cadetblue", 0x5f9ea0), ("chartreuse", 0x7fff00), ("chocolate", 0xd2691e), ("coral", 0xff7f50), ("cornflowerblue", 0x6495ed),
+    ("cornsilk", 0xfff8dc), ("crimson", 0xdc143c), ("cyan", 0x00ffff), ("darkblue", 0x00008b), ("darkcyan", 0x008b8b), ("darkgoldenrod", 0xb8860b),
+    ("darkgray", 0xa9a9a9), ("darkgreen", 0x006400), ("darkgrey", 0xa9a9a9), ("darkkhaki", 0xbdb76b), ("darkmagenta", 0x8b008b), ("darkolivegreen", 0x556b2f),
+    ("darkorange", 0xff8c00), ("darkorchid", 0x9932cc), ("darkred", 0x8b0000), ("darksalmon", 0xe9967a), ("darkseagreen", 0x8fbc8f),
+    ("darkslateblue", 0x483d8b), ("darkslategray", 0x2f4f4f), ("darkslategrey", 0x2f4f4f), ("darkturquoise", 0x00ced1), ("darkviolet", 0x9400d3),
+    ("deeppink", 0xff1493), ("deepskyblue", 0x00bfff), ("dimgray", 0x696969), ("dimgrey", 0x696969), ("dodgerblue", 0x1e90ff), ("firebrick", 0xb22222),
+    ("floralwhite", 0xfffaf0), ("forestgreen", 0x228b22), ("fuchsia", 0xff00ff), ("gainsboro", 0xdcdcdc), ("ghostwhite", 0xf8f8ff), ("gold", 0xffd700),
+    ("goldenrod", 0xdaa520), ("gray", 0x808080), ("green", 0x008000), ("greenyellow", 0xadff2f), ("grey", 0x808080), ("honeydew", 0xf0fff0),
+    ("hotpink", 0xff69b4), ("indianred", 0xcd5c5c), ("indigo", 0x4b0082), ("ivory", 0xfffff0), ("khaki", 0xf0e68c), ("lavender", 0xe6e6fa),
+    ("lavenderblush", 0xfff0f5), ("lawngreen", 0x7cfc00), ("lemonchiffon", 0xfffacd), ("lightblue", 0xadd8e6), ("lightcoral", 0xf08080),
+    ("lightcyan", 0xe0ffff), ("lightgoldenrodyellow", 0xfafad2), ("lightgray", 0xd3d3d3), ("lightgreen", 0x90ee90), ("lightgrey", 0xd3d3d3),
+    ("lightpink", 0xffb6c1), ("lightsalmon", 0xffa07a), ("lightseagreen", 0x20b2aa), ("lightskyblue", 0x87cefa), ("lightslategray", 0x778899),
+    ("lightslategrey", 0x778899), ("lightsteelblue", 0xb0c4de), ("lightyellow", 0xffffe0), ("lime", 0x00ff00), ("limegreen", 0x32cd32), ("linen", 0xfaf0e6),
+    ("magenta", 0xff00ff), ("maroon", 0x800000), ("mediumaquamarine", 0x66cdaa), ("mediumblue", 0x0000cd), ("mediumorchid", 0xba55d3),
+    ("mediumpurple", 0x9370db), ("mediumseagreen", 0x3cb371), ("mediumslateblue", 0x7b68ee), ("mediumspringgreen", 0x00fa9a), ("mediumturquoise", 0x48d1cc),
+    ("mediumvioletred", 0xc71585), ("midnightblue", 0x191970), ("mintcream", 0xf5fffa), ("mistyrose", 0xffe4e1), ("moccasin", 0xffe4b5),
+    ("navajowhite", 0xffdead), ("navy", 0x000080), ("oldlace", 0xfdf5e6), ("olive", 0x808000), ("olivedrab", 0x6b8e23), ("orange", 0xffa500),
+    ("orangered", 0xff4500), ("orchid", 0xda70d6), ("palegoldenrod", 0xeee8aa), ("palegreen", 0x98fb98), ("paleturquoise", 0xafeeee),
+    ("palevioletred", 0xdb7093), ("papayawhip", 0xffefd5), ("peachpuff", 0xffdab9), ("peru", 0xcd853f), ("pink", 0xffc0cb), ("plum", 0xdda0dd),
+    ("powderblue", 0xb0e0e6), ("purple", 0x800080), ("rebeccapurple", 0x663399), ("red", 0xff0000), ("rosybrown", 0xbc8f8f), ("royalblue", 0x4169e1),
+    ("saddlebrown", 0x8b4513), ("salmon", 0xfa8072), ("sandybrown", 0xf4a460), ("seagreen", 0x2e8b57), ("seashell", 0xfff5ee), ("sienna", 0xa0522d),
+    ("silver", 0xc0c0c0), ("skyblue", 0x87ceeb), ("slateblue", 0x6a5acd), ("slategray", 0x708090), ("slategrey", 0x708090), ("snow", 0xfffafa),
+    ("springgreen", 0x00ff7f), ("steelblue", 0x4682b4), ("tan", 0xd2b48c), ("teal", 0x008080), ("thistle", 0xd8bfd8), ("tomato", 0xff6347),
+    ("turquoise", 0x40e0d0), ("violet", 0xee82ee), ("wheat", 0xf5deb3), ("white", 0xffffff), ("whitesmoke", 0xf5f5f5), ("yellow", 0xffff00),
+    ("yellowgreen", 0x9acd32),
 ]
 
 fn hex_digit(c: u8) -> Option<u32> {
@@ -407,3 +447,20 @@ pub fn hex_text(c: ui.Color) -> str {
 
 /// Whether another rule is in the same `@media` as `r`.
 fn shares(rules: Vec<Rule>, r: Rule) -> bool { rules.find_index { o => o.from != r.from && o.from > r.opens && o.to < r.closes } is .Some(_) }
+
+/// The words between quotation marks of either kind.
+pub fn unquoted(value: str) -> Option<str> {
+    let n = value.len()
+    if n >= 2 && (value.byte(0) == '"' || value.byte(0) == '\'') && value.byte(n - 1) == value.byte(0) { .Some(value[1..n - 1].clone()) } else { .None }
+}
+
+/// The name of a file beside the theme's own, of one of the kinds `ends`. One can't lead out of its folder or to the web.
+pub fn file_name(value: str, ends: [str]) -> Option<str> {
+    let inner = inside_of(value, "url") ?? { return .None }
+    let name = unquoted(inner) ?? inner
+    let plain = if name.starts_with("./") { name[2..].clone() } else { name }
+    if plain == "" || plain.starts_with(".") || plain.contains("/") || plain.contains("\\") || plain.contains(":") { return .None }
+    let low = std.text.lower(plain)
+    for end in ends { if low.ends_with(".$end") { return .Some(plain) } }
+    .None
+}

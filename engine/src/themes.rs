@@ -281,7 +281,7 @@ pub async fn show(id: &str) {
     }
     let css = at.join(CSS);
     if !css.exists() {
-        let start = "/* Your changes. Each save shows in Sanguine at once. The names of all parts are on\n   https://github.com/dtr00/sanguine/blob/main/docs/themes.md */\n";
+        let start = "/* Your changes. Each save shows in Sanguine at once. The names of all parts are on\n   https://github.com/dtr00/sanguine/blob/main/themes/README.md */\n";
         if std::fs::create_dir_all(&at).and_then(|()| std::fs::write(&css, start)).is_err() {
             return tell(Tell::Notice { why: "Couldn’t open your changes", fix: "Try again", of: None });
         }

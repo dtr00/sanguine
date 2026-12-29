@@ -61,6 +61,8 @@ pub struct Live {
     /// The folder with the themes, and which of their pictures were asked for.
     themes: str
     asked: Set<str> = Set.new()
+    /// The files of the theme's fonts, in the order of their faces.
+    faces: Vec<str> = []
     /// When the window has stood with a theme long enough to know that it does, on the host’s clock, or 0.
     trusts_at: u64 = 0
     /// Whether the engine knows what is worn.
@@ -188,7 +190,16 @@ fn tend_theme(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>) -
     if listed { l.s.themes.list = sanguine.theme_files.list(l.themes, l.s.dark) }
     l.s.keep_skin()
     if l.trusts_at != 0 && ui.WindowHost.now_ns() > l.trusts_at { trust_theme(mut l) }
+    let floats = false
     if l.s.skin is .Some(k) {
+        floats = k.floats()
+        for i in 0..k.fonts.len() {
+            let f = k.fonts[i]
+            let path = std.path.join(sanguine.theme_files.folder_of(l.themes, if f.own { "" } else { l.s.themes.chosen }), f.file)
+            if i < l.faces.len() && l.faces[i] == path { continue }
+            if i < l.faces.len() { l.faces[i] = path.clone() } else { l.faces.push(path.clone()) }
+            l.r.font(sanguine.THEME_FACE + i.to_u8(), path)
+        }
         for name in k.wants() {
             if l.asked.contains(name) { continue }
             l.asked.insert(name.clone())
@@ -197,8 +208,19 @@ fn tend_theme(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>) -
             let _ = covers.try_send(sanguine.bridge.CoverJob { key: "${sanguine.bridge.THEME_JOB}$name", path })
         }
     }
+    let moved = if floats { find_spots(mut l) } else { let had = l.s.part_spots.len() > 0; if had { l.s.part_spots = Map.new() }; had }
     if l.asked.len() > 0 { forget_theme_pictures(mut l, false) }
-    listed || t != l.s.themes.turn
+    listed || moved || t != l.s.themes.turn
+}
+
+/// Notes where the parts are that something can lie free over. Answers whether one has moved.
+fn find_spots(mut l: Live) -> bool {
+    let now: Map<str, ui.Rect> = Map.new()
+    let _ = l.r.read_window(ui.app.MAIN) { slot => for name in sanguine.HOLDERS { if slot.session.scene.rect_of(sanguine.holder_id(name)) is .Some(r) { now.insert(name.clone(), r) } } }
+    let same = now.len() == l.s.part_spots.len()
+    for name in sanguine.HOLDERS { if now.lookup(name) != l.s.part_spots.lookup(name) { same = false } }
+    if !same { l.s.part_spots = move now }
+    !same
 }
 
 /// Lets go of the pictures that nothing asks for any more, or of `all`.
@@ -452,7 +474,7 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .Settings { kept, waiting, applying, volume_fixed } => { l.s.kept = .Some(kept); l.s.waiting = waiting; l.s.applying = applying; l.s.volume_fixed = volume_fixed }
         .Plays(list) => l.s.set_plays(move list)
         .Theirs(shelves) => l.s.set_theirs(shelves)
-        .Computer { computer, look } => { l.s.on_computer(computer, look); if !l.told_worn { l.told_worn = true; l.s.tell_worn() } }
+        .Computer { computer, look } => { l.s.themes.calm = computer.calm; l.s.on_computer(computer, look); if !l.told_worn { l.told_worn = true; l.s.tell_worn() } }
         .Update { update } => l.s.take_update(move update)
         .UpdateChecked { how } => l.s.checked(how)
         .Leave => l.leaves = true
