@@ -43,7 +43,11 @@ fn sheet_fits(all: f32, most: f32) -> f32 {
 }
 
 /// The room for what a search in them found, under its field.
-fn found_height(h: f32) -> f32 { std.f32.max(settings_size(0.0, h).1 - SHEET_TOP - 2.0 * BUTTON + SHEET_NAME_UP - 3.0 * SHEET_GAP, 1.0) }
+fn found_height(h: f32) -> f32 { std.f32.max(settings_size(0.0, h).1 - SHEET_TOP - 2.0 * BUTTON + SHEET_NAME_UP - 3.0 * SHEET_GAP + (if sheet_low(h) { SHEET_NAME_H + SHEET_GAP } else { 0.0 }), 1.0) }
+
+/// How much the word over that field takes, and whether the window is too low for it: all the pages have to be in sight.
+const SHEET_NAME_H: f32 = BUTTON - SHEET_NAME_UP;
+fn sheet_low(h: f32) -> bool { h < 528.0 }
 
 /// The height of `n` pages under `groups` headings, each but the first `above` under the pages before it.
 fn pages_tall(n: u64, groups: u64, above: f32) -> f32 { n.to_f32() * FOUND_ROW + groups.to_f32() * (GROUP_HEAD + SIDE_GAP) + (groups.to_f32() - 1.0) * (above + SIDE_GAP) - SIDE_GAP }
@@ -82,7 +86,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
 fn settings_side(mut v: ui.View<Msg>, s: App, k: Look, wide: f32) {
     v.col("side", ui.Box { w: .Fixed { pt: wide }, h: .Fill, gap: SHEET_GAP, style: k.sheet_side, pad: ui.Insets { left: SHEET_GAP, top: SHEET_TOP, right: SHEET_GAP, bottom: SHEET_GAP } }) { mut v =>
         // As much room between its letters and the field as over them.
-        v.row("name", ui.Box { h: .Fixed { pt: BUTTON - SHEET_NAME_UP }, pad: ui.Insets.xy(SHEET_IN, 0.0) }) { mut v => v.row("line", ui.Box { h: .Fixed { pt: BUTTON }, align: .Center }) { mut v => v.text("t", "Settings", k.strong) } }
+        if !sheet_low(v.height()) { v.row("name", ui.Box { h: .Fixed { pt: SHEET_NAME_H }, pad: ui.Insets.xy(SHEET_IN, 0.0) }) { mut v => v.row("line", ui.Box { h: .Fixed { pt: BUTTON }, align: .Center }) { mut v => v.text("t", "Settings", k.strong) } } }
         v.stack("find", ui.Box { h: .Fixed { pt: BUTTON } }) { mut v =>
             v.field("search", "Search settings", s.settings_query, ui.FieldSpec { h: .Fill, style: if s.settings_query == "" { k.search_small_empty } else { k.search_small } }) { move text => .FindSetting(text) }
             v.row("glass", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(FIELD_ICON, 0.0) }) { mut v => icon(mut v, "icon", .Search, ICON, k.c.muted_foreground) }
@@ -231,7 +235,7 @@ fn setting(mut v: ui.View<Msg>, s: App, k: Look, one: Setting, roomy: bool) {
             .Coming { list } => if list { pick_bone(mut v, k) } else { switch_bone(mut v, k) }
             .Press { words, does } => word_button(mut v, "press", words, BUTTON, k.outline, does.clone())
             .Length => length_slider(mut v, s, k)
-            .Keys { names } => for i in 0..names.len() { v.row("key $i", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, align: .Center, style: k.key_cap }) { mut v => v.text_box("t", names[i], .Fixed { pt: snug(mut v, names[i], k.key_name) }, .Hug, k.key_name) } }
+            .Keys { names } => v.row("keys", ui.Box { w: .Hug, gap: 4.0 }) { mut v => for i in 0..names.len() { v.row("key $i", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, align: .Center, style: k.key_cap }) { mut v => v.text_box("t", names[i], .Fixed { pt: snug(mut v, names[i], k.key_name) }, .Hug, k.key_name) } } }
             .Nothing => ()
         }
     }

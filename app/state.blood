@@ -183,8 +183,11 @@ pub enum Msg {
     StartWords
     TypeWords { text: str }
     AddWords
+    /// Takes out what was put at `end` of the part.
+    DropAdded { end: str }
     StepOwn { on: bool }
-    ScrollPanel { by: f32 }
+    /// Selects the part around the one that is selected.
+    PickAround
     LookForUpdates { on: bool }
     /// Open an album or artist by address.
     Visit { id: str, name: str, cover: str }
@@ -433,9 +436,9 @@ pub enum Names { Off, Waiting, First, Next }
 pub struct Tip { pub words: str, pub at: ui.Rect }
 
 /// A part of the window that scrolls: the songs, the library, the songs coming up, the settings,
-/// those found by a search in them, a menu, its submenu and the lyrics. Home and an artist's page scroll as the songs.
+/// those found by a search in them, a menu, its submenu, the lyrics and the panel that changes a part. Home and an artist's page scroll as the songs.
 @derive(Copy, Eq, Show)
-pub enum Area { Songs, Lists, Queue, Settings, Found, Menu, More, Lyrics, Notes }
+pub enum Area { Songs, Lists, Queue, Settings, Found, Menu, More, Lyrics, Notes, Panel }
 
 /// A scroll bar in hand: how far down its strip it was when it was pressed, and is now.
 @derive(Copy, Eq, Show)

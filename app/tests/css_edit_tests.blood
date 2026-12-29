@@ -38,7 +38,8 @@ test "nothing that people may have typed breaks the changing of it" {
         for when in [sanguine.css.When.Always, .Dark, .Light] {
             for value in [Option<str>.Some("blue"), .None] {
                 let out = sanguine.css.with_value(text, ".song-row", when, "color", value)
-                let _ = sanguine.css.with_value(out, ".song-row", when, "color", .None)
+                let less = sanguine.css.with_value(out, ".song-row", when, "color", .None)
+                assert less.len() <= out.len() && out.len() < text.len() + 120
             }
         }
     }

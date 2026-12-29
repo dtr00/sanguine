@@ -72,6 +72,8 @@ pub struct Inspector {
     /// Where the pointer is, and whether it was just pressed there. The window looks up what is under it.
     pub at: Option<(f32, f32)> = .None
     pub pressed: bool = false
+    /// Whether the part around the picked one is asked for.
+    pub outward: bool = false
     pub picture: PictureFor = .Nothing
     pub scroll: f32 = 0.0
 }

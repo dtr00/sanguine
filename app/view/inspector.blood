@@ -108,13 +108,32 @@ fn App.panel_lines(s: App, it: Inspected) -> Vec<sanguine.css.Setting> {
     out
 }
 
+/// What was put into the part: at which end, and what it is.
+fn App.added_to(s: App, it: Inspected) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if s.inspector.hovering { return out }
+    for end in ["::before", "::after"] {
+        let words = sanguine.css.value_of(s.themes.mine, "${it.name}$end", .Always, "content") ?? { continue }
+        out.push((end.clone(), if (unquoted(words) ?? "") == "" { "Added picture" } else { "Added ${unquoted(words) ?? ""}" }))
+    }
+    out
+}
+
 /// The height the panel needs for `it`.
 fn App.panel_tall(s: App, it: Inspected) -> f32 {
     let bare: f32 = if !it.bare { 0.0 } else if s.inspector.hovering { 2.0 } else { 5.0 }
     let lines: f32 = 4.0 - bare + (if s.inspector.hovering { 0.0 } else { 5.0 }) + (if it.words && !s.inspector.hovering { 2.0 } else { 0.0 })
     let mixing = if s.inspector.mixing != "" && !s.inspector.mixing.starts_with("--") { MIXER_H + 4.0 } else { 0.0 }
     let adding = if (s.inspector.adding is .Some(_)) && !s.inspector.hovering { PANEL_LINE + 4.0 } else { 0.0 }
-    PANEL_TOP + 1.0 + 11.0 + 38.0 + lines * PANEL_LINE + (lines + 5.0) * 4.0 + mixing + adding + 11.0 + s.panel_lines(it).len().to_f32() * 29.0 + BUTTON + 9.0 + PANEL_FOOT
+    PANEL_TOP + 1.0 + 11.0 + 38.0 + lines * PANEL_LINE + (lines + 5.0) * 4.0 + mixing + adding + 11.0 + (s.panel_lines(it).len() + s.added_to(it).len()).to_f32() * 29.0 + BUTTON + 9.0 + PANEL_FOOT
+}
+
+/// How much of what can be changed shows between the panel's head and its foot, in a window `h` tall.
+fn App.panel_room(s: App, h: f32) -> Room {
+    let .Some(it) = s.inspector.picked else { return Room.new(1.0, 1.0, 0.0) }
+    let rest = PANEL_TOP + 1.0 + 1.0 + PANEL_FOOT - 1.0
+    let all = s.panel_tall(it) - rest
+    Room.new(std.f32.max(std.f32.min(all, h - TITLE_H - PANEL_EDGE - rest), 1.0), all, s.inspector.scroll)
 }
 
 fn part_panel(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected) {
@@ -122,22 +141,34 @@ fn part_panel(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected) {
     v.row("head", ui.Box { h: .Fixed { pt: PANEL_TOP }, align: .Center, pad: ui.Insets { left: 15.0, top: 0.0, right: 9.0, bottom: 0.0 } }) { mut v =>
         v.col("words", ui.Box {}) { mut v =>
             v.text_box("name", part_words(it.name), .Fill, .Fixed { pt: PAIR_H }, k.strong)
-            v.text_box("css", if it.within == "" { it.name.clone() } else { "${it.name} in ${it.within}" }, .Fill, .Fixed { pt: PAIR_H }, k.hint)
+            v.row("css", ui.Box { h: .Fixed { pt: PAIR_H } }) { mut v =>
+                let words = if it.within == "" { it.name.clone() } else { "${it.name} in " }
+                v.text_box("own", words, .Fixed { pt: std.f32.min(snug(mut v, words, k.hint), 170.0) }, .Fixed { pt: PAIR_H }, k.hint)
+                if it.within != "" {
+                    v.button_box("around", it.within, .Fixed { pt: std.f32.min(snug(mut v, it.within, k.link_name), 90.0) }, .Fixed { pt: PAIR_H }, k.link_name, .PickAround)
+                    v.describe(0, "Select ${std.text.lower(part_words(it.within))}")
+                }
+            }
         }
         icon_button(mut v, "copy", k.icon_round, BUTTON, .CopyPart) { mut c => paint(mut c, .Link, BUTTON, k.c.muted_foreground, 1.0) }
         v.describe(0, "Copy name")
         close_button(mut v, k, .DropPart)
     }
     rule(mut v, k)
-    v.scroll("rest", ui.Box { h: .Fill }) { mut v =>
-        v.col("body", ui.Box { gap: 4.0, pad: ui.Insets { left: 15.0, top: 11.0, right: 13.0, bottom: 9.0 } }) { mut v => panel_body(mut v, s, k, it, own) }
+    let room = s.panel_room(v.height())
+    let at = ui.ListAt { first: 0, end: 1, anchor: 0, top: -s.on_pixel(room.at), sticky: .None, count: 1 }
+    v.stack("rest", ui.Box { h: .Fixed { pt: room.high } }) { mut v =>
+        v.list("list", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }, at) { mut v => v.col_ix(0, ui.Box { gap: 4.0, pad: ui.Insets { left: 15.0, top: 11.0, right: 13.0, bottom: 9.0 } }) { mut v => panel_body(mut v, s, k, it, own) } }
+        scroll_bar(mut v, s, k, .Panel)
     }
+    area_hears(mut v, s, .Panel)
     rule(mut v, k)
     v.row("ends", ui.Box { h: .Fixed { pt: PANEL_FOOT - 1.0 }, gap: 4.0, align: .Center, pad: ui.Insets { left: 9.0, top: 0.0, right: 13.0, bottom: 0.0 } }) { mut v =>
         step_buttons(mut v, s, k)
         v.spacer("room", .Fill, .Fixed { pt: 1.0 })
-        word_button(mut v, "reset", "Reset part", BUTTON, if own.len() == 0 { k.waiting } else { k.outline }, .ResetPart)
-        if own.len() == 0 { v.describe(ui.DISABLED, "") }
+        let plain = own.len() == 0 && s.added_to(it).len() == 0
+        word_button(mut v, "reset", "Reset part", BUTTON, if plain { k.waiting } else { k.outline }, .ResetPart)
+        if plain { v.describe(ui.DISABLED, "") }
         v.spacer("gap", .Fixed { pt: 5.0 }, .Fixed { pt: 1.0 })
         word_button(mut v, "done", "Done", BUTTON, k.primary, .EndCustomize)
     }
@@ -152,14 +183,14 @@ fn panel_body(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected, own: Vec<sang
     }
     for (words, property) in [("Background", "background"), ("Text", "color"), ("Border", "border-color")] { if !it.bare || property == "color" { color_line(mut v, s, k, words, property, value_in(own, property)) } }
     if it.words && still {
-        measure_line(mut v, k, "Text size", "font-size", sanguine.css.length(value_in(own, "font-size")), 8.0, 40.0, "px")
+        measure_line(mut v, k, "Text size", "font-size", sanguine.css.length(value_in(own, "font-size")), it.letters, 8.0, 40.0, "px")
         font_line(mut v, k, value_in(own, "font-family"))
     }
     if still && !it.bare {
-        measure_line(mut v, k, "Corners", "border-radius", sanguine.css.length(value_in(own, "border-radius")), 0.0, 32.0, "px")
-        measure_line(mut v, k, "Spacing", "padding", sanguine.css.length(value_in(own, "padding")), 0.0, 48.0, "px")
+        measure_line(mut v, k, "Corners", "border-radius", sanguine.css.length(value_in(own, "border-radius")), 0.0, 0.0, 32.0, "px")
+        measure_line(mut v, k, "Spacing", "padding", sanguine.css.length(value_in(own, "padding")), 0.0, 0.0, 48.0, "px")
     }
-    measure_line(mut v, k, "Opacity", "opacity", if sanguine.css.share(value_in(own, "opacity")) is .Some(n) { .Some(n * 100.0) } else { .None }, 0.0, 100.0, "%")
+    measure_line(mut v, k, "Opacity", "opacity", if sanguine.css.share(value_in(own, "opacity")) is .Some(n) { .Some(n * 100.0) } else { .None }, 100.0, 0.0, 100.0, "%")
     if still && !it.bare {
         panel_line(mut v, k, "Picture") { mut v =>
             if value_in(own, "background-image") == "" { word_button(mut v, "choose", "Choose picture", BUTTON, k.outline, .PartPicture(.Ground)) } else { word_button(mut v, "less", "Remove picture", BUTTON, k.outline, .Unstyle("background-image")) }
@@ -191,6 +222,14 @@ fn panel_body(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected, own: Vec<sang
             v.text_box("t", "${own[i].name}: ${own[i].value}", .Fill, .Fixed { pt: ONE_LINE }, mono)
             icon_button(mut v, "drop", k.icon_round, 25.0, .Unstyle(own[i].name.clone())) { mut c => paint(mut c, .Close, 25.0, k.c.muted_foreground, 0.8) }
             v.describe(0, "Remove ${own[i].name}")
+        }
+    }
+    let added = s.added_to(it)
+    for i in 0..added.len() {
+        v.row("added $i", ui.Box { h: .Fixed { pt: 25.0 }, align: .Center }) { mut v =>
+            v.text_box("t", added[i].1, .Fill, .Fixed { pt: ONE_LINE }, k.strong)
+            icon_button(mut v, "drop", k.icon_round, 25.0, .DropAdded(added[i].0.clone())) { mut c => paint(mut c, .Close, 25.0, k.c.muted_foreground, 0.8) }
+            v.describe(0, "Remove ${added[i].1}")
         }
     }
     v.field("css", "padding: 12px", s.inspector.typed, ui.FieldSpec { h: .Fixed { pt: BUTTON }, style: if s.inspector.typed == "" { k.field_empty } else { k.field } }) { move text => .TypeCss(text) }
@@ -271,9 +310,8 @@ fn mix_strip(mut v: ui.View<Msg>, key: str, words: str, part: u64, colors: Vec<u
     v.describe(0, "$words ${std.f32.round(at * 100.0).to_u64()}%")
 }
 
-/// A length or a share of the part, on a slider from `least` to `most`.
-fn measure_line(mut v: ui.View<Msg>, k: Look, words: str, property: str, value: Option<f32>, least: f32, most: f32, unit: str) {
-    let rest = if unit == "%" { most } else if least > 0.0 { TEXT } else { 0.0 }
+/// A length or a share of the part, on a slider from `least` to `most`. It is at `rest` until it is set.
+fn measure_line(mut v: ui.View<Msg>, k: Look, words: str, property: str, value: Option<f32>, rest: f32, least: f32, most: f32, unit: str) {
     let at = std.f32.clamp(value ?? rest, least, most)
     let says = if value is .None { "Not set" } else { "${std.f32.round(at).to_u64()}${if unit == "%" { "%" } else { " px" }}" }
     panel_line(mut v, k, words) { mut v =>

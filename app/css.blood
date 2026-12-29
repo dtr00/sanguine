@@ -401,7 +401,7 @@ pub fn hex_text(c: ui.Color) -> str {
     let out = "#"
     let parts: Vec<u8> = [ui.linear_to_srgb_u8(c.r), ui.linear_to_srgb_u8(c.g), ui.linear_to_srgb_u8(c.b)]
     if c.a < 0.998 { parts.push(std.f32.round(ui.clamp01(c.a) * 255.0).to_u8()) }
-    for p in parts { for half in [p / 16, p % 16] { out.push_byte(if half < 10 { '0' + half } else { 'a' + half - 10 }) } }
+    for p in parts { for half in [p / 16, p % 16] { out.push("0123456789abcdef"[half.to_u64()..half.to_u64() + 1]) } }
     out
 }
 

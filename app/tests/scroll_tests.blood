@@ -37,6 +37,10 @@ priv fn full_of(area: Area) -> App {
         }
         .Lyrics => { s = singing(true); sung_at(mut s, 0) }
         .Notes => { s = newer(.Found); s.update.notes = sanguine.player.Notes { fixed: made_lines(60) }; s.notes.open = true; s.notes.more.groups = 4 }
+        .Panel => {
+            s.themes.mine = ".song-row {\n${std.text.join(["gap: ${i}px;" for i in 0..40u64], "\n")}\n}"
+            s.inspector = Inspector { open: true, picked: .Some(Inspected { at: ui.Rect.new(300.0, 300.0, 600.0, 53.0), name: ".song-row", within: ".page" }) }
+        }
     }
     s
 }
@@ -53,6 +57,7 @@ priv fn area_id(area: Area) -> ui.Id {
         .More => ui.key("root").child("menu").child("window").child("more_place").child("more").child("choices")
         .Lyrics => body.child("page").child("lyrics_area")
         .Notes => notes_area_id()
+        .Panel => ui.key("root").child("inspector").child("over").child("place").child("panel").child("rest")
     }
 }
 

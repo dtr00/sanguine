@@ -954,11 +954,11 @@ pub fn place_focus_line(shown: ui.engine.Shown, mut bands: DrawBands) -> Option<
 }
 
 @budget(max_heap_allocs: 0)
-priv fn emit_focus(shown: ui.engine.Shown, theme: ui.tokens.Theme, mut bands: DrawBands, mut fb: FrameBuffers) {
+priv fn emit_focus(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.tokens.Theme, mut bands: DrawBands, mut fb: FrameBuffers) {
     let .Some((ring, corners, flags)) = place_focus_line(shown, mut bands) else { return }
     let i = shown.focus_anchor.to_u64()
     let clip = safe_clip(shown.clip[i])
-    let ink = ui.Color.from_rgb(match theme { .Dark => FOCUS_DARK, .Light => FOCUS_LIGHT }, 1.0)
+    let ink = decl.focus_ink ?? ui.Color.from_rgb(match theme { .Dark => FOCUS_DARK, .Light => FOCUS_LIGHT }, 1.0)
     let q = ui.engine.quad(ring, clip, ui.engine.QUAD_RECT, flags, corners[0], FOCUS_LINE, ui.Color.clear(), ink, 0.0, 0.0, 0.0, shown.alpha[i])
     let even = corners[0] == corners[1] && corners[1] == corners[2] && corners[2] == corners[3]
     fb.quads.push(apply_quad_clip(if even { q } else { q.with_radii(corners[0], corners[1], corners[2], corners[3]) }, clip, shown.clip_radii_at(i), mut fb))
@@ -969,7 +969,7 @@ priv fn emit_focus(shown: ui.engine.Shown, theme: ui.tokens.Theme, mut bands: Dr
 priv fn emit_focus_before(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.tokens.Theme, gctx: GhostTextCtx, next: u64, mut bands: DrawBands, mut fb: FrameBuffers) {
     if !focus_line_due(decl, shown, next) { return }
     emit_sidecars_before(decl, shown, theme, gctx, next, mut bands, mut fb)
-    emit_focus(shown, theme, mut bands, mut fb)
+    emit_focus(decl, shown, theme, mut bands, mut fb)
 }
 
 /// A live binding needs a body even when its initial fill is clear.
@@ -1295,7 +1295,7 @@ priv fn encode_rows(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: ui.toke
         let alpha = shown.alpha[i]
         if has_surface {
             let _ = emit_surface(shown, theme, i, is_btn, false, at, clip, clip_r, alpha, mut bands, mut fb, state)
-            if is_btn && live && shown.focus_anchor.to_u64() == i { emit_focus(shown, theme, mut bands, mut fb) }
+            if is_btn && live && shown.focus_anchor.to_u64() == i { emit_focus(decl, shown, theme, mut bands, mut fb) }
         }
         if is_run {
             let f = if live { decl.font[i] } else { ghost_ft.font }

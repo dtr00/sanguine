@@ -81,7 +81,7 @@ fn App.settings_on(s: App, p: SettingsPage) -> Vec<Setting> {
             all.push(Setting { section: "Size", name: "Page width", does: "Choose how much of a wide window pages fill.", control: .Pick(.Width) })
             all.push(Setting { section: "Library", name: "Compact library", does: "Show more playlists at once, without their covers.", control: .Switch { on: s.compact, does: .Compact(!s.compact) } })
         }
-        .Themes => return s.theme_settings()
+        .Themes => return if s.inside { s.theme_settings() } else { [] }
         .Playback => {
             let .Some(k) = s.kept else { return [] }
             all.push(Setting { section: "Songs", name: "Autoplay", does: "Play similar songs when your music ends.", control: .Switch { on: k.autoplay, does: .Autoplay(!k.autoplay) } })

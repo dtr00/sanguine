@@ -2034,7 +2034,7 @@ test "the settings open again at the page they were left at, with nothing looked
     let s = real()
     s.kept = .Some(sanguine.player.Kept {})
     on(mut s, .OpenSettings)
-    assert s.shown_settings() == .Appearance && s.settings_pages() == [.Appearance, .Playback, .Sound, .Storage, .Blocked, .Account]
+    assert s.shown_settings() == .Appearance && s.settings_pages() == [.Appearance, .Themes, .Playback, .Sound, .Storage, .Blocked, .Account]
     on(mut s, .ShowSettings(.Playback))
     on(mut s, .FindSetting("theme"))
     on(mut s, .CloseSettings)
@@ -2111,7 +2111,7 @@ fn names(s: App, p: SettingsPage) -> Vec<str> { [one.name.clone() for one in s.s
 
 test "only what works here is offered" {
     let s = full()
-    assert s.settings_pages() == [.General, .Appearance, .Playback, .Sound, .Storage, .Blocked, .Account, .About]
+    assert s.settings_pages() == [.General, .Appearance, .Themes, .Playback, .Sound, .Storage, .Blocked, .Account, .About]
     assert names(s, .General) == ["Open on startup", "Minimize when closed", "Song changes"]
     assert names(s, .Playback) == ["Autoplay", "Allow explicit content"] && names(s, .Appearance) == ["Theme", "Zoom level", "Page width", "Compact library"]
     assert names(s, .Sound) == ["Streaming quality", "Normalize volume", "Volume level", "Output device", "Exclusive mode", "Force volume"]

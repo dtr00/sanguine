@@ -713,8 +713,9 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.inspector.adding is .Some(words) && words.trim() != "" { s.add_to_part([("content", quoted_css(words.trim())), ("font-size", "24px")]) }
             s.inspector.adding = .None
         }
+        .DropAdded(end) => { if s.inspector.picked is .Some(it) { s.change_own(sanguine.css.without_rule(s.themes.mine, "${it.name}$end"), "") } }
         .StepOwn(on) => s.step_own(on)
-        .ScrollPanel(by) => s.inspector.scroll = std.f32.max(s.inspector.scroll + by, 0.0)
+        .PickAround => s.inspector.outward = true
         .CheckUpdates => { if s.update_check != .Looking && !(s.update.step is .Downloading | .Restarting) { s.checked(.Looking); s.ask(.CheckUpdates) } }
         .LookForUpdates(on) => { if s.kept.clone() is .Some(k) { k.updates = on; s.set_kept(k) } }
         .UpdateSanguine => {

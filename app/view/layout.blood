@@ -114,10 +114,12 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
         zoom_keys(mut v)
         theme_keys(mut v, s)
-        // First, to start from the corner of the window. It is drawn over the rest all the same.
-        toasts(mut v, s, k)
         inspector(mut v, s)
+        // First, to start from the corner of the window. They are drawn over the rest all the same, but for the settings, which would
+        // hide what is said about them.
+        if !s.settings { toasts(mut v, s, k) }
         let setting = settings_dialog(mut v, s, if s.skin is .Some(_) { look_in(mut v, s.settings_colors(), s.dark, s.inter, .None) } else { k })
+        if s.settings { toasts(mut v, s, k) }
         // Over the settings, for the lists in them.
         menus(mut v, s, k)
         let naming = new_playlist(mut v, s, k)

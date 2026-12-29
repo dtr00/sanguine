@@ -233,13 +233,16 @@ fn take_theme_picture(mut l: Live, name: str, read: Option<sanguine.theme_files.
 fn point_parts(mut l: Live) {
     if !l.s.inspector.open { return }
     let (at, picked) = (l.s.inspector.at, l.s.inspector.picked.clone())
+    let outward = std.mem.replace(mut l.s.inspector.outward, false)
     let found: Option<sanguine.Inspected> = .None
     let _ = l.r.read_window(ui.app.MAIN) { slot =>
         if at is .Some((x, y)) { found = sanguine.part_at(slot.session.scene, x, y) }
-        if picked is .Some(it) && slot.session.scene.rect_of(it.id) is .Some(r) { picked = .Some(sanguine.Inspected { at: r, ..it }) }
+        if picked is .Some(it) {
+            if outward { let up = sanguine.part_around(slot.session.scene, it); if up is .Some(_) { picked = up } } else if slot.session.scene.rect_of(it.id) is .Some(r) { picked = .Some(sanguine.Inspected { at: r, ..it }) }
+        }
     }
     let changed = picked != l.s.inspector.picked
-    if changed { l.s.inspector.picked = picked }
+    if changed { l.s.inspector.picked = picked; if outward { l.s.inspector.mixing = ""; l.s.inspector.scroll = 0.0 } }
     if at is .Some(_) {
         if std.mem.replace(mut l.s.inspector.pressed, false) && !(found is .None) {
             l.s.inspector = sanguine.Inspector { open: true, picked: found.clone() }
