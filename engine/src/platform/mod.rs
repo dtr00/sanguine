@@ -30,7 +30,7 @@ pub use linux::{desktop, in_own_scope};
 pub use macos::media::run;
 pub use os::{DOWNLOAD, NEEDED_BESIDE, OLD, SYSTEM, updatable, window_in};
 #[cfg(windows)]
-pub use os::{apart, exchange, prepare, replace, restore};
+pub use os::{apart, exchange, keep_pipes, prepare, replace, restore};
 pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_left_over, tied_to_us};
 #[cfg(unix)]
 pub use unpacked::{apart, exchange, prepare, replace, restore};
