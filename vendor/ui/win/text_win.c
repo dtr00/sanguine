@@ -28,6 +28,7 @@
 #include "dwrite_c.h"
 #include "../ui_ime.h"
 #include "../ui_clips.h"
+#include "pages_win.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -178,6 +179,7 @@ static uint64_t hash_utf8_bytes(const uint8_t *s, uint32_t len) {
 static void clear_shape_cache(UiText *t) {
     if (!t) return;
     if (t->sc_entries) memset(t->sc_entries, 0, sizeof(ShapeCacheEntry) * SHAPE_CACHE_SLOTS);
+    if (t->sc_glyphs && t->sc_glyph_used && !ui_pages_clear(t->sc_glyphs, (size_t)t->sc_glyph_used * sizeof(ShapedGlyph))) t->sc_glyphs = NULL;
     t->sc_glyph_used = 0u;
     t->sc_text_used = 0u;
 }
@@ -398,7 +400,8 @@ static uint16_t intern_face(UiText *t, IDWriteFontFace *face, DWRITE_FONT_METRIC
 static void forget_glyphs(UiText *t) {
     clear_shape_cache(t);
     memset(t->glyphs, 0, sizeof(t->glyphs));
-    memset(t->atlas, 0, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM);
+    // By giving its pages back: written, all of it would stay in memory, and most windows fill little of it.
+    if (!ui_pages_clear(t->atlas, (size_t)UI_ATLAS_DIM * UI_ATLAS_DIM)) t->atlas = NULL;
     t->shelf_x = 1u;
     t->shelf_y = 1u;
     t->shelf_h = 0u;
@@ -561,10 +564,10 @@ static bool init_default_slot(UiText *t, uint32_t slot, const WCHAR *primary, co
 UiText *ui_text_create(float scale) {
     UiText *t = calloc(1, sizeof(UiText));
     if (!t) return NULL;
-    t->atlas = calloc((size_t)UI_ATLAS_DIM * UI_ATLAS_DIM, 1u);
+    t->atlas = ui_pages_new((size_t)UI_ATLAS_DIM * UI_ATLAS_DIM, true);
     t->scratch = calloc((size_t)GLYPH_MAX_PX * GLYPH_MAX_PX, 1u);
     t->sc_entries = calloc(SHAPE_CACHE_SLOTS, sizeof(ShapeCacheEntry));
-    t->sc_glyphs = malloc((size_t)SHAPE_CACHE_GLYPH_CAP * sizeof(ShapedGlyph));
+    t->sc_glyphs = ui_pages_new((size_t)SHAPE_CACHE_GLYPH_CAP * sizeof(ShapedGlyph), true);
     t->sc_text = malloc(SHAPE_CACHE_TEXT_CAP);
     if (!t->atlas || !t->scratch || !t->sc_entries || !t->sc_glyphs || !t->sc_text) {
         ui_text_destroy(t);
@@ -655,7 +658,7 @@ void ui_text_destroy(UiText *t) {
     DW_RELEASE(t->sys_col);
     DW_RELEASE(t->factory);
     free(t->sc_text);
-    free(t->sc_glyphs);
+    ui_pages_free(t->sc_glyphs, 0u);
     free(t->sc_entries);
     free(t->sh_offs);
     free(t->sh_advs);
@@ -665,7 +668,7 @@ void ui_text_destroy(UiText *t) {
     free(t->sh_cmap);
     free(t->u16_buf);
     free(t->scratch);
-    free(t->atlas);
+    ui_pages_free(t->atlas, 0u);
     free(t);
 }
 
@@ -675,8 +678,15 @@ void ui_text_set_scale(UiText *t, float scale) {
     t->atlas_full = true;
 }
 
-void ui_text_begin_frame(UiText *t) {
-    if (t && t->atlas_full) forget_glyphs(t);
+bool ui_text_begin_frame(UiText *t) {
+    if (!t || !t->atlas_full) return false;
+    forget_glyphs(t);
+    return true;
+}
+
+void ui_text_rest(UiText *t) {
+    // What was shaped for pages that were left long ago. The few lines of a window that stayed on one are kept.
+    if (t && t->sc_glyph_used > SHAPE_CACHE_GLYPH_CAP / 8u) clear_shape_cache(t);
 }
 
 static bool utf8_to_utf16_buf(const uint8_t *s, uint64_t len, WCHAR *out, uint32_t out_cap, uint32_t *out_len) {
@@ -741,7 +751,7 @@ bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64
 // DirectWrite Grayscale 1x1 R8 glyph rasterization (4 horizontal subbins)
 // -----------------------------------------------------------------------------
 static const GlyphEntry *raster_glyph(UiText *t, IDWriteFontFace *face, uint16_t face_id, uint32_t em_q4, uint16_t gid, uint32_t subbin) {
-    if (!t || !face || face_id == 0u) return NULL;
+    if (!t || !t->atlas || !face || face_id == 0u) return NULL;
     // Key layout (64 bits): face_id (14) | em_q4 (16) | gid (16) | subbin (2) = 48 bits unique.
     uint64_t key = ((uint64_t)face_id << 34) | ((uint64_t)(em_q4 & 0xFFFFu) << 18) |
                    ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u);
@@ -1059,7 +1069,7 @@ static uint32_t shape_cached(
     *out_width_px = tw;
     *out_glyphs = t->shaped;
 
-    if (all_interned && n <= SHAPE_CACHE_GLYPH_CAP && utf8_len <= SHAPE_CACHE_TEXT_CAP) {
+    if (t->sc_glyphs && all_interned && n <= SHAPE_CACHE_GLYPH_CAP && utf8_len <= SHAPE_CACHE_TEXT_CAP) {
         if (empty_ix == SHAPE_CACHE_SLOTS
             || t->sc_glyph_used + n > SHAPE_CACHE_GLYPH_CAP
             || t->sc_text_used + utf8_len > SHAPE_CACHE_TEXT_CAP) {

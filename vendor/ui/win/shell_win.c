@@ -108,6 +108,7 @@ static inline int win_lparam_y(LPARAM lp) { return (int)(short)(uint16_t)((lp >>
 // -----------------------------------------------------------------------------
 // Pure C23 DirectComposition COM vtables (exact x86_64-pc-windows-msvc layout)
 // -----------------------------------------------------------------------------
+#if !UI_WIN_SOFT
 typedef struct BloodDCompDevice BloodDCompDevice;
 typedef struct BloodDCompTarget BloodDCompTarget;
 typedef struct BloodDCompVisual BloodDCompVisual;
@@ -171,6 +172,7 @@ static const GUID DCOMP_IID_Device =
     { 0xC37EA93Au, 0xE7AAu, 0x450Du, { 0xB1u, 0x6Fu, 0x97u, 0x46u, 0xCBu, 0x04u, 0x07u, 0xF3u } };
 
 STDAPI DCompositionCreateDevice(IUnknown *dxgiDevice, REFIID iid, void **dcompositionDevice);
+#endif
 
 // -----------------------------------------------------------------------------
 // Optional dynamic DPI & Shcore helpers (graceful on older Windows builds)
@@ -316,12 +318,14 @@ typedef struct WinShell {
     uint16_t          pending_high_surrogate;
     char              title[256];
 
+#if !UI_WIN_SOFT
     // DirectComposition & D3D12
     BloodDCompDevice *dcomp_dev;
     BloodDCompTarget *dcomp_target;
     BloodDCompVisual *dcomp_visual;
     void             *bound_swapchain;
     uint64_t          bound_swapchain_gen;
+#endif
     UiGpu            *gpu;
     UiWinA11y        *a11y;
     bool              com_init;
@@ -768,6 +772,10 @@ static void apply_dwm_attributes(WinShell *s) {
 }
 
 static bool sync_dcomp_swapchain(WinShell *s) {
+#if UI_WIN_SOFT
+    (void)s;
+    return false;
+#else
     if (!s || !s->uses_dcomp || !s->dcomp_dev || !s->dcomp_visual || !s->gpu) return false;
     void *sc = ui_gpu_swapchain(s->gpu);
     uint64_t gen = ui_gpu_swapchain_gen(s->gpu);
@@ -780,6 +788,7 @@ static bool sync_dcomp_swapchain(WinShell *s) {
     s->bound_swapchain = sc;
     s->bound_swapchain_gen = gen;
     return true;
+#endif
 }
 
 static void sync_ime_windows(WinShell *s) {
@@ -982,6 +991,13 @@ static uint64_t toggle_fullscreen_shell(WinShell *s) {
     }
     return 1uLL;
 }
+
+#if UI_WIN_SOFT
+// Has the app hand over a frame although nothing changed, as Linux's host does for a window that is seen again.
+static void request_repaint(WinShell *s) {
+    (void)push_event_shell(s, (HostEvent){ .kind = EV_RESIZE, .a = (int32_t)(s->w_pt * 16u), .b = (int32_t)(s->h_pt * 16u), .t_ns = mono_ns() });
+}
+#endif
 
 static void resize_gpu_for_shell(WinShell *s) {
     if (!s || !s->gpu) return;
@@ -1200,6 +1216,21 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             }
             return 0;
         }
+
+#if UI_WIN_SOFT
+        case WM_PAINT: {
+            // Drawing between frames, the window shows its last picture. One that has put it away is asked to draw again.
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(hwnd, &ps);
+            if (dc) ui_gpu_paint(s->gpu, dc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
+            (void)EndPaint(hwnd, &ps);
+            if (s->gpu && !ui_gpu_has_picture(s->gpu)) {
+                ui_gpu_retire_swapchain(s->gpu);
+                request_repaint(s);
+            }
+            return 0;
+        }
+#endif
 
         case WM_SETTINGCHANGE:
             if (lp != 0 && wcscmp((const wchar_t *)lp, L"ImmersiveColorSet") == 0) {
@@ -1552,6 +1583,9 @@ static void parse_win_cmdline(WinShell *s) {
 }
 
 static void release_dcomp(WinShell *s) {
+#if UI_WIN_SOFT
+    (void)s;
+#else
     if (!s) return;
     if (s->dcomp_target) {
         (void)s->dcomp_target->lpVtbl->SetRoot(s->dcomp_target, NULL);
@@ -1574,6 +1608,7 @@ static void release_dcomp(WinShell *s) {
     s->bound_swapchain = NULL;
     s->bound_swapchain_gen = 0uLL;
     s->uses_dcomp = false;
+#endif
 }
 
 bool ui_win_clamp_rect_to_work(
@@ -1691,12 +1726,18 @@ static bool init_windowed_surface(WinShell *s) {
     if (s->ignores_mouse) ex_base |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
     if (s->is_panel || s->is_overlay) ex_base |= WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
 
+#if !UI_WIN_SOFT
     // Try DirectComposition first for tear-free SwapChainForComposition + vibrancy.
     BloodDCompDevice *dcomp_dev = NULL;
     bool try_dcomp = SUCCEEDED(DCompositionCreateDevice(NULL, &DCOMP_IID_Device, (void **)&dcomp_dev)) && dcomp_dev != NULL;
+#endif
 
-    for (int attempt = 0; attempt < 2; attempt++) {
+    for (int attempt = UI_WIN_SOFT; attempt < 2; attempt++) {
+#if UI_WIN_SOFT
+        const bool use_dcomp = false;
+#else
         bool use_dcomp = (attempt == 0) && try_dcomp;
+#endif
         DWORD ex_style = ex_base | (use_dcomp ? (DWORD)WS_EX_NOREDIRECTIONBITMAP : 0u);
 
         RECT wr = { 0, 0, (LONG)s->w_pt, (LONG)s->h_pt };
@@ -1745,6 +1786,7 @@ static bool init_windowed_surface(WinShell *s) {
 
         apply_dwm_attributes(s);
 
+#if !UI_WIN_SOFT
         if (use_dcomp) {
             BloodDCompTarget *target = NULL;
             BloodDCompVisual *visual = NULL;
@@ -1786,7 +1828,9 @@ static bool init_windowed_surface(WinShell *s) {
             DestroyWindow(hwnd);
             s->hwnd = NULL;
             continue;
-        } else {
+        } else
+#endif
+        {
             UiWinSurface surf = {
                 .kind = UI_WIN_SURFACE_HWND,
                 .hwnd = hwnd,
@@ -1795,7 +1839,9 @@ static bool init_windowed_surface(WinShell *s) {
             UiGpu *gpu = ui_gpu_create(&surf, s->w_pt, s->h_pt, effective_scale(s));
             if (gpu) {
                 s->gpu = gpu;
+#if !UI_WIN_SOFT
                 if (dcomp_dev) (void)dcomp_dev->lpVtbl->Release(dcomp_dev);
+#endif
                 return true;
             }
             tl_win_creating_hwnd = NULL;
@@ -1804,7 +1850,9 @@ static bool init_windowed_surface(WinShell *s) {
         }
     }
 
+#if !UI_WIN_SOFT
     if (dcomp_dev) (void)dcomp_dev->lpVtbl->Release(dcomp_dev);
+#endif
     return false;
 }
 
@@ -2530,7 +2578,16 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
     }
     bool frame_ready_woke = false;
     if (empty && !explicit_wake && !ui_shell_core_is_closing(&s->core)) {
+#if UI_WIN_SOFT
+        // As long as the caller allows, but a window that has stopped drawing rests: nothing else wakes it for that.
+        DWORD timeout = wait_ms > 60000uLL ? 60000u : (DWORD)wait_ms;
+        bool unseen = s->hidden || (s->hwnd && IsIconic(s->hwnd));
+        int rest = ui_gpu_rest_due(s->gpu, unseen);
+        if (rest == 0) ui_gpu_rest(s->gpu, unseen);
+        else if (rest > 0 && (DWORD)rest < timeout) timeout = (DWORD)rest;
+#else
         DWORD timeout = wait_ms > 2000uLL ? 2000u : (DWORD)wait_ms;
+#endif
         HANDLE frame_ev = NULL;
         if (drive_ticks) {
             if (!s->hidden && (!s->hwnd || !IsIconic(s->hwnd))) {
@@ -3232,9 +3289,11 @@ uint64_t blood_ui_present_frame(
         flags
     );
     win_oob_filter_free(&oob_owned);
+#if !UI_WIN_SOFT
     if (!offscreen_only && s->uses_dcomp) {
         (void)sync_dcomp_swapchain(s);
     }
+#endif
     if (!offscreen_only && !s->headless && s->live_frame_limit > 0) {
         s->live_frames_presented++;
         if (s->live_frames_presented >= (uint32_t)s->live_frame_limit && !s->live_quit_sent) {
