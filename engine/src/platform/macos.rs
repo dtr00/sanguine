@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod media;
+
 pub fn data_home() -> PathBuf {
     super::home().join("Library/Application Support/Sanguine")
 }
@@ -49,15 +51,6 @@ pub async fn stop_left_over(data: &Path) {
 pub async fn pairing_port(pid: u32) -> Option<u16> {
     let list = super::quiet("lsof").args(["-nP", "-a", "-p", &pid.to_string(), "-iTCP", "-sTCP:LISTEN"]).output().await.ok()?;
     super::port_from_lsof(&String::from_utf8_lossy(&list.stdout))
-}
-
-/// Media keys and the now-playing panel are not hooked up on macOS yet.
-pub mod media {
-    use tokio::sync::{mpsc::UnboundedSender, watch};
-
-    use crate::protocol::{Ask, Player};
-
-    pub fn start(_news: watch::Receiver<Player>, _keys: UnboundedSender<Ask>) {}
 }
 
 /// This system's name in the notice of a release, its download there, the app in that, and the programs in the app.

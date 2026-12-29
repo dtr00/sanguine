@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod media;
+
 fn local_app_data() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -59,15 +61,6 @@ pub async fn stop_left_over(data: &Path) {
 pub async fn pairing_port(pid: u32) -> Option<u16> {
     let list = super::quiet("netstat").args(["-ano", "-p", "TCP"]).output().await.ok()?;
     super::port_from_netstat(&String::from_utf8_lossy(&list.stdout), pid)
-}
-
-/// Media keys and the now-playing panel are not hooked up on Windows yet.
-pub mod media {
-    use tokio::sync::{mpsc::UnboundedSender, watch};
-
-    use crate::protocol::{Ask, Player};
-
-    pub fn start(_news: watch::Receiver<Player>, _keys: UnboundedSender<Ask>) {}
 }
 
 /// This system's name in the notice of a release, and its download there: the installer.

@@ -18,18 +18,28 @@ mod windows;
 use windows as os;
 
 mod input;
+#[cfg(any(not(target_os = "linux"), test))]
+mod panel;
 #[cfg(unix)]
 mod unpacked;
 
 pub use input::stdin;
 #[cfg(target_os = "linux")]
 pub use linux::{desktop, in_own_scope};
+#[cfg(target_os = "macos")]
+pub use macos::media::run;
 pub use os::{DOWNLOAD, NEEDED_BESIDE, OLD, SYSTEM, updatable, window_in};
 #[cfg(windows)]
 pub use os::{apart, exchange, prepare, replace, restore};
 pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_left_over, tied_to_us};
 #[cfg(unix)]
 pub use unpacked::{apart, exchange, prepare, replace, restore};
+
+/// Runs the whole engine. Only macOS wants the program's first thread for itself.
+#[cfg(not(target_os = "macos"))]
+pub fn run(engine: fn()) {
+    engine();
+}
 
 /// The same for a desktop Sanguine can't ask or tell anything yet. The settings leave out what these can't do.
 #[cfg(not(target_os = "linux"))]

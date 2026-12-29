@@ -88,12 +88,33 @@ pub async fn ahead(shared: &Shared, session: &Session, url: &str) -> bool {
         fetch_once(session, url, &path).await
     }
     .await;
-    let waiting = lock(&shared.fetching).remove(url).unwrap_or_default();
-    for key in waiting {
+    let here = got.is_ok();
+    share(shared, url, &path, here);
+    here
+}
+
+/// Tells the window about a picture it asked for while it was being downloaded for something else.
+fn share(shared: &Shared, url: &str, path: &std::path::Path, here: bool) {
+    for key in lock(&shared.fetching).remove(url).unwrap_or_default() {
         // It asks again when it is told that there is none.
-        tell(if got.is_ok() { Tell::Cover { key, path: path.to_string_lossy().into_owned() } } else { Tell::CoverAway { key } });
+        tell(if here { Tell::Cover { key, path: path.to_string_lossy().into_owned() } } else { Tell::CoverAway { key } });
     }
-    got.is_ok()
+}
+
+/// The file of the picture at `url`, downloaded first unless it is here.
+#[cfg(not(target_os = "linux"))]
+pub async fn file(shared: &Shared, url: &str) -> Option<PathBuf> {
+    let path = dir().join(file_name(url)?);
+    // The window asks for the same one at about the same time.
+    while !path.exists() && lock(&shared.fetching).contains_key(url) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if !path.exists() {
+        lock(&shared.fetching).insert(url.into(), Vec::new());
+        let here = download(shared, url, &path).await.is_ok();
+        share(shared, url, &path, here);
+    }
+    path.exists().then_some(path)
 }
 
 async fn fetch_once(session: &Session, url: &str, path: &std::path::Path) -> Result<(), crate::library::Fail> {
