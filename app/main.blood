@@ -252,6 +252,8 @@ fn forget_theme_pictures(mut l: Live, all: bool) needs { ui.WindowHost } {
         let _ = l.asked.remove(name)
         if l.s.theme_pictures.remove(name) is .Some(p) { for id in p.frames { release_picture(mut l, id) } }
     }
+    // There is room for more covers again.
+    if l.asked.len() == 0 { l.stamp = .None }
 }
 
 /// How many covers the window may hold beside the pictures of a theme that has some.
