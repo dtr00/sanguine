@@ -347,7 +347,7 @@ pub fn FrameBuffers.ensure_for(mut fb: FrameBuffers, decl: ui.engine.Decl, shown
         }
     }
     let pt_clip_bound = std.num.min<u64>(decl.paint_texts.len(), shown.id.len())
-    ui.engine.grow_vec(mut fb.clips, std.num.min<u64>(shown.clips.len() + rounded_clips + ax_run_clips + shown.field_slides.len() + ml_fields + ghost_field_clips + decl.paints.len() + shown.field_paints.len() + pt_clip_bound, ui.engine.MAX_CLIPS))
+    ui.engine.grow_vec(mut fb.clips, std.num.min<u64>(shown.clips.len() + rounded_clips + decl.images.len() + ax_run_clips + shown.field_slides.len() + ml_fields + ghost_field_clips + decl.paints.len() + shown.field_paints.len() + pt_clip_bound, ui.engine.MAX_CLIPS))
     fb.clip_index.ensure()
 }
 
@@ -867,17 +867,8 @@ priv fn shaped(r: ui.Rect, shape: f32, whole: bool) -> ui.Rect {
 /// What cuts off a picture that covers node `i`: the node's own box with its corners, inside what cuts off the node.
 @budget(max_heap_allocs: 0)
 priv fn box_clip(shown: ui.engine.Shown, i: u64) -> (ui.Rect, [f32; 4]) {
-    let (r, over) = (shown.presented[i], safe_clip(shown.clip[i]))
-    let st = shown.style_at(i)
-    let (left, top) = (std.f32.max(r.x, over.x), std.f32.max(r.y, over.y))
-    let (right, foot) = (std.f32.min(r.x + r.w, over.x + over.w), std.f32.min(r.y + r.h, over.y + over.h))
-    let cut = ui.Rect.new(left, top, std.f32.max(right - left, 0.0), std.f32.max(foot - top, 0.0))
-    // Where something else cuts it, those corners are the ones that show.
-    if cut != r { return (cut, shown.clip_radii_at(i)) }
-    let c = st.radii ?? ui.CornerRadii.new(st.radius, st.radius, st.radius, st.radius)
-    let most = std.f32.min(r.w, r.h) / 2.0
-    if st.corners is .Capsule | .Circle { return (cut, [most, most, most, most]) }
-    (cut, [std.f32.min(c.tl, most), std.f32.min(c.tr, most), std.f32.min(c.br, most), std.f32.min(c.bl, most)])
+    let r = shown.presented[i]
+    clip_rounded_to(safe_clip(shown.clip[i]), shown.clip_radii_at(i), r, resolve_corner_radii(shown.style_at(i), r))
 }
 
 @inline

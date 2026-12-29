@@ -457,8 +457,8 @@ pub fn content_h_laid(decl: ui.engine.Decl, i: u64, target: Vec<ui.Rect>) -> f32
     let count: u64 = 0
     loop (j: u64 = i + 1) {
         if j >= end { break () } else {
-            total = total + target[j].h
-            if !is_pinned(decl, j) { count = count + 1 }
+            // By now it has the size of its place.
+            if !is_pinned(decl, j) { total = total + target[j].h; count = count + 1 }
             continue(decl.end[j].to_u64())
         }
     }
@@ -560,7 +560,7 @@ priv fn fit_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Sizi
         ui.engine.Kind.Grid { at, cols } => fit_tracks(decl, i, at.to_u64(), cols.to_u64(), mut laid) + px
         ui.engine.Kind.Col { align: _ } | ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } | ui.engine.Kind.Stack => widest(decl, i, laid) + px
     }
-    laid.nat[i].w = clamp_w(decl, i, fixed_or(widths[i], content))
+    laid.nat[i].w = if is_pinned(decl, i) { 0.0 } else { clamp_w(decl, i, fixed_or(widths[i], content)) }
 }
 
 @budget(max_heap_allocs: 0)
@@ -646,7 +646,7 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
             let count: u64 = 0
             loop (j: u64 = i + 1) {
                 if j >= end { break () } else {
-                    match widths[j] {
+                    match if is_pinned(decl, j) { ui.Sizing.Fixed { pt: 0.0 } } else { widths[j] } {
                         ui.Sizing.Fill => {
                             let w = laid.nat[j].w
                             if fills == 0u64 { fill_nat = w }
@@ -655,7 +655,7 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
                             if lo > 0.0 || hi > 0.0 { fill_bounded = true }
                             fills = fills + 1
                         }
-                        ui.Sizing.Fixed { pt } => fixed_total = fixed_total + clamp_w(decl, j, pt)
+                        ui.Sizing.Fixed { pt } => { if !is_pinned(decl, j) { fixed_total = fixed_total + clamp_w(decl, j, pt) } }
                         ui.Sizing.Hug => {
                             hug_wanted = hug_wanted + laid.nat[j].w
                             hugs = hugs + 1
@@ -687,7 +687,7 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
             let used_children: f32 = 0.0
             loop (j: u64 = i + 1) {
                 if j >= end { break () } else {
-                    let w = match widths[j] {
+                    let w = if is_pinned(decl, j) { 0.0 } else { match widths[j] {
                         ui.Sizing.Fill => clamp_w(decl, j, share)
                         ui.Sizing.Fixed { pt } => clamp_w(decl, j, pt)
                         ui.Sizing.Hug => {
@@ -700,7 +700,7 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
                                 got
                             }
                         }
-                    }
+                    } }
                     laid.target[j].x = x
                     laid.target[j].w = w
                     used_children = used_children + w
@@ -860,7 +860,7 @@ priv fn fit_h(decl: ui.engine.Decl, heights: Vec<ui.Sizing>, i: u64, mut laid: u
     let pad = pad_of(decl, i)
     let py = pad_y(pad)
     let natural = match decl.kind[i] {
-        ui.engine.Kind.Text | ui.engine.Kind.Button | ui.engine.Kind.Spacer | ui.engine.Kind.Icon | ui.engine.Kind.Surface { slot: _ } => return
+        ui.engine.Kind.Text | ui.engine.Kind.Button | ui.engine.Kind.Spacer | ui.engine.Kind.Icon | ui.engine.Kind.Surface { slot: _ } => { if is_pinned(decl, i) { laid.nat[i].h = 0.0 }; return }
         ui.engine.Kind.Row { align } => {
             let up: f32 = 0.0
             let down: f32 = 0.0
@@ -901,7 +901,7 @@ priv fn fit_h(decl: ui.engine.Decl, heights: Vec<ui.Sizing>, i: u64, mut laid: u
         }
         ui.engine.Kind.Col { align: _ } | ui.engine.Kind.Scroll | ui.engine.Kind.List { at: _ } => content_h(decl, i, laid.nat)
     }
-    let h = clamp_h(decl, i, fixed_or(heights[i], natural))
+    let h = if is_pinned(decl, i) { 0.0 } else { clamp_h(decl, i, fixed_or(heights[i], natural)) }
     laid.nat[i].h = h
     laid.base[i] = if end > i + 1 { resolved_base_at(decl, heights, laid, i, h, false) } else { ui.nonneg_f32(pad.top) }
 }
@@ -1047,12 +1047,13 @@ priv fn col_fill_share(decl: ui.engine.Decl, heights: Vec<ui.Sizing>, laid: ui.e
     let count: u64 = 0
     loop (j: u64 = i + 1) {
         if j >= end { break () }
+        if is_pinned(decl, j) { continue(decl.end[j].to_u64()) }
         if heights[j] is ui.Sizing.Fill {
             let (lo, hi) = effective_bounds_axis(decl, j, false)
             if lo > 0.0 || hi > 0.0 { fill_bounded = true }
             fills = fills + 1
         } else { used = used + laid.nat[j].h }
-        if !is_pinned(decl, j) { count = count + 1 }
+        count = count + 1
         continue(decl.end[j].to_u64())
     }
     let left = room - used - gaps(decl, i, count)
@@ -1070,7 +1071,7 @@ priv fn col_justify(decl: ui.engine.Decl, heights: Vec<ui.Sizing>, laid: ui.engi
     let count: u64 = 0u64
     loop (j: u64 = i + 1) {
         if j >= end { break () }
-        let h = clamp_h(decl, j, if heights[j] is ui.Sizing.Fill { share } else { laid.nat[j].h })
+        let h = if is_pinned(decl, j) { 0.0 } else { clamp_h(decl, j, if heights[j] is ui.Sizing.Fill { share } else { laid.nat[j].h }) }
         used_children = used_children + h
         if !is_pinned(decl, j) { count = count + 1u64 }
         continue(decl.end[j].to_u64())
@@ -1088,7 +1089,7 @@ priv fn stack_h(decl: ui.engine.Decl, heights: Vec<ui.Sizing>, i: u64, mut laid:
     let count: u64 = 0u64
     loop (j: u64 = i + 1) {
         if j >= end { break () } else {
-            let h = clamp_h(decl, j, if fill && heights[j] is ui.Sizing.Fill { share } else { laid.nat[j].h })
+            let h = if is_pinned(decl, j) { 0.0 } else { clamp_h(decl, j, if fill && heights[j] is ui.Sizing.Fill { share } else { laid.nat[j].h }) }
             laid.target[j].y = y
             laid.target[j].h = h
             used_children = used_children + h

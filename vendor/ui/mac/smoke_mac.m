@@ -3597,7 +3597,8 @@ static bool verify_pointer_cursor_and_a11y_rects(void) {
         ok = ok && ui_shell_test_nscursor(UI_CURSOR_TEXT) == (__bridge void *)[NSCursor IBeamCursor];
         ok = ok && ui_shell_test_nscursor(UI_CURSOR_RESIZE_EW) == (__bridge void *)[NSCursor resizeLeftRightCursor];
         ok = ok && ui_shell_test_nscursor(UI_CURSOR_RESIZE_NS) == (__bridge void *)[NSCursor resizeUpDownCursor];
-        ok = ok && ui_shell_test_nscursor(5u) == (__bridge void *)[NSCursor arrowCursor];
+        ok = ok && ui_shell_test_nscursor(UI_CURSOR_MOVE) == (__bridge void *)[NSCursor openHandCursor];
+        ok = ok && ui_shell_test_nscursor(UI_CURSOR_LAST + 1u) == (__bridge void *)[NSCursor arrowCursor];
         ok = ok && ui_shell_test_nscursor(999u) == (__bridge void *)[NSCursor arrowCursor];
 
         static const char ctitle[] = "Cursor";

@@ -587,6 +587,8 @@ fn append_extras(src: Decl, a: MemoStart, msgs: u64, mut dst: Decl) {
 @budget(max_heap_allocs: 0)
 fn memo_closed<Msg>(v: ui.View<Msg>, a: MemoStart) -> bool {
     if v.fields.len() != a.fields { return false }
+    // What a pin lies over can be outside of what is kept.
+    if v.decl.pins.len() != 0 { return false }
     let canvas_n = v.decl.canvases.len()
     let stroke_n = v.decl.strokes.len()
     if canvas_n < a.canvases || stroke_n < a.strokes { return false }
