@@ -105,6 +105,12 @@ pub enum PointerCursor {
     ResizeEW
     /// Vertical north-south resize cursor for horizontal splitters (`UI_CURSOR_RESIZE_NS`).
     ResizeNS
+    /// For what can be moved anywhere (`UI_CURSOR_MOVE`).
+    Move
+    /// For the top left and bottom right corners of what can be resized (`UI_CURSOR_RESIZE_NWSE`).
+    ResizeNWSE
+    /// For its other two corners (`UI_CURSOR_RESIZE_NESW`).
+    ResizeNESW
 }
 
 /// Base surface kind discriminants in `WindowHost.open` (`UI_WINDOW_*`, bits 0..6).
@@ -358,6 +364,9 @@ pub fn PointerCursor.raw(c: ui.PointerCursor) -> u32 {
         ui.PointerCursor.Text => 2u32
         ui.PointerCursor.ResizeEW => 3u32
         ui.PointerCursor.ResizeNS => 4u32
+        ui.PointerCursor.Move => 5u32
+        ui.PointerCursor.ResizeNWSE => 6u32
+        ui.PointerCursor.ResizeNESW => 7u32
     }
 }
 
@@ -370,6 +379,9 @@ pub fn PointerCursor.from_raw(raw: u32) -> Option<ui.PointerCursor> {
         2u32 => Option.Some(ui.PointerCursor.Text)
         3u32 => Option.Some(ui.PointerCursor.ResizeEW)
         4u32 => Option.Some(ui.PointerCursor.ResizeNS)
+        5u32 => Option.Some(ui.PointerCursor.Move)
+        6u32 => Option.Some(ui.PointerCursor.ResizeNWSE)
+        7u32 => Option.Some(ui.PointerCursor.ResizeNESW)
         _ => Option.None
     }
 }

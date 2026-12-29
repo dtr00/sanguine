@@ -902,6 +902,7 @@ pub struct Decl {
     canvas_clip: Vec<ui.Rect>
     drift: Vec<ui.canvas.Drift>
     images: Vec<ui.engine.ImageAt>
+    pins: Vec<ui.engine.Pin> = []
     icons: Vec<ui.engine.IconAt>
     surfaces: Vec<ui.engine.SurfaceAt> = []
     tris: Vec<ui.engine.TriAt> = []
@@ -928,6 +929,12 @@ pub struct ImageAt {
     shape: f32 = 0.0
     whole: bool = false
 }
+
+/// Node `node` takes no room where it is declared, and lies over node `to` once that has its place: so far from its left, top,
+/// right and bottom, each a part of `to`'s length and points after that. A left or a top counts over the other side. Without a
+/// size it covers `to`.
+@derive(Eq, Copy)
+pub struct Pin { node: u32, to: u32, from: [Option<(f32, f32)>; 4] = [Option.None, Option.None, Option.None, Option.None], w: Option<f32> = Option.None, h: Option<f32> = Option.None }
 
 /// Node `node` carries shared tag `tag`: the node that takes the tag next grows out of its rect.
 @derive(Eq, Copy)
@@ -1097,6 +1104,7 @@ pub fn Decl.clear(mut d: ui.engine.Decl) {
     d.canvas_clip.clear()
     d.drift.clear()
     d.images.clear()
+    d.pins.clear()
     d.icons.clear()
     d.surfaces.clear()
     d.tris.clear()

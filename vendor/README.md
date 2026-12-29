@@ -263,3 +263,6 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
 - `StrokeInst.inked` (`ui/gpu/abi.blood`) gives a line another colour and leaves it as opaque as it was, for a theme that
   colours an icon after it was drawn.
 - `Decl.focus_ink` is the colour of the line around what has the keyboard, where a theme has other colours.
+- `Decl.pins` lays a node over another by its sides once that has its place (`place_pins` in `ui/slab/layout.blood`, called after
+  both layouts). It takes no room where it is declared, not even a gap. Pictures that someone puts anywhere in the window lie that way.
+- `PointerCursor` has `Move`, `ResizeNWSE` and `ResizeNESW` on every system. On Linux and macOS the first is an open hand.

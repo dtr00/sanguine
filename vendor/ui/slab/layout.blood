@@ -358,6 +358,26 @@ priv fn across_len(l: ui.Sizing, room: f32, nat: f32) -> f32 {
     }
 }
 
+/// Whether node `i` is pinned over another. It leaves no gap beside it.
+@inline(always)
+@budget(max_heap_allocs: 0)
+priv fn is_pinned(decl: ui.engine.Decl, i: u64) -> bool {
+    for p in decl.pins { if p.node.to_u64() == i { return true } }
+    false
+}
+
+/// Puts the pinned nodes in their places, now that what they lie over has one. They come in the order in which one depends on another.
+@budget(max_heap_allocs: 0)
+pub fn place_pins(decl: ui.engine.Decl, mut laid: ui.engine.Laid) {
+    for p in decl.pins {
+        let r = laid.target[p.to.to_u64()]
+        let (w, h) = (p.w ?? r.w, p.h ?? r.h)
+        let x = if p.from[0] is .Some((part, n)) { r.x + part * r.w + n } else if p.from[2] is .Some((part, n)) { r.x + r.w - w - part * r.w - n } else { r.x }
+        let y = if p.from[1] is .Some((part, n)) { r.y + part * r.h + n } else if p.from[3] is .Some((part, n)) { r.y + r.h - h - part * r.h - n } else { r.y }
+        laid.target[p.node.to_u64()] = ui.Rect.new(std.f32.round(x), std.f32.round(y), w, h)
+    }
+}
+
 @budget(max_heap_allocs: 0)
 priv fn gaps(decl: ui.engine.Decl, i: u64, count: u64) -> f32 {
     if count > 1 { gap_of(decl, i) * (count - 1).to_f32() } else { 0.0 }
@@ -421,7 +441,7 @@ pub fn content_h(decl: ui.engine.Decl, i: u64, nat: Vec<ui.Size>) -> f32 {
     loop (j: u64 = i + 1) {
         if j >= end { break () } else {
             total = total + nat[j].h
-            count = count + 1
+            if !is_pinned(decl, j) { count = count + 1 }
             continue(decl.end[j].to_u64())
         }
     }
@@ -438,7 +458,7 @@ pub fn content_h_laid(decl: ui.engine.Decl, i: u64, target: Vec<ui.Rect>) -> f32
     loop (j: u64 = i + 1) {
         if j >= end { break () } else {
             total = total + target[j].h
-            count = count + 1
+            if !is_pinned(decl, j) { count = count + 1 }
             continue(decl.end[j].to_u64())
         }
     }
@@ -531,7 +551,7 @@ priv fn fit_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Sizi
             loop (j: u64 = i + 1) {
                 if j >= end { break () } else {
                     sum = sum + laid.nat[j].w
-                    count = count + 1
+                    if !is_pinned(decl, j) { count = count + 1 }
                     continue(decl.end[j].to_u64())
                 }
             }
@@ -641,7 +661,7 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
                             hugs = hugs + 1
                         }
                     }
-                    count = count + 1
+                    if !is_pinned(decl, j) { count = count + 1 }
                     continue(decl.end[j].to_u64())
                 }
             }
@@ -684,7 +704,7 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
                     laid.target[j].x = x
                     laid.target[j].w = w
                     used_children = used_children + w
-                    x = x + w + gap
+                    x = x + w + (if is_pinned(decl, j) { 0.0 } else { gap })
                     continue(decl.end[j].to_u64())
                 }
             }
@@ -697,7 +717,7 @@ priv fn grow_w<T: ui.engine.TextSystem>(decl: ui.engine.Decl, widths: Vec<ui.Siz
                     loop (j: u64 = i + 1) {
                         if j >= end { break () }
                         laid.target[j].x = jx
-                        jx = jx + laid.target[j].w + step_gap
+                        jx = jx + laid.target[j].w + (if is_pinned(decl, j) { 0.0 } else { step_gap })
                         continue(decl.end[j].to_u64())
                     }
                 }
@@ -1032,7 +1052,7 @@ priv fn col_fill_share(decl: ui.engine.Decl, heights: Vec<ui.Sizing>, laid: ui.e
             if lo > 0.0 || hi > 0.0 { fill_bounded = true }
             fills = fills + 1
         } else { used = used + laid.nat[j].h }
-        count = count + 1
+        if !is_pinned(decl, j) { count = count + 1 }
         continue(decl.end[j].to_u64())
     }
     let left = room - used - gaps(decl, i, count)
@@ -1052,7 +1072,7 @@ priv fn col_justify(decl: ui.engine.Decl, heights: Vec<ui.Sizing>, laid: ui.engi
         if j >= end { break () }
         let h = clamp_h(decl, j, if heights[j] is ui.Sizing.Fill { share } else { laid.nat[j].h })
         used_children = used_children + h
-        count = count + 1u64
+        if !is_pinned(decl, j) { count = count + 1u64 }
         continue(decl.end[j].to_u64())
     }
     justify_offsets(justify, room, used_children + gaps(decl, i, count), count)
@@ -1072,8 +1092,8 @@ priv fn stack_h(decl: ui.engine.Decl, heights: Vec<ui.Sizing>, i: u64, mut laid:
             laid.target[j].y = y
             laid.target[j].h = h
             used_children = used_children + h
-            count = count + 1u64
-            y = y + h + gap
+            if !is_pinned(decl, j) { count = count + 1u64 }
+            y = y + h + (if is_pinned(decl, j) { 0.0 } else { gap })
             continue(decl.end[j].to_u64())
         }
     }
@@ -1085,7 +1105,7 @@ priv fn stack_h(decl: ui.engine.Decl, heights: Vec<ui.Sizing>, i: u64, mut laid:
             loop (j: u64 = i + 1) {
                 if j >= end { break () }
                 laid.target[j].y = jy
-                jy = jy + laid.target[j].h + step_gap
+                jy = jy + laid.target[j].h + (if is_pinned(decl, j) { 0.0 } else { step_gap })
                 continue(decl.end[j].to_u64())
             }
         }

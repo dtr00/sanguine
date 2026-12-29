@@ -1281,6 +1281,11 @@ priv fn decl_style_sig(d: ui.engine.Decl) -> u64 {
     h = mix_decl(h, d.live_boxes.len() ^ (d.paints.len() << 32u64))
     h = mix_decl(h, d.paint_texts.len())
     h = mix_decl(h, d.images.len() ^ (d.icons.len() << 32u64))
+    for p in d.pins {
+        h = mix_decl(h, p.node.to_u64() | (p.to.to_u64() << 32u64))
+        for side in p.from { if side is .Some((part, n)) { h = mix_decl(h, part.to_bits().to_u64() | (n.to_bits().to_u64() << 32u64)) } else { h = mix_decl(h, 1u64) } }
+        h = mix_decl(h, (p.w ?? -1.0).to_bits().to_u64() | ((p.h ?? -1.0).to_bits().to_u64() << 32u64))
+    }
     if d.style.len() != n || d.justify.len() != n || d.snap.len() != n || d.pad.len() != n
         || d.min_w.len() != n || d.max_w.len() != n || d.min_h.len() != n || d.max_h.len() != n {
         h = mix_decl(h, d.style.len() ^ (d.justify.len() << 32u64))
@@ -1395,6 +1400,7 @@ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem
             ui.engine.place_frame_with(w.slab.v.decl, w.slab.v.vw, w.slab.v.vh, text,
                 w.motion, w.now_ns, mut w.slab.sizes, mut w.slab.laid)
         }
+        ui.engine.place_pins(w.slab.v.decl, mut w.slab.laid)
         if w.eph.fit_scrolls(w.slab.v.decl, w.slab.laid, w.now_ns) { w.scroll_moved = true }
         w.slab.ran.push(ui.engine.Phase.Layout)
     }
