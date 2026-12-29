@@ -271,23 +271,76 @@ fn new_beside(to: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
-/// `css` with `to` wherever the file name `from` stands by itself: in a url( ), or in a variable or its fallback, which can come to be
-/// in one. Words that are only shown stay as they are.
+/// `css` with `to` wherever the file name `from` is all there is: in a url( ), in quotes, or in a variable or its fallback, which can
+/// come to be in one. Words that are only shown stay as they are, and so do notes.
 fn with_file(css: &str, from: &str, to: &str) -> String {
-    let (mut out, mut done) = (String::with_capacity(css.len()), 0);
-    for (at, _) in css.match_indices(from) {
-        let (before, after) = (&css[..at], &css[at + from.len()..]);
-        let edge = |c: char| "()\"':,;{}".contains(c) || c.is_ascii_whitespace();
-        let alone = before.strip_suffix("./").unwrap_or(before).ends_with(edge) && (after.is_empty() || after.starts_with(edge));
-        let line = before.rsplit([';', '{', '}']).next().unwrap_or_default();
-        let shown = line.split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("content"));
-        if alone && !shown {
-            out.push_str(&css[done..at]);
-            out.push_str(to);
-            done = at + from.len();
+    let mut out = String::with_capacity(css.len());
+    // Where the declaration began that it is in, and how far it is.
+    let (mut line, mut at) = (0, 0);
+    while at < css.len() {
+        let rest = &css[at..];
+        if let Some(note) = rest.strip_prefix("/*") {
+            let end = at + note.find("*/").map_or(rest.len(), |n| n + 4);
+            if css[line..at].trim().is_empty() {
+                line = end;
+            }
+            out.push_str(&css[at..end]);
+            at = end;
+            continue;
+        }
+        let first = rest.as_bytes()[0];
+        let long = match first {
+            b'"' | b'\'' => quoted_len(rest),
+            _ if rest.len() > 4 && rest.is_char_boundary(4) && rest[..4].eq_ignore_ascii_case("url(") && !rest[4..].trim_start().starts_with(['"', '\'']) => {
+                // A name without quotes can have brackets in it. One with a variable is looked at piece by piece.
+                let inner = bracketed_len(&rest[4..]);
+                if rest[4..4 + inner].contains("var(") { 4 } else { 4 + inner }
+            }
+            b'(' | b')' | b',' | b':' | b';' | b'{' | b'}' => 1,
+            _ => rest.find(['(', ')', ',', ':', ';', '{', '}', '"', '\'']).unwrap_or(rest.len()).min(rest.find("/*").unwrap_or(rest.len())),
+        };
+        let piece = &rest[..long];
+        let shown = css[line..at].split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("content"));
+        let inner = piece.get(4..).filter(|_| piece[..4.min(piece.len())].eq_ignore_ascii_case("url(")).unwrap_or(piece);
+        let name = inner.trim_matches(|c: char| "\"'".contains(c) || c.is_ascii_whitespace());
+        if !shown && name.strip_prefix("./").unwrap_or(name) == from {
+            out.push_str(&piece.replacen(from, to, 1));
+        } else {
+            out.push_str(piece);
+        }
+        at += long;
+        if matches!(first, b';' | b'{' | b'}') {
+            line = at;
         }
     }
-    out + &css[done..]
+    out
+}
+
+/// How long the words in quotes are that `text` starts with, with both quotes. A line ends them, too.
+fn quoted_len(text: &str) -> usize {
+    let (quote, mut escaped) = (text.as_bytes()[0], false);
+    for (i, b) in text.bytes().enumerate().skip(1) {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'\n' => return i,
+            _ if b == quote => return i + 1,
+            _ => {}
+        }
+    }
+    text.len()
+}
+
+/// How far it is in `text` to the bracket that closes the one before it.
+fn bracketed_len(text: &str) -> usize {
+    let mut open = 1;
+    for (i, b) in text.bytes().enumerate() {
+        open += i32::from(b == b'(') - i32::from(b == b')');
+        if open == 0 {
+            return i;
+        }
+    }
+    text.len()
 }
 
 /// What is in theme `id`, or in none for "", and with `own` the person's changes after it.
@@ -513,11 +566,30 @@ mod tests {
 
     #[test]
     fn a_file_gets_its_new_name_wherever_it_is_asked_for() {
-        let css = ":root{--picture: a.gif;--b:\"./a.gif\"}.c{background:url(var(--picture))}.d{background:url(\n a.gif )}.e::after{content:\"a.gif\"}.f{background:url(ba.gif)}.g{background:url(var(--none,a.gif))}.h{--i:var(--none, \"a.gif\")}";
-        assert_eq!(
-            with_file(css, "a.gif", "z.gif"),
-            ":root{--picture: z.gif;--b:\"./z.gif\"}.c{background:url(var(--picture))}.d{background:url(\n z.gif )}.e::after{content:\"a.gif\"}.f{background:url(ba.gif)}.g{background:url(var(--none,z.gif))}.h{--i:var(--none, \"z.gif\")}"
-        );
+        // Each has the name once more or less, with what becomes of it.
+        for (css, then) in [
+            (":root{--picture: a.gif;--b:\"./a.gif\"}", ":root{--picture: z.gif;--b:\"./z.gif\"}"),
+            (".d{background:url(\n a.gif )}", ".d{background:url(\n z.gif )}"),
+            (".g{background:url(var(--none,a.gif))}", ".g{background:url(var(--none,z.gif))}"),
+            (".h{--i:var(--none, \"a.gif\")}", ".h{--i:var(--none, \"z.gif\")}"),
+            (".e{ /* a.gif: */ background: URL('a.gif') }", ".e{ /* a.gif: */ background: URL('z.gif') }"),
+        ] {
+            assert_eq!(with_file(css, "a.gif", "z.gif"), then);
+        }
+        for same in [
+            ".e::after{content:\"a.gif\"}",
+            ".e::after{/* note */ content: \"hello; a.gif\"}",
+            ".f{background:url(ba.gif)}",
+            ".f{background:url(\"b a.gif\")}",
+            ".f{background:url(b a.gif)}",
+            ".f{background:url(b (a.gif))}",
+            "/* a.gif",
+            "\"a.gif x",
+            "",
+        ] {
+            assert_eq!(with_file(same, "a.gif", "z.gif"), same);
+        }
+        assert_eq!(with_file(".é{background:url(a (1).gif)}", "a (1).gif", "z.gif"), ".é{background:url(z.gif)}");
     }
 
     #[test]

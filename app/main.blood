@@ -205,7 +205,7 @@ fn save_own(mut l: Live) needs { std.sys.Fs } {
     l.s.themes.unread = there is .None
     if there is .Some(css) && css != l.s.themes.saved {
         take_own(mut l, css)
-        l.s.toast(sanguine.Toast { id: 0, words: "Your CSS file was changed elsewhere", button: "Undo", deeds: [sanguine.Deed { does: .Some(.Styling(.StepOwn(false))) }] })
+        l.s.toast(sanguine.Toast { id: 0, kind: "own css", words: "Your CSS file was changed elsewhere", button: "Undo", deeds: [sanguine.Deed { does: .Some(.Styling(.StepOwn(false))) }] })
         return
     }
     if there is .Some(_) && sanguine.theme_files.write_own(l.themes, l.s.themes.mine) { l.s.themes.saved = l.s.themes.mine.clone(); return }
