@@ -14,7 +14,7 @@ pub trait Panel {
     fn song(&mut self, song: &Song, keep_picture: bool);
     /// Gives the song that shows its picture.
     fn picture(&mut self, file: &[u8]);
-    /// Says whether it plays and how far it is, both in ms. Told last, after each of the others.
+    /// Says whether it plays, how far it is and how long, in ms. Told last, after a song or a picture.
     fn place(&mut self, status: Status, at: u32, length: u32);
     /// Shows nothing until the next song.
     fn hide(&mut self);
@@ -31,9 +31,12 @@ fn opens_the_panel(status: Status) -> bool {
 pub fn start<P: Panel + Send + 'static>(shared: &std::sync::Arc<crate::Shared>, open: impl FnOnce() -> Option<P> + Send + 'static) {
     let (news, shared) = (shared.news.subscribe(), shared.clone());
     let picture = move |url: String| {
-        let shared = shared.clone();
-        // On its own, so that a song passed over doesn't leave the window waiting for the same picture.
-        let file = tokio::spawn(async move { crate::cover::file(&shared, &url).await });
+        let (done, file) = tokio::sync::oneshot::channel();
+        // On its own, as the window may come to wait for the same picture when this song is passed over. Logging out ends it.
+        let account = shared.clone();
+        shared.spawn(async move {
+            let _ = done.send(crate::cover::file(&account, &url).await);
+        });
         async move { std::fs::read(file.await.ok()??).ok() }
     };
     // Tried once: a system that has no panel won't have one for the next song.
@@ -149,7 +152,7 @@ mod tests {
         }
     }
 
-    fn playing(title: &str, cover: &str) -> Player {
+    fn paused(title: &str, cover: &str) -> Player {
         let track = Song { title: title.into(), cover: cover.into(), ms: 9000, ..Default::default() };
         Player { status: Status::Paused, track, position_ms: 500, ..Default::default() }
     }
@@ -173,7 +176,7 @@ mod tests {
         let running = stay(news.subscribe(), open, |url| async move { (url != "none").then(|| format!("picture {url}").into_bytes()) });
         drop(told);
         let steps = async {
-            let (one, two, three) = (playing("One", "a"), playing("Two", "a"), playing("Three", "none"));
+            let (one, two, three) = (paused("One", "a"), paused("Two", "a"), paused("Three", "none"));
             news.send_replace(one.clone());
             assert_eq!((heard.since().await, opened.get()), (vec![], 0), "a song that is paused from last time opens nothing");
             news.send_replace(with(&one, Status::Loading));
@@ -193,7 +196,7 @@ mod tests {
             assert_eq!(heard.since().await, ["hidden"]);
             news.send_replace(Player { volume: 8, ..Default::default() });
             assert_eq!((heard.since().await, opened.get()), (vec![], 2));
-            news.send_replace(with(&playing("Four", ""), Status::Playing));
+            news.send_replace(with(&paused("Four", ""), Status::Playing));
             assert_eq!(heard.since().await, ["Four", "Playing 500 of 9000"], "the picture from before is not kept for one that has none");
         };
         tokio::select! { biased; _ = steps => {}, _ = running => panic!("it ended by itself") }
@@ -202,7 +205,7 @@ mod tests {
     #[tokio::test]
     async fn a_picture_that_comes_late_is_not_given_to_the_next_song() {
         let heard = Heard::default();
-        let (news, told) = watch::channel(with(&playing("One", "slow"), Status::Playing));
+        let (news, told) = watch::channel(with(&paused("One", "slow"), Status::Playing));
         let picture = |url: String| async move {
             if url == "slow" {
                 std::future::pending::<()>().await;
@@ -211,7 +214,7 @@ mod tests {
         };
         let steps = async {
             assert_eq!(heard.since().await, ["One", "Playing 500 of 9000"]);
-            news.send_replace(with(&playing("Two", "quick"), Status::Playing));
+            news.send_replace(with(&paused("Two", "quick"), Status::Playing));
             assert_eq!(heard.since().await, ["Two", "Playing 500 of 9000", "quick", "Playing 500 of 9000"]);
         };
         tokio::select! { biased; _ = steps => {}, _ = stay(told, || Some(heard.clone()), picture) => panic!("it ended by itself") }

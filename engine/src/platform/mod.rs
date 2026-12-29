@@ -35,12 +35,6 @@ pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_
 #[cfg(unix)]
 pub use unpacked::{apart, exchange, prepare, replace, restore};
 
-/// Runs the whole engine. Only macOS wants the program's first thread for itself.
-#[cfg(not(target_os = "macos"))]
-pub fn run(engine: fn()) {
-    engine();
-}
-
 /// The same for a desktop Sanguine can't ask or tell anything yet. The settings leave out what these can't do.
 #[cfg(not(target_os = "linux"))]
 pub mod desktop {
@@ -73,6 +67,12 @@ pub mod desktop {
 #[cfg(not(target_os = "linux"))]
 pub fn in_own_scope(_program: &Path) -> Option<tokio::process::Command> {
     None
+}
+
+/// Runs the whole engine. Only macOS wants the program's first thread for itself.
+#[cfg(not(target_os = "macos"))]
+pub fn run(engine: fn()) {
+    engine();
 }
 
 /// A network card of this computer: its address, and how much of that is the network's.

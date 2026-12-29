@@ -190,8 +190,8 @@ struct Shared {
     liked: Mutex<String>,
     /// When Spotify's own home may be asked for again, in Unix ms.
     home_due: tokio::sync::Mutex<u64>,
-    /// Pictures being downloaded, and the window's names for who waits on each.
-    fetching: Mutex<HashMap<String, Vec<String>>>,
+    /// Pictures being downloaded, and who waits for each.
+    fetching: Mutex<HashMap<String, Vec<cover::Waiting>>>,
     cover_slots: tokio::sync::Semaphore,
     /// Has the connection looked at now, when a request finds it dead.
     poke: tokio::sync::Notify,

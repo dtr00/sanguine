@@ -35,8 +35,8 @@ pub fn run(engine: fn()) {
         let ended = std::panic::catch_unwind(engine);
         std::process::exit(if ended.is_ok() { 0 } else { 101 });
     };
-    // As much room as the first thread has.
     let _ = FIRST.set(std::thread::current());
+    // As much room as the first thread has.
     std::thread::Builder::new().stack_size(8 << 20).spawn(ends).expect("a thread for the engine");
     loop {
         // Until there is work, and again if macOS ever has nothing more to wait for.
@@ -84,7 +84,13 @@ thread_local! {
 struct Panel;
 
 fn with_shown(act: impl FnOnce(&mut Shown) + Send + 'static) {
-    on_first_thread(move || SHOWN.with_borrow_mut(|shown| shown.as_mut().map(act).unwrap_or_default()));
+    on_first_thread(move || {
+        SHOWN.with_borrow_mut(|shown| {
+            if let Some(shown) = shown {
+                act(shown);
+            }
+        })
+    });
 }
 
 impl crate::platform::panel::Panel for Panel {

@@ -107,7 +107,7 @@ impl Panel {
     }
 }
 
-/// Windows counts time in ten millionths of a second.
+/// How many of Windows' units of time, ten millionths of a second, are in a millisecond.
 const TICKS: i64 = 10_000;
 
 impl crate::platform::panel::Panel for Panel {

@@ -50,23 +50,59 @@ pub async fn fetch(shared: Arc<Shared>, key: String, url: String, get: bool) {
     if !get {
         return tell(Tell::CoverAway { key });
     }
+    get_for(&shared, &url, path, Waiting::Window(key)).await;
+}
+
+/// One who wants a picture that is being downloaded.
+pub enum Waiting {
+    /// The window, with its name for the request.
+    Window(String),
+    /// The system's now-playing panel. It hears nothing when there is no picture.
+    #[cfg(any(not(target_os = "linux"), test))]
+    Panel(tokio::sync::oneshot::Sender<PathBuf>),
+}
+
+/// Downloads the picture at `url` for `who`, or has them wait for a download that is under way: the small and the large copy of
+/// one picture are often asked for together.
+async fn get_for(shared: &Shared, url: &str, path: PathBuf, who: Waiting) {
     {
-        // The small and the large copy of one picture are often asked for together.
         let mut fetching = lock(&shared.fetching);
-        if let Some(waiting) = fetching.get_mut(&url) {
-            return waiting.push(key);
+        if let Some(waiting) = fetching.get_mut(url) {
+            return waiting.push(who);
         }
-        fetching.insert(url.clone(), vec![key]);
+        fetching.insert(url.into(), vec![who]);
     }
-    let got = download(&shared, &url, &path).await;
-    let waiting = lock(&shared.fetching).remove(&url).unwrap_or_default();
-    match got {
-        Ok(()) => waiting.into_iter().for_each(found),
-        Err(e) => {
-            log::warn!("picture {url}: {e}");
-            waiting.into_iter().for_each(|key| tell(Tell::CoverLost { key }));
+    let got = download(shared, url, &path).await;
+    if let Err(e) = &got {
+        log::warn!("picture {url}: {e}");
+    }
+    answer(shared, url, got.is_ok().then_some(path), |key| Tell::CoverLost { key });
+}
+
+/// Answers all who wait for the picture at `url`, which is at `path` or couldn't be had. The window is told `without` then.
+fn answer(shared: &Shared, url: &str, path: Option<PathBuf>, without: fn(String) -> Tell) {
+    for who in lock(&shared.fetching).remove(url).unwrap_or_default() {
+        match (who, &path) {
+            (Waiting::Window(key), Some(path)) => tell(Tell::Cover { key, path: path.to_string_lossy().into_owned() }),
+            (Waiting::Window(key), None) => tell(without(key)),
+            #[cfg(any(not(target_os = "linux"), test))]
+            (Waiting::Panel(tell), Some(path)) => drop(tell.send(path.clone())),
+            #[cfg(any(not(target_os = "linux"), test))]
+            (Waiting::Panel(_), None) => {}
         }
     }
+}
+
+/// The file of the picture at `url`, downloaded first unless it is here.
+#[cfg(any(not(target_os = "linux"), test))]
+pub async fn file(shared: &Shared, url: &str) -> Option<PathBuf> {
+    let path = dir().join(file_name(url)?);
+    if path.exists() {
+        return Some(path);
+    }
+    let (tell, told) = tokio::sync::oneshot::channel();
+    get_for(shared, url, path, Waiting::Panel(tell)).await;
+    told.await.ok()
 }
 
 /// Downloads the picture at `url` ahead of time, unless it is here. Answers whether another one may follow.
@@ -89,32 +125,9 @@ pub async fn ahead(shared: &Shared, session: &Session, url: &str) -> bool {
     }
     .await;
     let here = got.is_ok();
-    share(shared, url, &path, here);
+    // The window asks again when it is told that there is none.
+    answer(shared, url, here.then_some(path), |key| Tell::CoverAway { key });
     here
-}
-
-/// Tells the window about a picture it asked for while it was being downloaded for something else.
-fn share(shared: &Shared, url: &str, path: &std::path::Path, here: bool) {
-    for key in lock(&shared.fetching).remove(url).unwrap_or_default() {
-        // It asks again when it is told that there is none.
-        tell(if here { Tell::Cover { key, path: path.to_string_lossy().into_owned() } } else { Tell::CoverAway { key } });
-    }
-}
-
-/// The file of the picture at `url`, downloaded first unless it is here.
-#[cfg(not(target_os = "linux"))]
-pub async fn file(shared: &Shared, url: &str) -> Option<PathBuf> {
-    let path = dir().join(file_name(url)?);
-    // The window asks for the same one at about the same time.
-    while !path.exists() && lock(&shared.fetching).contains_key(url) {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    if !path.exists() {
-        lock(&shared.fetching).insert(url.into(), Vec::new());
-        let here = download(shared, url, &path).await.is_ok();
-        share(shared, url, &path, here);
-    }
-    path.exists().then_some(path)
 }
 
 async fn fetch_once(session: &Session, url: &str, path: &std::path::Path) -> Result<(), crate::library::Fail> {
@@ -179,6 +192,17 @@ pub fn clear() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_panel_gets_the_picture_that_is_being_downloaded_for_someone_else() {
+        let shared = Shared::new(librespot_core::cache::Cache::new(None::<&str>, None, None, None).unwrap(), 50);
+        let url = "https://i.scdn.co/image/ab67616d00001e02000000000000000000";
+        for path in [Some(PathBuf::from("the picture")), None] {
+            lock(&shared.fetching).insert(url.into(), Vec::new());
+            let ends = async { answer(&shared, url, path.clone(), |key| Tell::CoverLost { key }) };
+            assert_eq!(tokio::join!(file(&shared, url), ends).0, path);
+        }
+    }
 
     #[test]
     fn pictures_get_safe_and_steady_file_names() {
