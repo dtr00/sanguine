@@ -37,7 +37,23 @@ pub use unpacked::{apart, exchange, prepare, replace, restore};
 
 /// Picking a file, and saying where one goes, with the system's own dialogs.
 pub mod dialog {
-    pub use super::os::dialog::{open, save};
+    use super::os::dialog as own;
+    use std::{io::Result, path::PathBuf};
+
+    /// Held while one is open. A second would lie over the first, which waits all the same.
+    static OPEN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Has the person pick a file whose name ends in one of `ends`. Nothing when they think better of it, or pick one already.
+    pub async fn open(title: &str, ends: &[&str]) -> Result<Option<PathBuf>> {
+        let Ok(_one) = OPEN.try_lock() else { return Ok(None) };
+        own::open(title, ends).await
+    }
+
+    /// Has the person say where a file goes, which is called `name` unless they say otherwise. It always ends in `end`.
+    pub async fn save(title: &str, name: &str, end: &str) -> Result<Option<PathBuf>> {
+        let Ok(_one) = OPEN.try_lock() else { return Ok(None) };
+        own::save(title, name, end).await
+    }
 
     /// `path`, ending in `end` however it was typed.
     pub fn ending(path: std::path::PathBuf, end: &str) -> std::path::PathBuf {
