@@ -2,6 +2,23 @@
 
 What people who use Sanguine notice, a line for each change. The settings, the update button and the releases show these lines.
 
+## Unreleased
+
+### New
+
+- Make Sanguine look your way: point at any part of the window and change it
+- Drag pictures, words and emoji you add to where you want them, and resize them
+- Add themes others made, and export your own as one file to share
+- Write your own CSS, and see each save in the open window at once
+
+### Changed
+
+- The setting for light and dark is called "Mode"
+
+### Fixed
+
+- Messages about a setting no longer hide behind the settings
+
 ## 0.1.0 (2026-12-29)
 
 ### New

@@ -19,6 +19,7 @@ fn panel_inside(mut v: ui.View<Msg>, s: App, k: Look) {
     v.col("inside", ui.Box { w: .Fixed { pt: PANEL }, h: .Fill, style: k.page }) { mut v =>
         // On its way out it can only be looked at.
         if s.panel is .None { v.describe(ui.DISABLED, "") }
+        adds(mut v, s, k, "queue", false)
         v.row("head", ui.Box { h: .Fixed { pt: PANEL_HEAD_H - 1.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: PANEL_PAD + QUEUE_PAD, top: 0.0, right: PANEL_PAD, bottom: 0.0 } }) { mut v =>
             v.text("t", "Queue", k.strong)
             close_button(mut v, k, .ClosePanel)
@@ -28,6 +29,7 @@ fn panel_inside(mut v: ui.View<Msg>, s: App, k: Look) {
         v.col("body", ui.Box { h: .Fill, gap: PANEL_GAP, pad: ui.Insets.all(PANEL_PAD) }) { mut v => queue_panel(mut v, s, k) }
         flying(mut v, s, k)
         held_over(mut v, s, k)
+        adds(mut v, s, k, "queue", true)
     }
 }
 

@@ -117,6 +117,9 @@ static xcb_cursor_t x11_load_cursor(LinuxShell *s, uint32_t kind) {
         [UI_CURSOR_TEXT]      = { "text", 152u },
         [UI_CURSOR_RESIZE_EW] = { "ew-resize", 108u },
         [UI_CURSOR_RESIZE_NS] = { "ns-resize", 116u },
+        [UI_CURSOR_MOVE]        = { "grab", 52u },
+        [UI_CURSOR_RESIZE_NWSE] = { "nwse-resize", 14u },
+        [UI_CURSOR_RESIZE_NESW] = { "nesw-resize", 12u },
     };
     xcb_cursor_t cursor = XCB_NONE;
     void *lib = dlopen("libxcb-cursor.so.0", RTLD_NOW | RTLD_LOCAL);

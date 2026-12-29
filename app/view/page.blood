@@ -5,14 +5,20 @@ fn page(mut v: ui.View<Msg>, s: App, k: Look) {
     let narrow = s.page_narrow(v.width())
     let width = s.page_width(v.width())
     v.col("page", ui.Box { h: .Fill, style: k.page }) { mut v =>
-        if s.lyrics.open { lyrics_page(mut v, s, k); return }
-        if s.query != "" { chips_bar(mut v, s, k) }
-        match s.showing() { .Home => { home_page(mut v, s, k); return }, .Artist => { artist_page(mut v, s, k); return }, .Found => { found_page(mut v, s, k); return }, .Songs => () }
-        if s.query == "" { page_header(mut v, s, k, width) }
-        table_head(mut v, k, narrow, s.page_tight(v.width()), s.page_sides(v.width()))
-        room_hears(mut v, s)
-        if s.rows.len() == 0 && s.songs_part() == .Here { nothing_here(mut v, s, k) } else { song_list(mut v, s, k, narrow) }
+        adds(mut v, s, k, "page", false)
+        page_inside(mut v, s, k, narrow, width)
+        adds(mut v, s, k, "page", true)
     }
+}
+
+fn page_inside(mut v: ui.View<Msg>, s: App, k: Look, narrow: bool, width: f32) {
+    if s.lyrics.open { lyrics_page(mut v, s, k); return }
+    if s.query != "" { chips_bar(mut v, s, k) }
+    match s.showing() { .Home => { home_page(mut v, s, k); return }, .Artist => { artist_page(mut v, s, k); return }, .Found => { found_page(mut v, s, k); return }, .Songs => () }
+    if s.query == "" { page_header(mut v, s, k, width) }
+    table_head(mut v, k, narrow, s.page_tight(v.width()), s.page_sides(v.width()))
+    room_hears(mut v, s)
+    if s.rows.len() == 0 && s.songs_part() == .Here { nothing_here(mut v, s, k) } else { song_list(mut v, s, k, narrow) }
 }
 
 /// How wide the inside of the page is in a window `w` points wide, once the strip on the right has slid.
@@ -51,6 +57,7 @@ fn page_header(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
     let bones = s.lit_bones(k)
     v.stack("header", ui.Box { h: .Fixed { pt: head.tall() }, pad: s.page_sides(v.width()) }) { mut v =>
         page_light(mut v, s, head.tall(), head.art)
+        adds(mut v, s, k, "page-header", false)
         v.row("cover", ui.Box { pad: ui.Insets { left: PAGE_PAD, top: COVER_TOP, right: 0.0, bottom: 0.0 } }) { mut v =>
             landing_art(mut v, "art", s, k, .Cover, 0, s.cover_due(), p.cover, list_seed(p), head.art, 9.0)
         }
@@ -69,6 +76,7 @@ fn page_header(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
             }
         }
         header_buttons(mut v, s, k, head, if head.under { PAGE_PAD } else { left })
+        adds(mut v, s, k, "page-header", true)
     }
     offers(mut v, s, v.scope_id().child("header"), .List(p.id.clone())) { e => lets_go(s, e) }
 }

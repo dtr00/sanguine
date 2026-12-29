@@ -12,6 +12,7 @@ mod ahead;
 mod blocked;
 mod budget;
 mod cache;
+mod computer;
 #[cfg(test)]
 mod counted;
 mod cover;
@@ -43,6 +44,7 @@ mod signin;
 mod songs;
 mod sound;
 mod sync;
+mod themes;
 mod tuning;
 mod update;
 mod ws;
@@ -449,6 +451,15 @@ async fn serve() {
     {
         return update::helper::finish(std::path::Path::new(orders)).await;
     }
+    if let [_, what, from, to] = args.as_slice()
+        && what == "pack-theme"
+    {
+        if let Err(why) = themes::pack_by_hand(std::path::Path::new(from), std::path::Path::new(to)) {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let dir = data_dir();
     // Only this user may read the folder, because the saved sign-in is in it.
     let private = platform::make_private(&dir);
@@ -482,7 +493,7 @@ async fn serve() {
     #[cfg(feature = "update-rehearsal")]
     tokio::spawn(update::clicked(shared.clone()));
     settings::show(&shared);
-    tokio::spawn(watch_desktop());
+    tokio::spawn(computer::watch());
     tokio::spawn(announce_songs(shared.clone()));
     let (keys, mut pressed) = tokio::sync::mpsc::unbounded_channel();
     // A second engine, run for a test, must not take the media keys from the real one.
@@ -619,14 +630,14 @@ async fn serve() {
                     log::error!("opening at login: {e}");
                     tell(Tell::Notice { why: "Couldn’t change the setting", fix: "Try again", of: None });
                 }
-                tell_computer(None);
+                computer::tell_window(None);
             }
             // One on its way while the account is forgotten would leave its history to the next.
             Ask::Played { thing, started } if shared.cache.credentials().is_some() => plays::note(thing, started),
             Ask::Played { .. } => {}
             // The greeting goes by the clock, which may have been moved since.
             Ask::Home => {
-                tell_computer(None);
+                computer::tell_window(None);
                 shared.spawn(home::refresh(shared.clone()));
             }
             Ask::OpenText { path } => {
@@ -641,6 +652,14 @@ async fn serve() {
             Ask::OpenReleases => {
                 tokio::spawn(platform::open_in_browser(update::RELEASES));
             }
+            ask @ (Ask::AddTheme
+            | Ask::ReplaceTheme
+            | Ask::RemoveTheme { .. }
+            | Ask::ExportTheme { .. }
+            | Ask::ShowTheme { .. }
+            | Ask::MoreThemes
+            | Ask::ThemePicture
+            | Ask::WearTheme { .. }) => themes::answer(ask),
             ask => requests::answer(&shared, ask),
         }
     }
@@ -688,32 +707,6 @@ fn forget_files() {
     sound::forget();
     cache::clear();
     cover::clear();
-}
-
-/// Tells the window about the computer it is on, `dark` or not when that is new.
-fn tell_computer(dark: Option<bool>) {
-    static LOOK: Mutex<&str> = Mutex::new("");
-    let look = {
-        let mut look = lock(&LOOK);
-        if let Some(dark) = dark {
-            *look = if dark { "dark" } else { "light" };
-        }
-        *look
-    };
-    tell(Tell::Computer {
-        version: update::ours().to_string(),
-        offset: chrono::Local::now().offset().local_minus_utc() / 60,
-        look,
-        at_login: platform::desktop::at_login().unwrap_or_default(),
-        notifies: cfg!(target_os = "linux"),
-        updates: update::able(),
-        notes: update::notes(),
-    });
-}
-
-async fn watch_desktop() {
-    tell_computer(None);
-    platform::desktop::watch_look(|dark| tell_computer(Some(dark))).await;
 }
 
 /// Has the desktop say which song plays when it changes, if the person wants that.

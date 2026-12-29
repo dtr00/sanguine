@@ -1,0 +1,516 @@
+/// Reads CSS: the text of a theme becomes rules, each with the line it is on. What can't be read is skipped and named, and
+/// the rest works. It knows the writing only. What a name or a property means is in `skin.blood`.
+namespace sanguine.css
+
+/// What is wrong on a line, for the person who wrote it.
+@derive(Eq, Show)
+pub struct Problem { pub line: u64, pub words: str, pub own: bool = false }
+
+/// `name: value`, as it was written, and where in the text it starts and ends, with its `;`.
+@derive(Eq, Show)
+pub struct Setting { pub line: u64, pub name: str, pub value: str, pub from: u64 = 0, pub to: u64 = 0 }
+
+/// When a rule counts: always, or only in the dark or the light look. `Never` is for an `@media` that isn't known.
+@derive(Copy, Eq, Show)
+pub enum When { Always, Dark, Light, Never }
+
+/// `own` is for the person's own changes, which count over a theme. It goes `from` the first letter of its selector `to` its `}`,
+/// and the `@media` around it, if any, from `opens` to `closes`, which is 0 while it isn't closed.
+@derive(Eq, Show)
+pub struct Rule { pub line: u64, pub selector: str, pub when: When, pub sets: Vec<Setting>, pub own: bool = false, pub from: u64 = 0, pub to: u64 = 0, pub opens: u64 = 0, pub closes: u64 = 0 }
+
+/// A font from the folder: what the CSS calls it, and its file.
+@derive(Eq, Show)
+pub struct Letters { pub name: str, pub file: str, pub own: bool = false }
+
+pub struct Sheet {
+    pub rules: Vec<Rule> = []
+    pub fonts: Vec<Letters> = []
+    pub problems: Vec<Problem> = []
+}
+
+/// The most a theme may have. They come from strangers.
+pub const MOST_BYTES: u64 = 262_144
+pub const MOST_RULES: u64 = 1_000
+pub const MOST_SETTINGS: u64 = 8_000
+pub const MOST_PROBLEMS: u64 = 50
+pub const MOST_FONTS: u64 = 4
+/// The most of what was written that is said again in a problem.
+const MOST_QUOTED: u64 = 40
+
+pub fn Sheet.wrong(mut s: Sheet, line: u64, move words: str, own: bool = false) { if s.problems.len() < MOST_PROBLEMS { s.problems.push(Problem { line, words, own }) } }
+
+/// A theme with the person's own changes after it.
+pub fn Sheet.with_own(move s: Sheet, own: Sheet) -> Sheet {
+    let all = move s
+    for r in own.rules { let one = r.clone(); one.own = true; all.rules.push(one) }
+    for f in own.fonts { all.fonts.push(Letters { own: true, ..f.clone() }) }
+    for p in own.problems { all.problems.push(Problem { own: true, ..p.clone() }) }
+    all
+}
+
+/// The start of `text`, for a problem.
+pub fn quoted(text: str) -> str {
+    let one = text.split("\n")[0].trim()
+    if one.len() <= MOST_QUOTED { one } else { one[0..one.floor_char_boundary(MOST_QUOTED)].clone() }
+}
+
+fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == 12u8 }
+
+/// `text` with spaces for its comments, so that everything stays on its line.
+fn without_comments(text: str) -> Vec<u8> {
+    let b = std.bytes.of_str(text)
+    let i: u64 = 0
+    let quote: u8 = 0
+    while i < b.len() {
+        let c = b[i]
+        if quote != 0 {
+            if c == '\\' && i + 1 < b.len() && b[i + 1] != '\n' { i += 1 } else if c == quote || c == '\n' { quote = 0 }
+        } else if c == '"' || c == '\'' { quote = c } else if c == '/' && i + 1 < b.len() && b[i + 1] == '*' {
+            let from = i
+            i += 2
+            while i < b.len() && !(b[i] == '/' && b[i - 1] == '*' && i > from + 2) { i += 1 }
+            for j in from..std.num.min(i + 1, b.len()) { if b[j] != '\n' { b[j] = ' ' } }
+        }
+        i += 1
+    }
+    b
+}
+
+/// Where the reader is in the text.
+struct Place { at: u64, line: u64 }
+
+fn Place.step(mut p: Place, b: [u8]) { if b[p.at] == '\n' { p.line += 1 }; p.at += 1 }
+
+fn Place.skip_space(mut p: Place, b: [u8]) { while p.at < b.len && is_space(b[p.at]) { p.step(b) } }
+
+/// Goes on to the first `{`, `}` or `;` that isn't in quotes, or to the end.
+fn Place.to_mark(mut p: Place, b: [u8]) {
+    let quote: u8 = 0
+    while p.at < b.len {
+        let c = b[p.at]
+        if quote != 0 {
+            if c == '\\' && p.at + 1 < b.len && b[p.at + 1] != '\n' { p.step(b) } else if c == quote || c == '\n' { quote = 0 }
+        } else if c == '"' || c == '\'' { quote = c } else if c == '{' || c == '}' || c == ';' { return }
+        p.step(b)
+    }
+}
+
+/// Goes past the block whose `{` it is at, with all that is in it.
+fn Place.skip_block(mut p: Place, b: [u8]) {
+    let deep: u64 = 0
+    while p.at < b.len {
+        p.to_mark(b)
+        if p.at >= b.len { return }
+        let c = b[p.at]
+        p.step(b)
+        if c == '{' { deep += 1 } else if c == '}' { deep = deep.saturating_sub(1); if deep == 0 { return } }
+    }
+}
+
+fn text_of(b: [u8]) -> str { (std.text.from_utf8_slice(b) ?? "").trim() }
+
+/// What `@media ( )` asks for, or nothing when it isn't known.
+fn when_of(query: str) -> Option<When> {
+    let plain = std.text.replace(std.text.lower(query), " ", "")
+    if plain == "(prefers-color-scheme:dark)" { .Some(.Dark) } else if plain == "(prefers-color-scheme:light)" { .Some(.Light) } else { .None }
+}
+
+/// Reads a whole theme. It never fails: at worst there is nothing in it but problems.
+pub fn read(text: str) -> Sheet {
+    let sheet = Sheet {}
+    if text.len() > MOST_BYTES { sheet.wrong(1, "This file is larger than ${MOST_BYTES / 1024} KB, so none of it is used."); return sheet }
+    let bytes = without_comments(text)
+    let b = bytes.view_of()
+    let p = Place { at: 0, line: 1 }
+    // A file may start with a mark for its encoding.
+    if b.len >= 3 && b[0] == 0xEFu8 && b[1] == 0xBBu8 && b[2] == 0xBFu8 { p.at = 3 }
+    let (when, inside, settings, around): (When, bool, u64, u64) = (.Always, false, 0, 0)
+    while true {
+        p.skip_space(b)
+        if p.at >= b.len { break }
+        let (from, line) = (p.at, p.line)
+        p.to_mark(b)
+        let head = text_of(b[from..p.at])
+        if p.at >= b.len { sheet.wrong(line, "“${quoted(head)}” has no { after it."); break }
+        let mark = b[p.at]
+        if mark == '}' {
+            p.step(b)
+            if head != "" { sheet.wrong(line, "“${quoted(head)}” isn’t part of a rule.") } else if !inside { sheet.wrong(line, "This } closes nothing.") }
+            if inside { for r in mut sheet.rules { if r.opens == around && r.closes == 0 && !(r.when is .Always) { r.closes = p.at } } }
+            inside = false
+            around = 0
+            when = .Always
+            continue
+        }
+        if mark == ';' {
+            p.step(b)
+            sheet.wrong(line, if head.starts_with("@import") { "Themes are one file, so @import does nothing." } else { "“${quoted(head)}” isn’t part of a rule." })
+            continue
+        }
+        if head.starts_with("@media") && !inside {
+            p.step(b)
+            inside = true
+            around = from
+            when = when_of(head["@media".len()..].trim()) ?? .Never
+            if when is .Never { sheet.wrong(line, "Only prefers-color-scheme: dark or light can be asked for with @media.") }
+            continue
+        }
+        if head == "@font-face" {
+            p.step(b)
+            let (name, file) = ("", "")
+            for x in read_settings(mut sheet, mut p, b) {
+                if x.name == "font-family" { name = unquoted(x.value) ?? x.value.clone() } else if x.name == "src" { file = file_name(x.value, ["ttf", "otf"]) ?? "" }
+            }
+            if name == "" || file == "" { sheet.wrong(line, "A font needs a font-family and a src with a TTF or OTF beside the theme’s file.") } else if sheet.fonts.len() == MOST_FONTS { sheet.wrong(line, "A theme can have $MOST_FONTS fonts, so this one isn’t used.") } else { sheet.fonts.push(Letters { name, file }) }
+            continue
+        }
+        if head.starts_with("@") {
+            sheet.wrong(line, "“${quoted(head)}” isn’t known here.")
+            p.skip_block(b)
+            continue
+        }
+        if sheet.rules.len() >= MOST_RULES || settings >= MOST_SETTINGS { sheet.wrong(line, "There is too much from here on, so the rest isn’t used."); break }
+        p.step(b)
+        let sets = read_settings(mut sheet, mut p, b)
+        settings += sets.len()
+        if !(when is .Never) { sheet.rules.push(Rule { line, selector: head, when, sets, from, to: p.at, opens: around }) }
+    }
+    sheet
+}
+
+/// What is between `{` and `}`.
+fn read_settings(mut sheet: Sheet, mut p: Place, b: [u8]) -> Vec<Setting> {
+    let sets: Vec<Setting> = []
+    while true {
+        if sets.len() >= MOST_SETTINGS { sheet.wrong(p.line, "There is too much in this rule, so none of it is used."); p.at = b.len; return [] }
+        p.skip_space(b)
+        if p.at >= b.len { sheet.wrong(p.line, "The last rule has no } at its end."); return sets }
+        let (from, line) = (p.at, p.line)
+        p.to_mark(b)
+        let words = text_of(b[from..p.at])
+        let mark: u8 = if p.at < b.len { b[p.at] } else { '}' }
+        if mark == '{' {
+            sheet.wrong(line, "“${quoted(words)}” is a rule inside a rule. Close the one around it first.")
+            p.skip_block(b)
+            continue
+        }
+        // The `}` isn't a part of what is before it.
+        let ends = p.at + (if mark == ';' { 1u64 } else { 0u64 })
+        if p.at < b.len { p.step(b) } else { sheet.wrong(p.line, "The last rule has no } at its end.") }
+        if words != "" {
+            let at = words.find(":") ?? words.len()
+            if at == words.len() { sheet.wrong(line, "“${quoted(words)}” needs a colon and a value.") } else {
+                let name = words[0..at].trim()
+                // Names of one's own keep their capitals.
+                sets.push(Setting { line, name: if name.starts_with("--") { name } else { std.text.lower(name) }, value: words[at + 1..].trim(), from, to: ends })
+            }
+        }
+        if mark == '}' || p.at >= b.len { return sets }
+    }
+    sets
+}
+
+/// `text` in parts at each `mark` that is in no brackets and no quotes.
+pub fn parts_at(text: str, mark: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let (from, deep, quote): (u64, u64, u8) = (0, 0, 0)
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if quote != 0 { if c == quote { quote = 0 }; continue }
+        if c == '"' || c == '\'' { quote = c } else if c == '(' { deep += 1 } else if c == ')' { deep = deep.saturating_sub(1) } else if deep == 0 && (c == mark || mark == ' ' && is_space(c)) {
+            let one = text[from..i].trim()
+            if one != "" || mark != ' ' { out.push(one) }
+            from = i + 1
+        }
+    }
+    let last = text[from..].trim()
+    if last != "" || mark != ' ' { out.push(last) }
+    out
+}
+
+/// What is between the brackets of `name( )`, or nothing when `text` isn't that.
+pub fn inside_of(text: str, name: str) -> Option<str> {
+    if text.len() > name.len() + 1 && text.starts_with(name) && text.byte(name.len()) == '(' && text.ends_with(")") { .Some(text[name.len() + 1..text.len() - 1].trim()) } else { .None }
+}
+
+/// A number with `unit` after it.
+pub fn number_with(text: str, unit: str) -> Option<f32> {
+    if !text.ends_with(unit) || text.len() == unit.len() { return .None }
+    let digits = text[0..text.len() - unit.len()]
+    // `1e9` and `inf` are numbers elsewhere, but not in a theme.
+    for i in 0..digits.len() { let c = digits.byte(i); if !(c >= '0' && c <= '9' || c == '.' || c == '-' || c == '+') { return .None } }
+    let plain = if digits.starts_with("+") { digits[1..].clone() } else { digits.clone() }
+    try { .Some(std.num.parse_f64(if plain.starts_with(".") { "0$plain" } else if plain.starts_with("-.") { "-0${plain[1..]}" } else { plain })?.to_f32()) } catch { Malformed { .. } => .None }
+}
+
+/// A length in points. Only 0 may go without its `px`.
+pub fn length(text: str) -> Option<f32> {
+    if number_with(text, "") is .Some(n) { return if n == 0.0 { .Some(0.0) } else { .None } }
+    number_with(text, "px")
+}
+
+/// `0.5` or `50%`, from 0 to 1.
+pub fn share(text: str) -> Option<f32> {
+    if number_with(text, "%") is .Some(n) { return .Some(ui.clamp01(n / 100.0)) }
+    if number_with(text, "") is .Some(n) { .Some(ui.clamp01(n)) } else { .None }
+}
+
+const NAMED: [(str, u32); 148] = [
+    ("aliceblue", 0xf0f8ff), ("antiquewhite", 0xfaebd7), ("aqua", 0x00ffff), ("aquamarine", 0x7fffd4), ("azure", 0xf0ffff), ("beige", 0xf5f5dc),
+    ("bisque", 0xffe4c4), ("black", 0x000000), ("blanchedalmond", 0xffebcd), ("blue", 0x0000ff), ("blueviolet", 0x8a2be2), ("brown", 0xa52a2a),
+    ("burlywood", 0xdeb887), ("cadetblue", 0x5f9ea0), ("chartreuse", 0x7fff00), ("chocolate", 0xd2691e), ("coral", 0xff7f50), ("cornflowerblue", 0x6495ed),
+    ("cornsilk", 0xfff8dc), ("crimson", 0xdc143c), ("cyan", 0x00ffff), ("darkblue", 0x00008b), ("darkcyan", 0x008b8b), ("darkgoldenrod", 0xb8860b),
+    ("darkgray", 0xa9a9a9), ("darkgreen", 0x006400), ("darkgrey", 0xa9a9a9), ("darkkhaki", 0xbdb76b), ("darkmagenta", 0x8b008b), ("darkolivegreen", 0x556b2f),
+    ("darkorange", 0xff8c00), ("darkorchid", 0x9932cc), ("darkred", 0x8b0000), ("darksalmon", 0xe9967a), ("darkseagreen", 0x8fbc8f),
+    ("darkslateblue", 0x483d8b), ("darkslategray", 0x2f4f4f), ("darkslategrey", 0x2f4f4f), ("darkturquoise", 0x00ced1), ("darkviolet", 0x9400d3),
+    ("deeppink", 0xff1493), ("deepskyblue", 0x00bfff), ("dimgray", 0x696969), ("dimgrey", 0x696969), ("dodgerblue", 0x1e90ff), ("firebrick", 0xb22222),
+    ("floralwhite", 0xfffaf0), ("forestgreen", 0x228b22), ("fuchsia", 0xff00ff), ("gainsboro", 0xdcdcdc), ("ghostwhite", 0xf8f8ff), ("gold", 0xffd700),
+    ("goldenrod", 0xdaa520), ("gray", 0x808080), ("green", 0x008000), ("greenyellow", 0xadff2f), ("grey", 0x808080), ("honeydew", 0xf0fff0),
+    ("hotpink", 0xff69b4), ("indianred", 0xcd5c5c), ("indigo", 0x4b0082), ("ivory", 0xfffff0), ("khaki", 0xf0e68c), ("lavender", 0xe6e6fa),
+    ("lavenderblush", 0xfff0f5), ("lawngreen", 0x7cfc00), ("lemonchiffon", 0xfffacd), ("lightblue", 0xadd8e6), ("lightcoral", 0xf08080),
+    ("lightcyan", 0xe0ffff), ("lightgoldenrodyellow", 0xfafad2), ("lightgray", 0xd3d3d3), ("lightgreen", 0x90ee90), ("lightgrey", 0xd3d3d3),
+    ("lightpink", 0xffb6c1), ("lightsalmon", 0xffa07a), ("lightseagreen", 0x20b2aa), ("lightskyblue", 0x87cefa), ("lightslategray", 0x778899),
+    ("lightslategrey", 0x778899), ("lightsteelblue", 0xb0c4de), ("lightyellow", 0xffffe0), ("lime", 0x00ff00), ("limegreen", 0x32cd32), ("linen", 0xfaf0e6),
+    ("magenta", 0xff00ff), ("maroon", 0x800000), ("mediumaquamarine", 0x66cdaa), ("mediumblue", 0x0000cd), ("mediumorchid", 0xba55d3),
+    ("mediumpurple", 0x9370db), ("mediumseagreen", 0x3cb371), ("mediumslateblue", 0x7b68ee), ("mediumspringgreen", 0x00fa9a), ("mediumturquoise", 0x48d1cc),
+    ("mediumvioletred", 0xc71585), ("midnightblue", 0x191970), ("mintcream", 0xf5fffa), ("mistyrose", 0xffe4e1), ("moccasin", 0xffe4b5),
+    ("navajowhite", 0xffdead), ("navy", 0x000080), ("oldlace", 0xfdf5e6), ("olive", 0x808000), ("olivedrab", 0x6b8e23), ("orange", 0xffa500),
+    ("orangered", 0xff4500), ("orchid", 0xda70d6), ("palegoldenrod", 0xeee8aa), ("palegreen", 0x98fb98), ("paleturquoise", 0xafeeee),
+    ("palevioletred", 0xdb7093), ("papayawhip", 0xffefd5), ("peachpuff", 0xffdab9), ("peru", 0xcd853f), ("pink", 0xffc0cb), ("plum", 0xdda0dd),
+    ("powderblue", 0xb0e0e6), ("purple", 0x800080), ("rebeccapurple", 0x663399), ("red", 0xff0000), ("rosybrown", 0xbc8f8f), ("royalblue", 0x4169e1),
+    ("saddlebrown", 0x8b4513), ("salmon", 0xfa8072), ("sandybrown", 0xf4a460), ("seagreen", 0x2e8b57), ("seashell", 0xfff5ee), ("sienna", 0xa0522d),
+    ("silver", 0xc0c0c0), ("skyblue", 0x87ceeb), ("slateblue", 0x6a5acd), ("slategray", 0x708090), ("slategrey", 0x708090), ("snow", 0xfffafa),
+    ("springgreen", 0x00ff7f), ("steelblue", 0x4682b4), ("tan", 0xd2b48c), ("teal", 0x008080), ("thistle", 0xd8bfd8), ("tomato", 0xff6347),
+    ("turquoise", 0x40e0d0), ("violet", 0xee82ee), ("wheat", 0xf5deb3), ("white", 0xffffff), ("whitesmoke", 0xf5f5f5), ("yellow", 0xffff00),
+    ("yellowgreen", 0x9acd32),
+]
+
+fn hex_digit(c: u8) -> Option<u32> {
+    if c >= '0' && c <= '9' { .Some((c - '0').to_u32()) } else if c >= 'a' && c <= 'f' { .Some((c - 'a').to_u32() + 10) } else if c >= 'A' && c <= 'F' { .Some((c - 'A').to_u32() + 10) } else { .None }
+}
+
+fn hex_color(digits: str) -> Option<ui.Color> {
+    let n: Vec<u32> = []
+    for i in 0..digits.len() { if hex_digit(digits.byte(i)) is .Some(d) { n.push(d) } else { return .None } }
+    let short = n.len() == 3 || n.len() == 4
+    if !short && n.len() != 6 && n.len() != 8 { return .None }
+    let part: Vec<u32> = if short { [d * 17 for d in n] } else { [n[i * 2] * 16 + n[i * 2 + 1] for i in 0..n.len() / 2] }
+    .Some(ui.Color.srgb(part[0].to_u8(), part[1].to_u8(), part[2].to_u8(), if part.len() == 4 { part[3].to_f32() / 255.0 } else { 1.0 }))
+}
+
+/// The parts of `rgb(1 2 3 / 50%)` or `rgb(1, 2, 3, 0.5)`.
+fn color_parts(text: str) -> Vec<str> { parts_at(std.text.replace(std.text.replace(text, ",", " "), "/", " "), ' ') }
+
+fn shade(n: f32) -> u8 { std.f32.round(std.f32.clamp(n, 0.0, 255.0)).to_u8() }
+
+fn from_hsl(h: f32, s: f32, l: f32, a: f32) -> ui.Color {
+    let turn = h - std.f32.floor(h / 360.0) * 360.0
+    let far = s * std.f32.min(l, 1.0 - l)
+    let part: [f32; 3] = [0.0, 0.0, 0.0]
+    let from: [f32; 3] = [0.0, 8.0, 4.0]
+    for i in 0..3u64 {
+        let k = (from[i] + turn / 30.0) % 12.0
+        part[i] = l - far * std.f32.max(-1.0, std.f32.min(std.f32.min(k - 3.0, 9.0 - k), 1.0))
+    }
+    ui.Color.srgb(shade(part[0] * 255.0), shade(part[1] * 255.0), shade(part[2] * 255.0), a)
+}
+
+/// The hue of `c` in degrees, and its strength and lightness from 0 to 1.
+pub fn to_hsl(c: ui.Color) -> (f32, f32, f32) {
+    let (r, g, b) = (ui.linear_to_srgb_u8(c.r).to_f32() / 255.0, ui.linear_to_srgb_u8(c.g).to_f32() / 255.0, ui.linear_to_srgb_u8(c.b).to_f32() / 255.0)
+    let (most, least) = (std.f32.max(r, std.f32.max(g, b)), std.f32.min(r, std.f32.min(g, b)))
+    let (l, far) = ((most + least) / 2.0, most - least)
+    if far <= 0.0 { return (0.0, 0.0, l) }
+    let h = if most == r { (g - b) / far } else if most == g { (b - r) / far + 2.0 } else { (r - g) / far + 4.0 }
+    ((if h < 0.0 { h + 6.0 } else { h }) * 60.0, far / (1.0 - std.f32.abs(2.0 * l - 1.0)), l)
+}
+
+/// A colour as CSS writes it: `#e11d48`, `rgb()`, `hsl()`, `oklch()`, `color-mix(in srgb, a, b)`, a name or `transparent`.
+pub fn color(text: str) -> Option<ui.Color> { color_in(std.text.lower(text), 0) }
+
+fn color_in(text: str, deep: u64) -> Option<ui.Color> {
+    if text == "transparent" { return .Some(ui.Color.clear()) }
+    if text.starts_with("#") { return hex_color(text[1..].clone()) }
+    for (name, rgb) in NAMED { if name == text { return .Some(ui.Color.from_rgb(rgb, 1.0)) } }
+    if (inside_of(text, "rgb") ?? inside_of(text, "rgba") ?? "") != "" {
+        let n = color_parts(inside_of(text, "rgb") ?? inside_of(text, "rgba") ?? "")
+        if n.len() != 3 && n.len() != 4 { return .None }
+        let rgb: [f32; 3] = [0.0, 0.0, 0.0]
+        for i in 0..3u64 { rgb[i] = (if number_with(n[i], "%") is .Some(p) { Option<f32>.Some(p * 2.55) } else { number_with(n[i], "") }) ?? { return .None } }
+        return .Some(ui.Color.srgb(shade(rgb[0]), shade(rgb[1]), shade(rgb[2]), if n.len() == 4 { share(n[3]) ?? { return .None } } else { 1.0 }))
+    }
+    if (inside_of(text, "hsl") ?? inside_of(text, "hsla") ?? "") != "" {
+        let n = color_parts(inside_of(text, "hsl") ?? inside_of(text, "hsla") ?? "")
+        if n.len() != 3 && n.len() != 4 { return .None }
+        let h = number_with(n[0], "deg") ?? number_with(n[0], "") ?? { return .None }
+        return .Some(from_hsl(h, ui.clamp01((number_with(n[1], "%") ?? { return .None }) / 100.0), ui.clamp01((number_with(n[2], "%") ?? { return .None }) / 100.0), if n.len() == 4 { share(n[3]) ?? { return .None } } else { 1.0 }))
+    }
+    if inside_of(text, "oklch") is .Some(inner) {
+        let n = color_parts(inner)
+        if n.len() != 3 && n.len() != 4 { return .None }
+        let c = std.f32.clamp(number_with(n[1], "") ?? { return .None }, 0.0, 0.5)
+        let h = number_with(n[2], "deg") ?? number_with(n[2], "") ?? { return .None }
+        let a = if n.len() == 4 { share(n[3]) ?? { return .None } } else { 1.0 }
+        let packed = match ui.tokens.oklch_to_srgba8((share(n[0]) ?? { return .None }).to_f64(), c.to_f64(), (h - std.f32.floor(h / 360.0) * 360.0).to_f64(), 1.0) { .Ok(v) => v, .Err(_) => return .None }
+        return .Some(ui.Color.from_rgb(packed >> 8, a))
+    }
+    if inside_of(text, "color-mix") is .Some(inner) && deep < 4 {
+        let n = parts_at(inner, ',')
+        if n.len() != 3 || n[0] != "in srgb" { return .None }
+        let (first, second) = (parts_at(n[1], ' '), parts_at(n[2], ' '))
+        if first.len() == 0 || second.len() == 0 { return .None }
+        let of_first = if first.len() == 2 { share(first[1]) } else if second.len() == 2 { if share(second[1]) is .Some(p) { Option<f32>.Some(1.0 - p) } else { Option<f32>.None } } else { Option<f32>.Some(0.5) }
+        return .Some(ui.Color.mix_srgb(color_in(first[0], deep + 1) ?? { return .None }, color_in(second[0], deep + 1) ?? { return .None }, 1.0 - (of_first ?? { return .None })))
+    }
+    .None
+}
+
+/// Whether rule `r` is the one that changes of `selector` go into.
+fn Rule.holds(r: Rule, selector: str, when: When) -> bool { r.selector == selector && r.when == when }
+
+/// All that `text` sets for `selector`.
+pub fn settings_of(text: str, selector: str, when: When) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for r in read(text).rules { if r.holds(selector, when) { for x in r.sets { out.push(x.clone()) } } }
+    out
+}
+
+/// What `text` sets `name` to for `selector`, or nothing. The last one counts.
+pub fn value_of(text: str, selector: str, when: When, name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for x in settings_of(text, selector, when) { if x.name == name { found = .Some(x.value.clone()) } }
+    found
+}
+
+/// `text` with each of `values` set for `selector` in every look, or taken away for no value.
+pub fn with_values(text: str, selector: str, values: Vec<(str, Option<str>)>) -> str {
+    let out = text.clone()
+    for (name, value) in values { out = with_value(out, selector, .Always, name, value.clone()) }
+    out
+}
+
+/// `text` with `name` set to `value` for `selector`, or without it for no value. All else stays as it was written, notes and all.
+pub fn with_value(text: str, selector: str, when: When, name: str, value: Option<str>) -> str {
+    let sheet = read(text)
+    let (rule, line): (Option<u64>, Option<(u64, u64)>) = (.None, .None)
+    for i in 0..sheet.rules.len() {
+        if !sheet.rules[i].holds(selector, when) { continue }
+        rule = .Some(i)
+        for x in sheet.rules[i].sets { if x.name == name { line = .Some((x.from, x.to)) } }
+    }
+    let Some(to) = value else {
+        let Some((from, end)) = line else { return text.clone() }
+        // With the empty room before it.
+        while from > 0 && is_space(text.byte(from - 1)) { from -= 1 }
+        let notes = notes_in(text[from..end])
+        let less = "${text[0..from]}${if notes == "" { "" } else { " $notes" }}${text[end..]}"
+        // Another one before it would count now.
+        if value_of(less, selector, when, name) is .Some(_) { return with_value(less, selector, when, name, .None) }
+        return without_empty(less, selector, when)
+    }
+    // What someone noted in the line stays, beside what is there now.
+    if line is .Some((from, end)) { let notes = notes_in(text[from..end]); return "${text[0..from]}$name: $to;${if notes == "" { "" } else { " $notes" }}${text[end..]}" }
+    if rule is .Some(i) {
+        let r = sheet.rules[i]
+        // Before its `}`, after the last thing in it.
+        let end = r.to
+        if text.byte(end - 1) == '}' {
+            // A last line without its `;` gets one, right after it and not after someone's note.
+            let bare = without_comments(text)
+            let at = end - 1
+            while at > r.from && is_space(bare[at - 1]) { at -= 1 }
+            let last = end - 1
+            while last > at && is_space(text.byte(last - 1)) { last -= 1 }
+            let pad = if when is .Always { "  " } else { "    " }
+            return "${text[0..at]}${if bare[at - 1] == ';' || bare[at - 1] == '{' { "" } else { ";" }}${text[at..last]}\n$pad$name: $to;\n${if when is .Always { "" } else { "  " }}}${text[end..]}"
+        }
+    }
+    let before = if text.trim() == "" { "" } else { "${text.trim_end()}\n\n" }
+    match when {
+        .Dark | .Light => "${before}@media (prefers-color-scheme: ${if when is .Dark { "dark" } else { "light" }}) {\n  $selector {\n    $name: $to;\n  }\n}\n"
+        _ => "$before$selector {\n  $name: $to;\n}\n"
+    }
+}
+
+/// `text` with `to` in place of `selector` wherever that has a rule.
+pub fn renamed(text: str, selector: str, to: str) -> str {
+    let (out, rules) = (text.clone(), read(text).rules)
+    for i in 0..rules.len() {
+        let r = rules[rules.len() - 1 - i]
+        if r.selector != selector { continue }
+        let at = r.from + (out[r.from..r.to].find(selector) ?? { continue })
+        out = "${out[0..at]}$to${out[at + selector.len()..]}"
+    }
+    out
+}
+
+/// The notes in `text`, one after another.
+fn notes_in(text: str) -> str {
+    let bare = without_comments(text)
+    let (out, i) = ("", 0u64)
+    while i + 1 < text.len() {
+        // Where it differs from what it is without them, one begins.
+        if text.byte(i) == '/' && bare[i] == ' ' {
+            let end = i + 2 + (text[i + 2..].find("*/") ?? { return out }) + 2
+            out = "$out${if out == "" { "" } else { " " }}${text[i..end]}"
+            i = end
+        } else { i += 1 }
+    }
+    out
+}
+
+/// `text` without the rules for `selector` that nothing is left in, and without an `@media` that has nothing but them.
+fn without_empty(text: str, selector: str, when: When) -> str {
+    let sheet = read(text)
+    for r in sheet.rules {
+        if !r.holds(selector, when) || r.sets.len() > 0 { continue }
+        // Someone's note in it is kept.
+        if text[r.from..r.to].contains("/*") { continue }
+        // With the `@media` around it, when that has nothing else at all.
+        let (from, to) = if r.closes > r.opens && is_alone(text, r) { (r.opens, r.closes) } else { (r.from, r.to) }
+        while from > 0 && is_space(text.byte(from - 1)) { from -= 1 }
+        let rest = "${text[0..from]}${text[to..]}"
+        return without_empty(if rest.trim() == "" { "" } else { rest }, selector, when)
+    }
+    text.clone()
+}
+
+/// `text` without anything that `selector` is given, in any look.
+pub fn without_rule(text: str, selector: str) -> str {
+    let out = text.clone()
+    for r in read(text).rules { if r.selector == selector { for x in r.sets { out = with_value(out, selector, r.when, x.name, .None) } } }
+    out
+}
+
+/// `c` as CSS has it, such as `#e11d48`, or `#e11d4880` when it is see-through.
+pub fn hex_text(c: ui.Color) -> str {
+    let out = "#"
+    let parts: Vec<u8> = [ui.linear_to_srgb_u8(c.r), ui.linear_to_srgb_u8(c.g), ui.linear_to_srgb_u8(c.b)]
+    if c.a < 0.998 { parts.push(std.f32.round(ui.clamp01(c.a) * 255.0).to_u8()) }
+    for p in parts { for half in [p / 16, p % 16] { out.push("0123456789abcdef"[half.to_u64()..half.to_u64() + 1]) } }
+    out
+}
+
+/// Whether there is only room around `r` in its `@media`.
+fn is_alone(text: str, r: Rule) -> bool {
+    let head = text[r.opens..r.closes].find("{") ?? { return false }
+    text[r.opens + head + 1..r.from].trim() == "" && text[r.to..r.closes - 1].trim() == ""
+}
+
+/// The words between quotation marks of either kind.
+pub fn unquoted(value: str) -> Option<str> {
+    let n = value.len()
+    if n >= 2 && (value.byte(0) == '"' || value.byte(0) == '\'') && value.byte(n - 1) == value.byte(0) { .Some(value[1..n - 1].clone()) } else { .None }
+}
+
+/// The name of a file beside the theme's own, of one of the kinds `ends`. One can't lead out of its folder or to the web.
+pub fn file_name(value: str, ends: [str]) -> Option<str> {
+    let inner = inside_of(value, "url") ?? { return .None }
+    let name = unquoted(inner) ?? inner
+    let plain = if name.starts_with("./") { name[2..].clone() } else { name }
+    if plain == "" || plain.starts_with(".") || plain.contains("/") || plain.contains("\\") || plain.contains(":") { return .None }
+    let low = std.text.lower(plain)
+    for end in ends { if low.ends_with(".$end") { return .Some(plain) } }
+    .None
+}

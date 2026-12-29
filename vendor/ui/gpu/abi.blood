@@ -436,6 +436,13 @@ pub struct StrokeInst {
     meta: simd<u32, 4>
 }
 
+/// The same stroke in colour `c`, as opaque as it was times how opaque that is.
+@budget(max_heap_allocs: 0)
+pub fn StrokeInst.inked(st: ui.engine.StrokeInst, c: ui.Color) -> ui.engine.StrokeInst {
+    let a = std.simd.f16x4.to_array(st.ink)[3].to_f32() * ui.clamp01(c.a)
+    ui.engine.StrokeInst { ink: half4(c.r * a, c.g * a, c.b * a, a), ..st }
+}
+
 /// A stroke is a line (`0`), a quadratic Bézier (`1`), or an arc of the circle through `ctrl` (`2`).
 pub const STROKE_LINE: u32 = 0u32
 pub const STROKE_BEZIER: u32 = 1u32

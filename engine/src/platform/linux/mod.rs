@@ -1,10 +1,12 @@
 mod dbus;
 pub mod desktop;
+pub mod dialog;
 pub mod media;
 mod memory;
 
 use std::path::{Path, PathBuf};
 
+pub use desktop::less_motion;
 pub use memory::give_back as give_memory_back;
 
 /// Sanguine's folder for what must last: the sign-in, the saved library, the player.
@@ -21,6 +23,23 @@ pub fn cache_home() -> PathBuf {
 pub fn browser(url: &str) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("xdg-open");
     command.arg(url);
+    memory::as_set_by_the_computer(&mut command);
+    command
+}
+
+/// The command that opens `file` in the editor for plain text: what opens CSS is often the browser.
+pub async fn editor(file: &Path) -> tokio::process::Command {
+    let asked = tokio::process::Command::new("xdg-mime").args(["query", "default", "text/plain"]).stderr(std::process::Stdio::null()).output().await;
+    let entry = asked.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let there = |program: &str| std::env::var_os("PATH").is_some_and(|all| std::env::split_paths(&all).any(|dir| dir.join(program).is_file()));
+    let mut command = if !entry.is_empty() && there("gtk-launch") {
+        let mut c = tokio::process::Command::new("gtk-launch");
+        c.arg(entry);
+        c
+    } else {
+        tokio::process::Command::new("xdg-open")
+    };
+    command.arg(file);
     memory::as_set_by_the_computer(&mut command);
     command
 }

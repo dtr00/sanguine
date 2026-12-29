@@ -23,7 +23,7 @@ fn open_about(mut s: sanguine.App) {
 }
 
 /// What is new in a version: under the update button and in the settings, with every heading, only fixes, and long lines.
-fn notes_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn notes_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let all = sanguine.player.Notes {
         added: ["Block artists you don’t want to hear", "See the lyrics of any song in the queue"]
@@ -69,7 +69,7 @@ fn notes_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// Why an update failed, on the card under the button and as a toast, and after a version that didn't start in the settings.
-fn fault_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn fault_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     for (name, fault) in [("offline", sanguine.player.UpdateFault.Offline), ("untrusted", .Untrusted), ("locked", .Locked), ("unstarted", .Unstarted)] {
         for look in ["", "-light"] {
@@ -93,7 +93,7 @@ fn fault_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// Looking for a newer version in the settings: at rest, looking, nothing newer, no internet, and in a copy that can't.
-fn check_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn check_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     for (name, how, able) in [("rest", sanguine.player.UpdateCheck.None, true), ("looking", .Looking, true), ("newest", .Newest, true), ("offline", .Failed { fault: .Offline }, true), ("other-copy", .None, false)] {
         for look in ["", "-light"] {
@@ -111,7 +111,7 @@ fn check_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// The button for a newer version in each of its states, in every system's title bar, in the usual and the smallest window.
-fn update_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn update_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     for system in ["linux", "windows", "macos"] {
         for (name, step) in [("none", sanguine.player.UpdateStep.None), ("photo", .Found), ("none-photo", .None), ("rest", .Found), ("hover", .Found), ("keys", .Found), ("downloading", .Downloading), ("restarting", .Restarting), ("failed", .Failed)] {
@@ -131,7 +131,7 @@ fn update_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// The line for updates in the menu under the profile button, in each of its states.
-fn check_menu_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn check_menu_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     for (name, how, able) in [("rest", sanguine.player.UpdateCheck.None, true), ("looking", .Looking, true), ("newest", .Newest, true), ("offline", .Failed { fault: .Offline }, true), ("silent", .Failed { fault: .Silent }, true), ("broken", .Failed { fault: .Broken }, true), ("untrusted", .Failed { fault: .Untrusted }, true), ("full", .Failed { fault: .Full }, true), ("locked", .Failed { fault: .Locked }, true), ("unknown", .Failed { fault: .Unknown }, true), ("found", .None, true), ("downloading", .None, true), ("other-copy", .None, false)] {
         for look in ["", "-light"] {

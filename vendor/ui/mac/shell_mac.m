@@ -1121,12 +1121,23 @@ static NSString *plain_string_from_ime(id string) {
     return @"";
 }
 
+// macOS has had cursors for corners since version 15.
+static NSCursor *ns_corner_cursor(bool falls) {
+#if defined(__MAC_15_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_15_0
+    if (@available(macOS 15.0, *)) return [NSCursor frameResizeCursorFromPosition:(falls ? NSCursorFrameResizePositionBottomRight : NSCursorFrameResizePositionBottomLeft) inDirections:NSCursorFrameResizeDirectionsAll];
+#endif
+    return [NSCursor crosshairCursor];
+}
+
 static NSCursor *ns_cursor_for(uint32_t kind) {
     switch (kind) {
         case UI_CURSOR_POINTER:   return [NSCursor pointingHandCursor];
         case UI_CURSOR_TEXT:      return [NSCursor IBeamCursor];
         case UI_CURSOR_RESIZE_EW: return [NSCursor resizeLeftRightCursor];
         case UI_CURSOR_RESIZE_NS: return [NSCursor resizeUpDownCursor];
+        case UI_CURSOR_MOVE:      return [NSCursor openHandCursor];
+        case UI_CURSOR_RESIZE_NWSE: return ns_corner_cursor(true);
+        case UI_CURSOR_RESIZE_NESW: return ns_corner_cursor(false);
         default:                  return [NSCursor arrowCursor];
     }
 }
@@ -4000,7 +4011,7 @@ static void apply_cursor_invalidation(uint64_t host) {
 }
 
 uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind) {
-    if (kind > UI_CURSOR_RESIZE_NS) return 0u;
+    if (kind > UI_CURSOR_LAST) return 0u;
     bool has_win = false;
     {
         BORROW_SHELL(s, host);

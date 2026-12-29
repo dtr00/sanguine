@@ -32,7 +32,7 @@ pub fn main() -> u8 {
             let kept = std.path.join(data, "engine")
             let known = std.sys.Fs.exists(std.path.join(kept, "credentials.json")) ?? false
             let saved = std.sys.Fs.exists(std.path.join(std.path.join(kept, "library"), "playlists.json")) ?? false
-            let code = window(asks, covers, events, ear, known, saved, std.os.args().contains("--minimized"), std.path.join(data, "look.txt"))
+            let code = window(asks, covers, events, ear, known, saved, std.os.args().contains("--minimized"), std.os.args().contains("--no-theme"), std.path.join(data, "look.txt"), std.path.join(data, "themes"))
             asks.close()
             // The engine's task may be asleep on the socket.
             if ear is .Some(fd) { sanguine.bridge.ring(fd) }
@@ -58,6 +58,15 @@ pub struct Live {
     /// The choices last written to disk.
     kept: str
     look_file: str
+    /// The folder with the themes, and which of their pictures were asked for.
+    themes: str
+    asked: Set<str> = Set.new()
+    /// The files of the theme's fonts, in the order of their faces.
+    faces: Vec<str> = []
+    /// When the window has stood with a theme long enough to know that it does, on the host’s clock, or 0.
+    trusts_at: u64 = 0
+    /// Whether the engine knows what is worn.
+    told_worn: bool = false
     /// Whether the window had the keyboard.
     front: bool = false
     pics: sanguine.Pictures = sanguine.Pictures {}
@@ -82,7 +91,9 @@ fn window(
     known: bool,
     saved: bool,
     minimized: bool,
+    bare: bool,
     look_file: str,
+    themes: str,
 ) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     let s = if known && saved { App.signed_in() } else { App.signed_out() }
@@ -110,12 +121,183 @@ fn window(
         let file = std.path.join(fonts, FONTS[i])
         if std.sys.Fs.exists(file) ?? false { r.font(sanguine.INTER + i.to_u8(), file) } else { s.inter = false }
     }
-    let l = Live { kept: choices(s), look_file: look_file.clone(), r: move r, s: move s }
+    let l = Live { kept: choices(s), look_file: look_file.clone(), themes: themes.clone(), r: move r, s: move s }
+    open_theme(mut l, words, bare)
     if known && saved { await_saved(mut l, asks, covers, events, ear) }
     while turn(mut l, asks, covers, events, ear) && !l.leaves {}
     let code: u8 = if l.r.has_open_error(ui.app.MAIN) { 2 } else { 0 }
+    if l.trusts_at != 0 { trust_theme(mut l) }
+    if l.s.themes.writes { save_own(mut l) }
     l.r.close()
     code
+}
+
+/// The file that is there from when a window opens with a theme until it has stood for a while. Found at the start, the last one
+/// didn't get so far.
+fn trying(l: Live) -> str { std.path.join(l.themes, ".trying") }
+
+const TRUST_NS: u64 = 8_000_000_000
+
+/// Wears what was worn last, before the first picture, unless that seems to have ended the window or it was opened without.
+fn open_theme(mut l: Live, words: Vec<str>, bare: bool) needs { std.sys.Fs, ui.WindowHost } {
+    for word in words { if word.starts_with("maker:") { let spaced = std.text.replace(word["maker:".len()..].clone(), "%20", " "); l.s.themes.maker = std.text.replace(spaced, "%25", "%").clone() } }
+    for word in words { if word.starts_with("theme:") { l.s.themes.chosen = word["theme:".len()..].clone() } }
+    l.s.themes.own = !words.contains("unchanged")
+    l.s.themes.off = words.contains("unthemed")
+    if bare { l.s.themes.off = true; l.s.themes.once = true }
+    // Before any of it is read.
+    let fell = !l.s.themes.off && (std.sys.Fs.exists(trying(l)) ?? false)
+    if fell { l.s.themes.off = true; let _ = try std.sys.Fs.remove(trying(l)) }
+    read_worn(mut l)
+    if fell && l.s.has_look() { l.s.toast(sanguine.Toast { id: 0, kind: "themes", tone: .Failed, words: "Your theme is off after an unexpected close", button: "Turn on", deeds: [sanguine.Deed { does: .Some(.Styling(.TurnOnThemes)) }] }) }
+    l.s.keep_skin()
+}
+
+/// Leaves a file until what is worn from now on has stood for a while. One that is still there at the next start ended the window.
+fn try_theme(mut l: Live) needs { std.sys.Fs, ui.WindowHost } {
+    if l.s.themes.off || !l.s.has_look() { return }
+    let _ = std.sys.write_text(trying(l), "") ?? ()
+    l.trusts_at = ui.WindowHost.now_ns() + TRUST_NS
+}
+
+fn trust_theme(mut l: Live) needs { std.sys.Fs } {
+    l.trusts_at = 0
+    let _ = try std.sys.Fs.remove(trying(l))
+}
+
+/// Takes `css` for the person's own, as it is in their file now.
+fn take_own(mut l: Live, css: str) {
+    if l.s.themes.made > 0 { l.s.keep_step() }
+    l.s.themes.saved = css.clone()
+    l.s.themes.mine = css.clone()
+    l.s.themes.writes = false
+    l.s.themes.step = ""
+    l.s.follow_own()
+}
+
+/// Reads the CSS of what is worn.
+fn read_worn(mut l: Live) needs { std.sys.Fs, ui.WindowHost } {
+    let css = if l.s.themes.chosen == "" { "" } else { sanguine.theme_files.css_of(l.themes, l.s.themes.chosen) ?? "" }
+    // It is gone, or can't be read.
+    if css == "" { l.s.themes.chosen = "" }
+    l.s.themes.css = css
+    let there = sanguine.theme_files.css_of(l.themes, "")
+    l.s.themes.unread = there is .None
+    if there is .None { l.s.say_failed("Couldn’t read your CSS file", "", .None) }
+    if there is .Some(mine) && mine != l.s.themes.saved {
+        // Changed in another program, which can be taken back like any other step. What wasn't saved yet here can be, too.
+        take_own(mut l, mine)
+    }
+    try_theme(mut l)
+    if !l.s.themes.off {
+        // Two additions with one number would become one.
+        let apart = sanguine.own_apart(l.s.themes.mine, l.s.themes.css)
+        if apart != l.s.themes.mine { l.s.themes.mine = apart; l.s.themes.writes = true }
+    }
+    l.s.themes.turn += 1
+}
+
+/// Writes the person's CSS, unless another program has saved something else there since. That stays, and Undo has what was about to be
+/// written.
+fn save_own(mut l: Live) needs { std.sys.Fs } {
+    l.s.themes.writes = false
+    let there = sanguine.theme_files.css_of(l.themes, "")
+    l.s.themes.unread = there is .None
+    if there is .Some(css) && css != l.s.themes.saved {
+        take_own(mut l, css)
+        l.s.toast(sanguine.Toast { id: 0, kind: "own css", words: "Your CSS file was changed elsewhere", button: "Undo", deeds: [sanguine.Deed { does: .Some(.Styling(.StepOwn(false))) }] })
+        return
+    }
+    if there is .Some(_) && sanguine.theme_files.write_own(l.themes, l.s.themes.mine) { l.s.themes.saved = l.s.themes.mine.clone(); return }
+    l.s.say_failed(if there is .None { "Couldn’t read your CSS file. Fix it first." } else { "Couldn’t save. Check your free space." }, "", .None)
+}
+
+/// Does with the files of themes what the window asked for, and has the pictures of what is worn. Answers whether to draw again.
+@inline(never)
+fn tend_theme(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    let t = l.s.themes.turn
+    // Not while something is dragged, or each step on the way would be written.
+    if l.s.themes.writes && l.s.themes.step == "" { save_own(mut l) }
+    if std.mem.replace(mut l.s.themes.reads, false) { read_worn(mut l); l.faces.clear(); forget_theme_pictures(mut l, true) }
+    let listed = std.mem.replace(mut l.s.themes.lists, false)
+    if listed { l.s.themes.list = sanguine.theme_files.list(l.themes, l.s.dark) }
+    l.s.keep_skin()
+    if l.trusts_at != 0 && ui.WindowHost.now_ns() > l.trusts_at { trust_theme(mut l) }
+    if l.s.skin is .Some(k) {
+        for i in 0..k.fonts.len() {
+            let f = k.fonts[i]
+            let path = std.path.join(sanguine.theme_files.folder_of(l.themes, if f.own { "" } else { l.s.themes.chosen }), f.file)
+            if i < l.faces.len() && l.faces[i] == path { continue }
+            if i < l.faces.len() { l.faces[i] = path.clone() } else { l.faces.push(path.clone()) }
+            if sanguine.theme_files.font_fits(path) { l.r.font(sanguine.THEME_FACE + i.to_u8(), path) } else { l.s.say_failed("A font of your theme can’t be used", "", .None) }
+        }
+        for name in k.wants() {
+            if l.asked.contains(name) { continue }
+            l.asked.insert(name.clone())
+            let own = name.starts_with("own/")
+            let path = std.path.join(sanguine.theme_files.folder_of(l.themes, if own { "" } else { l.s.themes.chosen }), if own { name["own/".len()..].clone() } else { name.clone() })
+            let _ = covers.try_send(sanguine.bridge.CoverJob { key: "${sanguine.bridge.THEME_JOB}$name", path })
+        }
+    }
+    if l.asked.len() > 0 { forget_theme_pictures(mut l, false) }
+    listed || t != l.s.themes.turn
+}
+
+/// Lets go of the pictures that nothing asks for any more, or of `all`.
+fn forget_theme_pictures(mut l: Live, all: bool) needs { ui.WindowHost } {
+    let none: Vec<str> = []
+    let wanted = if all { none } else if l.s.skin is .Some(k) { k.wants() } else { none }
+    for name in l.asked.items_view().to_vec() {
+        if wanted.contains(name) { continue }
+        let _ = l.asked.remove(name)
+        if l.s.theme_pictures.remove(name) is .Some(p) { for id in p.frames { release_picture(mut l, id) } }
+    }
+    // There is room for more covers again.
+    if l.asked.len() == 0 { l.stamp = .None }
+}
+
+/// How many covers the window may hold beside the pictures of a theme that has some.
+fn room_for_covers(l: Live) -> u64 { sanguine.platform.pictures() - (if l.asked.len() > 0 { sanguine.MOST_FRAMES } else { 0 }) }
+
+/// Notes which covers are wanted, the most important first, as many as there may be.
+fn want_covers(mut l: Live) { l.pics.want(l.s.wanted_covers(std.num.min(sanguine.WANTED_COVERS, room_for_covers(l))), l.s.clock) }
+
+fn take_theme_picture(mut l: Live, name: str, read: Option<sanguine.theme_files.Frames>) needs { ui.WindowHost } {
+    // It may have been let go of on its way.
+    if !l.asked.contains(name) { return }
+    let Some(f) = read else {
+        l.s.say_failed("A picture of your theme can’t be shown", "", .None)
+        return
+    }
+    // Covers that show can be more than there is room for beside it.
+    want_covers(mut l)
+    for key in l.pics.excess(l.pics.room(l.s.clock, l.s.frame.unseen), room_for_covers(l)) { forget_picture(mut l, key) }
+    let used: u64 = 0
+    for other in l.asked.items_view().to_vec() { if other != name && l.s.theme_pictures.get_view(other) is .Some(p) { used += p.frames.len() } }
+    // Covers need places, too. One with more frames than there is room for goes by some of them.
+    let each = sanguine.every_frame(f.frames.len(), used)
+    if each == 0 { l.s.say_failed("Your theme has too many moving pictures", "", .None); return }
+    let p = sanguine.ThemePicture { shape: f.w.to_f32() / f.h.to_f32() }
+    let at: u64 = 0
+    for i in 0..f.frames.len() {
+        if i < f.waits.len() { at += f.waits[i] }
+        if i % each == 0 {
+            let id = upload_picture(mut l, f.frames[i], f.w, f.h)
+            if id.is_none() { for had in p.frames { release_picture(mut l, had) }; l.s.say_failed("A picture of your theme can’t be shown", "", .None); return }
+            p.frames.push(id)
+            if f.waits.len() > 0 { p.ends.push(at) }
+        } else if p.ends.len() > 0 { p.ends[p.ends.len() - 1] = at }
+    }
+    if l.s.theme_pictures.remove(name) is .Some(old) { for id in old.frames { release_picture(mut l, id) } }
+    l.s.theme_pictures.insert(name.clone(), move p)
+}
+
+/// Finds the part under the pointer for the inspector, and keeps its boxes on the parts they are around.
+fn point_parts(mut l: Live) {
+    if !l.s.inspector.open { return }
+    let changed = false
+    let _ = l.r.read_window(ui.app.MAIN) { slot => changed = l.s.follow_parts(slot.session.scene) }
+    if changed { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
 }
 
 /// Draws the window, waits for something to happen and deals with it. Answers whether the window is
@@ -155,6 +337,8 @@ pub fn turn(
     let noting = l.s.notes.due
     let easing = l.pics.rest_due(ui.WindowHost.now_ns())
     let forgetting: Option<u64> = if l.s.guesses_due() is .Some(ms) { .Some(ui.WindowHost.now_ns() + ms.saturating_sub(l.s.now_ms) * 1_000_000) } else { .None }
+    let stirring: Option<u64> = if l.s.theme_moves_in(ui.WindowHost.now_ns() / 1_000_000) is .Some(ms) { .Some(ui.WindowHost.now_ns() + ms * 1_000_000) } else { .None }
+    let trusting: Option<u64> = if l.trusts_at != 0 { .Some(l.trusts_at + 1_000_000) } else { .None }
     let seeking = l.s.key_looks > 0 && l.s.seeks_key()
     let more = l.r.next(
         mut l.s,
@@ -178,6 +362,8 @@ pub fn turn(
             if aimed is .Some(id) { sh.every("aim $id", std.time.millis(sanguine.REST_MS), .PointerRests) }
             if tipping is .Some(name) { sh.every(name, std.time.millis(sanguine.TIP_WAIT_MS), .NameDue(s.name_waits)) }
             if noting is .Some(due) { sh.at("notes", due, .NotesDue) }
+            if stirring is .Some(due) { sh.at("theme", due, .Wake) }
+            if trusting is .Some(due) { sh.at("trust", due, .Wake) }
             if seeking { sh.every("key", std.time.millis(sanguine.KEY_LOOK_MS), .KeyLook) }
             if waiting { sh.every("cover", std.time.millis(1_000), .CoverLate) }
             // The clock shows whole seconds.
@@ -214,6 +400,7 @@ pub fn turn(
         let _ = l.s.art.remove(LOGO_LARGE_KEY)
     }
     follow_pointer(mut l)
+    point_parts(mut l)
     let extent = l.r.extent(ui.app.MAIN)
     if extent is .Some((w, h, _)) && h > 0.0 {
         // What was asked for since it was drawn doesn't count yet.
@@ -256,6 +443,7 @@ pub fn turn(
     while events.try_recv() is .Ok(event) { if hear(mut l, covers, move event) { changed = true } }
     if std.mem.replace(mut l.s.refocus, .None) is .Some(id) { let _ = l.r.send(mut l.s, ui.app.MAIN, .TakeKeys(id), update) }
     let news = follow_up(mut l, asks, covers, changed)
+    if tend_theme(mut l, covers) { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
     if tend_light(mut l) || news { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
     // The engine's task sleeps until it hears of what was asked.
     if asks.len() > 0 && ear is .Some(fd) { sanguine.bridge.ring(fd) }
@@ -303,6 +491,9 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .Blocked { list, here, failed } => l.s.set_blocked(list, here, failed)
         .BlockOver { id, on, done, offline } => l.s.block_over(id, on, done, offline)
         .Notice { why, fix, of } => l.s.went_wrong(why, fix, of)
+        .Picked { name, wide, high } => l.s.take_picked(name, wide.to_f32(), high.to_f32())
+        .Theme { news, id, name, why } => l.s.hear_theme(news, id, name, why)
+        .ThemeFrames { name, read } => take_theme_picture(mut l, name, read)
         .Photos(of) => l.s.library.photos = move of
         .Face { id, photo } => l.s.library.photos.insert(id, photo)
         .Me { name, cover, premium } => { l.s.set_me(name, cover); l.s.premium = premium }
@@ -310,7 +501,7 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .Settings { kept, waiting, applying, volume_fixed } => { l.s.kept = .Some(kept); l.s.waiting = waiting; l.s.applying = applying; l.s.volume_fixed = volume_fixed }
         .Plays(list) => l.s.set_plays(move list)
         .Theirs(shelves) => l.s.set_theirs(shelves)
-        .Computer { computer, look } => l.s.on_computer(computer, look)
+        .Computer { computer, look } => { l.s.on_computer(computer, look); if !l.told_worn { l.told_worn = true; l.s.tell_worn() } }
         .Update { update } => l.s.take_update(move update)
         .UpdateChecked { how } => l.s.checked(how)
         .Leave => l.leaves = true
@@ -321,6 +512,7 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .Storage { songs, pictures } => l.s.stored = .Some(songs + pictures)
         .Down(why) => {
             l.s.engine_down(why)
+            l.told_worn = false
             for made in l.s.making.clone() { say_not_made(mut l, made.name.clone(), "Couldn’t create the playlist. Check your library, then try again.") }
             // Pictures on their way are lost too, so they are asked for again.
             l.pics.give_up()
@@ -362,11 +554,11 @@ fn follow_up(mut l: Live, asks: std.sync.Channel<sanguine.player.Ask>, covers: s
     if fresh {
         l.stamp = move now
         l.pics.search(l.s.words(), l.s.searches_back())
-        l.pics.want(l.s.wanted_covers(), l.s.clock)
+        want_covers(mut l)
     }
     for f in l.pics.next() { fetch(asks, covers, f) }
     // Every song played, artist opened and row passed brings pictures. Past a point, those seen longest ago are let go.
-    for key in l.pics.excess(l.pics.room(l.s.clock, l.s.frame.unseen), sanguine.platform.pictures()) { forget_picture(mut l, key) }
+    for key in l.pics.excess(l.pics.room(l.s.clock, l.s.frame.unseen), room_for_covers(l)) { forget_picture(mut l, key) }
     changed
 }
 
@@ -530,7 +722,10 @@ fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
         if under != l.under || down != l.down || l.s.tip is .Some(_) { place = slot.session.scene.rect_of(under); said.push(slot.session.scene.described(under)) }
         searching = slot.session.scene.focused() == search_id()
         grew = l.s.settings && l.s.measure_settings(slot.session.scene)
-        shape = .Some(cursor(slot.session.scene))
+        shape = .Some(l.s.grip_shape() ?? cursor(slot.session.scene))
+        let keys = slot.session.scene.focused()
+        let arrows = keys.is_none() || keys == sanguine.inspector_ground()
+        if arrows != l.s.inspector.arrows { l.s.inspector.arrows = arrows; if l.s.inspector.open { grew = true } }
         let (x, y) = slot.session.scene.pointer_at()
         if l.s.notes.open {
             l.s.measure_notes(slot.session.scene)
@@ -567,7 +762,7 @@ fn cursor(scene: ui.Scene<Msg>) -> ui.PointerCursor {
 }
 
 /// How the window is to look the next time it opens.
-fn choices(s: App) -> str { "${if s.dark { "dark" } else { "light" }}${if s.side_shut { " shut" } else { "" }}${if s.theme == .System { " system" } else { "" }}${if s.close_hides { " hides" } else { "" }}${if s.compact { " compact" } else { "" }}${match s.width { .Compact => " tight", .Loose => "", .Full => " full" }}${if s.zoom == 100 { "" } else { " zoom${s.zoom}" }} side:${std.f32.round(s.side_wide).to_i64()}" }
+fn choices(s: App) -> str { "${if s.dark { "dark" } else { "light" }}${if s.side_shut { " shut" } else { "" }}${if s.theme == .System { " system" } else { "" }}${if s.close_hides { " hides" } else { "" }}${if s.compact { " compact" } else { "" }}${match s.width { .Compact => " tight", .Loose => "", .Full => " full" }}${if s.zoom == 100 { "" } else { " zoom${s.zoom}" }}${if s.themes.chosen == "" { "" } else { " theme:${s.themes.chosen}" }}${if s.themes.own { "" } else { " unchanged" }}${if s.themes.maker == "" { "" } else { " maker:${std.text.replace(std.text.replace(s.themes.maker, "%", "%25"), " ", "%20")}" }}${if s.themes.off && !s.themes.once { " unthemed" } else { "" }} side:${std.f32.round(s.side_wide).to_i64()}" }
 
 /// How many parts the window's scene has room for when it opens. Home at the opening size needs more
 /// than the toolkit's 256, and growing to 512 leaves a megabyte more written than starting there.

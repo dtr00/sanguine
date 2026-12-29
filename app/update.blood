@@ -429,16 +429,6 @@ fn App.play_list(mut s: App, id: str) {
 /// What has the keys in the settings when nothing else does: the page's button, or the search while it shows what it found.
 fn App.settings_focus(s: App) -> ui.Id { if s.settings_query.trim() == "" { settings_nav_id(s.shown_settings()) } else { settings_search_id() } }
 
-/// Where the keys go in the dialog that is open, if one is.
-fn App.dialog_focus(s: App) -> Option<ui.Id> {
-    if s.naming is .Some(_) { return .Some(naming_id()) }
-    if s.renaming is .Some(_) { return .Some(rename_id()) }
-    if s.deleting is .Some(_) { return .Some(keep_id()) }
-    if s.leaving_account { return .Some(stay_id()) }
-    if s.clearing { return .Some(keep_cache_id()) }
-    if s.settings { .Some(s.settings_focus()) } else { .None }
-}
-
 /// Gives the keys back to the dialog after a press on the window's own controls.
 fn App.keep_typing(s: App, mut cmds: ui.Cmds<Msg>) { if s.dialog_focus() is .Some(id) { cmds.focus(id) } }
 
@@ -450,6 +440,7 @@ pub fn update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     s.end_picks()
     s.keep_place()
     let _ = s.tend_toasts()
+    s.keep_skin()
 }
 
 /// Whether what is being done was asked for with the keyboard: a shortcut, or the part that shows it has the keys. That
@@ -575,7 +566,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.after(std.time.millis(0), .DialogDrawn)
         }
         .CloseSettings => s.shut_settings(mut cmds)
-        .ShowSettings(page) => { s.settings_page = page; s.settings_query = ""; s.settings_scroll = 0.0 }
+        .ShowSettings(page) => { if page == .Themes { s.themes.lists = true }; s.inspector.mixing = ""; s.settings_page = page; s.settings_query = ""; s.settings_scroll = 0.0 }
         .FindSetting(text) => { s.settings_query = text; s.found_scroll = 0.0 }
         .SetTheme(theme) => { s.theme = theme; s.take_look() }
         .CloseHides(on) => s.close_hides = on
@@ -653,6 +644,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Open(i) => { if i < s.library.playlists.len() { s.open_new(i) } }
         .OpenReleases => s.ask(.OpenReleases)
+        .Styling(does) => s.act_theme(does, mut cmds)
         .CheckUpdates => { if s.update_check != .Looking && !(s.update.step is .Downloading | .Restarting) { s.checked(.Looking); s.ask(.CheckUpdates) } }
         .LookForUpdates(on) => { if s.kept.clone() is .Some(k) { k.updates = on; s.set_kept(k) } }
         .UpdateSanguine => {
@@ -681,6 +673,11 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         // Escape backs out of one thing at a time: a carried playlist, a dialog, what is selected, the strip, the lyrics, then the search.
         .ClearSearch => {
             if s.undo_side() {
+                return
+            } else if s.asks_theme() {
+                s.shut_question()
+                cmds.after(std.time.millis(0), .DialogDrawn)
+            } else if s.step_out() {
                 return
             } else if s.notes.open {
                 s.shut_notes()

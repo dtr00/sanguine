@@ -139,6 +139,8 @@ pub enum Msg {
     UpdateSanguine
     OpenReleases
     CheckUpdates
+    /// Something about themes and the changes a person makes.
+    Styling { does: ThemeMsg }
     LookForUpdates { on: bool }
     /// Open an album or artist by address.
     Visit { id: str, name: str, cover: str }
@@ -307,7 +309,7 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Shortcut { Toggle, Next, Previous, ClearSearch, ToggleSide, FocusSearch, GoHome, Back, Forward, StartNaming, CreatePlaylist, SaveName, DeletePlaylist, ClearCache, ApplyNow, PickAll, UnqueueMany, ToggleMenu, CloseMenu, MenuUp, MenuDown, MenuInto, MenuOut, MenuPick, OpenSettings, CloseSettings, ListUp, ListDown, ZoomIn, ZoomOut, ZoomReset, Connect, CancelLogin, CopyLogin, SignOut, SaveKey, OpenKeyPage, KeyLater }
+pub enum Shortcut { Toggle, Next, Previous, ClearSearch, ToggleSide, FocusSearch, GoHome, Back, Forward, StartNaming, CreatePlaylist, SaveName, DeletePlaylist, ClearCache, ApplyNow, PickAll, UnqueueMany, ToggleMenu, CloseMenu, MenuUp, MenuDown, MenuInto, MenuOut, MenuPick, OpenSettings, CloseSettings, ListUp, ListDown, ZoomIn, ZoomOut, ZoomReset, Connect, CancelLogin, CopyLogin, SignOut, SaveKey, OpenKeyPage, KeyLater, FlipThemes, UndoOwn, RedoOwn, AddCss, AddWords, ReplaceTheme, RemoveTheme, SaveLook }
 
 /// The same thing asked for with the mouse.
 fn Shortcut.msg(what: Shortcut) -> Msg {
@@ -347,6 +349,14 @@ fn Shortcut.msg(what: Shortcut) -> Msg {
         .SaveKey => .SaveKey
         .OpenKeyPage => .OpenKeyPage
         .KeyLater => .KeyLater
+        .FlipThemes => .Styling(.FlipThemes)
+        .UndoOwn => .Styling(.StepOwn(false))
+        .RedoOwn => .Styling(.StepOwn(true))
+        .AddCss => .Styling(.AddCss)
+        .SaveLook => .Styling(.SaveLook)
+        .AddWords => .Styling(.AddWords)
+        .ReplaceTheme => .Styling(.ReplaceTheme)
+        .RemoveTheme => .Styling(.RemoveTheme)
         .ZoomIn => .StepZoom(true)
         .ZoomOut => .StepZoom(false)
         .ZoomReset => .SetZoom(100)
@@ -359,7 +369,7 @@ pub struct Hearted { pub uri: str = "", pub at: u64 = 0, pub by_key: bool = fals
 /// Whether this comes with time or from the engine, and not from the person.
 fn Msg.by_itself(m: Msg) -> bool {
     m is .Wake | .Tick | .WordsDue | .LinesLate | .HomeLate | .PointerRests | .ToastsDue | .StepsRest(_) | .SlideRest(_) | .SeekRest(_) | .CoverLate | .Pace | .DialogDrawn
-        | .SearchNow(_) | .SearchRest(_) | .SearchLate(_) | .SongsWaited | .SeamDue(_) | .NameDue(_) | .NotesDue | .MenuDue(_)
+        | .SearchNow(_) | .SearchRest(_) | .SearchLate(_) | .SongsWaited | .SeamDue(_) | .NameDue(_) | .NotesDue | .MenuDue(_) | .Styling(.StyleRests(_))
 }
 
 /// Whether an open menu stays through this: its own messages, what comes by itself, and the pointer passing over the window.
@@ -380,9 +390,9 @@ pub enum Names { Off, Waiting, First, Next }
 pub struct Tip { pub words: str, pub at: ui.Rect }
 
 /// A part of the window that scrolls: the songs, the library, the songs coming up, the settings,
-/// those found by a search in them, a menu, its submenu and the lyrics. Home and an artist's page scroll as the songs.
+/// those found by a search in them, a menu, its submenu, the lyrics and the panel that changes a part. Home and an artist's page scroll as the songs.
 @derive(Copy, Eq, Show)
-pub enum Area { Songs, Lists, Queue, Settings, Found, Menu, More, Lyrics, Notes }
+pub enum Area { Songs, Lists, Queue, Settings, Found, Menu, More, Lyrics, Notes, Panel }
 
 /// A scroll bar in hand: how far down its strip it was when it was pressed, and is now.
 @derive(Copy, Eq, Show)
@@ -450,6 +460,15 @@ pub enum Width { Compact, Loose, Full }
 pub struct App {
     /// Whether it is dark now, and why.
     pub dark: bool = true
+    /// The theme laid over the window, made for the look it has now, dark or light.
+    pub skin: Option<Skin> = .None
+    /// The pictures of what is worn that are here, by the names `Skin.wants` has.
+    pub theme_pictures: Map<str, ThemePicture> = Map.new()
+    /// Where each part is that something can be added to, of those the frame shows.
+    pub part_spots: Map<str, ui.Rect> = Map.new()
+    /// The themes there are and one's own changes, and what is being changed by pointing at it.
+    pub themes: Themes = Themes {}
+    pub inspector: Inspector = Inspector {}
     pub theme: Theme = .Dark
     /// Whether the desktop is dark, when it says.
     pub desktop_dark: Option<bool> = .None
@@ -811,6 +830,19 @@ fn App.open_side(mut s: App) {
 }
 
 fn App.toggle_side(mut s: App) { if s.side_small(s.view_w) { s.open_side() } else { s.side_shut = true } }
+
+/// Where the keys go in the dialog that is open, if one is.
+fn App.dialog_focus(s: App) -> Option<ui.Id> {
+    if s.naming is .Some(_) { return .Some(naming_id()) }
+    if s.renaming is .Some(_) { return .Some(rename_id()) }
+    if s.deleting is .Some(_) { return .Some(keep_id()) }
+    if s.leaving_account { return .Some(stay_id()) }
+    if s.clearing { return .Some(keep_cache_id()) }
+    if s.themes.over is .Some(_) { return .Some(keep_theme_id("over_theme")) }
+    if s.themes.leaving is .Some(_) { return .Some(keep_theme_id("remove_theme")) }
+    if s.themes.signing is .Some(_) { return .Some(signer_id()) }
+    if s.settings { .Some(s.settings_focus()) } else { .None }
+}
 
 /// Whether something is open in the middle of the window, over everything else.
 fn App.has_dialog(s: App) -> bool { !(s.dialog_focus() is .None) }

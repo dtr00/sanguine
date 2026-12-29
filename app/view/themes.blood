@@ -1,0 +1,112 @@
+/// The page of the settings about themes: those there are, and the lines of them that aren't used.
+namespace sanguine
+
+const PREVIEW_W: f32 = 57.0
+const PREVIEW_H: f32 = 37.0
+
+/// A window in small, in a theme's colours.
+fn theme_preview(mut v: ui.View<Msg>, k: Look, shades: Vec<ui.Color>) {
+    let (page, around, ink, main) = (shades[0], shades[1], shades[2], shades[3])
+    let whole = v.style(ui.Style { bg: .Some(around), radius: 5.0, border_w: 1.0, border: .Some(k.c.input), clip_children: true })
+    let (strong, faint) = (v.style(ui.Style { bg: .Some(ink), corners: .Capsule }), v.style(ui.Style { bg: .Some(sanguine.theme.tint(page, ink, 0.4)), corners: .Capsule }))
+    v.row("preview", ui.Box { w: .Fixed { pt: PREVIEW_W }, h: .Fixed { pt: PREVIEW_H }, gap: 5.0, pad: ui.Insets { left: 5.0, top: 6.0, right: 0.0, bottom: 0.0 }, style: whole }) { mut v =>
+        v.col("side", ui.Box { w: .Fixed { pt: 9.0 }, gap: 4.0, pad: ui.Insets { left: 0.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v => for i in 0..3u64 { v.rect("line $i", ui.Box { h: .Fixed { pt: 2.0 }, style: faint }) } }
+        v.col("page", ui.Box { h: .Fixed { pt: 40.0 }, gap: 4.0, pad: ui.Insets { left: 6.0, top: 6.0, right: 6.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(page), radius: 4.0 }) }) { mut v =>
+            v.rect("name", ui.Box { w: .Fixed { pt: 21.0 }, h: .Fixed { pt: 3.0 }, style: strong })
+            v.row("play", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                v.rect("dot", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: v.style(ui.Style { bg: .Some(main), corners: .Circle }) })
+                v.rect("line", ui.Box { h: .Fixed { pt: 2.0 }, style: faint })
+            }
+        }
+    }
+}
+
+/// Sanguine's own look and every theme, with a mark at the one that is chosen, and the ways to more.
+fn theme_list(mut v: ui.View<Msg>, s: App, k: Look) {
+    let own = sanguine.theme.colors(s.dark)
+    v.col("themes", ui.Box { gap: 9.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v => v.text("t", THEME_SECTION, k.strong) }
+        v.col("card", ui.Box { style: v.style(ui.Style { pad: ui.Insets.all(5.0), ..v.lookup_style(k.group) }) }) { mut v =>
+            theme_row(mut v, s, k, 0, ThemeInfo { id: "", name: "Sanguine", by: "", shades: [own.background, own.sidebar, own.foreground, own.primary] })
+            for i in 0..s.themes.list.len() { theme_row(mut v, s, k, i + 1, s.themes.list[i]) }
+            v.spacer("gap", .Fill, .Fixed { pt: 5.0 })
+            v.rect("above", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line })
+            v.row("more", ui.Box { gap: 9.0, align: .Center, pad: ui.Insets { left: GROUP_PAD - 5.0, top: 13.0, right: GROUP_PAD - 5.0, bottom: 8.0 } }) { mut v =>
+                v.text_box("t", if s.themes.list.len() == 0 { "Themes you add appear here." } else { "Themes others made are on GitHub." }, .Fill, .Hug, k.hint)
+                word_button(mut v, "browse", "Browse themes", BUTTON, k.ghost, .Styling(.MoreThemes))
+                word_button(mut v, "add", "Add theme", BUTTON, if s.themes.list.len() == 0 { k.primary } else { k.outline }, .Styling(.AddTheme))
+            }
+        }
+    }
+}
+
+fn theme_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, t: ThemeInfo) {
+    let on = s.themes.chosen == t.id
+    let n: u64 = 0
+    for f in s.themes.faults { if f.of == t.id && t.id != "" { n += 1 } }
+    let says = if t.id == "" { "The original look" } else if on && n > 0 { counted(n, "line isn’t used", "lines aren’t used") } else if t.by == "" { "" } else { "By ${t.by}" }
+    v.row_ix(i, ui.Box { h: .Fixed { pt: 53.0 }, gap: CELL_GAP, align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, ..v.lookup_style(k.row) }) }) { mut v =>
+        theme_preview(mut v, k, t.shades)
+        v.col("words", ui.Box {}) { mut v =>
+            v.text_box("name", t.name, .Fill, .Fixed { pt: PAIR_H }, k.strong)
+            if says != "" { v.text_box("by", says, .Fill, .Fixed { pt: PAIR_H }, if on && n > 0 { k.wrong } else { k.hint }) }
+        }
+        if on { icon(mut v, "on", .Check, BUTTON, k.c.primary_icon) }
+        if t.id != "" { more_button(mut v, s, k, BUTTON, .Theme(t.id.clone()), nothing_else) }
+    }
+    v.on_click(.Styling(.WearTheme(t.id.clone())))
+    v.describe(if on { ui.SELECTED } else { 0 }, t.name)
+}
+
+/// The lines that aren't used, each with where it is and why.
+fn theme_faults(mut v: ui.View<Msg>, s: App, k: Look) {
+    let n = s.themes.faults.len()
+    if n == 0 { return }
+    v.col("faults", ui.Box { gap: 9.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center }) { mut v => v.text("t", counted(n, "line isn’t used", "lines aren’t used"), k.strong) }
+        v.col("card", ui.Box { style: k.group }) { mut v =>
+            for i in 0..std.num.min(n, FAULTS_SHOWN) {
+                let f = s.themes.faults[i]
+                if i > 0 { v.rect("above_$i", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line }) }
+                v.row_ix(i, ui.Box { gap: 13.0, align: .Center, pad: ui.Insets.xy(0.0, 13.0) }) { mut v =>
+                    icon(mut v, "sign", .Alert, ICON, k.c.destructive)
+                    v.text_box("why", f.words, .Fill, .Hug, k.note)
+                    let place = "${if f.of == "" { "Your changes" } else { s.theme_name(f.of) }}, line ${f.line}"
+                    v.text_box("place", place, .Fixed { pt: snug(mut v, place, k.hint) }, .Fixed { pt: ONE_LINE }, k.hint)
+                }
+            }
+        }
+    }
+}
+
+const FAULTS_SHOWN: u64 = 5
+
+/// The colours most of the window is made of, for the look it has now, with the strips under the one that is open.
+fn main_colors(mut v: ui.View<Msg>, s: App, k: Look) {
+    v.col("shades", ui.Box { gap: 9.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: GROUP_HEAD }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("t", SHADES_SECTION, k.strong)
+            v.text("look", if s.dark { "For the dark look" } else { "For the light look" }, k.hint)
+        }
+        v.col("card", ui.Box { style: k.group }) { mut v =>
+            for i in 0..MAIN_COLORS.len() {
+                let (words, property, does) = MAIN_COLORS[i]
+                if i > 0 { v.rect("above_$i", ui.Box { h: .Fixed { pt: 1.0 }, style: k.line }) }
+                // Changes that aren't worn show in no color here either.
+                let own = if s.themes.own && !s.themes.off { s.style_of(property) } else { "" }
+                v.row(words, ui.Box { gap: 9.0, align: .Center, pad: ui.Insets { left: 0.0, top: GROUP_PAD - WORDS_TOP, right: 0.0, bottom: GROUP_PAD - WORDS_END } }) { mut v =>
+                    v.col("words", ui.Box { gap: 5.0 }) { mut v =>
+                        v.text_box("name", words, .Fill, .Fixed { pt: PAIR_H }, k.strong)
+                        v.text_box("does", does, .Fill, .Hug, k.hint)
+                    }
+                    if own != "" {
+                        icon_button(mut v, "back", k.icon_round, BUTTON, .Styling(.Unstyle(property.clone()))) { mut c => paint(mut c, .Again, BUTTON, k.c.muted_foreground, 1.0) }
+                        v.describe(0, "Reset ${std.text.lower(words)} color")
+                    }
+                    shade_button(mut v, k, words, property, .Some(s.shade_now(property)), if own == "" { sanguine.css.hex_text(s.shade_now(property)) } else { own })
+                }
+                if s.inspector.mixing == property { mixer(mut v, s, k, 634.0) }
+            }
+        }
+    }
+}

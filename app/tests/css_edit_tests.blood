@@ -1,0 +1,75 @@
+namespace sanguine
+
+const WRITTEN: str = "/* mine */\n.song-row {\n  color: red; /* loud */\n  padding: 4px\n}\n\n.page{gap:1px}\n"
+
+test "a value is changed in its place and all else stays as it was written" {
+    let one = sanguine.css.with_value(WRITTEN, ".song-row", .Always, "color", .Some("#fff"))
+    assert one == "/* mine */\n.song-row {\n  color: #fff; /* loud */\n  padding: 4px\n}\n\n.page{gap:1px}\n"
+    let two = sanguine.css.with_value(WRITTEN, ".song-row", .Always, "padding", .Some("9px"))
+    assert two.contains("padding: 9px;") && two.contains("/* loud */") && sanguine.css.read(two).problems.len() == 0
+}
+
+test "a new value goes into the rule that is there, or into a new one" {
+    let one = sanguine.css.with_value(WRITTEN, ".page", .Always, "opacity", .Some("0.5"))
+    assert sanguine.css.value_of(one, ".page", .Always, "opacity") == .Some("0.5") && sanguine.css.value_of(one, ".page", .Always, "gap") == .Some("1px")
+    let two = sanguine.css.with_value("", ".cover:hover", .Always, "opacity", .Some("0.5"))
+    assert two == ".cover:hover {\n  opacity: 0.5;\n}\n"
+    let three = sanguine.css.with_value(two, ":root", .Light, "--primary", .Some("#123456"))
+    assert sanguine.css.value_of(three, ":root", .Light, "--primary") == .Some("#123456") && sanguine.css.value_of(three, ":root", .Dark, "--primary") is .None
+    let four = sanguine.css.with_value(three, ":root", .Light, "--background", .Some("#fff"))
+    assert sanguine.css.read(four).rules.len() == 2 && sanguine.css.read(four).problems.len() == 0
+}
+
+test "what is taken away leaves nothing empty behind, but keeps notes" {
+    let made = sanguine.css.with_value("", ".cover", .Always, "opacity", .Some("0.5"))
+    assert sanguine.css.with_value(made, ".cover", .Always, "opacity", .None) == ""
+    let dark = sanguine.css.with_value(made, ":root", .Dark, "--primary", .Some("#123456"))
+    assert sanguine.css.with_value(dark, ":root", .Dark, "--primary", .None) == made
+    let noted = ".cover {\n  /* later */\n  opacity: 1;\n}\n"
+    assert sanguine.css.with_value(noted, ".cover", .Always, "opacity", .None).contains("/* later */")
+    assert sanguine.css.with_value(".a{x:1;x:2}", ".a", .Always, "x", .None) == ""
+    let left = sanguine.css.without_rule("${WRITTEN}.song-row{gap:2px}", ".song-row")
+    assert left.contains("/* loud */") && left.contains(".page{gap:1px}") && sanguine.css.value_of(left, ".song-row", .Always, "color") is .None && !left.contains("gap:2px")
+}
+
+test "nothing that people may have typed breaks the changing of it" {
+    let all: Vec<str> = ["", "}", "{", ".song-row", ".song-row {", ".song-row { color", ".song-row { color: red", ".song-row { color: red;", "/*", "@media (prefers-color-scheme: dark) { :root { --primary: red", "☃ { ☃: ☃ }", ".song-row { color: \"}\" }", WRITTEN]
+    for text in all {
+        for when in [sanguine.css.When.Always, .Dark, .Light] {
+            for value in [Option<str>.Some("blue"), .None] {
+                let out = sanguine.css.with_value(text, ".song-row", when, "color", value)
+                let less = sanguine.css.with_value(out, ".song-row", when, "color", .None)
+                assert less.len() <= out.len() && out.len() < text.len() + 120
+            }
+        }
+    }
+}
+
+test "a colour is written as it is read" {
+    for text in ["#e11d48", "#000000", "#ffffff", "#e11d4880"] { assert sanguine.css.color(text) is .Some(c) && sanguine.css.hex_text(c) == text }
+}
+
+test "notes in a line stay when it is changed or taken away" {
+    let was = ".sidebar { color: red /* keep this */; }"
+    let now = sanguine.css.with_value(was, ".sidebar", .Always, "color", .Some("blue"))
+    assert now == ".sidebar { color: blue; /* keep this */ }" && sanguine.css.value_of(now, ".sidebar", .Always, "color") == .Some("blue")
+    let less = sanguine.css.with_value(was, ".sidebar", .Always, "color", .None)
+    assert less.contains("/* keep this */") && sanguine.css.value_of(less, ".sidebar", .Always, "color") is .None
+    assert sanguine.css.without_rule(was, ".sidebar").contains("/* keep this */")
+}
+
+test "a line is added after one that ends in a note and has no semicolon" {
+    for was in [".sidebar { color: red /* note */ }", ".sidebar { color: red; /* note */ }", ".sidebar {\n  color: red\n}", ".sidebar { /* a; b */ }"] {
+        let now = sanguine.css.with_value(was, ".sidebar", .Always, "padding", .Some("4px"))
+        assert sanguine.css.value_of(now, ".sidebar", .Always, "padding") == .Some("4px") && sanguine.css.read(now).problems.len() == 0
+        if was.contains("color") { assert sanguine.css.value_of(now, ".sidebar", .Always, "color") == .Some("red") }
+        if was.contains("note") { assert now.contains("/* note */") }
+    }
+}
+
+test "the last rule of a look goes without what else is in its block" {
+    let was = "@media (prefers-color-scheme: dark) {\n  @font-face { font-family: \"Mine\"; src: url(\"mine.ttf\"); }\n  .sidebar { color: red; }\n}\n.page { color: blue; }\n"
+    let now = sanguine.css.with_value(was, ".sidebar", .Dark, "color", .None)
+    assert now.contains("mine.ttf") && now.contains(".page { color: blue; }") && !now.contains(".sidebar") && sanguine.css.read(now).fonts.len() == 1
+    assert sanguine.css.with_value("@media (prefers-color-scheme: dark) {\n  .sidebar { color: red; }\n}\n", ".sidebar", .Dark, "color", .None) == ""
+}

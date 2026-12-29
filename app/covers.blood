@@ -37,8 +37,8 @@ pub struct Pictures {
     /// How often `wanted` was worked out, and when that last was, on the host's clock.
     turn: u64 = 0
     at: u64 = 0
-    /// The room that all of this was last found to fit in, until anything changes.
-    fits: Option<u64> = .None
+    /// The room and the most pictures that all of this was last found to fit in, until anything changes.
+    fits: Option<(u64, u64)> = .None
     /// Whether there may be something to get since that was last looked for.
     due: bool = false
 }
@@ -181,8 +181,8 @@ pub fn Pictures.rest_due(f: Pictures, now: u64) -> Option<u64> { if f.bytes > RO
 /// Takes out the pictures to let go and answers them: of those that aren't wanted the ones seen longest ago, once they take more
 /// than `room` bytes or the window would hold more than `most`.
 pub fn Pictures.excess(mut f: Pictures, room: u64, most: u64) -> Vec<str> {
-    if f.fits == .Some(room) { return [] }
-    f.fits = .Some(room)
+    if f.fits == .Some((room, most)) { return [] }
+    f.fits = .Some((room, most))
     if f.bytes <= room && f.held.len() <= most && !f.going { return [] }
     let off: Vec<(bool, u64, u64, str)> = []
     let spare: u64 = 0
@@ -211,7 +211,7 @@ pub const SMALL: str = "small "
 /// The pictures the window can show right now, those most looked at first: the song playing, the
 /// queue when it shows, the page that is open with what is in sight on it, the pages that are ready, and the library's playlists. Rows,
 /// shortcuts and the library show small ones, and the last ones go without when there are too many for the window.
-pub fn App.wanted_covers(s: App) -> Vec<str> {
+pub fn App.wanted_covers(s: App, most: u64 = WANTED_COVERS) -> Vec<str> {
     let out: Vec<str> = []
     let seen: Set<str> = Set.new()
     let all: Vec<str> = [s.player.track.cover.clone(), s.page_picture()]
@@ -230,7 +230,7 @@ pub fn App.wanted_covers(s: App) -> Vec<str> {
     for url in s.guessed_covers() { all.push(url.clone()) }
     // Names alone need none.
     if !s.low_rows() { for p in s.library.playlists { if p.cover != "" && !p.visiting { all.push("${SMALL}${p.cover}") } } }
-    for url in all { if url != "" && out.len() < WANTED_COVERS && seen.insert(url.clone()) { out.push(url.clone()) } }
+    for url in all { if url != "" && out.len() < most && seen.insert(url.clone()) { out.push(url.clone()) } }
     out
 }
 
@@ -238,7 +238,7 @@ pub fn App.wanted_covers(s: App) -> Vec<str> {
 pub const LOOK_EVERY: i64 = 100
 
 /// The window may have places for only 256 pictures. The rest is room for new ones to arrive before old ones go.
-const WANTED_COVERS: u64 = 200
+pub const WANTED_COVERS: u64 = 200
 
 /// Changes whenever `wanted_covers` might answer differently, so it is only worked out then.
 @derive(Eq)

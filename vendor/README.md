@@ -257,3 +257,13 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
   fade themselves at the edges, pixel by pixel in `ui/soft_raster.inc` (`side_fade`, told by corners below zero in its clip)
   and letter by letter on macOS and Windows (`ui_slide_fade`), whose shaders are compiled ahead. The Vulkan renderer cuts
   them off without a fade.
+- A picture can fill its box and keep its shape: `ImageAt.shape` is how wide it is for its height, and `emit_images_before`
+  (`ui/gpu/encode.blood`) draws it over the box's middle, or with `whole` puts all of it in the box. With `cut` the
+  box and its round corners cut it off. For the background pictures of themes. Without a shape it is stretched, as before.
+- `StrokeInst.inked` (`ui/gpu/abi.blood`) gives a line another colour and leaves it as opaque as it was, for a theme that
+  colours an icon after it was drawn.
+- `Decl.focus_ink` is the colour of the line around what has the keyboard, where a theme has other colours.
+- `Decl.pins` lays a node over another by its sides once that has its place (`place_pins` in `ui/slab/layout.blood`, called after
+  both layouts). It is declared with no size and leaves no gap there. Pictures and words that someone puts
+  anywhere in the window lie that way. A part of the window with pins isn't kept from one frame to the next (`ui/slab/memo.blood`).
+- `PointerCursor` has `Move`, `ResizeNWSE` and `ResizeNESW` on every system. On Linux and macOS the first is an open hand.

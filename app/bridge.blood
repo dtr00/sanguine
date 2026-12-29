@@ -64,6 +64,12 @@ pub enum Event {
     Listeners { id: str, count: u64 }
     /// Whether the sound is waiting for the person's Soloist key, and what was wrong with the last one.
     Sound { needs_key: bool, why: str }
+    /// What became of a theme.
+    Theme { news: str, id: str, name: str, why: str }
+    /// A picture was picked and is beside the person's changes, so many pixels large.
+    Picked { name: str, wide: u64, high: u64 }
+    /// A picture of what is worn, or nothing where it can’t be read.
+    ThemeFrames { name: str, read: Option<sanguine.theme_files.Frames> }
     /// Something went wrong. `fix` is what to do about it, or "", and `of` the request it went wrong with.
     Notice { why: str, fix: str, of: Option<sanguine.player.Ask> }
     /// Whose account it is, the address of their picture, and whether Spotify said it has Premium. The first two may be empty.
@@ -212,6 +218,10 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
         .Some(.CoverLost(c.str_or("key", "")?))
     } else if kind == "sound" {
         .Some(.Sound { needs_key: c.bool_or("needs_key", false)?, why: c.str_or("why", "")? })
+    } else if kind == "picked" {
+        .Some(.Picked { name: c.str_or("name", "")?, wide: c.u64_or("wide", 1)?, high: c.u64_or("high", 1)? })
+    } else if kind == "theme" {
+        .Some(.Theme { news: c.str_or("news", "")?, id: c.str_or("id", "")?, name: c.str_or("name", "")?, why: c.str_or("why", "")? })
     } else if kind == "notice" {
         .Some(.Notice { why: c.str_or("why", "")?, fix: c.str_or("fix", "")?, of: match c.opt_field("of")? { .Some(ask) => read_ask(ask)?, .None => .None } })
     } else if kind == "me" {
@@ -244,7 +254,7 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
     } else if kind == "computer" {
         let how = c.str_or("at_login", "")?
         let at_login: Option<sanguine.player.AtLogin> = if how == "no" { .Some(.No) } else if how == "minimized" { .Some(.Minimized) } else if how == "yes" { .Some(.Yes) } else { .None }
-        .Some(.Computer { computer: sanguine.player.Computer { version: c.str_or("version", "")?, offset: c.i64_or("offset", 0)?, at_login, notifies: c.bool_or("notifies", false)?, updates: c.bool_or("updates", false)?, notes: read_notes(c)? }, look: c.str_or("look", "")? })
+        .Some(.Computer { computer: sanguine.player.Computer { version: c.str_or("version", "")?, offset: c.i64_or("offset", 0)?, at_login, notifies: c.bool_or("notifies", false)?, updates: c.bool_or("updates", false)?, notes: read_notes(c)?, calm: c.bool_or("calm", false)? }, look: c.str_or("look", "")? })
     } else if kind == "update_checked" {
         let fault = c.str_or("fault", "")?
         .Some(.UpdateChecked { how: if fault == "" { .Newest } else { .Failed { fault: sanguine.player.UpdateFault.from(fault) } } })
@@ -600,6 +610,9 @@ pub struct CoverJob {
     pub path: str
 }
 
+/// What the name of a job starts with that is about a picture of a theme.
+pub const THEME_JOB: str = "theme "
+
 /// Reads each picture the engine fetched and shrinks it to `ART` pixels, or `THUMB` for a small
 /// one, so a big library stays light. The engine does the downloading and keeps the files.
 pub fn load_covers(jobs: std.sync.Channel<CoverJob>, out: std.sync.Channel<Event>, wake: Option<std.os.Fd>) needs { std.sys.Fs, std.sys.Net, ui.MemoryHost, ui.BellHost } {
@@ -615,6 +628,10 @@ pub fn load_covers(jobs: std.sync.Channel<CoverJob>, out: std.sync.Channel<Event
             }
         }
         if jobs.is_closed() { return }
+        if job.key.starts_with(THEME_JOB) {
+            post(out, wake, .ThemeFrames { name: job.key[THEME_JOB.len()..].clone(), read: sanguine.theme_files.picture(job.path) })
+            continue
+        }
         let small = job.key.starts_with(sanguine.SMALL)
         let side = if small { THUMB } else { ART }
         let read: Option<image.Image> = try shrunk(job.path, side)

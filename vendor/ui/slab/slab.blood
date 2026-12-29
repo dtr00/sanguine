@@ -902,6 +902,7 @@ pub struct Decl {
     canvas_clip: Vec<ui.Rect>
     drift: Vec<ui.canvas.Drift>
     images: Vec<ui.engine.ImageAt>
+    pins: Vec<ui.engine.Pin> = []
     icons: Vec<ui.engine.IconAt>
     surfaces: Vec<ui.engine.SurfaceAt> = []
     tris: Vec<ui.engine.TriAt> = []
@@ -910,6 +911,8 @@ pub struct Decl {
     /// Conservative latch: `true` once any `Style` with `overlay == true` is interned since `clear`.
     /// Private-tail truncation never clears it; `Decl.clear` resets it to `false`.
     has_overlay: bool = false
+    /// The colour of the line around what has the keyboard, instead of its own.
+    focus_ink: Option<ui.Color> = Option.None
     /// Nodes whose fixed axes participate in placement springs, in declaration order.
     sprung: Vec<u32>
     /// Owner generation paired with this declaration; zero for unowned decoration.
@@ -919,7 +922,21 @@ pub struct Decl {
 
 /// Node `node` shows uploaded image `image`, stretched over its rect.
 @derive(Eq, Copy)
-pub struct ImageAt { node: u32, image: ui.ImageId }
+pub struct ImageAt {
+    node: u32
+    image: ui.ImageId
+    /// How wide it is for its height, to fill the box with its middle, or with `whole` to be in it entirely. 0 stretches it.
+    shape: f32 = 0.0
+    whole: bool = false
+    /// Cut off by the box itself, with its corners, and not only by what is around it.
+    cut: bool = false
+}
+
+/// Node `node` is declared with no size, leaves no gap there, and lies over node `to` once that has its place: so far from its left, top,
+/// right and bottom, each a part of `to`'s length and points after that. A left or a top counts over the other side. Without a
+/// size it covers `to`.
+@derive(Eq, Copy)
+pub struct Pin { node: u32, to: u32, from: [Option<(f32, f32)>; 4] = [Option.None, Option.None, Option.None, Option.None], w: Option<f32> = Option.None, h: Option<f32> = Option.None }
 
 /// Node `node` carries shared tag `tag`: the node that takes the tag next grows out of its rect.
 @derive(Eq, Copy)
@@ -1089,12 +1106,14 @@ pub fn Decl.clear(mut d: ui.engine.Decl) {
     d.canvas_clip.clear()
     d.drift.clear()
     d.images.clear()
+    d.pins.clear()
     d.icons.clear()
     d.surfaces.clear()
     d.tris.clear()
     d.keys.clear()
     d.has_routes = false
     d.has_overlay = false
+    d.focus_ink = Option.None
     d.sprung.clear()
     d.owner_gen.clear()
     d.styles.push(ui.Style.plain())

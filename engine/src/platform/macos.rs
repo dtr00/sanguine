@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod dialog;
 pub mod media;
 
 pub fn data_home() -> PathBuf {
@@ -28,6 +29,24 @@ pub fn give_memory_back() {
 pub fn browser(url: &str) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("open");
     command.arg(url);
+    command
+}
+
+/// "Reduce motion" under Accessibility.
+pub async fn less_motion() -> bool {
+    let said = super::quiet("defaults")
+        .args(["read", "com.apple.universalaccess", "reduceMotion"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .await;
+    said.is_ok_and(|o| o.stdout.trim_ascii() == b"1")
+}
+
+/// The command that opens `file` in the editor for plain text.
+pub async fn editor(file: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("open");
+    command.arg("-t").arg(file);
     command
 }
 

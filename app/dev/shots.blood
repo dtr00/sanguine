@@ -13,7 +13,7 @@ fn lined_up(songs: Vec<sanguine.library.Song>, from: Vec<str>, uids: Vec<str> = 
     [sanguine.Coming { song: songs[i].clone(), from: from[i].clone(), uid: if i < uids.len() { uids[i].clone() } else { "" } } for i in 0..songs.len()]
 }
 
-fn shot(s: sanguine.App, path: str, width: f32, height: f32) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn shot(s: sanguine.App, path: str, width: f32, height: f32) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     shot_at(s, path, width, height, .Retina2x)
 }
 
@@ -32,18 +32,19 @@ fn asked(path: str, scale: ui.BackingScale) -> (bool, ui.BackingScale) needs { s
     (!named || found, scale)
 }
 
-fn shot_at(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.BackingScale) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn shot_at(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.BackingScale) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     shot_after(s, path, width, height, scale, [])
 }
 
 /// A picture of the window after `did` was done to it with the pointer or the keys.
-fn shot_after(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.BackingScale, did: Vec<ui.Input>) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn shot_after(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.BackingScale, did: Vec<ui.Input>) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let (wanted, scale) = asked(path, scale)
     if !wanted { return true }
     let sh = ui.Window.open(width, height, "shots", if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, ui.SurfaceMode.Headless { scale })
     if !sh.is_open() { return false }
     for i in 0..FONTS.len() { let _ = sh.font(sanguine.INTER + i.to_u8(), FONTS[i], 0) }
     let s = s.clone()
+    if std.sys.Env.var("SANGUINE_SHOT_THEME") is .Some(file) { wear(mut s, mut sh, file) }
     s.art.insert(sanguine.LOGO_KEY.clone(), sh.upload_image(sanguine.LOGO, sanguine.LOGO_SIDE, sanguine.LOGO_SIDE))
     s.art.insert(sanguine.LOGO_LARGE_KEY.clone(), sh.upload_image(sanguine.logo_large(), sanguine.LOGO_LARGE_SIDE, sanguine.LOGO_LARGE_SIDE))
     s.view_w = width
@@ -68,10 +69,29 @@ fn shot_after(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.Bac
         w.invalidate()
         kind = w.step_host_with(s, mut sh, paint)
     }
+    // SANGUINE_SHOT_AT=x,y looks for the part there, as the inspector does.
+    if std.sys.Env.var("SANGUINE_SHOT_AT") is .Some(at) {
+        let xy = at.split(",")
+        s.inspector.open = true
+        s.inspector.over = sanguine.part_at(s, w, (std.num.parse_u64(xy[0]) ?? 0).to_f32(), (std.num.parse_u64(xy[1]) ?? 0).to_f32())
+        w.invalidate()
+        kind = w.step_host_with(s, mut sh, paint)
+    }
     let _ = sh.present_offscreen(mut w, kind, false)
     let ok = sh.screenshot(path)
     sh.close()
     ok
+}
+
+/// Has `s` wear the theme in `file`, with its pictures. What is wrong with it is printed.
+fn wear(mut s: sanguine.App, mut sh: ui.Window, file: str) needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } {
+    let skin = sanguine.Skin.from_sheet(sanguine.css.read(std.sys.Fs.read_text(file) ?? ""), s.dark)
+    for p in skin.problems { std.sys.Stdio.eprintln("$file line ${p.line}: ${p.words}") }
+    for name in skin.wants() {
+        let Some(f) = sanguine.theme_files.picture(std.path.join(std.path.parent(file) ?? ".", name)) else { continue }
+        s.theme_pictures.insert(name.clone(), sanguine.ThemePicture { frames: [sh.upload_image(f.frames[0], f.w, f.h)], shape: f.w.to_f32() / f.h.to_f32() })
+    }
+    s.skin = .Some(move skin)
 }
 
 /// A made-up cover: a disc of one colour on another.
@@ -101,7 +121,7 @@ fn light_up(mut s: sanguine.App, mut sh: ui.Window) needs { ui.WindowHost } {
 }
 
 /// The light behind the header: every kind of page, and covers that are hard on it, in the usual, the smallest and a wide window.
-fn light_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn light_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     for name in ["playlist", "album", "liked", "artist", "person", "radio", "white", "black", "clash", "halves", "yellow", "blue", "bones", "none"] {
         let s = sanguine.dev.made_up.app()
@@ -137,7 +157,7 @@ fn light_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// The playlists a song can go into: some, one, none and many, with long names, before anything is known of them, and searched.
-fn lists_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn lists_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let names: Vec<str> = ["Morning", "Late Night Drive", "Focus", "Gym", "Road Trip", "Rainy Day", "Dinner With Friends", "Throwbacks", "New Finds", "Sleep"]
     let long: Vec<str> = ["Songs We Danced To in the Kitchen That Summer, and Those We Only Hummed", "Jo", "夜に駆ける残酷な天使のテーゼ夜に駆ける残酷な天使のテーゼ", "حبيبي يا نور العين", "Summer ☀️🌴 👩‍👩‍👧‍👦", "Größte Hits für die Autobahn nach Süden 2019"]
@@ -174,7 +194,7 @@ fn lists_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// The list of devices and what the player bar says of them.
-fn device_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn device_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let all: Vec<sanguine.Other> = [
         sanguine.Other { id: "k", name: "Kitchen", glyph: .Loudspeaker }, sanguine.Other { id: "p", name: "Ann’s phone", glyph: .Phone },
@@ -208,7 +228,7 @@ fn device_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// Devices of the home network, from before they are searched for to one that is connected to.
-fn nearby_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn nearby_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let own: Vec<sanguine.Other> = [sanguine.Other { id: "p", name: "Ann’s phone", glyph: .Phone }, sanguine.Other { id: "w", name: "Work laptop", glyph: .Monitor }]
     let found: Vec<sanguine.NearOne> = [
@@ -326,7 +346,7 @@ fn searched(kind: str) -> (sanguine.App, sanguine.Hits) {
 }
 
 /// The page of a search: every kind of best match, each chip, on its way, without results, and in the smallest and a very large window.
-fn search_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn search_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     for name in ["artist", "song", "album", "playlist", "long", "letters", "no-top", "songs", "artists", "albums", "playlists", "waiting", "waiting-own", "nothing", "only-songs"] {
         let chip = if name == "songs" { sanguine.Chip.Songs } else if name == "artists" { sanguine.Chip.Artists } else if name == "albums" { sanguine.Chip.Albums } else if name == "playlists" { sanguine.Chip.Playlists } else { sanguine.Chip.All }
@@ -360,7 +380,7 @@ fn search_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// The lyrics: at the start, in the middle and at the end of a song, scrolled away, of every kind, and without any.
-fn lyrics_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn lyrics_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     for name in ["middle", "start", "end", "pause", "scrolled", "scrolled-end", "untimed", "long", "japanese", "rtl", "loading", "none", "failed", "nothing"] {
         let s = sanguine.dev.made_up.app()
@@ -396,7 +416,7 @@ fn lyrics_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// The line of who made a playlist: each kind there is, one not known yet, and a long name in the smallest window.
-fn maker_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn maker_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let long = "Bartholomew Fitzgerald of the Northern Harbour Towns and Everyone Who Ever Danced With Them in the Kitchen"
     for name in ["own-public", "own-private", "liked", "public", "private", "unknown", "spotify", "waiting", "long"] {
@@ -426,7 +446,7 @@ fn maker_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// The radio of a song: looked for, open, in the library, and not to be had.
-fn radio_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn radio_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let made = sanguine.dev.made_up.app()
     let (seed, mix) = ("spotify:track:1", "spotify:playlist:r")
@@ -663,6 +683,7 @@ pub fn main() -> u8 {
             sanguine.update(mut real, .ByKey(.CloseSettings), mut cmds)
             real.view_h = sanguine.OPEN_H
         }
+        ok = theme_shots(dir) && ok
         ok = toast_shots(dir) && ok
         ok = update_shots(dir) && ok
         ok = notes_shots(dir) && ok
@@ -719,7 +740,7 @@ pub fn main() -> u8 {
 
 /// Toasts at rest and spread: one, two, three and five, what went wrong, long words, over the login screen, and in the smallest
 /// window.
-fn toast_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn toast_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let undo = sanguine.Msg.Wake
     let done = sanguine.Toast { id: 0, words: "Link copied" }
@@ -759,7 +780,7 @@ fn toast_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// The queue under the pointer, with the keys on it, with a menu open, and with names, numbers and places that are hard.
-fn queue_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn queue_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let (w, h) = (sanguine.OPEN_W, sanguine.OPEN_H)
     for look in ["", "-light"] {
@@ -796,7 +817,7 @@ fn queue_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// Songs that are selected: one, several with one of them playing and the pointer on another, their menu, and on other pages.
-fn picked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn picked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let (w, h) = (sanguine.OPEN_W, sanguine.OPEN_H)
     for look in ["", "-light"] {
@@ -835,7 +856,7 @@ fn picked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// A list with explicit songs, allowed and passed over, beside the queue.
-fn barred_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn barred_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     for (name, allowed) in [("allowed", true), ("off", false)] {
         let s = sanguine.dev.made_up.app()
@@ -871,7 +892,7 @@ fn barred_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// The library as names alone: whole, dragged in, as icons, and with a volume that is fixed.
-fn compact_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn compact_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let s = sanguine.dev.made_up.app()
     s.inter = true
     s.frame.drawn_by_app = true
@@ -896,7 +917,7 @@ fn compact_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// Every step of logging in, dark and light, in the usual window, the smallest and a very large one.
-fn login_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn login_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let page = "https://accounts.spotify.com/authorize"
     for name in ["welcome", "back", "browser", "no-browser", "key", "key-page", "key-found", "key-wrong", "library", "wrong", "premium"] {

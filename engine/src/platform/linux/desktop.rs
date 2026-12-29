@@ -106,6 +106,24 @@ async fn follow_look(bus: &Bus, tell: impl Fn(bool)) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the desktop's animations are off, by what its portal says of its own settings: GNOME turns them off, and KDE gives them no
+/// time.
+pub async fn less_motion() -> bool {
+    let Ok(bus) = dbus::session().await else { return false };
+    let read = async |place: &str, name: &str| {
+        let ask = Message::call(PORTAL, "/org/freedesktop/portal/desktop", PORTAL_SETTINGS, "Read", vec![Value::str(place), Value::str(name)]);
+        bus.call(ask).await.ok()?.first().map(|v| v.inner().clone())
+    };
+    match read("org.gnome.desktop.interface", "enable-animations").await {
+        Some(Value::Bool(on)) => !on,
+        _ => match read("org.kde.kdeglobals.KDE", "AnimationDurationFactor").await {
+            Some(Value::Str(factor)) => factor.parse::<f64>().is_ok_and(|f| f == 0.0),
+            Some(Value::F64(factor)) => factor == 0.0,
+            _ => false,
+        },
+    }
+}
+
 /// Whether what nobody asked for may be loaded now: not while the screen is locked, nor over a network that is paid for by how much
 /// goes over it. Where the computer doesn't say, it may.
 pub async fn good_time() -> bool {

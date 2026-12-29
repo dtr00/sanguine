@@ -105,7 +105,7 @@ test "time stands still for all under the pointer, out of sight and behind a dia
     for how in 0..3u64 {
         let b = stack_of(3)
         b.waits(SECOND)
-        if how == 0 { b.points(560.0, TOAST_TOP + 10.0) } else if how == 1 { b.s.frame.unseen = true } else { on(mut b.s, .ByKey(.OpenSettings)) }
+        if how == 0 { b.points(560.0, TOAST_TOP + 10.0) } else if how == 1 { b.s.frame.unseen = true } else { b.s.clearing = true }
         b.waits(0)
         assert b.s.toasts_due() is .None
         b.waits(60 * SECOND)
@@ -113,7 +113,7 @@ test "time stands still for all under the pointer, out of sight and behind a dia
         // One that comes meanwhile has all of its time left.
         b.s.say("Sound is on", "")
         b.waits(60 * SECOND)
-        if how == 0 { b.points(560.0, 600.0) } else if how == 1 { b.s.frame.unseen = false } else { on(mut b.s, .CloseSettings) }
+        if how == 0 { b.points(560.0, 600.0) } else if how == 1 { b.s.frame.unseen = false } else { b.s.clearing = false }
         b.waits(0)
         assert b.s.toasts.list.len() == 4
         // The first was 1.9 seconds old.
@@ -124,6 +124,21 @@ test "time stands still for all under the pointer, out of sight and behind a dia
         b.waits(1_700)
         assert all_said(b.s) == "Sound is on"
     }
+}
+
+test "over the settings they go as they do anywhere, but not under a dialog in front of those" {
+    let b = ready_bench()
+    on(mut b.s, .ByKey(.OpenSettings))
+    b.s.say("Theme exported", "")
+    b.waits(SECOND)
+    b.s.clearing = true
+    b.waits(0)
+    b.waits(60 * SECOND)
+    assert b.s.toasts.list.len() == 1
+    b.s.clearing = false
+    b.waits(0)
+    b.waits(3_100)
+    assert b.s.toasts.list.len() == 0
 }
 
 test "the same again is one toast with a number, in front and with all of its time" {

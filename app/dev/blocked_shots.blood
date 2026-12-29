@@ -3,7 +3,7 @@ namespace sanguine.dev.shots
 
 /// Songs of a blocked artist: the message on Play in a list beside the queue, a song's menu, an album and a search with nothing
 /// else in them, and the artist's page. Each before anyone was blocked, too.
-fn blocked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn blocked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     let mara = "spotify:artist:Mara Vale"
     for blocked in [false, true] {
@@ -51,7 +51,7 @@ fn blocked_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
 }
 
 /// The list of blocked artists in the settings: empty, of every length, on its way, and with what can go wrong in it.
-fn ban_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env } {
+fn ban_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let ok = true
     for name in ["none", "few", "some", "many", "loading", "names", "failed", "unnamed", "gone", "undo"] {
         let s = signed_in("", sanguine.OPEN_W, sanguine.OPEN_H)

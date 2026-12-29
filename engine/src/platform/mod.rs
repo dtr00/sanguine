@@ -35,6 +35,83 @@ pub use os::{cache_home, data_home, give_memory_back, media, pairing_port, stop_
 #[cfg(unix)]
 pub use unpacked::{apart, exchange, prepare, replace, restore};
 
+/// Picking a file, and saying where one goes, with the system's own dialogs.
+pub mod dialog {
+    use super::os::dialog as own;
+    use std::{
+        io::Result,
+        path::{Path, PathBuf},
+    };
+
+    /// Held while one is open. A second would lie over the first, which waits all the same.
+    static OPEN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// What a file is picked for.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Pick {
+        Theme,
+        Picture,
+    }
+
+    impl Pick {
+        pub fn title(self) -> &'static str {
+            if self == Pick::Theme { "Add theme" } else { "Add picture" }
+        }
+
+        /// What files of its kind are called together.
+        #[cfg_attr(target_os = "macos", allow(dead_code))]
+        pub fn kind(self) -> &'static str {
+            if self == Pick::Theme { "Themes" } else { "Pictures" }
+        }
+
+        /// How their names end.
+        pub fn ends(self) -> &'static [&'static str] {
+            if self == Pick::Theme { &["sanguine-theme", "zip", "css"] } else { &["png", "jpg", "jpeg", "gif"] }
+        }
+    }
+
+    /// Has the person pick a file. Nothing when they think better of it, or pick one already.
+    pub async fn open(what: Pick) -> Result<Option<PathBuf>> {
+        let Ok(_one) = OPEN.try_lock() else { return Ok(None) };
+        own::open(what).await
+    }
+
+    /// Has the person say where a file goes, which is called `name` unless they say otherwise. It always ends in `end`.
+    pub async fn save(title: &str, name: &str, end: &str) -> Result<Option<PathBuf>> {
+        let Ok(_one) = OPEN.try_lock() else { return Ok(None) };
+        // The dialog asked about the name that was typed. With its ending added it can be that of a file it didn't ask about.
+        Ok(own::save(title, name, end).await?.map(|p| if ends_in(&p, end) { p } else { unused(&p, end) }))
+    }
+
+    fn ends_in(path: &Path, end: &str) -> bool {
+        path.extension().is_some_and(|e| e.eq_ignore_ascii_case(end))
+    }
+
+    /// `path` with `end` after it, and a number before that when there is such a file already.
+    fn unused(path: &Path, end: &str) -> PathBuf {
+        let named = |n: u32| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(if n == 1 { format!(".{end}") } else { format!(" {n}.{end}") });
+            PathBuf::from(name)
+        };
+        (1..).map(named).find(|p| !p.exists()).unwrap_or_else(|| named(1))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_file_the_dialog_did_not_ask_about_is_left_alone() {
+            let dir = std::env::temp_dir().join(format!("sanguine-dialog-tests-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            assert_eq!(super::unused(&dir.join("Night 1.5"), "sanguine-theme"), dir.join("Night 1.5.sanguine-theme"));
+            std::fs::write(dir.join("Night.sanguine-theme"), "mine").unwrap();
+            assert_eq!(super::unused(&dir.join("Night"), "sanguine-theme"), dir.join("Night 2.sanguine-theme"));
+            assert!(super::ends_in(&dir.join("Night.SANGUINE-theme"), "sanguine-theme"));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
 /// The same for a desktop Sanguine can't ask or tell anything yet. The settings leave out what these can't do.
 #[cfg(not(target_os = "linux"))]
 pub mod desktop {
@@ -201,6 +278,23 @@ pub async fn open_in_browser(url: &str) -> bool {
         Ok(ended) => ended.is_ok_and(|s| s.success()),
         Err(_) => true,
     }
+}
+
+/// Opens a file in the program the person writes text with. Answers whether one was found.
+pub async fn edit_text(file: &Path) -> bool {
+    use std::process::Stdio;
+    let Ok(mut child) = os::editor(file).await.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
+    match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
+        Ok(ended) => ended.is_ok_and(|s| s.success()),
+        // It is the editor itself.
+        Err(_) => true,
+    }
+}
+
+/// Whether the person has asked their desktop for less motion. Where it doesn't say, they haven't.
+pub async fn less_motion() -> bool {
+    let asked = tokio::time::timeout(std::time::Duration::from_secs(3), os::less_motion());
+    asked.await.unwrap_or(false)
 }
 
 /// Stops a running player. Where a program can be asked, it gets a moment to save what it wants to

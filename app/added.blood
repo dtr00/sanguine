@@ -1,0 +1,408 @@
+/// The pictures and words someone put into the window: picking one up, dragging it by its middle or a corner, moving it with the
+/// keys, and what its panel changes. While one is dragged only the window knows. Its CSS is written once, when it is let go of.
+namespace sanguine
+
+/// What of an addition the pointer has hold of.
+@derive(Copy, Eq, Show)
+pub enum Grip { Whole, TopLeft, TopRight, BottomLeft, BottomRight }
+
+const CORNERS: [Grip; 4] = [.TopLeft, .TopRight, .BottomLeft, .BottomRight]
+
+/// An addition that the pointer has hold of.
+@derive(Eq)
+pub struct Carried {
+    /// The part it belongs to, which addition of that it is, and the part it lies over now.
+    pub name: str
+    pub key: str
+    pub over: str
+    pub grip: Grip
+    /// Where it was in the window, where the pointer took it, and how large its letters were.
+    from: ui.Rect
+    at: (f32, f32)
+    was: f32
+    /// Where it is in the part it lies over, and how large.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub letters: f32 = 14.0
+    /// Whether it is in the middle of that part, across and down.
+    pub across: bool = false
+    pub down: bool = false
+    /// Whether it has left its place. A press that only shakes picks it and moves nothing.
+    pub moved: bool = false
+    /// Whether it stays in the line of its part, as one that is only resized does.
+    pub flows: bool = false
+    /// Whether the person added it.
+    own: bool = true
+}
+
+/// How far the pointer goes before something moves, how close to an edge or the middle it lets itself be drawn there, and how
+/// far from a corner that is taken.
+const DRAG_FROM: f32 = 3.0
+const SNAPS_IN: f32 = 6.0
+const CORNER_IN: f32 = 8.0
+
+const LEAST_SIDE: f32 = 12.0
+const LEAST_LETTERS: f32 = 8.0
+
+/// What a new picture is fitted into, and the letters of new words.
+const ADDED_SIDE: f32 = 160.0
+const ADDED_LETTERS: f32 = 24.0
+
+fn corner_of(r: ui.Rect, g: Grip) -> (f32, f32) { (if g == .TopLeft || g == .BottomLeft { r.x } else { r.x + r.w }, if g == .TopLeft || g == .TopRight { r.y } else { r.y + r.h }) }
+
+/// What the pointer would take of the addition that is picked.
+pub fn App.grip_at(s: App, x: f32, y: f32) -> Option<Grip> {
+    let .Some(it) = s.inspector.picked else { return .None }
+    if it.added == "" { return .None }
+    for g in CORNERS { let (cx, cy) = corner_of(it.at, g); if std.f32.abs(x - cx) <= CORNER_IN && std.f32.abs(y - cy) <= CORNER_IN { return .Some(g) } }
+    if holds(it.at, x, y) { .Some(.Whole) } else { .None }
+}
+
+/// The pointer's shape over additions while the window is changed, or nothing where it is as anywhere.
+pub fn App.grip_shape(s: App) -> Option<ui.PointerCursor> {
+    if !s.inspector.open { return .None }
+    let grip = if s.inspector.carried is .Some(c) { c.grip } else {
+        let .Some((x, y)) = s.inspector.at else { return .None }
+        if s.grip_at(x, y) is .Some(g) && g != .Whole { g } else if s.inspector.over is .Some(it) && it.added != "" { Grip.Whole } else { return .None }
+    }
+    .Some(match grip { .Whole => .Move, .TopLeft | .BottomRight => .ResizeNWSE, _ => .ResizeNESW })
+}
+
+/// Takes hold of the addition `it` at `x`, `y`.
+pub fn App.grab(mut s: App, it: Inspected, grip: Grip, x: f32, y: f32) {
+    if !s.part_spots.contains(it.name) { return }
+    let flows = grip != .Whole && !((s.added_at(it.name, it.added) is .Some(p)) && p.a.free)
+    s.inspector.carried = .Some(Carried { name: it.name.clone(), key: it.added.clone(), over: it.name.clone(), grip, from: it.at, at: (x, y), was: it.letters, w: it.at.w, h: it.at.h, letters: it.letters, flows, own: s.owns(it.name, it.added) })
+}
+
+/// The part that something let go of at `x`, `y` would be in: the innermost, or none between them.
+fn App.holder_under(s: App, x: f32, y: f32) -> Option<str> {
+    for name in [".page-header", ".sidebar", ".queue", ".title-bar", ".player-bar", ".page"] { if s.part_spots.get_view(name) is .Some(r) && holds(r, x, y) { return .Some(name.clone()) } }
+    .None
+}
+
+/// The selector for what is changed about addition `key` of the part `name`. One of a theme's gets one that says the part twice,
+/// `.sidebar.sidebar .added-1`, which counts over the theme's: by that it is told from one the person added, whatever is changed.
+fn App.rule_of(s: App, name: str, key: str) -> str { if s.owns(name, key) { added_rule(name, key) } else { added_rule("$name$name", key) } }
+
+/// Whether the person added it, and not the theme.
+fn App.owns(s: App, name: str, key: str) -> bool { sanguine.css.value_of(s.themes.mine, added_rule(name, key), .Always, "content") is .Some(_) }
+
+/// `at` within a length of `room` for something `long`, and whether it is in the middle. It goes to an edge or the middle when it is
+/// close, unless it is to go `freely`. What is longer than the room still covers all of it.
+fn held_in(at: f32, long: f32, room: f32, freely: bool) -> (f32, bool) {
+    let far = room - long
+    let to = std.f32.round(std.f32.clamp(at, std.f32.min(far, 0.0), std.f32.max(far, 0.0)))
+    if freely { return (to, false) }
+    let middle = std.f32.round(far / 2.0)
+    if std.f32.abs(to - middle) <= SNAPS_IN { return (middle, true) }
+    for edge in [0.0f32, far] { if std.f32.abs(to - edge) <= SNAPS_IN { return (std.f32.round(edge), false) } }
+    (to, false)
+}
+
+/// The pointer is at `x`, `y` with what it holds.
+pub fn App.carry_to(mut s: App, x: f32, y: f32, freely: bool) {
+    let .Some(c) = s.inspector.carried.clone() else { return }
+    let (dx, dy) = (x - c.at.0, y - c.at.1)
+    if !c.moved && std.f32.abs(dx) < DRAG_FROM && std.f32.abs(dy) < DRAG_FROM { return }
+    c.moved = true
+    s.inspector.over = .None
+    if c.grip == .Whole {
+        // One from a theme, or over the whole window, stays where it belongs.
+        if c.name != ".window" && c.own && s.holder_under(x, y) is .Some(name) { c.over = name }
+        let r = s.part_spots.lookup(c.over) ?? { return }
+        let (left, across) = held_in(c.from.x + dx - r.x, c.w, r.w, freely)
+        let (top, down) = held_in(c.from.y + dy - r.y, c.h, r.h, freely)
+        c.x = left
+        c.y = top
+        c.across = across
+        c.down = down
+    } else {
+        let r = s.part_spots.lookup(c.over) ?? { return }
+        // The corner across from it stays, and it keeps its shape.
+        let (fx, fy) = corner_of(c.from, match c.grip { .TopLeft => .BottomRight, .TopRight => .BottomLeft, .BottomLeft => .TopRight, _ => .TopLeft })
+        let (w, h) = (std.f32.max(c.from.w, 1.0), std.f32.max(c.from.h, 1.0))
+        let (left, up) = (c.grip == .TopLeft || c.grip == .BottomLeft, c.grip == .TopLeft || c.grip == .TopRight)
+        let part = std.f32.max((if left { fx - x } else { x - fx }) / w, (if up { fy - y } else { y - fy }) / h)
+        // As far as the edges of its part, unless it was past them already.
+        let (wide, high) = (if left { fx - r.x } else { r.x + r.w - fx }, if up { fy - r.y } else { r.y + r.h - fy })
+        let most = std.f32.max(std.f32.min(wide / w, high / h), 1.0)
+        if s.is_words(c.name, c.key) {
+            c.letters = std.f32.round(std.f32.clamp(c.was * std.f32.clamp(part, 0.0, most), LEAST_LETTERS, MOST_LETTERS))
+            part = c.letters / c.was
+        } else { part = std.f32.clamp(part, LEAST_SIDE / std.f32.min(w, h), most) }
+        c.w = std.f32.round(w * part)
+        c.h = std.f32.round(h * part)
+        c.x = std.f32.round((if left { fx - c.w } else { fx }) - r.x)
+        c.y = std.f32.round((if up { fy - c.h } else { fy }) - r.y)
+    }
+    s.inspector.number = .None
+    s.inspector.carried = .Some(c)
+}
+
+fn App.is_words(s: App, name: str, key: str) -> bool { (s.added_at(name, key) is .Some(p)) && p.a.words != "" }
+
+/// Lets go of what the pointer holds. All it did is one step.
+pub fn App.set_down(mut s: App) {
+    let .Some(c) = std.mem.replace(mut s.inspector.carried, .None) else { return }
+    if !c.moved { return }
+    let r = s.part_spots.lookup(c.over) ?? { return }
+    let (css, key) = (s.themes.mine.clone(), c.key.clone())
+    if c.over != c.name {
+        key = s.free_key(c.over) ?? { s.say_failed("There is no room for more in this part", "", .None); return }
+        css = sanguine.css.renamed(css, added_rule(c.name, c.key), added_rule(c.over, key))
+    }
+    let on = if c.over == c.name { s.rule_of(c.name, c.key) } else { added_rule(c.over, key) }
+    if c.grip != .Whole {
+        if s.is_words(c.name, c.key) { css = sanguine.css.with_value(css, on, .Always, "font-size", .Some(px(c.letters))) } else {
+            css = with_size(css, on, c.w, c.h)
+        }
+    }
+    if !c.flows { css = placed(css, on, c.x, c.y, c.w, c.h, r, (c.across, c.down), s.no_side(c.name, c.key)) }
+    if s.inspector.picked is .Some(it) { s.inspector.picked = .Some(Inspected { name: c.over.clone(), holder: c.over.clone(), added: key, letters: c.letters, at: if c.flows { it.at } else { ui.Rect.new(r.x + c.x, r.y + c.y, c.w, c.h) }, ..it }) }
+    s.change_own(css, "")
+}
+
+fn with_size(css: str, on: str, w: f32, h: f32) -> str { sanguine.css.with_values(css, on, [("width", .Some(px(w))), ("height", .Some(px(h)))]) }
+
+fn px(n: f32) -> str { "${std.f32.round(n).to_i64()}px" }
+
+/// `css` with `on` lying free at `x`, `y` of a part as large as `r`. It keeps its distance to the sides it is closest to, or stays
+/// in the middle.
+fn placed(css: str, on: str, x: f32, y: f32, w: f32, h: f32, r: ui.Rect, middle: (bool, bool), other: Option<str>) -> str {
+    let out = sanguine.css.with_value(css, on, .Always, "position", .Some("absolute"))
+    for (first, last, at, long, room, mid) in [("left", "right", x, w, r.w, middle.0), ("top", "bottom", y, h, r.h, middle.1)] {
+        let rest = std.f32.round(room - long - at)
+        let near = mid || at <= rest
+        let to = if mid { "calc(50% - ${px(long / 2.0)})" } else { px(if near { at } else { rest }) }
+        out = sanguine.css.with_values(out, on, [(if near { last.clone() } else { first.clone() }, other.clone()), (if near { first.clone() } else { last.clone() }, .Some(to))])
+    }
+    out
+}
+
+/// How far the picked addition is from the sides of its part, or nothing for one in the line of its part.
+fn App.sides_now(s: App) -> Option<[Option<(f32, f32)>; 4]> {
+    let .Some(it) = s.inspector.picked else { return .None }
+    if s.added_at(it.name, it.added) is .Some(p) && p.a.free { .Some(p.a.from) } else { .None }
+}
+
+/// Where the picked addition is in its part, with the part.
+fn App.place_now(s: App) -> Option<(f32, f32, ui.Rect)> {
+    let .Some(it) = s.inspector.picked else { return .None }
+    let r = s.part_spots.lookup(it.name) ?? { return .None }
+    let from = s.sides_now() ?? { return .Some((std.f32.round(it.at.x - r.x), std.f32.round(it.at.y - r.y), r)) }
+    let x = if from[0] is .Some((part, n)) { part * r.w + n } else if from[2] is .Some((part, n)) { r.w - it.at.w - part * r.w - n } else { 0.0 }
+    let y = if from[1] is .Some((part, n)) { part * r.h + n } else if from[3] is .Some((part, n)) { r.h - it.at.h - part * r.h - n } else { 0.0 }
+    .Some((std.f32.round(x), std.f32.round(y), r))
+}
+
+/// What the addition is told of the side it no longer counts from: nothing, or for one of a theme's that it doesn't.
+fn App.no_side(s: App, name: str, key: str) -> Option<str> { if s.owns(name, key) { .None } else { .Some("auto") } }
+
+/// `css` with the picked addition out of its line, where it is now. One that lies free already stays as it is.
+fn App.freed(s: App, css: str) -> str {
+    let .Some(it) = s.inspector.picked else { return css.clone() }
+    if s.sides_now() is .Some(_) { return css.clone() }
+    let (x, y, r) = s.place_now() ?? { return css.clone() }
+    placed(css, s.rule_of(it.name, it.added), x, y, it.at.w, it.at.h, r, (false, false), s.no_side(it.name, it.added))
+}
+
+/// Moves the picked addition by some points, as far as its part goes.
+fn App.nudge(mut s: App, dx: f32, dy: f32) {
+    let .Some(it) = s.inspector.picked else { return }
+    if it.added == "" { return }
+    let (x, y, r) = s.place_now() ?? { return }
+    let (left, _) = held_in(x + dx, it.at.w, r.w, true)
+    let (top, _) = held_in(y + dy, it.at.h, r.h, true)
+    s.inspector.number = .None
+    s.change_own(placed(s.themes.mine, s.rule_of(it.name, it.added), left, top, it.at.w, it.at.h, r, (false, false), s.no_side(it.name, it.added)), "nudge")
+}
+
+/// What the numbers in an addition's panel are about.
+@derive(Copy, Eq, Show)
+pub enum Measure { Across, Down, Wide, High }
+
+/// The number of `m` now, and which side it is counted from.
+fn App.measured(s: App, m: Measure) -> (f32, str) {
+    let .Some(it) = s.inspector.picked else { return (0.0, "") }
+    match m {
+        .Wide => (std.f32.round(it.at.w), "Width")
+        .High => (std.f32.round(it.at.h), "Height")
+        .Across | .Down => {
+            let (x, y, r) = s.place_now() ?? { return (0.0, if m == .Across { "Left" } else { "Top" }) }
+            let from = s.sides_now() ?? [.None, .None, .None, .None]
+            if m == .Across { if from[0] is .None && from[2] is .Some(_) { (r.w - it.at.w - x, "Right") } else { (x, "Left") } } else if from[1] is .None && from[3] is .Some(_) { (r.h - it.at.h - y, "Bottom") } else { (y, "Top") }
+        }
+    }
+}
+
+/// Takes a number that was typed for `m`, once it is one.
+fn App.type_measure(mut s: App, m: Measure, text: str) {
+    let (_, side) = s.measured(m)
+    s.inspector.number = .Some((m, text.clone()))
+    let plain = std.text.replace(std.text.replace(text, "px", ""), " ", "")
+    let n = sanguine.css.number_with(plain, "") ?? { return }
+    s.measure(m, side, n, "type $side")
+}
+
+fn App.measure(mut s: App, m: Measure, side: str, n: f32, step: str) {
+    let .Some(it) = s.inspector.picked else { return }
+    let on = s.rule_of(it.name, it.added)
+    let css = s.themes.mine.clone()
+    match m {
+        .Wide | .High => {
+            if it.at.w < 1.0 || it.at.h < 1.0 { return }
+            let to = std.f32.clamp(n, LEAST_SIDE, 2_000.0)
+            let (w, h) = if m == .Wide { (to, to * it.at.h / it.at.w) } else { (to * it.at.w / it.at.h, to) }
+            css = with_size(css, on, w, h)
+        }
+        .Across | .Down => {
+            let (_, _, r) = s.place_now() ?? { return }
+            css = s.freed(css)
+            let to = std.f32.clamp(n, 0.0, std.f32.max(if m == .Across { r.w - it.at.w } else { r.h - it.at.h }, 0.0))
+            css = sanguine.css.with_value(css, on, .Always, std.text.lower(side), .Some(px(to)))
+        }
+    }
+    s.change_own(css, step)
+}
+
+/// The next number an addition of the part `name` can have, or nothing when all are taken.
+fn App.free_key(s: App, name: str) -> Option<str> { free_number(name, sanguine.css.read(s.themes.mine).rules, sanguine.css.read(s.themes.css).rules) }
+
+fn free_number(name: str, mine: Vec<sanguine.css.Rule>, theirs: Vec<sanguine.css.Rule>) -> Option<str> {
+    for n in 1..MOST_ADDED + 1 {
+        let key = ".added-$n"
+        if !mine.any({ r => names_addition(r.selector, name, key) }) && !theirs.any({ r => names_addition(r.selector, name, key) }) { return .Some(key) }
+    }
+    .None
+}
+
+/// Whether `selector` is about addition `key` of the part `name`, in whatever way it says so: `.page .page-header .added-1`, or one of
+/// several with commas between them.
+fn names_addition(selector: str, name: str, key: str) -> bool {
+    for one in sanguine.css.parts_at(selector, ',') {
+        let steps = sanguine.css.parts_at(one, ' ')
+        let n = steps.len()
+        if n < 2 || steps[n - 1] != key { continue }
+        for class in steps[n - 2].split(".") { if ".$class" == name { return true } }
+    }
+    false
+}
+
+/// Adds something with `values` to the part that is picked, or the closest one around it that can hold it, and picks that.
+fn App.add_to_part(mut s: App, values: Vec<(str, str)>) {
+    let .Some(it) = s.inspector.picked else { return }
+    let name = it.holder.clone()
+    let key = s.free_key(name) ?? { s.say_failed("There is no room for more in this part", "", .None); return }
+    s.change_own(sanguine.css.with_values(s.themes.mine, added_rule(name, key), [(v.0.clone(), Option<str>.Some(v.1.clone())) for v in values]), "")
+    s.inspector = Inspector { open: true, picked: .Some(Inspected { at: it.at, name: name.clone(), holder: name, bare: true, added: key }) }
+}
+
+/// A picture as large as it is told, in as much of `ADDED_SIDE` as its shape fills.
+fn App.add_picture(mut s: App, file: str, w: f32, h: f32) {
+    let part = ADDED_SIDE / std.f32.max(std.f32.max(w, h), 1.0)
+    s.add_to_part([("content", "\"\""), ("background-image", "url(\"$file\")"), ("background-size", "contain"), ("width", px(std.f32.max(w * part, LEAST_SIDE))), ("height", px(std.f32.max(h * part, LEAST_SIDE)))])
+}
+
+/// Another picture in place of the one that is picked, as wide as that was.
+fn App.swap_picture(mut s: App, file: str, w: f32, h: f32) {
+    let .Some(it) = s.inspector.picked else { return }
+    if it.added == "" { return }
+    let on = s.rule_of(it.name, it.added)
+    let css = sanguine.css.with_value(s.themes.mine, on, .Always, "background-image", .Some("url(\"$file\")"))
+    let wide = std.f32.max(it.at.w, LEAST_SIDE)
+    s.change_own(with_size(css, on, wide, std.f32.max(wide * h / std.f32.max(w, 1.0), LEAST_SIDE)), "")
+}
+
+/// Puts the picked addition behind what is in its part, or in front of it. It has to lie free for that.
+fn App.set_under(mut s: App, on: bool) {
+    let .Some(it) = s.inspector.picked else { return }
+    s.change_own(sanguine.css.with_value(s.freed(s.themes.mine), s.rule_of(it.name, it.added), .Always, "z-index", .Some(if on { "-1" } else { "1" })), "")
+}
+
+/// Puts it back in the line of its part, after all else there.
+fn App.put_in_line(mut s: App) {
+    let .Some(it) = s.inspector.picked else { return }
+    let rule = s.rule_of(it.name, it.added)
+    let css = sanguine.css.with_values(s.themes.mine, rule, [(name.clone(), Option<str>.None) for name in ["position", "left", "top", "right", "bottom", "z-index"]])
+    // One of a theme's lies free without the person's doing.
+    if !s.owns(it.name, it.added) { css = sanguine.css.with_value(css, rule, .Always, "position", .Some("static")) }
+    s.inspector.number = .None
+    s.change_own(css, "")
+}
+
+/// Takes addition `key` out of the part `name`. A theme's own is only hidden.
+fn App.drop_added(mut s: App, name: str, key: str) {
+    let rule = s.rule_of(name, key)
+    let css = sanguine.css.without_rule(s.themes.mine, rule)
+    s.change_own(if s.owns(name, key) { css } else { sanguine.css.with_value(css, rule, .Always, "display", .Some("none")) }, "")
+    if s.inspector.picked is .Some(it) && it.added == key { s.inspector = Inspector { open: true } }
+}
+
+/// Whether `r` makes an addition, and doesn't only change one.
+fn adds_one(r: sanguine.css.Rule) -> bool { r.sets.any({ x => x.name == "content" }) }
+
+/// Gives the person's additions other numbers where a theme has the same, or the two would become one.
+pub fn own_apart(mine: str, theme: str) -> str {
+    let out = mine.clone()
+    let theirs = sanguine.css.read(theme).rules
+    for r in sanguine.css.read(mine).rules {
+        let at = r.selector.find(" .added-") ?? { continue }
+        let (name, key) = (r.selector[0..at].clone(), r.selector[at + 1..].clone())
+        if !holds_more(name) || !adds_one(r) || !(theirs.any { t => adds_one(t) && names_addition(t.selector, name, key) }) { continue }
+        if free_number(name, sanguine.css.read(out).rules, theirs) is .Some(to) { out = sanguine.css.renamed(out, r.selector, added_rule(name, to)) }
+    }
+    out
+}
+
+/// What an addition is, in words.
+fn App.added_words(s: App, name: str, key: str) -> str { if s.added_at(name, key) is .Some(p) && p.a.words != "" { "Added ${p.a.words}" } else { "Added picture" } }
+
+/// Takes other words for the picked addition. Without any it stays as it was, or it would become a picture without one.
+fn App.type_added(mut s: App, text: str) {
+    let .Some(it) = s.inspector.picked else { return }
+    s.inspector.adding = .Some(text.clone())
+    if text.trim() == "" { return }
+    s.change_own(sanguine.css.with_value(s.themes.mine, s.rule_of(it.name, it.added), .Always, "content", .Some(quoted_css(text.trim()))), "words")
+}
+
+/// Looks up in the frame that shows what the pointer is on and pressed, and where the picked part, and those that can hold
+/// something, are now. Answers whether anything looks different.
+pub fn App.follow_parts(mut s: App, scene: ui.Scene<Msg>) -> bool {
+    s.part_spots = holder_rects(s, scene)
+    let (at, press) = (s.inspector.at, std.mem.replace(mut s.inspector.pressed, .None))
+    let (picked, was) = (s.inspector.picked.clone(), s.inspector.picked.clone())
+    if was is .Some(it) {
+        if std.mem.replace(mut s.inspector.outward, false) {
+            if part_around(s, scene, it) is .Some(up) { s.inspector = Inspector { open: true, picked: .Some(up) }; return true }
+        }
+        let r = if it.added != "" { addition_rect(s, scene, it.name, it.added) } else { scene.rect_of(it.id) }
+        if r is .Some(r) { picked = .Some(Inspected { at: r, ..it.clone() }) }
+        if s.added_at(it.name, it.added) is .Some(p) && picked is .Some(one) { let now = one.clone(); picked = .Some(Inspected { words: p.a.words != "", letters: p.a.letters, ..now }) }
+        // What was undone or taken away by hand is no longer there to be changed.
+        if it.added != "" && s.themes.made == s.themes.turn && s.added_at(it.name, it.added) is .None { picked = .None }
+    }
+    let changed = picked != was
+    s.inspector.picked = picked
+    if press is .Some((x, y)) {
+        // A corner of what is picked can lie outside of it, over another part.
+        let grip = s.grip_at(x, y)
+        if !((grip is .Some(g)) && g != .Whole) && part_at(s, scene, x, y) is .Some(it) {
+            let same = it.added != "" && (s.inspector.picked is .Some(one)) && one.name == it.name && one.added == it.added
+            if !same { s.inspector = Inspector { open: true, picked: .Some(it), at, released: s.inspector.released } }
+            changed = true
+        }
+        if !s.inspector.released && s.inspector.picked.clone() is .Some(it) && it.added != "" && s.grip_at(x, y) is .Some(g) { s.grab(it, g, x, y); changed = true }
+    } else if at is .Some((x, y)) && s.inspector.carried is .None {
+        // By a corner it is about that, and not about what lies under it.
+        let by_corner = (s.grip_at(x, y) is .Some(g)) && g != .Whole
+        let found = if by_corner { Option<Inspected>.None } else { part_at(s, scene, x, y) }
+        if found != s.inspector.over { s.inspector.over = found; changed = true }
+    }
+    changed
+}
+
+/// Which of `HOLDERS` the addition belongs to that is being dragged.
+fn App.carried_from(s: App) -> Option<u8> { if s.inspector.carried is .Some(c) && HOLDERS.find_index({ h => h == c.name }) is .Some(h) { .Some(h.to_u8()) } else { .None } }

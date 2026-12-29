@@ -143,10 +143,12 @@ struct Look {
 /// The window's own letters, or the computer's when those are missing.
 struct Faces { regular: u8, medium: u8, semibold: u8 }
 
-fn look(mut v: ui.View<Msg>, dark: bool, inter: bool) -> Look {
-    let c = sanguine.theme.colors(dark)
+fn look(mut v: ui.View<Msg>, dark: bool, inter: bool) -> Look { look_in(mut v, sanguine.theme.colors(dark), dark, inter, .None) }
+
+/// The same in the colours `c`, and with the letters `face` in place of the window's where there is one.
+fn look_in(mut v: ui.View<Msg>, c: sanguine.theme.Colors, dark: bool, inter: bool, face: Option<u8>) -> Look {
     let none = ui.Color.clear()
-    let f = if inter {
+    let f = if face is .Some(one) { Faces { regular: one, medium: if one == ui.FACE_REGULAR { ui.FACE_MEDIUM } else { one }, semibold: if one == ui.FACE_REGULAR { ui.FACE_SEMIBOLD } else { one } } } else if inter {
         Faces { regular: INTER, medium: INTER + 1, semibold: INTER + 2 }
     } else {
         Faces { regular: ui.FACE_REGULAR, medium: ui.FACE_MEDIUM, semibold: ui.FACE_SEMIBOLD }
@@ -184,7 +186,7 @@ fn look(mut v: ui.View<Msg>, dark: bool, inter: bool) -> Look {
         heading: label(mut v, HEADING, f.semibold, c.foreground),
         strong: label(mut v, TEXT, f.medium, c.foreground),
         strong_right: v.style(ui.Style { color: .Some(c.foreground), font: ui.Font.sized(TEXT, f.medium), text_align: .Some(.Right) }),
-        strong_on: label(mut v, TEXT, f.medium, c.primary_text),
+        strong_on: v.style(ui.Style { focus_gap: PLAYS, ..v.lookup_style(label(mut v, TEXT, f.medium, c.primary_text)) }),
         quiet: label(mut v, TEXT, f.regular, c.muted_foreground),
         quiet_strong: label(mut v, TEXT, f.medium, c.muted_foreground),
         on_primary: label(mut v, TEXT, f.medium, c.primary_foreground),

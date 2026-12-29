@@ -248,7 +248,9 @@ pub fn App.point_toasts(mut s: App, under: ui.Id) {
 /// they look different now.
 pub fn App.tend_toasts(mut s: App) -> bool {
     let at_them = s.toasts.list.len() > 0 && (s.toasts.over || s.toast_in_focus() is .Some(_))
-    let hold = at_them || s.frame.unseen || s.has_dialog()
+    // They lie over the settings, and under every other dialog.
+    let covered = s.dialog_focus() is .Some(id) && !(s.settings && id == s.settings_focus())
+    let hold = at_them || s.frame.unseen || covered
     if hold && s.toasts.held is .None { s.toasts.held = .Some(s.clock) }
     if !hold && s.toasts.held is .Some(since) {
         s.toasts.paused += s.clock.saturating_sub(since)

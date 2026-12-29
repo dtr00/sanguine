@@ -1,0 +1,435 @@
+namespace sanguine
+
+/// The paths of `PARTS` that are in the frame `scene` shows, for the test that none is out of date.
+priv fn paths_in(scene: ui.Scene<Msg>) -> Vec<bool> {
+    let names: Vec<str> = []
+    let spots = spots_of(mut names)
+    let there = [false for _ in 0..spots.len()]
+    for d in known_parts(scene.slab.v.decl, spots, [], .None) { if d.spot is .Some(at) { there[at] = true } }
+    [there[spot_at(spots, PARTS[i].0)] for i in 0..PARTS.len()]
+}
+
+priv fn spot_at(spots: Vec<SkinSpot>, path: str) -> u64 {
+    let at: u64 = 0
+    for key in path.split("/") { for w in spots[at].ways { if w.key == key { at = w.to; break } } }
+    at
+}
+
+/// Every screen the pointer's tests go through, and those with parts that none of these has.
+priv fn all_screens() -> Vec<(str, App)> {
+    let out = screens()
+    let queue = real()
+    queue.heard(playing("a", .Playing))
+    let next: Vec<Coming> = []
+    for i in 0..4u64 { next.push(Coming { song: queue.library.song(queue.rows[i % queue.rows.len()]), from: "queue", uid: "u$i" }) }
+    queue.set_queue(move next)
+    on(mut queue, .ToggleQueue)
+    out.push(("queue", move queue))
+    let home = real()
+    on(mut home, .GoHome)
+    out.push(("home", move home))
+    let clear = real()
+    clear.clearing = true
+    out.push(("clear", move clear))
+    let row = real()
+    on(mut row, .OpenMenu { about: .Row(1), x: 500.0, y: 300.0, above: 300.0, by_key: false, from: ui.Id.none() })
+    out.push(("menu", move row))
+    let album = real()
+    on(mut album, .Visit { id: "spotify:album:x", name: "Small Hours", cover: "" })
+    album.set_maker("spotify:album:x", "Ann", "spotify:artist:ann", 2024, "album", .None)
+    out.push(("album", move album))
+    // Only one kind of release, the end of the lyrics, and a device that says why it can't be used.
+    out.push(("singles", artist(10, 0, 1)))
+    let last = singing(true)
+    on(mut last, .Roll { area: .Lyrics, by: 100_000.0 })
+    out.push(("lyrics, their end", move last))
+    let devices = real()
+    devices.take_others(Others { looking: .Done, list: [Other { id: "t", name: "TV", glyph: .Television, why: "offline" }] })
+    on(mut devices, .OpenMenu { about: .Devices, x: 900.0, y: 700.0, above: 700.0, by_key: false, from: ui.Id.none() })
+    out.push(("devices", move devices))
+    out
+}
+
+test "every part with a name is somewhere in the window" {
+    let seen = [false for _ in 0..PARTS.len()]
+    for (_, s) in all_screens() {
+        for wide in [OPEN_W, 1700.0f32] {
+            let one = s.clone()
+            one.frame.drawn_by_app = true
+            one.late = true
+            let w = opened(one, wide, OPEN_H)
+            let there = paths_in(w)
+            for i in 0..there.len() { if there[i] { seen[i] = true } }
+        }
+    }
+    let lost = [PARTS[i].0.clone() for i in 0..PARTS.len() if !seen[i]]
+    for path in lost { let _ = dbg(path.clone()) }
+    assert lost.len() == 0
+}
+
+/// The window with the inspector open on the part at `x`, `y`.
+priv fn inspecting(x: f32, y: f32) -> App {
+    let s = real()
+    s.view_w = OPEN_W
+    s.view_h = OPEN_H
+    let w = opened(s, OPEN_W, OPEN_H)
+    on(mut s, .Styling(.Customize))
+    s.inspector.picked = part_at(s, w, x, y)
+    s
+}
+
+test "a part is changed, taken back and brought again" {
+    let s = inspecting(660.0, 374.0)
+    assert s.inspector.picked is .Some(it) && it.name == ".song-row" && it.within == ".page"
+    on(mut s, .Styling(.MixColor("background")))
+    for to in [0.1f32, 0.2, 0.3] { on(mut s, .Styling(.Mix { part: 0, to })) }
+    on(mut s, .Styling(.StyleDone))
+    for to in [4.0f32, 9.0, 14.0] { on(mut s, .Styling(.SlideStyle { property: "border-radius", to, unit: "px" })) }
+    on(mut s, .Styling(.StyleDone))
+    let made = s.themes.mine.clone()
+    assert sanguine.css.value_of(made, ".song-row", .Always, "border-radius") == .Some("14px")
+    // Each drag is one step, however far it went.
+    assert s.themes.before.len() == 2
+    on(mut s, .ByKey(.UndoOwn))
+    assert sanguine.css.value_of(s.themes.mine, ".song-row", .Always, "border-radius") is .None
+    on(mut s, .ByKey(.UndoOwn))
+    on(mut s, .ByKey(.UndoOwn))
+    assert s.themes.mine == "" && s.skin is .None
+    on(mut s, .ByKey(.RedoOwn))
+    on(mut s, .ByKey(.RedoOwn))
+    assert s.themes.mine == made && s.skin is .Some(_)
+}
+
+test "what counts under the pointer is kept apart, and a reset takes both away" {
+    let s = inspecting(660.0, 374.0)
+    on(mut s, .Styling(.StyleHover(true)))
+    on(mut s, .Styling(.Style { property: "opacity", value: "50%" }))
+    on(mut s, .Styling(.StyleHover(false)))
+    on(mut s, .Styling(.Style { property: "opacity", value: "90%" }))
+    assert sanguine.css.value_of(s.themes.mine, ".song-row:hover", .Always, "opacity") == .Some("50%") && s.style_of("opacity") == "90%"
+    on(mut s, .Styling(.ResetPart))
+    assert s.themes.mine == ""
+}
+
+test "a main colour is for the look it was chosen in" {
+    let s = real()
+    on(mut s, .Styling(.MixColor("--primary")))
+    on(mut s, .Styling(.PickShade(0xe11d48)))
+    assert s.colors().primary == ui.Color.from_rgb(0xe11d48, 1.0)
+    s.dark = false
+    s.keep_skin()
+    assert s.colors().primary == sanguine.theme.colors(false).primary
+    s.dark = true
+    on(mut s, .Styling(.Unstyle("--primary")))
+    assert s.themes.mine == "" && s.colors() == sanguine.theme.colors(true)
+}
+
+test "only a line that works is taken" {
+    let s = inspecting(660.0, 374.0)
+    for bad in ["padding", "float: left", "color: nothing", "color: red } .page { display: none", "color: red; gap: 1px", ": red"] {
+        on(mut s, .Styling(.TypeCss(bad.clone())))
+        on(mut s, .Styling(.AddCss))
+        assert s.themes.mine == "" && s.inspector.typed == bad
+    }
+    on(mut s, .Styling(.TypeCss("padding: 12px;")))
+    on(mut s, .Styling(.AddCss))
+    assert s.style_of("padding") == "12px" && s.inspector.typed == ""
+}
+
+test "words that are added can't end their quotes" {
+    let s = inspecting(140.0, 640.0)
+    on(mut s, .Styling(.StartWords))
+    on(mut s, .Styling(.TypeWords("a\" } .page { display: none } b\\")))
+    on(mut s, .Styling(.AddWords))
+    let sheet = sanguine.css.read(s.themes.mine)
+    assert sheet.rules.len() == 1 && sheet.rules[0].selector == ".sidebar .added-1" && sheet.problems.len() == 0
+}
+
+test "there is always a way back" {
+    // Everything gone, black on black, and out of place.
+    let s = real()
+    s.themes.mine = ".window, .page, .sidebar, .title-bar, .player-bar { display: none } :root { --background: #000; --foreground: #000; --primary: #000; --muted-foreground: #000 } .menu, .dialog { opacity: 0 }"
+    s.restyled()
+    s.keep_skin()
+    // The settings are as they always are.
+    on(mut s, .ByKey(.OpenSettings))
+    on(mut s, .ShowSettings(.Themes))
+    assert s.settings_colors() == sanguine.theme.colors(true)
+    let w = opened(s, OPEN_W, OPEN_H)
+    assert w.rect_of(settings_id()) is .Some(r) && r.w > 700.0 && r.h > 600.0
+    // And the keys work in them as elsewhere.
+    w.input_with(mut s, .Key { key: .F { n: 12 }, mods: ui.Mods { cmd: true, shift: true } }, show, update_into)
+    assert s.themes.off && s.skin is .None && s.themes.mine != ""
+    w.input_with(mut s, .Key { key: .F { n: 12 }, mods: ui.Mods { cmd: true, shift: true } }, show, update_into)
+    assert !s.themes.off && s.skin is .Some(_)
+}
+
+test "the notice that offers to turn themes on never turns them off" {
+    let s = real()
+    s.themes.mine = ".page { opacity: 0.5 }"
+    s.restyled()
+    // One notice, however often, that says how it is now.
+    for _ in 0..3 { on(mut s, .ByKey(.FlipThemes)) }
+    assert s.themes.off && s.toasts.list.len() == 1 && said(s) == "Themes turned off [Turn on]"
+    // Turned on another way while it is still there.
+    on(mut s, .Styling(.WearOwn { on: true }))
+    on(mut s, .TakeToast { id: s.toasts.list[0].id })
+    assert !s.themes.off
+    on(mut s, .ByKey(.FlipThemes))
+    on(mut s, .ByKey(.FlipThemes))
+    // News about the library leaves it there.
+    s.set_playlists(s.library.playlists.clone())
+    assert !s.themes.off && said(s) == "Themes turned on"
+}
+
+test "a part keeps its name for screen readers however it looks, and is gone for them only when it is hidden" {
+    let plain = real()
+    plain.heard(playing("a", .Playing))
+    let worn = plain.clone()
+    worn.themes.mine = ".play-pause { opacity: 0 } .shuffle-button { display: none } .sidebar::before { content: \"hello\" } .song-row { opacity: 0 } .song-title { color: red }"
+    worn.restyled()
+    worn.keep_skin()
+    let (a, b) = (opened(plain, OPEN_W, OPEN_H), opened(worn, OPEN_W, OPEN_H))
+    for id in [ui.key("root").child("player").child("middle").child("controls").child("toggle"), search_id(), profile_id(), lyrics_id()] { assert a.a11y_name(id) == b.a11y_name(id) && a.a11y_name(id) != "" }
+    let shuffle = ui.key("root").child("player").child("middle").child("controls").child("shuffle")
+    assert a.a11y_name(shuffle) != "" && b.a11y_name(shuffle) == ""
+}
+
+test "a theme that comes, stays and goes" {
+    let s = real()
+    s.hear_theme("there", "dusk", "Dusk", "")
+    assert s.themes.over == .Some(("dusk", "Dusk")) && s.themes.chosen == ""
+    on(mut s, .ByKey(.ClearSearch))
+    assert s.themes.over is .None && s.asks.len() == 0
+    s.hear_theme("added", "dusk", "", "")
+    assert s.themes.chosen == "dusk" && s.themes.reads && s.themes.lists
+    s.hear_theme("removed", "dusk", "", "")
+    assert s.themes.chosen == ""
+}
+
+test "a moving picture shows each frame for its time and rests with the window" {
+    let s = real()
+    let p = ThemePicture { frames: [ui.ImageId.none(), ui.ImageId.none()], ends: [100, 300], shape: 1.0 }
+    assert [p.frame(n) for n in [0u64, 99, 100, 299, 300, 401]] == [0, 0, 1, 1, 0, 1]
+    assert p.next_in(40) == .Some(60) && p.next_in(100) == .Some(200)
+    s.themes.mine = ".sidebar::after { content: \"\"; background-image: url(a.gif) }"
+    s.restyled()
+    s.keep_skin()
+    s.theme_pictures.insert("own/a.gif", move p)
+    assert s.theme_moves_in(40) == .Some(60)
+    s.frame.unseen = true
+    assert s.theme_moves_in(40) is .None
+    s.frame.unseen = false
+    s.computer.calm = true
+    assert s.theme_moves_in(40) is .None
+}
+
+test "the library can be on the right and the player bar at the top" {
+    let s = real()
+    s.themes.mine = ".sidebar { order: 1 } .player-bar { order: -1 }"
+    s.restyled()
+    s.keep_skin()
+    let w = opened(s, OPEN_W, OPEN_H)
+    let (side, page, player) = (w.rect_of(holder_id(".sidebar")), w.rect_of(holder_id(".page")), w.rect_of(holder_id(".player-bar")))
+    assert side is .Some(a) && page is .Some(b) && player is .Some(c) && a.x >= b.x + b.w && c.y < b.y && a.x + a.w <= OPEN_W && b.y + b.h <= OPEN_H
+}
+
+/// What stands between backticks in `text`.
+priv fn ticked(text: str) -> Vec<str> { let all = text.split("`"); [all[i].clone() for i in 0..all.len() if i % 2 == 1] }
+
+test "the documentation has every part, variable and property, and nothing that isn't there" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("themes/README.md") ?? ""
+        let words = ticked(text)
+        let names: Vec<str> = []
+        let _ = spots_of(mut names)
+        let lost = ""
+        for name in names { if !words.contains(".$name") { lost = "$lost .$name" } }
+        for name in COLOR_NAMES { if !words.contains("--$name") { lost = "$lost --$name" } }
+        for name in HOLDERS { if !words.contains(name) { lost = "$lost $name" } }
+        assert lost == ""
+        // Every part it names is one, and every property it names is taken.
+        let extra = ""
+        let part = text.split("\n## Parts\n")[1].split("\n## ")[0].clone()
+        for word in ticked(part) { if !names.contains(word[1..].clone()) { extra = "$extra $word" } }
+        let table = text.split("\n## Properties\n")[1].split("\nLengths are")[0].clone()
+        for line in table.split("\n") {
+            if !line.starts_with("| `") { continue }
+            for name in ticked(line.split(" | ")[0].clone()) { if changes_of(name, "?", .Rest) is .Err(why) && why.contains("isn’t something") { extra = "$extra $name" } }
+        }
+        assert extra == ""
+        // And its example works as it is.
+        let example = text.split("```css\n")[1].split("```")[0]
+        assert Skin.from_sheet(sanguine.css.read(example), true).problems.len() == 0
+    }
+}
+
+test "the examples have no line that isn't used" {
+    provide { std.sys.Host } {
+        for id in ["arcade", "dusk", "newsprint"] {
+            let css = std.sys.Fs.read_text("themes/$id/theme.css") ?? ""
+            for dark in [true, false] {
+                let k = Skin.from_sheet(sanguine.css.read(css), dark)
+                assert css != "" && k.problems == []
+                // Their words can be read on their page.
+                assert apart(k.colors.foreground, k.colors.background) >= 7.0 && apart(k.colors.muted_foreground, k.colors.background) >= 4.5
+            }
+        }
+    }
+}
+
+test "every notice about themes is short enough to be read whole" {
+    let all: Vec<str> = [theme_fault(why) for why in ["broken", "no_css", "too_large", "too_many", "name", "kind", "picture", "too_wide", "too_long", "font", "disk"]]
+    for why in ["picture", "too_large", "too_wide", "too_long", "disk", "kind"] { all.push(picture_fault(why)) }
+    let s = real()
+    for news in ["added", "removed", "saved", "unsaved"] { s.hear_theme(news, "x", "", "disk"); all.push(s.toasts.list[s.toasts.list.len() - 1].words.clone()) }
+    let v = ui.View.new<Msg>(64, OPEN_W, OPEN_H)
+    let k = look(mut v, true, false)
+    let long = ""
+    for words in all { if toast_wide(mut v, k, Toast { id: 1, words: words.clone() }, OPEN_W) >= TOAST_MOST - 2.0 { long = "$long\n$words" } }
+    assert long == ""
+}
+
+test "a main color shows what the window has, also while the changes are off" {
+    let s = real()
+    s.themes.mine = ":root { --primary: #ff8057; }"
+    s.themes.own = true
+    s.keep_skin()
+    assert sanguine.css.hex_text(s.shade_now("--primary")) == "#ff8057"
+    on(mut s, .Styling(.WearOwn(false)))
+    assert sanguine.css.hex_text(s.shade_now("--primary")) == sanguine.css.hex_text(s.colors().primary)
+    assert sanguine.css.hex_text(s.shade_now("--primary")) != "#ff8057"
+}
+
+test "the keys reach the window after a press in the panel, and Escape backs out a step at a time" {
+    let b = Bench.new(inspecting(660.0, 374.0))
+    b.w.input_with(mut b.s, .Move { x: 230.0, y: 176.0 }, show, update_into)
+    b.w.input_with(mut b.s, .Down { x: 230.0, y: 176.0 }, show, update_into)
+    b.w.input_with(mut b.s, .Up { x: 230.0, y: 176.0 }, show, update_into)
+    b.after(300)
+    assert b.s.inspector.mixing == "background" && !b.w.focused().is_none()
+    on(mut b.s, .Styling(.Mix { part: 1, to: 0.9 }))
+    on(mut b.s, .Styling(.StyleDone))
+    b.after(20)
+    assert b.s.themes.mine != ""
+    b.w.input_with(mut b.s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, show, update_into)
+    assert b.s.themes.mine == ""
+    b.w.input_with(mut b.s, .Key { key: .Escape }, show, update_into)
+    b.after(20)
+    assert b.s.inspector.mixing == "" && b.s.inspector.picked is .Some(_)
+    b.w.input_with(mut b.s, .Key { key: .Escape }, show, update_into)
+    b.after(20)
+    assert b.s.inspector.picked is .None && b.s.inspector.open
+    b.w.input_with(mut b.s, .Key { key: .Escape }, show, update_into)
+    assert !b.s.inspector.open
+}
+
+test "exporting asks who made it, keeps the name for the next time, and takes none for an answer" {
+    let s = real()
+    s.themes.mine = ":root { --primary: #ff8057; }"
+    on(mut s, .Styling(.ExportLook))
+    assert s.asks.len() == 0 && s.themes.signing == .Some("")
+    let w = opened(s, OPEN_W, OPEN_H)
+    assert w.rect_of(signer_id()) is .Some(_)
+    on(mut s, .Styling(.SaveLook))
+    assert s.asks == [.ExportTheme { id: "", own: true, maker: "" }] && s.themes.signing is .None
+    on(mut s, .Styling(.ExportLook))
+    on(mut s, .Styling(.TypeMaker(" Ann\nLee ")))
+    on(mut s, .Styling(.SaveLook))
+    assert s.themes.maker == "AnnLee"
+    on(mut s, .Styling(.ExportLook))
+    assert s.themes.signing == .Some("AnnLee")
+    // Thinking better of it exports nothing.
+    let n = s.asks.len()
+    on(mut s, .ByKey(.ClearSearch))
+    assert s.themes.signing is .None && s.asks.len() == n
+    // Someone else's theme without any changes keeps its maker.
+    s.themes.mine = ""
+    s.themes.chosen = "dusk"
+    on(mut s, .Styling(.ExportLook))
+    assert s.themes.signing is .None && s.asks[n] == .ExportTheme { id: "dusk", own: false, maker: "" }
+}
+
+test "each question about a theme shows over the settings, and has the keys" {
+    for which in 0..3u64 {
+        let s = real()
+        s.themes.list = [ThemeInfo { id: "dusk", name: "Dusk", shades: [ui.Color.from_rgb(0, 1.0), ui.Color.from_rgb(0, 1.0), ui.Color.from_rgb(0, 1.0), ui.Color.from_rgb(0, 1.0)] }]
+        s.themes.mine = ":root { --primary: #ff8057; }"
+        on(mut s, .ByKey(.OpenSettings))
+        on(mut s, .ShowSettings(.Themes))
+        if which == 0 { on(mut s, .Styling(.ExportLook)) } else if which == 1 { on(mut s, .Styling(.AskRemoveTheme("dusk"))) } else { s.hear_theme("there", "dusk", "Dusk", "") }
+        s.by_key = true
+        let key = ["export_theme", "remove_theme", "over_theme"][which]
+        let w = opened(s, OPEN_W, OPEN_H)
+        let r = w.rect_of(ui.key("root").child(key).child("dim").child("middle").child("panel")) ?? ui.Rect.zero()
+        assert r.w == DIALOG_W && r.h > 90.0
+        assert !(s.dialog_focus() is .None) && s.dialog_focus() != .Some(s.settings_focus())
+    }
+}
+
+test "turned off, a theme isn't even read" {
+    let s = real()
+    s.themes.css = ".nothing { color: red }"
+    s.restyled()
+    s.keep_skin()
+    assert s.themes.faults.len() == 1
+    s.themes.off = true
+    s.restyled()
+    s.keep_skin()
+    assert s.themes.faults.len() == 0 && s.skin is .None
+}
+
+test "the engine watches the person's file once there is one, or it is open in an editor" {
+    let s = real()
+    on(mut s, .Styling(.ShowTheme("")))
+    assert s.asks.contains(.WearTheme { id: "", own: true })
+    let t = real()
+    t.themes.mine = ".page { color: red }"
+    on(mut t, .Styling(.WearOwn(false)))
+    t.asks.clear()
+    on(mut t, .Styling(.MixColor("--primary")))
+    on(mut t, .Styling(.PickShade(0xff0000)))
+    assert t.themes.own && t.asks.contains(.WearTheme { id: "", own: true })
+}
+
+test "a color that is typed is one step that ends, and a file that can't be read isn't written over" {
+    let s = real()
+    on(mut s, .Styling(.MixColor("--primary")))
+    on(mut s, .Styling(.TypeShade("#ff0000")))
+    assert s.themes.writes && s.themes.step != ""
+    on(mut s, .Styling(.StyleRests(s.themes.turn)))
+    assert s.themes.step == ""
+    let t = real()
+    t.themes.unread = true
+    on(mut t, .Styling(.MixColor("--primary")))
+    on(mut t, .Styling(.PickShade(0xff0000)))
+    assert t.themes.mine == "" && !t.themes.writes && all_said(t) == "Couldn’t read your CSS file. Fix it first."
+}
+
+test "moving pictures leave room for covers" {
+    assert every_frame(20, 0) == 1 && every_frame(96, 0) == 1 && every_frame(240, 0) == 3 && every_frame(1, 127) == 1 && every_frame(1, 128) == 0
+    for n in [1u64, 97, 240] { for used in [0u64, 60, 120] { let each = every_frame(n, used); assert (n + each - 1) / each + used <= MOST_FRAMES } }
+}
+
+test "a mistake in one's own changes isn't blamed on the theme" {
+    let s = real()
+    s.themes.chosen = "dusk"
+    s.themes.css = ":root { --radius: round; }"
+    s.themes.mine = ":root {\n  --primary: no;\n  --font: none;\n}"
+    s.restyled()
+    s.keep_skin()
+    assert [(f.of.clone(), f.line) for f in s.themes.faults if f.of == ""] == [("", 2), ("", 3)] && [f.line for f in s.themes.faults if f.of == "dusk"] == [1]
+}
+
+test "the strips go back with the color" {
+    let usual = sanguine.css.hex_text(sanguine.theme.colors(true).primary)
+    for undone in [false, true] {
+        let s = real()
+        s.dark = true
+        on(mut s, .Styling(.MixColor("--primary")))
+        on(mut s, .Styling(.PickShade(0xff0000)))
+        assert s.inspector.shade == "#ff0000"
+        on(mut s, if undone { .Styling(.StepOwn(false)) } else { .Styling(.Unstyle("--primary")) })
+        assert s.themes.mine == "" && s.inspector.shade == usual
+    }
+}

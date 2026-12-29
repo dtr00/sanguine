@@ -83,10 +83,13 @@ const LIST_END: f32 = 13.0;
 fn App.max_scroll(s: App) -> f32 { s.room(.Songs, s.view_w, s.view_h).most() }
 
 pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
-    let k = look(mut v, s.dark, s.inter)
+    let k = look_in(mut v, if s.at_login() { sanguine.theme.colors(s.dark) } else { s.colors() }, s.dark, s.inter, if s.skin is .Some(skin) && !s.at_login() { skin.face } else { .None })
+    // What has to be read whatever a theme does.
+    let safe = if s.skin is .Some(_) { look_in(mut v, s.settings_colors(), s.dark, s.inter, .None) } else { k }
     let root = v.style(ui.Style { bg: .Some(k.c.sidebar) })
     v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        if s.at_login() { login_screen(mut v, s, k); return }
+        // Also where nothing else of the window is.
+        if s.at_login() { theme_keys(mut v, s); login_screen(mut v, s, k); return }
         // A shortcut is taken before the field being typed in sees it, so Space stays free for names
         // and for a search that has words in it.
         if (s.query == "" || s.lyrics.open) && !s.menu.types() { v.key(.Space, ui.Mods {}, .ByKey(.Toggle)) }
@@ -113,27 +116,53 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         v.key(.Escape, ui.Mods {}, .ByKey(.ClearSearch))
         v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
         zoom_keys(mut v)
-        // First, to start from the corner of the window. It is drawn over the rest all the same.
-        toasts(mut v, s, k)
-        let setting = settings_dialog(mut v, s, k)
+        theme_keys(mut v, s)
+        inspector(mut v, s)
+        // First, to start from the corner of the window. They are drawn over the rest all the same, but for the settings, which would
+        // hide what is said about them.
+        if !s.settings { toasts(mut v, s, safe) }
+        let setting = settings_dialog(mut v, s, safe)
+        if s.settings { toasts(mut v, s, safe) }
         // Over the settings, for the lists in them.
         menus(mut v, s, k)
         let naming = new_playlist(mut v, s, k)
         let renaming = rename_playlist(mut v, s, k)
         let clearing = clear_cache(mut v, s, k)
         let leaving = sign_out(mut v, s, k)
-        let asking = delete_playlist(mut v, s, k) || naming || renaming || setting || clearing || leaving
+        let replacing = replace_theme(mut v, s, safe)
+        let removing = remove_theme(mut v, s, safe)
+        let signing = export_theme(mut v, s, safe)
+        let asking = delete_playlist(mut v, s, k) || naming || renaming || setting || clearing || leaving || replacing || removing || signing
         // Over the dialogs, for the icons in them.
         link_tip(mut v, s, k)
         notes_card(mut v, s, k)
+        adds(mut v, s, k, "window", false)
+        // A theme can have the player bar at the top and the library on the right.
+        let (high, right) = (s.order_of("player-bar") < 0.0, s.library_right())
         title_bar(mut v, s, k, if asking { .Behind } else { .Whole })
-        v.row("body", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: 0.0, right: EDGE, bottom: 0.0 } }) { mut v =>
-            sidebar(mut v, s, k)
+        if high { player_bar(mut v, s, k) }
+        v.row("body", ui.Box { h: .Fill, pad: ui.Insets { left: if right { EDGE } else { 0.0 }, top: 0.0, right: if right { 0.0 } else { EDGE }, bottom: if high { EDGE } else { 0.0 } } }) { mut v =>
+            if !right { sidebar(mut v, s, k) }
             page(mut v, s, k)
             side_panel(mut v, s, k)
+            if right { sidebar(mut v, s, k) }
         }
-        player_bar(mut v, s, k)
+        if !high { player_bar(mut v, s, k) }
+        adds(mut v, s, k, "window", true)
     }
+    dress(mut v, s)
+}
+
+/// Whether a theme has the library on the right. Its edge can't be dragged there.
+fn App.library_right(s: App) -> bool { s.order_of("sidebar") > 0.0 }
+
+/// The keys that turn themes off, in any state the window is in, and those of the inspector.
+fn theme_keys(mut v: ui.View<Msg>, s: App) {
+    v.key(.F { n: 12 }, ui.Mods { cmd: true, shift: true }, .ByKey(.FlipThemes))
+    if !s.inspector.open { return }
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .ByKey(.UndoOwn))
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .ByKey(.RedoOwn))
+    v.key(.Char { ch: 'y' }, ui.Mods { cmd: true }, .ByKey(.RedoOwn))
 }
 
 /// The keys that zoom, for the window and for a dialog over it. A `=` is a `+` without Shift, and on some
@@ -184,6 +213,9 @@ pub fn stay_id() -> ui.Id { ui.key("root").child("sign_out").child("dim").child(
 /// Where the key for the sound is pasted.
 pub fn key_id() -> ui.Id { ui.key("root").child("login").child("middle").child("step ${Step.Key}").child("key").child("key_text") }
 
+/// What keeps the themes as they are, in the question `key` about one.
+pub fn keep_theme_id(key: str) -> ui.Id { ui.key("root").child(key).child("dim").child("middle").child("panel").child("buttons").child("cancel") }
+
 /// What keeps the cache, in the question whether to clear it.
 pub fn keep_cache_id() -> ui.Id { ui.key("root").child("clear_cache").child("dim").child("middle").child("panel").child("buttons").child("cancel") }
 
@@ -218,9 +250,9 @@ fn tile(mut v: ui.View<Msg>, key: str, seed: u64, size: f32, radius: f32) {
 }
 
 /// The place of a picture on its way: grey, with a little of the colour its tile would have.
-fn quiet_tile(mut v: ui.View<Msg>, key: str, dark: bool, seed: u64, size: f32, radius: f32) {
+fn quiet_tile(mut v: ui.View<Msg>, key: str, muted: ui.Color, seed: u64, size: f32, radius: f32) {
     let t = sanguine.theme.tile(seed)
-    let bg = sanguine.theme.tint(sanguine.theme.colors(dark).muted, sanguine.theme.tint(t.from, t.to, 0.5), 0.15)
+    let bg = sanguine.theme.tint(muted, sanguine.theme.tint(t.from, t.to, 0.5), 0.15)
     v.rect(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(bg), radius }) })
 }
 
@@ -237,14 +269,14 @@ fn picture(mut v: ui.View<Msg>, key: str, s: App, url: str, seed: u64, size: f32
     let late = url == "" || s.far.contains(url)
     let shown = if fades && late { v.spring("$key $url", if found is .None { 0.0 } else { 1.0 }, ui.motion.SWIFT) } else { 1.0 }
     match found {
-        .None => if late && (url == "" || s.gone.contains(url)) { tile(mut v, key, seed, size, radius) } else if late { quiet_tile(mut v, key, s.dark, seed, size, radius) } else {
-            v.rect(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(sanguine.theme.colors(s.dark).muted), radius }) })
+        .None => if late && (url == "" || s.gone.contains(url)) { tile(mut v, key, seed, size, radius) } else if late { quiet_tile(mut v, key, s.colors().muted, seed, size, radius) } else {
+            v.rect(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: v.style(ui.Style { bg: .Some(s.colors().muted), radius }) })
         }
         .Some(id) => {
             let st = v.style(ui.Style { radius, clip_children: true })
             v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, style: st }) { mut v =>
                 // Gone once the cover hides it, or it would show around the rounded corners.
-                if shown < 0.98 { quiet_tile(mut v, "tile", s.dark, seed, size, radius) }
+                if shown < 0.98 { quiet_tile(mut v, "tile", s.colors().muted, seed, size, radius) }
                 v.image_styled("img", ui.Size { w: size, h: size }, id, v.style(ui.Style { opacity: shown }))
             }
         }

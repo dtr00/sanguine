@@ -213,7 +213,7 @@ typedef struct LinuxShell {
     xcb_connection_t *xcb;
     xcb_window_t      xwin;
     xcb_window_t      xroot;
-    xcb_cursor_t      x11_cursors[UI_CURSOR_RESIZE_NS + 1u]; // each loaded when first shown
+    xcb_cursor_t      x11_cursors[UI_CURSOR_LAST + 1u]; // each loaded when first shown
     bool              x11_positioned;
     bool              x11_unmapped; // taken off the screen by the desktop: minimized, or on another workspace
     uint16_t          xscr_w, xscr_h;

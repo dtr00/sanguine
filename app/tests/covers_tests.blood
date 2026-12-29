@@ -215,3 +215,17 @@ test "only a cover that had to be downloaded fades in" {
         assert w.slab.v.springs.moving == far
     }
 }
+
+test "no more covers are wanted than there may be, the most important first" {
+    let s = real()
+    s.player.track.cover = "playing"
+    for i in 0..s.library.playlists.len() { s.library.playlists[i].cover = "c$i" }
+    let all = s.wanted_covers()
+    assert all[0] == "playing" && all.len() > 3 && s.wanted_covers(3) == all.slice(0, 3)
+}
+
+test "with less room for covers, those that are out of sight go" {
+    let f = having(["c$i" for i in 0..20u64], 1)
+    f.want(["c3"], 0)
+    assert f.excess(ROOM, 960).len() == 0 && f.excess(ROOM, 5).len() == 15
+}

@@ -1,0 +1,94 @@
+/// An addition while the window is changed: the frame to drag it by, the lines it goes to, and its panel.
+namespace sanguine
+
+const MARK: f32 = 9.0
+
+/// The layer that hears the pointer while parts are looked for. With the keys on it, or on nothing, the arrows move an addition.
+pub fn inspector_ground() -> ui.Id { ui.key("root").child("inspector").child("over").child("window") }
+
+/// Puts a box somewhere in the window that only shows.
+fn mark_at(mut v: ui.View<Msg>, key: str, r: ui.Rect, style: ui.StyleId) {
+    v.row(key, ui.Box { pad: ui.Insets { left: std.f32.max(std.f32.round(r.x), 0.0), top: std.f32.max(std.f32.round(r.y), 0.0), right: 0.0, bottom: 0.0 } }) { mut v => v.rect("box", ui.Box { w: .Fixed { pt: std.f32.round(r.w) }, h: .Fixed { pt: std.f32.round(r.h) }, style }) }
+}
+
+/// The corners to resize it by.
+fn corner_marks(mut v: ui.View<Msg>, r: ui.Rect) {
+    let look = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), border_w: 2.0, border: .Some(ui.Color.from_rgb(POINTED, 1.0)), radius: 2.0, overlay: true, blocks_input: false })
+    for i in 0..CORNERS.len() { let (x, y) = corner_of(r, CORNERS[i]); mark_at(mut v, "corner $i", ui.Rect.new(x - std.f32.floor(MARK / 2.0), y - std.f32.floor(MARK / 2.0), MARK, MARK), look) }
+}
+
+/// What is being dragged: the part it would be in, its frame, and the lines through the middle it lies on.
+fn carried_box(mut v: ui.View<Msg>, s: App, k: Look, c: Carried) {
+    let r = s.part_spots.lookup(c.over) ?? { return }
+    let ink = ui.Color.from_rgb(POINTED, 1.0)
+    mark_at(mut v, "in", r, v.style(ui.Style { border_w: 1.0, border: .Some(ink.with_alpha(0.55)), radius: 3.0, overlay: true, blocks_input: false }))
+    let line = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xff4fa3, 1.0)), overlay: true, blocks_input: false })
+    let at = ui.Rect.new(r.x + c.x, r.y + c.y, c.w, c.h)
+    if c.across { mark_at(mut v, "across", ui.Rect.new(r.x + r.w / 2.0, r.y, 1.0, r.h), line) }
+    if c.down { mark_at(mut v, "down", ui.Rect.new(r.x, r.y + r.h / 2.0, r.w, 1.0), line) }
+    part_box(mut v, k, Inspected { at, name: c.name.clone() }, false)
+    corner_marks(mut v, at)
+}
+
+const NUMBER_WIDE: f32 = 47.0
+const NAME_WIDE: f32 = 54.0
+
+fn App.added_lines(s: App, it: Inspected) -> f32 { if s.is_words(it.name, it.added) { 7.0 } else { 5.0 } }
+
+fn App.added_tall(s: App, it: Inspected) -> f32 {
+    let lines = s.added_lines(it)
+    PANEL_TOP + 1.0 + 11.0 + lines * PANEL_LINE + (lines - 1.0) * 4.0 + s.mixing_tall() + 9.0 + PANEL_FOOT
+}
+
+fn added_panel(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected) {
+    let own = s.panel_lines(it)
+    let words = s.is_words(it.name, it.added)
+    let a = if s.added_at(it.name, it.added) is .Some(p) { p.a } else { Addition {} }
+    panel_head(mut v, k, it)
+    panel_middle(mut v, s, k) { mut v =>
+        if words {
+            let says = s.inspector.adding ?? a.words
+            panel_line(mut v, k, "Text") { mut v => v.field("says", "Text", says, ui.FieldSpec { w: .Fixed { pt: 183.0 }, h: .Fixed { pt: BUTTON }, style: k.field }) { move text => .Styling(.TypeAdded(text)) } }
+            measure_line(mut v, k, "Text size", "font-size", .Some(a.letters), ADDED_LETTERS, LEAST_LETTERS, 120.0, "px")
+            color_line(mut v, s, k, "Color", "color", value_in(own, "color"))
+            font_line(mut v, k, value_in(own, "font-family"))
+        } else {
+            panel_line(mut v, k, "Picture") { mut v => word_button(mut v, "change", "Change", BUTTON, k.outline, .Styling(.PartPicture(.Swap))) }
+            numbers(mut v, s, k, "Size", [.Wide, .High])
+        }
+        numbers(mut v, s, k, "Position", [.Across, .Down])
+        let free = s.sides_now() is .Some(_)
+        named_line(mut v, k, "Layer", NAME_WIDE) { mut v =>
+            v.row("places", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                let fit = ChipFit { gap: 4.0, pad: 10.0 }
+                chip(mut v, k, fit, "In line", !free, if free { .Styling(.PutInLine) } else { .Wake })
+                chip(mut v, k, fit, "In front", free && !a.under, .Styling(.PutUnder(false)))
+                chip(mut v, k, fit, "Behind", free && a.under, .Styling(.PutUnder(true)))
+            }
+        }
+        measure_line(mut v, k, "Opacity", "opacity", if sanguine.css.share(value_in(own, "opacity")) is .Some(n) { .Some(n * 100.0) } else { .None }, 100.0, 0.0, 100.0, "%")
+    }
+    panel_foot(mut v, s, k) { mut v =>
+        word_button(mut v, "remove", "Remove", BUTTON, k.outline, .Styling(.DropAdded { name: it.name.clone(), key: it.added.clone() }))
+    }
+}
+
+/// Two numbers of the addition, each to be typed or stepped through with the arrow keys.
+fn numbers(mut v: ui.View<Msg>, s: App, k: Look, words: str, which: [Measure; 2]) {
+    let was = v.lookup_style(k.field)
+    let narrow = v.style(ui.Style { pad: ui.Insets { left: 7.0, top: was.pad.top, right: 5.0, bottom: was.pad.bottom }, ..was })
+    named_line(mut v, k, words, NAME_WIDE) { mut v =>
+        v.row("numbers", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+            for i in 0..2u64 {
+                let (n, side) = s.measured(which[i])
+                let typed = if s.inspector.number is .Some((what, text)) && what == which[i] { text.clone() } else { "${std.f32.round(n).to_i64()}" }
+                v.text_box("side $i", side, .Fixed { pt: 49.0 }, .Fixed { pt: ONE_LINE }, k.hint_right)
+                v.field("number $i", side, typed, ui.FieldSpec { w: .Fixed { pt: NUMBER_WIDE }, h: .Fixed { pt: BUTTON }, style: narrow }) { move text => .Styling(.TypeMeasure { what: which[i], text }) }
+                for (key, by) in [(ui.KeyIn.Up, 1.0f32), (ui.KeyIn.Down, -1.0)] {
+                    v.on_key(key, ui.Mods {}, .Styling(.StepMeasure { what: which[i], by }))
+                    v.on_key(key, ui.Mods { shift: true }, .Styling(.StepMeasure { what: which[i], by: by * 10.0 }))
+                }
+            }
+        }
+    }
+}

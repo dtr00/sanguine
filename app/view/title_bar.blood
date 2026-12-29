@@ -53,6 +53,7 @@ fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
     let buttons = title_buttons(s)
     let bare = part == .Controls
     v.row("title", ui.Box { h: .Fixed { pt: TITLE_H }, gap, align: .Center, pad: ui.Insets { left: start, top: if s.frame.lights { LIGHTS_DOWN } else { 0.0 }, right: edge, bottom: 0.0 } }) { mut v =>
+        if !bare { adds(mut v, s, k, "title-bar", false) }
         if bare { hole(mut v, "side") } else {
             let shows = s.side_glyph(v.width())
             let open = turned(mut v, s, "side_open", shows == .SidebarOpen)
@@ -85,6 +86,7 @@ fn title_bar(mut v: ui.View<Msg>, s: App, k: Look, part: TitlePart) {
         grip(mut v)
         if update.wide > 0.0 { if bare { v.spacer("update", .Fixed { pt: update.wide }, .Fixed { pt: TITLE_PART }) } else { update_button(mut v, s, k, update) } }
         if bare { hole(mut v, "profile") } else { profile_button(mut v, s, k) }
+        if !bare { adds(mut v, s, k, "title-bar", true) }
         if !s.frame.drawn_by_app { return }
         if part == .Behind {
             v.spacer("controls", .Fixed { pt: 3.0 * TITLE_PART + 2.0 * gap }, .Fixed { pt: TITLE_PART })
