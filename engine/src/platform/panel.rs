@@ -62,14 +62,13 @@ async fn stay<P: Panel, F: Future<Output = Option<Vec<u8>>>>(
                 }
             } else {
                 if shown.track != now.track {
-                    let same_picture = shown.track.cover == now.track.cover;
+                    let same_picture = !now.track.cover.is_empty() && shown.track.cover == now.track.cover;
                     panel.song(&now.track, same_picture);
                     if !same_picture {
                         coming = (!now.track.cover.is_empty()).then(|| Box::pin(picture(now.track.cover.clone())));
                     }
                 }
-                let told = |p: &Player| (p.track.clone(), p.status, p.position_ms, p.at_ms);
-                if told(&shown) != told(&now) {
+                if shown.track != now.track || (shown.status, shown.position_ms, shown.at_ms) != (now.status, now.position_ms, now.at_ms) {
                     panel.place(now.status, place(&now, crate::now_ms()), now.track.ms);
                 }
             }
@@ -194,6 +193,8 @@ mod tests {
             assert_eq!(heard.since().await, ["hidden"]);
             news.send_replace(Player { volume: 8, ..Default::default() });
             assert_eq!((heard.since().await, opened.get()), (vec![], 2));
+            news.send_replace(with(&playing("Four", ""), Status::Playing));
+            assert_eq!(heard.since().await, ["Four", "Playing 500 of 9000"], "the picture from before is not kept for one that has none");
         };
         tokio::select! { biased; _ = steps => {}, _ = running => panic!("it ended by itself") }
     }
