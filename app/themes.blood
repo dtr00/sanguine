@@ -205,10 +205,15 @@ fn App.step_own(mut s: App, on: bool) {
     s.themes.mine = next
     s.themes.step = ""
     s.themes.writes = true
+    s.follow_own()
+    s.restyled()
+}
+
+/// Has what is open for changing show the person's CSS as it is now, after it became another.
+pub fn App.follow_own(mut s: App) {
     s.inspector.number = .None
     s.inspector.carried = .None
     s.inspector.adding = .None
-    s.restyled()
     if s.inspector.mixing != "" { s.open_mixer(s.inspector.mixing.clone()) }
 }
 
