@@ -188,7 +188,6 @@ test "a theme that comes, stays and goes" {
     assert s.themes.chosen == "dusk" && s.themes.reads && s.themes.lists
     s.hear_theme("removed", "dusk", "", "")
     assert s.themes.chosen == ""
-    for why in ["broken", "no_css", "too_large", "too_many", "name", "kind", "picture", "font", "disk"] { assert theme_fault(why).len() < 140 }
 }
 
 test "a moving picture shows each frame for its time and rests with the window" {
@@ -260,4 +259,16 @@ test "the examples have no line that isn't used" {
             }
         }
     }
+}
+
+test "every notice about themes is short enough to be read whole" {
+    let all: Vec<str> = [theme_fault(why) for why in ["broken", "no_css", "too_large", "too_many", "name", "kind", "picture", "too_wide", "too_long", "font", "disk"]]
+    for why in ["picture", "too_large", "too_wide", "too_long", "disk", "kind"] { all.push(picture_fault(why)) }
+    let s = real()
+    for news in ["added", "removed", "saved", "unsaved"] { s.hear_theme(news, "x", "", "disk"); all.push(s.toasts.list[s.toasts.list.len() - 1].words.clone()) }
+    let v = ui.View.new<Msg>(64, OPEN_W, OPEN_H)
+    let k = look(mut v, true, false)
+    let long = ""
+    for words in all { if toast_wide(mut v, k, Toast { id: 1, words: words.clone() }, OPEN_W) >= TOAST_MOST - 2.0 { long = "$long\n$words" } }
+    assert long == ""
 }

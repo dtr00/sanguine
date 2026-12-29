@@ -280,18 +280,29 @@ fn quoted_css(words: str) -> str {
 /// Whether anything of a theme is asked about.
 fn App.asks_theme(s: App) -> bool { (s.themes.over is .Some(_)) || (s.themes.leaving is .Some(_)) }
 
-/// What a theme's file has wrong with it, and what to do.
+/// What a theme's file has wrong with it. Each is short enough for a notice.
 fn theme_fault(why: str) -> str {
     match why {
-        "no_css" => "This file has no theme.css in it. Choose another one."
-        "too_large" => "This theme is too large. Choose one under 12 MB."
-        "too_many" => "This theme has too many files. Choose one with 40 or fewer."
-        "name" => "This theme has a file with a name that isn’t allowed. Ask its maker for another copy."
-        "kind" => "This theme has files other than CSS, pictures and fonts. Ask its maker for another copy."
-        "picture" => "A picture in this theme is damaged or too large. Ask its maker for another copy."
-        "font" => "A font in this theme is damaged. Ask its maker for another copy."
-        "disk" => "Couldn’t read or save the file. Check your free space, then try again."
-        _ => "This file isn’t a theme, or it’s damaged. Choose another one."
+        "no_css" => "This file has no theme.css in it"
+        "too_large" => "This theme is larger than 12 MB"
+        "too_many" => "This theme has more than 40 files"
+        "name" => "This theme has a file name that can’t be used"
+        "kind" => "This theme has files that don’t belong in one"
+        "picture" | "too_wide" | "too_long" => "This theme has a picture that can’t be used"
+        "font" => "This theme has a font that can’t be used"
+        "disk" => "Couldn’t save. Check your free space."
+        _ => "This file is damaged or isn’t a theme"
+    }
+}
+
+/// The same for a picture that was picked.
+fn picture_fault(why: str) -> str {
+    match why {
+        "too_large" => "This picture is too large. 8 MB is the most."
+        "too_wide" => "This picture has too many pixels"
+        "too_long" => "This GIF is too long"
+        "disk" => "Couldn’t read the picture. Try another one."
+        _ => "This file is damaged or isn’t a picture"
     }
 }
 
@@ -303,9 +314,9 @@ pub fn App.hear_theme(mut s: App, news: str, id: str, name: str, why: str) {
         "refused" => { s.themes.over = .None; s.say_failed(theme_fault(why), "", .None) }
         "removed" => { s.themes.lists = true; if s.themes.chosen == id { s.wear("") }; s.say("Theme removed", "") }
         "saved" => s.say("Theme exported", "")
-        "unsaved" => s.say_failed(if why == "disk" { "Couldn’t save the theme. Choose another folder, then try again." } else { "Couldn’t export the theme. Remove pictures you don’t use, then try again." }, "", .None)
+        "unsaved" => s.say_failed(if why == "disk" { "Couldn’t save there. Try another folder." } else { theme_fault(why) }, "", .None)
         "changed" => s.themes.reads = true
-        "unused" => s.say_failed(if why == "too_large" || why == "picture" { "Couldn’t use the picture. Choose a PNG, JPEG or GIF under 8 MB." } else { "Couldn’t read the picture. Choose another one." }, "", .None)
+        "unused" => s.say_failed(picture_fault(why), "", .None)
         "picture" => match std.mem.replace(mut s.inspector.picture, .Nothing) {
             .Ground => s.set_style("background-image", .Some("url(\"$name\")"), "")
             .Addition => s.add_to_part([("content", "\"\""), ("background-image", "url(\"$name\")"), ("background-size", "contain"), ("width", "160px"), ("height", "100px")])

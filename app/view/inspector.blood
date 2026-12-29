@@ -119,12 +119,16 @@ fn App.added_to(s: App, it: Inspected) -> Vec<(str, str)> {
     out
 }
 
+/// Emoji to pick from: not every desktop has a way to type them.
+const EMOJI: [[str; 10]; 2] = [["🎧", "🎸", "🎹", "🥁", "🎤", "🎵", "📻", "💿", "✨", "🔥"], ["🌙", "⭐", "🌅", "🌈", "🌸", "🐱", "🏍️", "🚀", "👾", "💜"]]
+const EMOJI_SIDE: f32 = 26.0
+
 /// The height the panel needs for `it`.
 fn App.panel_tall(s: App, it: Inspected) -> f32 {
     let bare: f32 = if !it.bare { 0.0 } else if s.inspector.hovering { 2.0 } else { 5.0 }
     let lines: f32 = 4.0 - bare + (if s.inspector.hovering { 0.0 } else { 5.0 }) + (if it.words && !s.inspector.hovering { 2.0 } else { 0.0 })
     let mixing = if s.inspector.mixing != "" && !s.inspector.mixing.starts_with("--") { MIXER_H + 4.0 } else { 0.0 }
-    let adding = if (s.inspector.adding is .Some(_)) && !s.inspector.hovering { PANEL_LINE + 4.0 } else { 0.0 }
+    let adding = if (s.inspector.adding is .Some(_)) && !s.inspector.hovering { PANEL_LINE + 4.0 + 2.0 * (EMOJI_SIDE + 4.0) } else { 0.0 }
     PANEL_TOP + 1.0 + 11.0 + 38.0 + lines * PANEL_LINE + (lines + 5.0) * 4.0 + mixing + adding + 11.0 + (s.panel_lines(it).len() + s.added_to(it).len()).to_f32() * 29.0 + BUTTON + 9.0 + PANEL_FOOT
 }
 
@@ -208,6 +212,12 @@ fn panel_body(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected, own: Vec<sang
                 v.field("words", "Text or emoji", words, ui.FieldSpec { h: .Fixed { pt: BUTTON }, style: if words == "" { k.field_empty } else { k.field } }) { move text => .TypeWords(text) }
                 v.on_key(.Enter, ui.Mods {}, .ByKey(.AddWords))
                 word_button(mut v, "put", "Add", BUTTON, if words.trim() == "" { k.waiting } else { k.primary }, .AddWords)
+            }
+            let look = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_REGULAR), text_align: .Some(.Center), pad: ui.Insets.xy(0.0, 2.0), ..v.lookup_style(k.icon) })
+            for r in 0..EMOJI.len() {
+                v.row("emoji $r", ui.Box { h: .Fixed { pt: EMOJI_SIDE }, justify: .SpaceBetween }) { mut v =>
+                    for one in EMOJI[r] { v.button_box(one, one, .Fixed { pt: EMOJI_SIDE }, .Fixed { pt: EMOJI_SIDE }, look, .PutEmoji(one.clone())) }
+                }
             }
         }
         let gone = value_in(own, "display") == "none"

@@ -147,7 +147,7 @@ fn open_theme(mut l: Live, words: Vec<str>, bare: bool) needs { std.sys.Fs, ui.W
     if l.s.themes.off || !l.s.has_look() { l.s.keep_skin(); return }
     if std.sys.Fs.exists(trying(l)) ?? false {
         l.s.themes.off = true
-        l.s.toast(sanguine.Toast { id: 0, tone: .Failed, words: "Sanguine closed unexpectedly, so your theme is off.", button: "Turn on", deeds: [sanguine.Deed { does: .Some(.FlipThemes) }] })
+        l.s.toast(sanguine.Toast { id: 0, tone: .Failed, words: "Your theme is off after an unexpected close", button: "Turn on", deeds: [sanguine.Deed { does: .Some(.FlipThemes) }] })
         let _ = try std.sys.Fs.remove(trying(l))
     } else {
         let _ = std.sys.write_text(trying(l), "") ?? ()
@@ -183,7 +183,7 @@ fn tend_theme(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>) -
     // Not while something is dragged, or each step on the way would be written.
     if l.s.themes.writes && l.s.themes.step == "" {
         l.s.themes.writes = false
-        if !sanguine.theme_files.write_own(l.themes, l.s.themes.mine) { l.s.say_failed("Couldn’t save your changes. Check your free space, then try again.", "", .None) }
+        if !sanguine.theme_files.write_own(l.themes, l.s.themes.mine) { l.s.say_failed("Couldn’t save your changes. Check your free space.", "", .None) }
     }
     if std.mem.replace(mut l.s.themes.reads, false) { read_worn(mut l); forget_theme_pictures(mut l, true) }
     let listed = std.mem.replace(mut l.s.themes.lists, false)
@@ -238,7 +238,7 @@ fn take_theme_picture(mut l: Live, name: str, read: Option<sanguine.theme_files.
     // It may have been let go of on its way.
     if !l.asked.contains(name) { return }
     let Some(f) = read else {
-        l.s.say_failed("Couldn’t show a picture of your theme. Choose a PNG, JPEG or GIF under 8 MB.", "", .None)
+        l.s.say_failed("A picture of your theme can’t be shown", "", .None)
         return
     }
     let p = sanguine.ThemePicture { shape: f.w.to_f32() / f.h.to_f32() }

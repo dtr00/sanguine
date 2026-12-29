@@ -968,7 +968,7 @@ fn theme_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs,
         sanguine.ThemeInfo { id: "newsprint", name: "Newsprint", by: "Sanguine", shades: [ui.Color.from_rgb(0xf4efe4, 1.0), ui.Color.from_rgb(0xe9e2d2, 1.0), ui.Color.from_rgb(0x1c1a17, 1.0), ui.Color.from_rgb(0xb3261e, 1.0)] },
     ]
     let mine = ".song-row { border-radius: 12px; background: #1c2a4a }\n.play-pause { border-radius: 12px; opacity: 90% }\n"
-    for name in ["none", "some", "chosen", "wrong", "shade", "point", "part", "color", "part-chosen", "words"] {
+    for name in ["none", "some", "chosen", "wrong", "shade", "point", "part", "color", "emoji", "part-chosen", "words"] {
         for look in ["", "-light"] {
             for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
                 let s = sanguine.dev.made_up.app()
@@ -1005,6 +1005,10 @@ fn theme_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs,
                     let at = if name == "words" { sanguine.part_at(scene, 480.0, 103.0) } else { sanguine.part_at(scene, w - 380.0, 440.0) }
                     if name == "point" { s.inspector.over = at } else { s.inspector.picked = at }
                     if name == "color" { sanguine.update(mut s, .MixColor("background"), mut cmds) }
+                    if name == "emoji" {
+                        sanguine.update(mut s, .StartWords, mut cmds)
+                        sanguine.update(mut s, .PutEmoji("🏍️"), mut cmds)
+                    }
                 }
                 s.by_key = true
                 ok = shot_at(s, std.path.join(dir, "themes-$name$size$look.png"), w, h, .Scale1x) && ok

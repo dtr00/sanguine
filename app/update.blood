@@ -696,7 +696,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .StyleDone => s.themes.step = ""
         .Unstyle(property) => { s.set_style(property, .None, ""); if s.inspector.mixing == property { s.open_mixer(property) } }
         .TypeCss(text) => s.inspector.typed = text
-        .AddCss => { if s.inspector.typed.trim() != "" && !s.add_css() { s.say_failed("Couldn’t use this line. Write it like padding: 12px.", "", .None) } }
+        .AddCss => { if s.inspector.typed.trim() != "" && !s.add_css() { s.say_failed("This line doesn’t work. Try one like gap: 12px.", "", .None) } }
         .ResetPart => {
             if s.inspector.picked is .Some(it) {
                 let css = s.themes.mine.clone()
@@ -709,6 +709,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PartPicture(what) => { s.inspector.picture = what; s.ask(.ThemePicture) }
         .StartWords => s.inspector.adding = if s.inspector.adding is .None { .Some("") } else { .None }
         .TypeWords(text) => s.inspector.adding = .Some(text)
+        .PutEmoji(emoji) => s.inspector.adding = .Some("${s.inspector.adding ?? ""}$emoji")
         .AddWords => {
             if s.inspector.adding is .Some(words) && words.trim() != "" { s.add_to_part([("content", quoted_css(words.trim())), ("font-size", "24px")]) }
             s.inspector.adding = .None

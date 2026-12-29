@@ -242,7 +242,7 @@ fn gather(id: &str, own: bool) -> Result<Vec<Part>, Fault> {
 
 /// Has the person pick a picture and puts it beside their own changes. The window hears what it is called there.
 pub async fn picture() {
-    let file = match platform::dialog::open("Choose picture", &["png", "jpg", "jpeg", "gif"]).await {
+    let file = match platform::dialog::open("Add picture", &["png", "jpg", "jpeg", "gif"]).await {
         Ok(Some(file)) => file,
         Ok(None) => return,
         Err(e) => return no_dialog(&e),
@@ -430,6 +430,10 @@ mod tests {
         assert_eq!(keep_picture(&file), Ok("my-cat-2.gif".into()));
         std::fs::write(&file, b"not a picture").unwrap();
         assert_eq!(keep_picture(&file), Err(Fault::Picture));
+        // Larger than it may be unpacked, by what its first bytes say.
+        let wide = root.join("wide.png");
+        std::fs::write(&wide, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x14\x50\0\0\x14\x50").unwrap();
+        assert_eq!(keep_picture(&wide), Err(Fault::TooWide));
         std::fs::remove_dir_all(root).unwrap();
     }
 

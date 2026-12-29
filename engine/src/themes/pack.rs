@@ -36,6 +36,9 @@ pub enum Fault {
     /// A file in it is of no kind that a theme needs.
     Kind,
     Picture,
+    /// A picture with too many pixels, and a GIF with too many frames.
+    TooWide,
+    TooLong,
     Font,
     /// It couldn't be read or written here.
     Disk,
@@ -51,6 +54,8 @@ impl Fault {
             Fault::Name => "name",
             Fault::Kind => "kind",
             Fault::Picture => "picture",
+            Fault::TooWide => "too_wide",
+            Fault::TooLong => "too_long",
             Fault::Font => "font",
             Fault::Disk => "disk",
         }
@@ -109,7 +114,7 @@ fn check(name: &str, bytes: &[u8], kind: Kind) -> Result<(), Fault> {
         Kind::Css if bytes.len() > MOST_CSS => Err(Fault::TooLarge),
         Kind::Css => std::str::from_utf8(bytes).map(|_| ()).map_err(|_| Fault::Broken),
         Kind::Picture if bytes.len() > MOST_PICTURE => Err(Fault::TooLarge),
-        Kind::Picture => picture_is_small(name, bytes).then_some(()).ok_or(Fault::Picture),
+        Kind::Picture => picture_fits(name, bytes),
         Kind::Font if bytes.len() > MOST_FONT => Err(Fault::TooLarge),
         Kind::Font => (bytes.len() > 12 && [&b"\x00\x01\x00\x00"[..], b"OTTO", b"true"].contains(&&bytes[..4])).then_some(()).ok_or(Fault::Font),
         Kind::Aside => Ok(()),
@@ -125,16 +130,18 @@ pub fn fits(name: &str, bytes: &[u8]) -> Result<(), Fault> {
 }
 
 /// Whether the picture is of the kind its name says and small enough to be unpacked, going by its first bytes alone.
-fn picture_is_small(name: &str, bytes: &[u8]) -> bool {
+fn picture_fits(name: &str, bytes: &[u8]) -> Result<(), Fault> {
     let low = name.to_ascii_lowercase();
-    let size = if low.ends_with(".png") {
-        png_size(bytes)
-    } else if low.ends_with(".gif") {
-        gif_size(bytes)
-    } else {
-        jpeg_size(bytes)
-    };
-    size.is_some_and(|(w, h)| w > 0 && h > 0 && w <= MOST_SIDE && h <= MOST_SIDE && u64::from(w) * u64::from(h) <= MOST_PIXELS)
+    let (w, h, frames) =
+        if low.ends_with(".gif") { gif_size(bytes) } else { if low.ends_with(".png") { png_size(bytes) } else { jpeg_size(bytes) }.map(|(w, h)| (w, h, 1)) }
+            .ok_or(Fault::Picture)?;
+    let pixels = u64::from(w) * u64::from(h);
+    match () {
+        () if pixels == 0 || frames == 0 => Err(Fault::Picture),
+        () if w > MOST_SIDE || h > MOST_SIDE || pixels > MOST_PIXELS => Err(Fault::TooWide),
+        () if frames > MOST_FRAMES || frames * pixels > MOST_FRAME_PIXELS => Err(Fault::TooLong),
+        () => Ok(()),
+    }
 }
 
 fn png_size(b: &[u8]) -> Option<(u32, u32)> {
@@ -165,8 +172,8 @@ fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// The size of a GIF whose frames can all be gone through, are few enough and don't come to too many pixels.
-fn gif_size(b: &[u8]) -> Option<(u32, u32)> {
+/// The size of a GIF whose frames can all be gone through, and how many those are.
+fn gif_size(b: &[u8]) -> Option<(u32, u32, u64)> {
     if !b.starts_with(b"GIF87a") && !b.starts_with(b"GIF89a") {
         return None;
     }
@@ -196,7 +203,7 @@ fn gif_size(b: &[u8]) -> Option<(u32, u32)> {
             _ => return None,
         }
     }
-    (frames > 0 && frames <= MOST_FRAMES && frames * u64::from(w) * u64::from(h) <= MOST_FRAME_PIXELS).then_some((w, h))
+    Some((w, h, frames))
 }
 
 /// Takes in the files of a theme one by one and refuses what doesn't belong.

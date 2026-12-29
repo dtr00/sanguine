@@ -182,6 +182,8 @@ pub enum Msg {
     PartPicture { what: PictureFor }
     StartWords
     TypeWords { text: str }
+    /// Puts an emoji after what was typed.
+    PutEmoji { emoji: str }
     AddWords
     /// Takes out what was put at `end` of the part.
     DropAdded { end: str }
