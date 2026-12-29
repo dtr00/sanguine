@@ -12,6 +12,10 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 
 - On Windows, Sanguine takes far less memory, and next to no processor time
 
+### Fixed
+
+- On Windows, Sanguine comes back by itself when a part of it stopped working
+
 ## 0.1.0-alpha.6 (2026-12-29)
 
 ### Fixed
