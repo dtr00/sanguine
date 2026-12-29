@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Looks into the downloads in a folder, as `scripts/package*` make them: `scripts/tests/packages out`.
+
+The example themes are only on GitHub, for people to add if they like, so nothing of `themes/` may be in any of them. The Windows
+installer is read with 7-Zip.
+"""
+import pathlib, subprocess, sys, tarfile, zipfile
+
+root = pathlib.Path(__file__).resolve().parents[2]
+ours = {p.name.lower() for p in (root / "themes").rglob("*") if p.is_file() and p.name != "README.md"}
+
+
+def names(path):
+    if path.name.endswith(".tar.gz"):
+        with tarfile.open(path) as t:
+            return t.getnames()
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as z:
+            return z.namelist()
+    listed = subprocess.run(["7z", "l", "-ba", "-slt", str(path)], check=True, capture_output=True, text=True).stdout
+    return [line.removeprefix("Path = ").replace("\\", "/") for line in listed.splitlines() if line.startswith("Path = ")]
+
+
+found = sorted(p for p in pathlib.Path(sys.argv[1]).iterdir() if p.name.startswith("sanguine-") and p.name.endswith((".tar.gz", ".zip", "-setup.exe")))
+wrong = [] if found else ["there are no downloads in this folder"]
+for path in found:
+    inside = names(path)
+    if not any(pathlib.PurePosixPath(n).name.startswith("sanguine-engine") for n in inside):
+        wrong.append(f"{path.name}: the engine isn't in it, so it wasn't read right")
+    wrong += [f"{path.name}: {n} is one of the example themes" for n in inside if pathlib.PurePosixPath(n).name.lower() in ours or "themes" in pathlib.PurePosixPath(n.lower()).parts]
+    print(f"{path.name}: {len(inside)} files and folders, no theme" if not any(w.startswith(path.name) for w in wrong) else path.name)
+for w in wrong:
+    print(f"error: {w}", file=sys.stderr)
+sys.exit(bool(wrong))
