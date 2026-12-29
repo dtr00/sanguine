@@ -452,7 +452,9 @@ pub struct App {
     pub dark: bool = true
     /// The theme laid over the window, made for the look it has now, dark or light.
     pub skin: Option<Skin> = .None
-    pub inspected: Option<Inspected> = .None
+    /// The themes there are and one's own changes, and what is being changed by pointing at it.
+    pub themes: Themes = Themes {}
+    pub inspector: Inspector = Inspector {}
     pub theme: Theme = .Dark
     /// Whether the desktop is dark, when it says.
     pub desktop_dark: Option<bool> = .None

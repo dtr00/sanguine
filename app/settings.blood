@@ -5,10 +5,10 @@
 namespace sanguine
 
 @derive(Copy, Eq, Show)
-pub enum SettingsPage { General, Appearance, Playback, Sound, Storage, Blocked, Account, About }
+pub enum SettingsPage { General, Appearance, Themes, Playback, Sound, Storage, Blocked, Account, About }
 
 /// Every page, in the order they are listed.
-const PAGES: [SettingsPage; 8] = [SettingsPage.General, .Appearance, .Playback, .Sound, .Storage, .Blocked, .Account, .About];
+const PAGES: [SettingsPage; 9] = [SettingsPage.General, .Appearance, .Themes, .Playback, .Sound, .Storage, .Blocked, .Account, .About];
 
 fn SettingsPage.place(p: SettingsPage) -> u64 {
     for i in 0..PAGES.len() { if PAGES[i] == p { return i } }
@@ -16,16 +16,17 @@ fn SettingsPage.place(p: SettingsPage) -> u64 {
 }
 
 /// The heading it is listed under.
-fn SettingsPage.group(p: SettingsPage) -> str { match p { .General | .Appearance => "App", .Playback | .Sound | .Storage | .Blocked => "Music", .Account | .About => "Sanguine" } }
+fn SettingsPage.group(p: SettingsPage) -> str { match p { .General | .Appearance | .Themes => "App", .Playback | .Sound | .Storage | .Blocked => "Music", .Account | .About => "Sanguine" } }
 
 fn SettingsPage.name(p: SettingsPage) -> str {
-    match p { .General => "General", .Appearance => "Appearance", .Playback => "Playback", .Sound => "Sound", .Storage => "Storage", .Blocked => "Blocked artists", .Account => "Account", .About => "About" }
+    match p { .General => "General", .Appearance => "Appearance", .Themes => "Themes", .Playback => "Playback", .Sound => "Sound", .Storage => "Storage", .Blocked => "Blocked artists", .Account => "Account", .About => "About" }
 }
 
 fn SettingsPage.about(p: SettingsPage) -> str {
     match p {
         .General => "Change how Sanguine behaves on this computer."
         .Appearance => "Change how Sanguine looks."
+        .Themes => "Make Sanguine look the way you like."
         .Playback => "Change how songs follow each other."
         .Sound => "Change how your music sounds."
         .Storage => "Change what Sanguine saves on this computer."
@@ -35,7 +36,7 @@ fn SettingsPage.about(p: SettingsPage) -> str {
     }
 }
 
-fn SettingsPage.glyph(p: SettingsPage) -> Glyph { match p { .General => .Settings, .Appearance => .Sun, .Playback => .Play, .Sound => .Speaker, .Storage => .Drive, .Blocked => .Blocked, .Account => .Person, .About => .Info } }
+fn SettingsPage.glyph(p: SettingsPage) -> Glyph { match p { .General => .Settings, .Appearance => .Sun, .Themes => .Palette, .Playback => .Play, .Sound => .Speaker, .Storage => .Drive, .Blocked => .Blocked, .Account => .Person, .About => .Info } }
 
 /// A setting with a list to choose from.
 @derive(Copy, Eq, Show)
@@ -50,6 +51,8 @@ enum Control {
     Length
     /// What Spotify has yet to say, in the room for a switch or for a list.
     Coming { list: bool }
+    /// Keys to press, and nothing to press here.
+    Keys { names: Vec<str> }
     /// Only something to read.
     Nothing
 }
@@ -78,6 +81,7 @@ fn App.settings_on(s: App, p: SettingsPage) -> Vec<Setting> {
             all.push(Setting { section: "Size", name: "Page width", does: "Choose how much of a wide window pages fill.", control: .Pick(.Width) })
             all.push(Setting { section: "Library", name: "Compact library", does: "Show more playlists at once, without their covers.", control: .Switch { on: s.compact, does: .Compact(!s.compact) } })
         }
+        .Themes => return s.theme_settings()
         .Playback => {
             let .Some(k) = s.kept else { return [] }
             all.push(Setting { section: "Songs", name: "Autoplay", does: "Play similar songs when your music ends.", control: .Switch { on: k.autoplay, does: .Autoplay(!k.autoplay) } })

@@ -1,0 +1,68 @@
+/// The themes on this computer, and the person's own changes, which lie over whichever is chosen. The engine keeps the files.
+namespace sanguine
+
+@derive(Eq)
+pub struct ThemeInfo {
+    pub id: str
+    pub name: str
+    /// Who made it, or "".
+    pub by: str = ""
+    /// What it looks like at a glance: the page, the window around it, its words and its main colour.
+    pub shades: Vec<ui.Color> = []
+}
+
+/// A line that isn't used, and in which file: a theme's name, or "" for one's own changes.
+@derive(Eq, Show)
+pub struct ThemeFault { pub of: str = "", pub line: u64, pub words: str }
+
+pub struct Themes {
+    pub list: Vec<ThemeInfo> = []
+    /// The one that is chosen, or "" for Sanguine's own look.
+    pub chosen: str = ""
+    /// Whether the person's own changes are shown, and their CSS.
+    pub own: bool = true
+    pub mine: str = ""
+    pub faults: Vec<ThemeFault> = []
+}
+
+/// What is known of the part of the window that is being changed.
+pub struct Inspector {
+    pub open: bool = false
+    pub over: Option<Inspected> = .None
+    pub picked: Option<Inspected> = .None
+    /// Whether what is changed counts only while the pointer is on it.
+    pub hovering: bool = false
+    /// The colour whose strips are open, by its property.
+    pub mixing: str = ""
+    /// CSS being typed.
+    pub typed: str = ""
+}
+
+/// The section that `theme_list` draws itself. It is here for a search to find.
+const THEME_SECTION: str = "Theme"
+
+/// Where themes to add are.
+pub const THEMES_PAGE: str = "https://github.com/dtr00/sanguine/tree/main/themes"
+
+/// The keys that turn a theme off and on.
+fn way_back() -> Vec<str> { if std.os.target() is .MacOs { ["⌘", "⇧", "F12"] } else { ["Ctrl", "Shift", "F12"] } }
+
+fn App.theme_settings(s: App) -> Vec<Setting> {
+    let all: Vec<Setting> = []
+    all.push(Setting { section: THEME_SECTION, name: "Theme", does: "Choose a theme.", control: .Nothing })
+    all.push(Setting { section: "Your changes", name: "Customize", does: "Point at any part of the window to change it.", control: .Press { words: "Start customizing", does: .Wake } })
+    all.push(Setting { section: "Your changes", name: "Custom CSS", does: "Write your changes in a text editor.", control: .Press { words: "Open file", does: .Wake } })
+    if s.themes.mine != "" { all.push(Setting { section: "Your changes", name: "Use your changes", does: "Show your changes on top of the theme.", control: .Switch { on: s.themes.own, does: .Wake } }) }
+    if s.themes.mine != "" || s.themes.chosen != "" {
+        all.push(Setting { section: "Sharing", name: "Export", does: "Save this look as one file to share.", control: .Press { words: "Export theme", does: .Wake } })
+        all.push(Setting { section: "Original look", name: "Turn off themes", does: "Switch between your theme and the original look.", control: .Keys { names: way_back() } })
+    }
+    all
+}
+
+/// What CSS calls a part, as people would: `.song-row` is "Song row".
+fn part_words(name: str) -> str {
+    let words = std.text.replace(name[1..].clone(), "-", " ")
+    if words == "" { return words }
+    "${std.text.upper(words[0..1].clone())}${words[1..]}"
+}

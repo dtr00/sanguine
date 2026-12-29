@@ -167,8 +167,10 @@ fn all_settings(mut v: ui.View<Msg>, s: App, k: Look, roomy: bool) {
             v.text_box("about", page.about(), .Fill, .Fixed { pt: ONE_LINE }, k.quiet)
         }
         if page == .Blocked { blocked_list(mut v, s, k); return }
+        if page == .Themes { theme_list(mut v, s, k); theme_faults(mut v, s, k) }
         let from: u64 = 0
         while from < all.len() {
+            if all[from].section == THEME_SECTION { from += 1; continue }
             let to = from + 1
             while to < all.len() && all[to].section == all[from].section { to += 1 }
             section_of(mut v, s, k, all, from, to, roomy)
@@ -229,6 +231,7 @@ fn setting(mut v: ui.View<Msg>, s: App, k: Look, one: Setting, roomy: bool) {
             .Coming { list } => if list { pick_bone(mut v, k) } else { switch_bone(mut v, k) }
             .Press { words, does } => word_button(mut v, "press", words, BUTTON, k.outline, does.clone())
             .Length => length_slider(mut v, s, k)
+            .Keys { names } => for i in 0..names.len() { v.row("key $i", ui.Box { w: .Hug, h: .Fixed { pt: 21.0 }, align: .Center, style: k.key_cap }) { mut v => v.text_box("t", names[i], .Fixed { pt: snug(mut v, names[i], k.key_name) }, .Hug, k.key_name) } }
             .Nothing => ()
         }
     }

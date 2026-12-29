@@ -72,7 +72,8 @@ fn shot_after(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.Bac
     // SANGUINE_SHOT_AT=x,y looks for the part there, as the inspector does.
     if std.sys.Env.var("SANGUINE_SHOT_AT") is .Some(at) {
         let xy = at.split(",")
-        s.inspected = sanguine.part_at(w, (std.num.parse_u64(xy[0]) ?? 0).to_f32(), (std.num.parse_u64(xy[1]) ?? 0).to_f32())
+        s.inspector.open = true
+        s.inspector.over = sanguine.part_at(w, (std.num.parse_u64(xy[0]) ?? 0).to_f32(), (std.num.parse_u64(xy[1]) ?? 0).to_f32())
         w.invalidate()
         kind = w.step_host_with(s, mut sh, paint)
     }
@@ -691,6 +692,7 @@ pub fn main() -> u8 {
             sanguine.update(mut real, .ByKey(.CloseSettings), mut cmds)
             real.view_h = sanguine.OPEN_H
         }
+        ok = theme_shots(dir) && ok
         ok = toast_shots(dir) && ok
         ok = update_shots(dir) && ok
         ok = notes_shots(dir) && ok
@@ -962,6 +964,61 @@ fn login_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs,
     for look in ["", "-light"] {
         s.dark = look == ""
         for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] { ok = shot(s, std.path.join(dir, "log-out$size$look.png"), w, h) && ok }
+    }
+    ok
+}
+
+/// The page of the themes and the panel that changes a part: dark and light, with a theme and without, and with mistakes.
+fn theme_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let ok = true
+    let some: Vec<sanguine.ThemeInfo> = [
+        sanguine.ThemeInfo { id: "arcade", name: "Arcade", by: "Sanguine", shades: [ui.Color.from_rgb(0x020a05, 1.0), ui.Color.from_rgb(0x000000, 1.0), ui.Color.from_rgb(0x7dffa8, 1.0), ui.Color.from_rgb(0xffd400, 1.0)] },
+        sanguine.ThemeInfo { id: "dusk", name: "Dusk", by: "Sanguine", shades: [ui.Color.from_rgb(0x1d1530, 1.0), ui.Color.from_rgb(0x7a3a6c, 1.0), ui.Color.from_rgb(0xfdeef4, 1.0), ui.Color.from_rgb(0xff8fa3, 1.0)] },
+        sanguine.ThemeInfo { id: "newsprint", name: "Newsprint", by: "Sanguine", shades: [ui.Color.from_rgb(0xf4efe4, 1.0), ui.Color.from_rgb(0xe9e2d2, 1.0), ui.Color.from_rgb(0x1c1a17, 1.0), ui.Color.from_rgb(0xb3261e, 1.0)] },
+    ]
+    let mine = ".song-row { border-radius: 12px; background: #1c2a4a }\n.play-pause { border-radius: 12px; opacity: 90% }\n"
+    for name in ["none", "some", "chosen", "wrong", "point", "part", "color", "part-chosen"] {
+        for look in ["", "-light"] {
+            for (size, w, h) in [("", sanguine.OPEN_W, sanguine.OPEN_H), ("-smallest", sanguine.LEAST_W, sanguine.LEAST_H)] {
+                let s = sanguine.dev.made_up.app()
+                s.inter = true
+                s.frame.drawn_by_app = true
+                s.set_account("in", "", "")
+                s.dark = look == ""
+                if name != "none" { s.themes.list = some.clone() }
+                if name == "wrong" || name.starts_with("part") || name == "color" { s.themes.mine = mine.clone() }
+                if name == "chosen" || name == "wrong" || name == "part-chosen" {
+                    let id = if look == "" { "arcade" } else { "newsprint" }
+                    s.themes.chosen = id.clone()
+                    s.skin = .Some(sanguine.Skin.from_sheet(sanguine.css.read(std.sys.Fs.read_text("themes/$id/theme.css") ?? ""), s.dark))
+                }
+                if (name.starts_with("part") || name == "color") && s.themes.chosen == "" { s.skin = .Some(sanguine.Skin.from_sheet(sanguine.css.read(mine), s.dark)) }
+                if name == "wrong" {
+                    s.themes.faults = [
+                        sanguine.ThemeFault { line: 4, words: "There is no part called “.sidbar”." },
+                        sanguine.ThemeFault { line: 11, words: "“12” isn’t a value for “border-radius”." },
+                        sanguine.ThemeFault { of: s.themes.chosen.clone(), line: 27, words: "“float” isn’t something that can be changed here." },
+                    ]
+                }
+                let cmds = ui.Cmds.new<sanguine.Msg>()
+                if name == "none" || name == "some" || name == "chosen" || name == "wrong" {
+                    sanguine.update(mut s, .ByKey(.OpenSettings), mut cmds)
+                    sanguine.update(mut s, .ShowSettings(.Themes), mut cmds)
+                } else {
+                    s.inspector.open = true
+                    let scene = ui.Scene.open<sanguine.Msg>(512, w, h)
+                    let sh = ui.FakeShell {}
+                    s.view_w = w
+                    s.view_h = h
+                    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, paint)
+                    let at = sanguine.part_at(scene, w - 380.0, 440.0)
+                    if name == "point" { s.inspector.over = at } else { s.inspector.picked = at }
+                    if name == "color" { s.inspector.mixing = "background" }
+                }
+                s.by_key = true
+                ok = shot_at(s, std.path.join(dir, "themes-$name$size$look.png"), w, h, .Scale1x) && ok
+            }
+        }
     }
     ok
 }

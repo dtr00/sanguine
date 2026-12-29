@@ -115,7 +115,7 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         zoom_keys(mut v)
         // First, to start from the corner of the window. It is drawn over the rest all the same.
         toasts(mut v, s, k)
-        inspector(mut v, s, k)
+        inspector(mut v, s)
         let setting = settings_dialog(mut v, s, if s.skin is .Some(_) { look_in(mut v, s.settings_colors(), s.dark, s.inter, .None) } else { k })
         // Over the settings, for the lists in them.
         menus(mut v, s, k)

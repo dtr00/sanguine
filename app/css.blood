@@ -260,6 +260,16 @@ fn from_hsl(h: f32, s: f32, l: f32, a: f32) -> ui.Color {
     ui.Color.srgb(shade(part[0] * 255.0), shade(part[1] * 255.0), shade(part[2] * 255.0), a)
 }
 
+/// The hue of `c` in degrees, and its strength and lightness from 0 to 1.
+pub fn to_hsl(c: ui.Color) -> (f32, f32, f32) {
+    let (r, g, b) = (ui.linear_to_srgb_u8(c.r).to_f32() / 255.0, ui.linear_to_srgb_u8(c.g).to_f32() / 255.0, ui.linear_to_srgb_u8(c.b).to_f32() / 255.0)
+    let (most, least) = (std.f32.max(r, std.f32.max(g, b)), std.f32.min(r, std.f32.min(g, b)))
+    let (l, far) = ((most + least) / 2.0, most - least)
+    if far <= 0.0 { return (0.0, 0.0, l) }
+    let h = if most == r { (g - b) / far } else if most == g { (b - r) / far + 2.0 } else { (r - g) / far + 4.0 }
+    ((if h < 0.0 { h + 6.0 } else { h }) * 60.0, far / (1.0 - std.f32.abs(2.0 * l - 1.0)), l)
+}
+
 /// A colour as CSS writes it: `#e11d48`, `rgb()`, `hsl()`, `oklch()`, `color-mix(in srgb, a, b)`, a name or `transparent`.
 pub fn color(text: str) -> Option<ui.Color> { color_in(std.text.lower(text), 0) }
 
