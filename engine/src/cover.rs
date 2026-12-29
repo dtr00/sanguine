@@ -43,9 +43,8 @@ fn file_name(url: &str) -> Option<String> {
 pub async fn fetch(shared: Arc<Shared>, key: String, url: String, get: bool) {
     let Some(name) = file_name(&url) else { return tell(Tell::CoverLost { key }) };
     let path = dir().join(name);
-    let found = |key: String| tell(Tell::Cover { key, path: path.to_string_lossy().into_owned() });
     if path.exists() {
-        return found(key);
+        return tell(Tell::Cover { key, path: path.to_string_lossy().into_owned() });
     }
     if !get {
         return tell(Tell::CoverAway { key });
@@ -93,16 +92,15 @@ fn answer(shared: &Shared, url: &str, path: Option<PathBuf>, without: fn(String)
     }
 }
 
-/// The file of the picture at `url`, downloaded first unless it is here.
+/// Gives the panel the file of the picture at `url`, downloaded first unless it is here.
 #[cfg(any(not(target_os = "linux"), test))]
-pub async fn file(shared: &Shared, url: &str) -> Option<PathBuf> {
-    let path = dir().join(file_name(url)?);
+pub async fn give(shared: Arc<Shared>, url: String, panel: tokio::sync::oneshot::Sender<PathBuf>) {
+    let Some(path) = file_name(&url).map(|name| dir().join(name)) else { return };
     if path.exists() {
-        return Some(path);
+        let _ = panel.send(path);
+        return;
     }
-    let (tell, told) = tokio::sync::oneshot::channel();
-    get_for(shared, url, path, Waiting::Panel(tell)).await;
-    told.await.ok()
+    get_for(&shared, &url, path, Waiting::Panel(panel)).await;
 }
 
 /// Downloads the picture at `url` ahead of time, unless it is here. Answers whether another one may follow.
@@ -195,12 +193,14 @@ mod tests {
 
     #[tokio::test]
     async fn the_panel_gets_the_picture_that_is_being_downloaded_for_someone_else() {
-        let shared = Shared::new(librespot_core::cache::Cache::new(None::<&str>, None, None, None).unwrap(), 50);
+        let shared = Arc::new(Shared::new(librespot_core::cache::Cache::new(None::<&str>, None, None, None).unwrap(), 50));
         let url = "https://i.scdn.co/image/ab67616d00001e02000000000000000000";
         for path in [Some(PathBuf::from("the picture")), None] {
             lock(&shared.fetching).insert(url.into(), Vec::new());
-            let ends = async { answer(&shared, url, path.clone(), |key| Tell::CoverLost { key }) };
-            assert_eq!(tokio::join!(file(&shared, url), ends).0, path);
+            let (panel, given) = tokio::sync::oneshot::channel();
+            give(shared.clone(), url.into(), panel).await;
+            answer(&shared, url, path.clone(), |key| Tell::CoverLost { key });
+            assert_eq!(given.await.ok(), path);
         }
     }
 

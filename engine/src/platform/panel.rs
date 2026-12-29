@@ -31,13 +31,10 @@ fn opens_the_panel(status: Status) -> bool {
 pub fn start<P: Panel + Send + 'static>(shared: &std::sync::Arc<crate::Shared>, open: impl FnOnce() -> Option<P> + Send + 'static) {
     let (news, shared) = (shared.news.subscribe(), shared.clone());
     let picture = move |url: String| {
-        let (done, file) = tokio::sync::oneshot::channel();
+        let (panel, file) = tokio::sync::oneshot::channel();
         // On its own, as the window may come to wait for the same picture when this song is passed over. Logging out ends it.
-        let account = shared.clone();
-        shared.spawn(async move {
-            let _ = done.send(crate::cover::file(&account, &url).await);
-        });
-        async move { std::fs::read(file.await.ok()??).ok() }
+        shared.spawn(crate::cover::give(shared.clone(), url, panel));
+        async move { std::fs::read(file.await.ok()?).ok() }
     };
     // Tried once: a system that has no panel won't have one for the next song.
     let (mut turn, mut open) = (Turn::default(), Some(open));
