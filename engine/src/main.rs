@@ -190,8 +190,8 @@ struct Shared {
     liked: Mutex<String>,
     /// When Spotify's own home may be asked for again, in Unix ms.
     home_due: tokio::sync::Mutex<u64>,
-    /// Pictures being downloaded, and the window's names for who waits on each.
-    fetching: Mutex<HashMap<String, Vec<String>>>,
+    /// Pictures being downloaded, and who waits for each.
+    fetching: Mutex<HashMap<String, Vec<cover::Waiting>>>,
     cover_slots: tokio::sync::Semaphore,
     /// Has the connection looked at now, when a request finds it dead.
     poke: tokio::sync::Notify,
@@ -432,10 +432,14 @@ fn elsewhere() -> Option<PathBuf> {
     named
 }
 
+fn main() {
+    platform::run(serve);
+}
+
 // One thread does everything, since the program mostly waits: each further one keeps a stack and a
 // pool of memory of its own.
 #[tokio::main(flavor = "current_thread")]
-async fn main() {
+async fn serve() {
     let args: Vec<_> = std::env::args_os().collect();
     let log = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).build();
     log::set_max_level(log.filter());
@@ -483,7 +487,7 @@ async fn main() {
     let (keys, mut pressed) = tokio::sync::mpsc::unbounded_channel();
     // A second engine, run for a test, must not take the media keys from the real one.
     if std::env::var_os("SANGUINE_NO_SOUND").is_none() && std::env::var_os("SANGUINE_NO_MEDIA_KEYS").is_none() {
-        platform::media::start(shared.news.subscribe(), keys);
+        platform::media::start(&shared, keys);
     }
     let ending = Ending;
     part_with_free_accounts();

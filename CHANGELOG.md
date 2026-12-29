@@ -4,6 +4,10 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 
 ## Unreleased
 
+### New
+
+- Media keys and the system's now-playing panel work on Windows and macOS, too
+
 ### Changed
 
 - On Windows, Sanguine takes far less memory, and next to no processor time

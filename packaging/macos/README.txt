@@ -6,4 +6,4 @@ Sanguine for macOS (Apple Silicon, macOS 15 or newer)
 3. Log in with Spotify, then paste your free Soloist key when Sanguine asks for it.
 
 This build has been compiled and tested by the project's automated checks but has not yet been run
-by a person on a Mac. Media keys are not hooked up on macOS yet.
+by a person on a Mac.

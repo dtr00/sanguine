@@ -110,7 +110,7 @@ updates.
 
 ## Known limits
 
-- Media keys work on Linux only
+- On macOS and Windows, the media keys work from the first song you start
 - On macOS and Windows, Sanguine was only tried on GitHub's computers so far
 - On macOS and Windows, long Arabic and Hebrew titles may slide from the wrong end
 

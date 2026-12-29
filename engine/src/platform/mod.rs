@@ -18,12 +18,16 @@ mod windows;
 use windows as os;
 
 mod input;
+#[cfg(any(not(target_os = "linux"), test))]
+mod panel;
 #[cfg(unix)]
 mod unpacked;
 
 pub use input::stdin;
 #[cfg(target_os = "linux")]
 pub use linux::{desktop, in_own_scope};
+#[cfg(target_os = "macos")]
+pub use macos::media::run;
 pub use os::{DOWNLOAD, NEEDED_BESIDE, OLD, SYSTEM, updatable, window_in};
 #[cfg(windows)]
 pub use os::{apart, exchange, prepare, replace, restore};
@@ -63,6 +67,12 @@ pub mod desktop {
 #[cfg(not(target_os = "linux"))]
 pub fn in_own_scope(_program: &Path) -> Option<tokio::process::Command> {
     None
+}
+
+/// Runs the whole engine. Only macOS wants the program's first thread for itself.
+#[cfg(not(target_os = "macos"))]
+pub fn run(engine: fn()) {
+    engine();
 }
 
 /// A network card of this computer: its address, and how much of that is the network's.

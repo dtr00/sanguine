@@ -13,7 +13,8 @@ const ROOT: &str = "org.mpris.MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 
 /// Without a session bus there are simply no media keys.
-pub fn start(news: watch::Receiver<Player>, keys: UnboundedSender<Ask>) {
+pub fn start(shared: &crate::Shared, keys: UnboundedSender<Ask>) {
+    let news = shared.news.subscribe();
     tokio::spawn(async move {
         let ran = async { run(&dbus::session().await?, news, keys).await };
         if let Err(e) = ran.await {
