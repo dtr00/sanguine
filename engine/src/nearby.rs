@@ -673,11 +673,11 @@ mod tests {
         let (mut line, _) = mute.accept().await.unwrap();
         s.ask(Ask::MoveTo { id: slow.clone() });
         s.ask(Ask::MoveTo { id: String::new() });
-        s.done().await;
-        assert!(s.on().1.is_none() && s.nothing_asked());
-        // The line to it is shut, and it was called once.
+        // The line to it is shut at once, and it was called once.
         let mut heard = Vec::new();
         tokio::time::timeout(Duration::from_secs(1), tokio::io::AsyncReadExt::read_to_end(&mut line, &mut heard)).await.unwrap().unwrap();
+        s.done().await;
+        assert!(s.on().1.is_none() && s.nothing_asked());
         assert!(tokio::time::timeout(Duration::from_millis(50), mute.accept()).await.is_err());
         // On to another speaker: only that one is given something.
         s.ask(Ask::MoveTo { id: slow });
