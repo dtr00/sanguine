@@ -171,7 +171,7 @@ fn App.flip_themes(mut s: App) {
     s.inspector = Inspector {}
     s.restyled()
     s.tell_worn()
-    let on = Toast { id: 0, kind: "themes", words: "Themes turned on" }
+    let on = Toast { id: 0, kind: "themes", words: "Themes turned on", deeds: [Deed {}] }
     s.toast(if s.themes.off { Toast { words: "Themes turned off", button: "Turn on", deeds: [Deed { does: .Some(.Styling(.TurnOnThemes)) }], ..on } } else { on })
 }
 

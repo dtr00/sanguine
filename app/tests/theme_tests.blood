@@ -177,6 +177,8 @@ test "the notice that offers to turn themes on never turns them off" {
     assert !s.themes.off
     on(mut s, .ByKey(.FlipThemes))
     on(mut s, .ByKey(.FlipThemes))
+    // News about the library leaves it there.
+    s.set_playlists(s.library.playlists.clone())
     assert !s.themes.off && said(s) == "Themes turned on"
 }
 
