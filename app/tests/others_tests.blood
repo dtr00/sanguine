@@ -452,7 +452,7 @@ priv fn Bench.again(b: Bench, what: str) -> ui.Rect {
     ui.Rect.zero()
 }
 
-priv fn middle_of(r: ui.Rect) -> (f32, f32) { (r.x + r.w / 2.0, r.y + r.h / 2.0) }
+fn middle_of(r: ui.Rect) -> (f32, f32) { (r.x + r.w / 2.0, r.y + r.h / 2.0) }
 
 test "the button that searches again is in line with the checks, and the spinner takes its very place" {
     let both: Vec<Vec<str>> = [["Den", "Hall"], []]

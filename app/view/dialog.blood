@@ -114,6 +114,28 @@ fn remove_theme(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
     dialog(mut v, s, k, "remove_theme", s.themes.leaving is .Some(_), "Remove “$name”?", "Remove theme", true, true, .RemoveTheme, "Deletes this theme from your computer permanently.")
 }
 
+/// Asks who made the look before it is saved for others.
+fn export_theme(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
+    let typed = s.themes.signing ?? s.themes.maker
+    over_window(mut v, s, k, "export_theme", s.themes.signing is .Some(_), .Fixed { pt: DIALOG_W }, .Hug, 4.0, k.dialog, .ClearSearch) { mut v =>
+        v.key(.Enter, ui.Mods {}, .ByKey(.SaveLook))
+        v.text_box("title", "Export theme", .Fill, .Hug, k.heading)
+        v.text_box("what", "Everyone you share it with sees this name. Leave it empty to stay unnamed.", .Fill, .Hug, k.quiet)
+        v.col("ask", ui.Box { pad: ui.Insets { left: 0.0, top: 11.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.field("name", "Your name (optional)", typed, ui.FieldSpec { h: .Fixed { pt: 37.0 }, style: if typed == "" { k.field_empty } else { k.field } }) { move text => .TypeMaker(text) }
+        }
+        v.row("buttons", ui.Box { gap: 9.0, justify: .End, pad: ui.Insets { left: 0.0, top: 11.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            word_button(mut v, "cancel", "Cancel", BUTTON_TALL, k.outline, .ClearSearch)
+            pressed_by_key(mut v, .ClearSearch)
+            word_button(mut v, "go", "Choose folder", BUTTON_TALL, k.primary, .SaveLook)
+            pressed_by_key(mut v, .SaveLook)
+        }
+    }
+}
+
+/// Where the maker's name is typed.
+fn signer_id() -> ui.Id { ui.key("root").child("export_theme").child("dim").child("middle").child("panel").child("ask").child("name") }
+
 /// The field for a name: a new playlist's, or with `again` the one that is renamed.
 fn ask_name(mut v: ui.View<Msg>, s: App, k: Look, again: bool) {
     let typed = if again { s.renaming ?? s.rename_left } else { s.naming ?? s.name_left }

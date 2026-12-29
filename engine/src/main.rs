@@ -657,8 +657,8 @@ async fn serve() {
             }
             Ask::ReplaceTheme => themes::replace(),
             Ask::RemoveTheme { id } => themes::remove(&id),
-            Ask::ExportTheme { id, own } => {
-                tokio::spawn(async move { themes::export(&id, own).await });
+            Ask::ExportTheme { id, own, maker } => {
+                tokio::spawn(async move { themes::export(&id, own, &maker).await });
             }
             Ask::ShowTheme { id } => {
                 tokio::spawn(async move { themes::show(&id).await });

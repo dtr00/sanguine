@@ -2045,10 +2045,18 @@ test "the settings open again at the page they were left at, with nothing looked
     assert !s.settings && s.settings_page == .Playback
 }
 
+test "light and dark are found by what they were called before" {
+    let s = real()
+    for words in ["theme", "dark", "light", "mode"] {
+        s.settings_query = words.clone()
+        assert s.found_settings().any { f => f.1 == "Mode" }
+    }
+}
+
 test "a setting is found by its name, its page or its heading" {
     let s = real()
     s.kept = .Some(sanguine.player.Kept {})
-    let wanted: Vec<(str, Vec<str>)> = [("LEVEL", ["Zoom level", "Normalize volume", "Volume level"]), ("force", ["Force volume"]), ("appear", ["Theme", "Zoom level", "Page width", "Compact library"]), ("log out", ["Logged in as"]), ("profile", ["New playlists on profile", "Privacy options"]), ("covers", ["Compact library"]), ("activity", ["Privacy options"]), ("nothing", [])]
+    let wanted: Vec<(str, Vec<str>)> = [("LEVEL", ["Zoom level", "Normalize volume", "Volume level"]), ("force", ["Force volume"]), ("appear", ["Mode", "Zoom level", "Page width", "Compact library"]), ("log out", ["Logged in as"]), ("profile", ["New playlists on profile", "Privacy options"]), ("covers", ["Compact library"]), ("activity", ["Privacy options"]), ("nothing", [])]
     for (words, want) in wanted {
         on(mut s, .FindSetting(words.clone()))
         assert [f.1.clone() for f in s.found_settings()] == want
@@ -2063,7 +2071,7 @@ test "a list opens under its setting with what is chosen, over the settings, by 
     let sh = ui.FakeShell {}
     let w = ui.Scene.open<Msg>(256, OPEN_W, OPEN_H)
     set_up(mut s, mut w, mut sh)
-    let pick = setting_id("Colors", "Theme").child("pick")
+    let pick = setting_id("Colors", "Mode").child("pick")
     let .Some(r) = w.rect_of(pick) else { assert false; return }
     click(mut s, mut w, r.x + 10.0, r.y + 10.0)
     assert s.menu.open && !s.by_key && s.menu.chosen() == .Some(1) && offered(s.menu.items) == ["Light", "Dark"]
@@ -2113,7 +2121,7 @@ test "only what works here is offered" {
     let s = full()
     assert s.settings_pages() == [.General, .Appearance, .Themes, .Playback, .Sound, .Storage, .Blocked, .Account, .About]
     assert names(s, .General) == ["Open on startup", "Minimize when closed", "Song changes"]
-    assert names(s, .Playback) == ["Autoplay", "Allow explicit content"] && names(s, .Appearance) == ["Theme", "Zoom level", "Page width", "Compact library"]
+    assert names(s, .Playback) == ["Autoplay", "Allow explicit content"] && names(s, .Appearance) == ["Mode", "Zoom level", "Page width", "Compact library"]
     assert names(s, .Sound) == ["Streaming quality", "Normalize volume", "Volume level", "Output device", "Exclusive mode", "Force volume"]
     assert names(s, .Account) == ["Logged in as", "New playlists on profile", "Your account", "Login methods", "Connected apps", "Privacy options"]
     assert names(s, .Storage) == ["Space for saved songs", "Saved now"] && names(s, .About) == ["Version", "Licenses"]

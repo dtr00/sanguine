@@ -73,7 +73,7 @@ fn shot_after(s: sanguine.App, path: str, width: f32, height: f32, scale: ui.Bac
     if std.sys.Env.var("SANGUINE_SHOT_AT") is .Some(at) {
         let xy = at.split(",")
         s.inspector.open = true
-        s.inspector.over = sanguine.part_at(w, (std.num.parse_u64(xy[0]) ?? 0).to_f32(), (std.num.parse_u64(xy[1]) ?? 0).to_f32())
+        s.inspector.over = sanguine.part_at(s, w, (std.num.parse_u64(xy[0]) ?? 0).to_f32(), (std.num.parse_u64(xy[1]) ?? 0).to_f32())
         w.invalidate()
         kind = w.step_host_with(s, mut sh, paint)
     }
@@ -1002,7 +1002,7 @@ fn theme_shots(dir: str) -> bool needs { ui.WindowHost, std.sys.Env, std.sys.Fs,
                     s.view_w = w
                     s.view_h = h
                     let _ = scene.step_with(s, mut sh, ui.OutlineText {}, paint)
-                    let at = if name == "words" { sanguine.part_at(scene, 480.0, 103.0) } else { sanguine.part_at(scene, w - 380.0, 440.0) }
+                    let at = if name == "words" { sanguine.part_at(s, scene, 480.0, 103.0) } else { sanguine.part_at(s, scene, w - 380.0, 440.0) }
                     if name == "point" { s.inspector.over = at } else { s.inspector.picked = at }
                     if name == "color" { sanguine.update(mut s, .MixColor("background"), mut cmds) }
                     if name == "emoji" {

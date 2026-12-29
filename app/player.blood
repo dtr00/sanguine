@@ -133,7 +133,7 @@ pub enum Ask {
     AddTheme
     ReplaceTheme
     RemoveTheme { id: str }
-    ExportTheme { id: str, own: bool }
+    ExportTheme { id: str, own: bool, maker: str }
     ShowTheme { id: str }
     MoreThemes
     ThemePicture
@@ -302,7 +302,7 @@ pub fn Ask.encode(a: Ask) -> str {
         .AddTheme => object("add_theme", [])
         .ReplaceTheme => object("replace_theme", [])
         .RemoveTheme(id) => object("remove_theme", [("id", std.json.encode(id))])
-        .ExportTheme { id, own } => object("export_theme", [("id", std.json.encode(id)), ("own", "$own")])
+        .ExportTheme { id, own, maker } => object("export_theme", [("id", std.json.encode(id)), ("own", "$own"), ("maker", std.json.encode(maker))])
         .ShowTheme(id) => object("show_theme", [("id", std.json.encode(id))])
         .MoreThemes => object("more_themes", [])
         .ThemePicture => object("theme_picture", [])

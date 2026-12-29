@@ -67,6 +67,8 @@ pub enum Event {
     /// Something went wrong. `fix` is what to do about it, or "", and `of` the request it went wrong with.
     /// What became of a theme.
     Theme { news: str, id: str, name: str, why: str }
+    /// A picture was picked and is beside the person's changes, so many pixels large.
+    Picked { name: str, wide: u64, high: u64 }
     /// A picture of what is worn, or nothing where it can’t be read.
     ThemeFrames { name: str, read: Option<sanguine.theme_files.Frames> }
     Notice { why: str, fix: str, of: Option<sanguine.player.Ask> }
@@ -216,6 +218,8 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
         .Some(.CoverLost(c.str_or("key", "")?))
     } else if kind == "sound" {
         .Some(.Sound { needs_key: c.bool_or("needs_key", false)?, why: c.str_or("why", "")? })
+    } else if kind == "picked" {
+        .Some(.Picked { name: c.str_or("name", "")?, wide: c.u64_or("wide", 1)?, high: c.u64_or("high", 1)? })
     } else if kind == "theme" {
         .Some(.Theme { news: c.str_or("news", "")?, id: c.str_or("id", "")?, name: c.str_or("name", "")?, why: c.str_or("why", "")? })
     } else if kind == "notice" {

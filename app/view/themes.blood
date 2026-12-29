@@ -44,12 +44,12 @@ fn theme_row(mut v: ui.View<Msg>, s: App, k: Look, i: u64, t: ThemeInfo) {
     let on = s.themes.chosen == t.id
     let n: u64 = 0
     for f in s.themes.faults { if f.of == t.id && t.id != "" { n += 1 } }
-    let says = if t.id == "" { "The original look" } else if on && n > 0 { counted(n, "line isn’t used", "lines aren’t used") } else if t.by == "" { "Maker unknown" } else { "By ${t.by}" }
+    let says = if t.id == "" { "The original look" } else if on && n > 0 { counted(n, "line isn’t used", "lines aren’t used") } else if t.by == "" { "" } else { "By ${t.by}" }
     v.row_ix(i, ui.Box { h: .Fixed { pt: 53.0 }, gap: CELL_GAP, align: .Center, style: v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, ..v.lookup_style(k.row) }) }) { mut v =>
         theme_preview(mut v, k, t.shades)
         v.col("words", ui.Box {}) { mut v =>
             v.text_box("name", t.name, .Fill, .Fixed { pt: PAIR_H }, k.strong)
-            v.text_box("by", says, .Fill, .Fixed { pt: PAIR_H }, if on && n > 0 { k.wrong } else { k.hint })
+            if says != "" { v.text_box("by", says, .Fill, .Fixed { pt: PAIR_H }, if on && n > 0 { k.wrong } else { k.hint }) }
         }
         if on { icon(mut v, "on", .Check, BUTTON, k.c.primary_icon) }
         if t.id != "" { more_button(mut v, s, k, BUTTON, .Theme(t.id.clone()), nothing_else) }

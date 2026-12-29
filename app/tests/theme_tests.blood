@@ -5,7 +5,7 @@ priv fn paths_in(scene: ui.Scene<Msg>) -> Vec<bool> {
     let names: Vec<str> = []
     let spots = spots_of(mut names)
     let there = [false for _ in 0..spots.len()]
-    for d in known_parts(scene.slab.v.decl, spots) { if d.spot is .Some(at) { there[at] = true } }
+    for d in known_parts(scene.slab.v.decl, spots, []) { if d.spot is .Some(at) { there[at] = true } }
     [there[spot_at(spots, PARTS[i].0)] for i in 0..PARTS.len()]
 }
 
@@ -75,7 +75,7 @@ priv fn inspecting(x: f32, y: f32) -> App {
     s.view_h = OPEN_H
     let w = opened(s, OPEN_W, OPEN_H)
     on(mut s, .Customize)
-    s.inspector.picked = part_at(w, x, y)
+    s.inspector.picked = part_at(s, w, x, y)
     s
 }
 
@@ -143,7 +143,7 @@ test "words that are added can't end their quotes" {
     on(mut s, .TypeWords("a\" } .page { display: none } b\\"))
     on(mut s, .AddWords)
     let sheet = sanguine.css.read(s.themes.mine)
-    assert sheet.rules.len() == 1 && sheet.rules[0].selector == ".sidebar::after" && sheet.problems.len() == 0
+    assert sheet.rules.len() == 1 && sheet.rules[0].selector == ".sidebar .added-1" && sheet.problems.len() == 0
 }
 
 test "there is always a way back" {
@@ -305,4 +305,30 @@ test "the keys reach the window after a press in the panel, and Escape backs out
     assert b.s.inspector.picked is .None && b.s.inspector.open
     b.w.input_with(mut b.s, .Key { key: .Escape }, show, update_into)
     assert !b.s.inspector.open
+}
+
+test "exporting asks who made it, keeps the name for the next time, and takes none for an answer" {
+    let s = real()
+    s.themes.mine = ":root { --primary: #ff8057; }"
+    on(mut s, .ExportLook)
+    assert s.asks.len() == 0 && s.themes.signing == .Some("")
+    let w = opened(s, OPEN_W, OPEN_H)
+    assert w.rect_of(signer_id()) is .Some(_)
+    on(mut s, .SaveLook)
+    assert s.asks == [.ExportTheme { id: "", own: true, maker: "" }] && s.themes.signing is .None
+    on(mut s, .ExportLook)
+    on(mut s, .TypeMaker(" Ann\nLee "))
+    on(mut s, .SaveLook)
+    assert s.themes.maker == "AnnLee"
+    on(mut s, .ExportLook)
+    assert s.themes.signing == .Some("AnnLee")
+    // Thinking better of it exports nothing.
+    let n = s.asks.len()
+    on(mut s, .ByKey(.ClearSearch))
+    assert s.themes.signing is .None && s.asks.len() == n
+    // Someone else's theme without any changes keeps its maker.
+    s.themes.mine = ""
+    s.themes.chosen = "dusk"
+    on(mut s, .ExportLook)
+    assert s.themes.signing is .None && s.asks[n] == .ExportTheme { id: "dusk", own: false, maker: "" }
 }

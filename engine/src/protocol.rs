@@ -36,6 +36,9 @@ pub enum Ask {
     ExportTheme {
         id: String,
         own: bool,
+        /// Who made it, for others to see, or nothing.
+        #[serde(default)]
+        maker: String,
     },
     /// Show the files of a theme, or for "" open the person's own changes in a text editor.
     ShowTheme {
@@ -678,8 +681,7 @@ pub enum ThemeNews {
     Unsaved,
     /// A file of what shows was saved in another program.
     Changed,
-    /// A picture was put beside the person's own changes, or can't be used.
-    Picture,
+    /// The picture that was picked can't be used.
     Unused,
 }
 
@@ -879,6 +881,12 @@ pub enum Tell {
         fix: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]
         of: Option<Ask>,
+    },
+    /// A picture was picked and put beside the person's own changes. So many pixels large.
+    Picked {
+        name: String,
+        wide: u32,
+        high: u32,
     },
     /// What became of a theme. `why` is one of the words of `themes::pack::Fault`.
     Theme {

@@ -7,6 +7,7 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 ### New
 
 - Make Sanguine look your way: point at any part of the window and change it
+- Drag pictures, words and emoji you add to where you want them, and resize them
 - Add themes others made, and export your own as one file to share
 - Write your own CSS, and see each save in the open window at once
 

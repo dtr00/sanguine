@@ -12,8 +12,8 @@ Sanguine can look the way you like. Settings > Themes has it all: colors for the
 
 ## Make your own
 
-1. Select "Start customizing", point at something and change it. Or select "Open file" and write CSS. Each save shows within a second.
-2. Select "Export theme". What you get is one file with your pictures and fonts in it, for others to add.
+1. Select "Start customizing", point at something and change it, or add pictures, words and emoji and drag them where you want them. Or select "Open file" and write CSS. Each save shows within a second.
+2. Select "Export theme". It asks for your name, which others see and you can leave empty. What you get is one file with your pictures and fonts in it, for others to add.
 
 ```css
 /* @name Night train
@@ -40,7 +40,7 @@ A theme's folder has `theme.css` with its pictures (PNG, JPEG, GIF) and fonts (T
 - `.sidebar`, and `.sidebar .cover` for a cover in the sidebar, and `.cover, .card` for both
 - `:hover`, and `:active` for the moment something is pressed or has the keyboard. Without them, a part keeps the color you gave it, a shade lighter or darker
 - `.song-row.playing` for the song that plays
-- `.sidebar::before` and `.sidebar::after` to add something, with `content: "words"`, or `content: ""` with a picture, a color or a size. These parts can hold additions: `.window` `.title-bar` `.sidebar` `.page` `.page-header` `.queue` `.player-bar`
+- `.sidebar .added-1` to `.sidebar .added-40` to add something, with `content: "words"`, or `content: ""` with a picture, a color or a size. `.sidebar::before` and `.sidebar::after` work too. These parts can hold additions: `.window` `.title-bar` `.sidebar` `.page` `.page-header` `.queue` `.player-bar`
 - `@media (prefers-color-scheme: dark)` and `light`, for one look alone
 - `@font-face { font-family: "Name"; src: url("file.ttf"); }`
 
@@ -89,13 +89,14 @@ Set them on `:root`. Name the first three and Sanguine works out the rest.
 | `width` `height` `min-width` `min-height` `max-width` `max-height` | Lengths |
 | `display` | `none` hides the part, for the keyboard and screen readers too |
 | `order` | `1` on `.sidebar` puts it on the right, `-1` on `.player-bar` puts it at the top |
-| `font-size` | `6px` to `48px` |
+| `font-size` | `6px` to `48px`, and to `200px` for what you add |
 | `font-weight` | `400`, `500` or `600` |
 | `font-family` | `Inter`, `system-ui`, `monospace`, or a font of the theme |
 | `text-align` | `left`, `center` or `right` |
-| `content` | Words between quotes, for `::before` and `::after` |
-| `position` | `absolute` has an addition lie free over its part |
-| `left` `top` `right` `bottom` | How far it is from the part's edges then |
+| `content` | Words between quotes, for what you add |
+| `position` | `absolute` has an addition lie free over its part, and `static` puts it back in line |
+| `left` `top` `right` `bottom` | How far it is from the part's edges then: `12px`, `50%`, `calc(50% - 80px)` or `auto`. It is cut off at them |
+| `z-index` | `-1` puts it behind what is in the part |
 
 Lengths are in `px`. Colors are `#e11d48`, `rgb()`, `hsl()`, `oklch()`, `color-mix(in srgb, …)`, `transparent` or a name such as `tomato`. Gradients go from one color to another, up, down, left or right: `linear-gradient(to right, red, gold)`. Under `:hover` and `:active` only the background color, `color`, `border-color` and `opacity` change.
 

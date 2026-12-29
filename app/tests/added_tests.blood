@@ -1,0 +1,233 @@
+namespace sanguine
+
+/// What the window does with the inspector after each frame.
+priv fn Bench.looks(mut b: Bench) {
+    b.s.keep_skin()
+    b.after(0)
+    if b.s.follow_parts(b.w) { b.after(0) }
+}
+
+priv fn Bench.goes(mut b: Bench, x: f32, y: f32) { b.w.input_with(mut b.s, .Move { x, y }, show, update_into); b.looks() }
+priv fn Bench.presses(mut b: Bench, x: f32, y: f32) { b.goes(x, y); b.w.input_with(mut b.s, .Down { x, y }, show, update_into); b.looks() }
+priv fn Bench.lets_go(mut b: Bench, x: f32, y: f32) { b.w.input_with(mut b.s, .Up { x, y }, show, update_into); b.looks() }
+
+/// Drags from one place to another in some steps.
+priv fn Bench.pulls_from(mut b: Bench, x: f32, y: f32, to_x: f32, to_y: f32) {
+    b.presses(x, y)
+    for i in 1..9u64 { let part = i.to_f32() / 8.0; b.goes(x + (to_x - x) * part, y + (to_y - y) * part) }
+    b.lets_go(to_x, to_y)
+}
+
+/// The window while it is changed, with a picture 160 by 100 added to the sidebar.
+priv fn with_picture() -> Bench {
+    let s = real()
+    let b = Bench.new(s)
+    on(mut b.s, .Customize)
+    b.looks()
+    b.presses(140.0, 560.0)
+    b.lets_go(140.0, 560.0)
+    assert b.s.inspector.picked is .Some(it) && it.name == ".sidebar"
+    on(mut b.s, .PartPicture(.Addition))
+    b.s.take_picked("cat.png", 800.0, 500.0)
+    b.looks()
+    b.looks()
+    b
+}
+
+priv fn Bench.picked_rect(b: Bench) -> ui.Rect { if b.s.inspector.picked is .Some(it) { it.at } else { ui.Rect.zero() } }
+priv fn Bench.says(b: Bench, key: str, name: str) -> str { sanguine.css.value_of(b.s.themes.mine, key, .Always, name) ?? "" }
+
+test "an added picture has its own shape, is picked at once, and stands in its part's line" {
+    let b = with_picture()
+    assert b.s.inspector.picked is .Some(it) && it.added == ".added-1" && it.name == ".sidebar" && it.at.w == 160.0 && it.at.h == 100.0
+    assert b.says(".sidebar .added-1", "position") == ""
+    let side = b.w.rect_of(holder_id(".sidebar")) ?? ui.Rect.zero()
+    let r = b.picked_rect()
+    assert r.y + r.h <= side.y + side.h && r.y > side.y + side.h / 2.0
+}
+
+test "dragging puts it where it is let go of, in one step, and counts from the nearest sides" {
+    let b = with_picture()
+    let (from, mine) = (b.picked_rect(), b.s.themes.mine.clone())
+    let steps = b.s.themes.before.len()
+    let (x, y) = middle_of(from)
+    b.presses(x, y)
+    assert b.s.inspector.carried is .Some(_) && b.s.grip_shape() == .Some(.Move)
+    // The first points only pick it.
+    b.goes(x + 1.0, y - 2.0)
+    assert b.s.themes.mine == mine && b.picked_rect() == from
+    b.goes(x + 9.0, y - 90.0)
+    let held = addition_rect(b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
+    assert held.y == from.y - 90.0 && b.s.themes.mine == mine
+    b.goes(x + 9.0, y - 200.0)
+    b.lets_go(x + 9.0, y - 200.0)
+    assert b.s.themes.before.len() == steps + 1
+    let r = b.picked_rect()
+    assert r.y == from.y - 200.0 && r.w == 160.0
+    assert b.says(".sidebar .added-1", "position") == "absolute" && b.says(".sidebar .added-1", "bottom") != "" && b.says(".sidebar .added-1", "top") == ""
+    on(mut b.s, .ByKey(.UndoOwn))
+    b.looks()
+    assert b.s.themes.mine == mine
+    on(mut b.s, .ByKey(.RedoOwn))
+    b.looks()
+    b.looks()
+    assert addition_rect(b.w, ".sidebar", ".added-1") == .Some(r)
+}
+
+test "it goes to edges and the middle when it is close, and stays there in a window of another size" {
+    let b = with_picture()
+    let (x, y) = middle_of(b.picked_rect())
+    let page = b.w.rect_of(holder_id(".page")) ?? ui.Rect.zero()
+    let (mx, my) = (page.x + page.w / 2.0, page.y + page.h - 100.0)
+    b.pulls_from(x, y, mx + 4.0, my)
+    let rule = ".page .added-1"
+    assert b.says(rule, "left") == "calc(50% - 80px)" && b.says(rule, "right") == "" && b.says(rule, "bottom") != ""
+    assert b.says(".sidebar .added-1", "content") == ""
+    for wide in [900.0f32, 1_400.0] {
+        b.s.view_w = wide
+        b.w.input_with(mut b.s, .Resize { width: wide, height: 700.0 }, show, update_into)
+        b.looks()
+        let now = b.w.rect_of(holder_id(".page")) ?? ui.Rect.zero()
+        let r = addition_rect(b.w, ".page", ".added-1") ?? ui.Rect.zero()
+        assert std.f32.abs(r.x + r.w / 2.0 - (now.x + now.w / 2.0)) <= 1.0
+        // As far from the bottom as before.
+        assert std.f32.abs(now.y + now.h - r.y - r.h - 50.0) <= 1.0
+    }
+}
+
+test "with the key held it doesn't go to the middle, and never out of its part" {
+    let b = with_picture()
+    let (x, y) = middle_of(b.picked_rect())
+    let page = b.w.rect_of(holder_id(".page")) ?? ui.Rect.zero()
+    b.presses(x, y)
+    b.s.carry_to(page.x + page.w / 2.0 + 4.0, page.y + 300.0, true)
+    assert b.s.inspector.carried is .Some(c) && !c.across && c.over == ".page"
+    b.s.carry_to(page.x + page.w - 1.0, page.y + page.h - 1.0, true)
+    assert b.s.inspector.carried is .Some(c) && c.x == page.w - 160.0 && c.y == page.h - 100.0
+    on(mut b.s, .LetSlip)
+    assert b.s.inspector.carried is .None && b.says(".sidebar .added-1", "position") == ""
+}
+
+test "a corner resizes a picture in its shape, and words by their letters" {
+    let b = with_picture()
+    let r = b.picked_rect()
+    b.pulls_from(r.x, r.y, r.x + 80.0, r.y + 10.0)
+    assert b.says(".sidebar .added-1", "width") == "144px" && b.says(".sidebar .added-1", "height") == "90px"
+    // It is still in its line.
+    assert b.says(".sidebar .added-1", "position") == ""
+    let s = b.picked_rect()
+    b.pulls_from(s.x + s.w, s.y + s.h, s.x + 10.0, s.y + 4.0)
+    assert b.says(".sidebar .added-1", "height") == "12px"
+    on(mut b.s, .StartWords)
+    on(mut b.s, .TypeWords("Hello"))
+    on(mut b.s, .AddWords)
+    b.looks()
+    b.looks()
+    assert b.s.inspector.picked is .Some(it) && it.added == ".added-2" && it.at.w > 10.0
+    let t = b.picked_rect()
+    b.pulls_from(t.x + t.w, t.y, t.x + t.w * 1.5, t.y - t.h * 0.5)
+    assert b.says(".sidebar .added-2", "font-size") == "36px"
+}
+
+test "the arrow keys move it by one, with Shift by ten, as one step" {
+    let b = with_picture()
+    b.pulls_from(middle_of(b.picked_rect()).0, middle_of(b.picked_rect()).1, 120.0, 400.0)
+    let (r, steps) = (b.picked_rect(), b.s.themes.before.len())
+    b.s.inspector.arrows = true
+    b.looks()
+    for _ in 0..3u64 { b.w.input_with(mut b.s, .Key { key: .Right }, show, update_into) }
+    b.w.input_with(mut b.s, .Key { key: .Up, mods: ui.Mods { shift: true } }, show, update_into)
+    b.looks()
+    b.looks()
+    assert b.picked_rect() == ui.Rect.new(r.x + 3.0, r.y - 10.0, r.w, r.h)
+    assert b.s.themes.before.len() == steps + 1
+    on(mut b.s, .StyleRests(b.s.themes.turn))
+    assert b.s.themes.step == ""
+}
+
+test "one that lies free moves nothing, takes no click, and is cut off at its part's edges" {
+    let b = with_picture()
+    b.pulls_from(middle_of(b.picked_rect()).0, middle_of(b.picked_rect()).1, 110.0, 300.0)
+    on(mut b.s, .EndCustomize)
+    b.looks()
+    let plain = Bench.new(real())
+    // Every node of the window without it is where it was.
+    for name in HOLDERS { assert b.w.rect_of(holder_id(name)) == plain.w.rect_of(holder_id(name)) }
+    for under in [false, true] {
+        b.s.themes.mine = sanguine.css.with_value(b.s.themes.mine, ".sidebar .added-1", .Always, "z-index", .Some(if under { "-1" } else { "1" }))
+        b.s.restyled()
+        b.looks()
+        let r = addition_rect(b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
+        assert r.w == 160.0
+        for y in 0..10u64 {
+            let (px, py) = (r.x + 20.0, r.y + 5.0 + y.to_f32() * 9.0)
+            b.w.input_with(mut b.s, .Move { x: px, y: py }, show, update_into)
+            plain.w.input_with(mut plain.s, .Move { x: px, y: py }, show, update_into)
+            assert b.w.hovered() == plain.w.hovered()
+        }
+        let first = b.w.rect_of(ui.key("root").child("body").child("side").child("home"))
+        assert first == plain.w.rect_of(ui.key("root").child("body").child("side").child("home"))
+    }
+    // Down to its icons, the part cuts it off.
+    on(mut b.s, .ToggleSide)
+    for _ in 0..20u64 { b.after(100) }
+    let side = b.w.rect_of(holder_id(".sidebar")) ?? ui.Rect.zero()
+    assert side.w < 80.0 && part_at(b.s, b.w, side.w + 10.0, 300.0) is .Some(it) && it.added == ""
+}
+
+test "a part holds many, each with a number of its own, and a full one says so" {
+    let b = with_picture()
+    for _ in 1..MOST_ADDED { b.s.take_picked_again() }
+    b.looks()
+    assert b.s.skin is .Some(k) && k.puts.len() == MOST_ADDED
+    b.s.take_picked_again()
+    assert all_said(b.s) == "There is no room for more in this part"
+    b.s.drop_added(".sidebar", ".added-7")
+    b.s.inspector.picked = .Some(Inspected { at: ui.Rect.zero(), name: ".sidebar", holder: ".sidebar" })
+    assert b.s.free_key(".sidebar") == .Some(".added-7")
+}
+
+priv fn App.take_picked_again(mut s: App) { s.inspector.picture = .Addition; s.take_picked("cat.png", 80.0, 50.0) }
+
+test "a theme's addition is moved without being copied, and one's own gets another number when both have the same" {
+    let theirs = ".sidebar .added-1 { content: \"A\"; position: absolute; left: 20px; top: 300px; }"
+    let b = Bench.new(real())
+    b.s.themes.css = theirs.clone()
+    b.s.themes.chosen = "x"
+    b.s.restyled()
+    on(mut b.s, .Customize)
+    b.looks()
+    let r = addition_rect(b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
+    let (x, y) = middle_of(r)
+    b.pulls_from(x, y, x + 180.0, y + 20.0)
+    assert !b.s.owns(".sidebar", ".added-1") && b.says(".sidebar .added-1", "left") == "auto" && b.says(".sidebar .added-1", "right") != ""
+    b.looks()
+    assert (addition_rect(b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()).x > r.x + 100.0
+    let mine = ".sidebar .added-1 {\n  content: \"B\";\n}\n\n.page .added-1 {\n  content: \"C\";\n}\n"
+    assert own_apart(mine, theirs) == ".sidebar .added-2 {\n  content: \"B\";\n}\n\n.page .added-1 {\n  content: \"C\";\n}\n"
+    assert own_apart(".sidebar .added-1 { left: 3px; }", theirs) == ".sidebar .added-1 { left: 3px; }"
+}
+
+test "distances are read as CSS has them" {
+    assert distance("12px") == .Some((0.0, 12.0)) && distance("0") == .Some((0.0, 0.0))
+    assert distance("50%") == .Some((0.5, 0.0)) && distance("calc(50% - 80px)") == .Some((0.5, -80.0)) && distance("calc(25% + 4px)") == .Some((0.25, 4.0))
+    for bad in ["", "calc()", "calc(50%)", "calc(50% * 2px)", "calc(50% - 80)", "calc(", "left", "1em"] { assert distance(bad) is .None }
+}
+
+test "its panel fits with every number in view, in the smallest window and in every zoom" {
+    for (w, h) in [(LEAST_W, LEAST_H), (OPEN_W, OPEN_H)] {
+        let b = with_picture()
+        b.s.view_w = w
+        b.s.view_h = h
+        b.w.input_with(mut b.s, .Resize { width: w, height: h }, show, update_into)
+        b.looks()
+        b.looks()
+        let r = b.w.rect_of(ui.key("root").child("inspector").child("over").child("place").child("panel")) ?? ui.Rect.zero()
+        assert r.w == PANEL_WIDE && r.y + r.h <= h
+        // At the edges too it is dragged no further than its part goes.
+        let (x, y) = middle_of(b.picked_rect())
+        b.pulls_from(x, y, 2.0, h - PLAYER_H - 2.0)
+        let (now, side) = (b.picked_rect(), b.w.rect_of(holder_id(".sidebar")) ?? ui.Rect.zero())
+        assert now.x == side.x && now.y + now.h == side.y + side.h
+    }
+}

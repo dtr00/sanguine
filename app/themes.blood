@@ -47,11 +47,14 @@ pub struct Themes {
     /// A theme that would take the place of one there is, and the one to be removed, by id and name.
     pub over: Option<(str, str)> = .None
     pub leaving: Option<(str, str)> = .None
+    /// Who made the look that is exported, while that is asked, and what was said the last time. It stays on this computer.
+    pub signing: Option<str> = .None
+    pub maker: str = ""
 }
 
 /// What a picture that is being picked is for.
 @derive(Copy, Eq, Show)
-pub enum PictureFor { Nothing, Ground, Addition }
+pub enum PictureFor { Nothing, Ground, Addition, Swap }
 
 /// What is known of the part of the window that is being changed.
 pub struct Inspector {
@@ -71,7 +74,14 @@ pub struct Inspector {
     pub adding: Option<str> = .None
     /// Where the pointer is, and whether it was just pressed there. The window looks up what is under it.
     pub at: Option<(f32, f32)> = .None
-    pub pressed: bool = false
+    pub pressed: Option<(f32, f32)> = .None
+    /// Whether it was let go of since.
+    pub released: bool = false
+    /// The addition the pointer has hold of, a number of its panel that is being typed, and whether the arrow keys move it, which
+    /// they do unless something in the panel hears them.
+    pub carried: Option<Carried> = .None
+    pub number: Option<(Measure, str)> = .None
+    pub arrows: bool = false
     /// Whether the part around the picked one is asked for.
     pub outward: bool = false
     pub picture: PictureFor = .Nothing
@@ -117,6 +127,9 @@ fn part_words(name: str) -> str {
     if words == "" { return words }
     "${std.text.upper(words[0..1].clone())}${words[1..]}"
 }
+
+/// What the panel and the frame call it.
+fn Inspected.called(it: Inspected) -> str { if it.added == "" { part_words(it.name) } else if it.words { "Added text" } else { "Added picture" } }
 
 fn App.theme_name(s: App, id: str) -> str { for t in s.themes.list { if t.id == id { return t.name.clone() } }; id.clone() }
 
@@ -182,6 +195,8 @@ fn App.step_own(mut s: App, on: bool) {
     s.themes.mine = next
     s.themes.step = ""
     s.themes.writes = true
+    s.inspector.number = .None
+    s.inspector.carried = .None
     s.restyled()
     if s.inspector.mixing != "" { s.open_mixer(s.inspector.mixing.clone()) }
 }
@@ -189,7 +204,7 @@ fn App.step_own(mut s: App, on: bool) {
 /// What a property is set on: a main colour on the window, and all else on the part that is picked.
 fn App.styled(s: App, property: str) -> (str, sanguine.css.When) {
     if property.starts_with("--") { return (":root", s.worn_when()) }
-    let name = if s.inspector.picked is .Some(it) { it.name.clone() } else { "" }
+    let name = if s.inspector.picked is .Some(it) { if it.added != "" { added_rule(it.name, it.added) } else { it.name.clone() } } else { "" }
     (if s.inspector.hovering { "$name:hover" } else { name }, .Always)
 }
 
@@ -204,6 +219,11 @@ fn App.set_style(mut s: App, property: str, value: Option<str>, step: str) {
     if on == "" || on == ":hover" { return }
     s.change_own(sanguine.css.with_value(s.themes.mine, on, when, property, value), step)
 }
+
+fn App.slide_style(mut s: App, property: str, to: f32, unit: str) { s.set_style(property, .Some("${std.f32.round(to).to_i64()}$unit"), "slide $property") }
+
+/// Ends the step the keys made once they have rested, for it to be written.
+fn App.soon_rests(s: App, mut cmds: ui.Cmds<Msg>) { if s.themes.step != "" { cmds.after(std.time.millis(600), .StyleRests(s.themes.turn)) } }
 
 /// The colour `property` has now, for the strips to start from.
 fn App.shade_now(s: App, property: str) -> ui.Color {
@@ -253,18 +273,6 @@ fn App.add_css(mut s: App) -> bool {
     true
 }
 
-/// Puts `content` at the end of the part, or of the closest one around it that can hold something.
-fn App.add_to_part(mut s: App, values: Vec<(str, str)>) {
-    let .Some(it) = s.inspector.picked else { return }
-    let name = if holds_more(it.name) { it.name.clone() } else if holds_more(it.within) { it.within.clone() } else { ".sidebar" }
-    // Where there is something at its end already, it goes to the start.
-    let taken = sanguine.css.value_of(s.themes.mine, "$name::after", .Always, "content") is .Some(_)
-    let on = "$name::${if taken { "before" } else { "after" }}"
-    let css = s.themes.mine.clone()
-    for (property, value) in values { css = sanguine.css.with_value(css, on, .Always, property, .Some(value.clone())) }
-    s.change_own(css, "")
-}
-
 /// The parts that something can be put into.
 pub const HOLDERS: [str; 7] = [".sidebar", ".page", ".title-bar", ".player-bar", ".queue", ".page-header", ".window"]
 
@@ -278,7 +286,17 @@ fn quoted_css(words: str) -> str {
 }
 
 /// Whether anything of a theme is asked about.
-fn App.asks_theme(s: App) -> bool { (s.themes.over is .Some(_)) || (s.themes.leaving is .Some(_)) }
+fn App.asks_theme(s: App) -> bool { (s.themes.over is .Some(_)) || (s.themes.leaving is .Some(_)) || (s.themes.signing is .Some(_)) }
+
+/// As long as the name of a maker gets.
+const MOST_NAME: u64 = 60
+
+/// `text` as a name can be written in a theme: on one line and no longer than it is read again.
+fn maker_text(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if c >= ' ' && out.len() < MOST_NAME { std.text.push_char(mut out, c) } }
+    out
+}
 
 /// What a theme's file has wrong with it. Each is short enough for a notice.
 fn theme_fault(why: str) -> str {
@@ -317,18 +335,23 @@ pub fn App.hear_theme(mut s: App, news: str, id: str, name: str, why: str) {
         "unsaved" => s.say_failed(if why == "disk" { "Couldn’t save there. Try another folder." } else { theme_fault(why) }, "", .None)
         "changed" => s.themes.reads = true
         "unused" => s.say_failed(picture_fault(why), "", .None)
-        "picture" => match std.mem.replace(mut s.inspector.picture, .Nothing) {
-            .Ground => s.set_style("background-image", .Some("url(\"$name\")"), "")
-            .Addition => s.add_to_part([("content", "\"\""), ("background-image", "url(\"$name\")"), ("background-size", "contain"), ("width", "160px"), ("height", "100px")])
-            .Nothing => ()
-        }
         _ => ()
+    }
+}
+
+/// Uses the picture that was picked for what it was picked for.
+pub fn App.take_picked(mut s: App, name: str, w: f32, h: f32) {
+    match std.mem.replace(mut s.inspector.picture, .Nothing) {
+        .Ground => s.set_style("background-image", .Some("url(\"$name\")"), "")
+        .Addition => s.add_picture(name, w, h)
+        .Swap => s.swap_picture(name, w, h)
+        .Nothing => ()
     }
 }
 
 /// Closes one thing of the inspector: words being added, the strips, the panel, and then all of it. Answers whether there was any.
 fn App.step_out(mut s: App) -> bool {
     if !s.inspector.open { return false }
-    if s.inspector.adding is .Some(_) { s.inspector.adding = .None } else if s.inspector.mixing != "" { s.inspector.mixing = "" } else if s.inspector.picked is .Some(_) { s.inspector.picked = .None } else { s.inspector = Inspector {} }
+    if s.inspector.carried is .Some(_) { s.inspector.carried = .None } else if s.inspector.adding is .Some(_) { s.inspector.adding = .None } else if s.inspector.mixing != "" { s.inspector.mixing = "" } else if s.inspector.picked is .Some(_) { s.inspector.picked = .None } else { s.inspector = Inspector {} }
     true
 }

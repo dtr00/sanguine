@@ -114,7 +114,7 @@ fn check(name: &str, bytes: &[u8], kind: Kind) -> Result<(), Fault> {
         Kind::Css if bytes.len() > MOST_CSS => Err(Fault::TooLarge),
         Kind::Css => std::str::from_utf8(bytes).map(|_| ()).map_err(|_| Fault::Broken),
         Kind::Picture if bytes.len() > MOST_PICTURE => Err(Fault::TooLarge),
-        Kind::Picture => picture_fits(name, bytes),
+        Kind::Picture => picture_fits(name, bytes).map(|_| ()),
         Kind::Font if bytes.len() > MOST_FONT => Err(Fault::TooLarge),
         Kind::Font => (bytes.len() > 12 && [&b"\x00\x01\x00\x00"[..], b"OTTO", b"true"].contains(&&bytes[..4])).then_some(()).ok_or(Fault::Font),
         Kind::Aside => Ok(()),
@@ -122,15 +122,15 @@ fn check(name: &str, bytes: &[u8], kind: Kind) -> Result<(), Fault> {
 }
 
 /// Whether `bytes` may be a picture called `name` in a theme.
-pub fn fits(name: &str, bytes: &[u8]) -> Result<(), Fault> {
+pub fn fits(name: &str, bytes: &[u8]) -> Result<(u32, u32), Fault> {
     if kind_of(name)? != Kind::Picture {
         return Err(Fault::Kind);
     }
-    check(name, bytes, Kind::Picture)
+    picture_fits(name, bytes)
 }
 
 /// Whether the picture is of the kind its name says and small enough to be unpacked, going by its first bytes alone.
-fn picture_fits(name: &str, bytes: &[u8]) -> Result<(), Fault> {
+fn picture_fits(name: &str, bytes: &[u8]) -> Result<(u32, u32), Fault> {
     let low = name.to_ascii_lowercase();
     let (w, h, frames) =
         if low.ends_with(".gif") { gif_size(bytes) } else { if low.ends_with(".png") { png_size(bytes) } else { jpeg_size(bytes) }.map(|(w, h)| (w, h, 1)) }
@@ -140,7 +140,7 @@ fn picture_fits(name: &str, bytes: &[u8]) -> Result<(), Fault> {
         () if pixels == 0 || frames == 0 => Err(Fault::Picture),
         () if w > MOST_SIDE || h > MOST_SIDE || pixels > MOST_PIXELS => Err(Fault::TooWide),
         () if frames > MOST_FRAMES || frames * pixels > MOST_FRAME_PIXELS => Err(Fault::TooLong),
-        () => Ok(()),
+        () => Ok((w, h)),
     }
 }
 

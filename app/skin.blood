@@ -100,8 +100,26 @@ struct SkinStep { names: [u64; 2] = [0, 0], playing: bool = false }
 @derive(Copy, Eq)
 enum SkinState { Rest, Hover, Press }
 
+/// Something a theme adds: before all else in a part, after it, or one of those with a number, `.added-1` and on.
 @derive(Copy, Eq)
-enum SkinPlace { No, Before, After }
+enum SkinPlace { No, Before, After, Nth(u8) }
+
+/// The highest number an addition can have.
+const MOST_ADDED: u64 = 40
+
+fn SkinPlace.key(p: SkinPlace) -> str { match p { .No => "", .Before => "::before", .After => "::after", .Nth(n) => ".added-$n" } }
+
+/// In which order they are drawn in a part.
+fn SkinPlace.rank(p: SkinPlace) -> u64 { match p { .No | .Before => 0, .After => 1, .Nth(n) => 1 + n.to_u64() } }
+
+/// The selector for addition `key` of the part `name`, such as `.sidebar .added-1`.
+fn added_rule(name: str, key: str) -> str { if key.starts_with(".") { "$name $key" } else { "$name$key" } }
+
+fn added_number(step: str) -> Option<u8> {
+    if !step.starts_with(".added-") { return .None }
+    let n = std.num.parse_u64(step[".added-".len()..]) ?? 0
+    if n > 0 && n <= MOST_ADDED && step == ".added-$n" { .Some(n.to_u8()) } else { .None }
+}
 
 /// One thing a rule changes.
 enum SkinChange {
@@ -128,8 +146,15 @@ enum SkinChange {
     Side(ui.TextAlign)
     Face(u8)
     /// Lies free over its part instead of in its line, so far from a side of it: left, top, right or bottom.
+    /// That distance is a part of its part's length, and points after that.
     Free
-    From(u64, f32)
+    From(u64, f32, f32)
+    /// Counts no distance from a side after all.
+    Loose(u64)
+    /// In the line of its part, whatever was said before.
+    InLine
+    /// Whether it lies behind what is in its part.
+    Under(bool)
     /// Where it is in the row or column it is in, for the few that can move.
     Order(f32)
     /// The least or the most of its width or height.
@@ -178,6 +203,8 @@ pub struct Skin {
     /// The computer's own letters instead of the window's.
     face: Option<u8> = .None
     cuts: Vec<SkinRule> = []
+    /// What it adds, part after part, in the order it is drawn.
+    pub puts: Vec<SkinPut> = []
     spots: Vec<SkinSpot> = []
     names: Vec<str> = []
     /// The fonts it brings, in the order of their faces.
@@ -312,6 +339,7 @@ fn cut_of(selector: str, names: Vec<str>) -> Result<SkinRule, str> {
         if step == ">" || step == "+" || step == "~" { return .Err("“$step” isn’t known here. Leave a space between parts instead.") }
         let (link, rest) = (SkinStep {}, step.clone())
         let last = i + 1 == steps.len()
+        if last && i > 0 && added_number(step) is .Some(n) { cut.added = .Nth(n); cut.weight += 1; continue }
         for (words, added) in [("::before", SkinPlace.Before), ("::after", SkinPlace.After)] {
             if rest.ends_with(words) { if !last { return .Err("“$words” only goes at the end.") }; cut.added = added; rest = rest[0..rest.len() - words.len()].clone() }
         }
@@ -327,7 +355,24 @@ fn cut_of(selector: str, names: Vec<str>) -> Result<SkinRule, str> {
         }
         cut.links.push(link)
     }
+    if cut.added != .No && holder_in(names, cut.links[cut.links.len() - 1].names) is .None { return .Err("Nothing can be added to this part. Try .sidebar or .page.") }
     .Ok(cut)
+}
+
+/// Which of `HOLDERS` has its name among `bits`.
+fn holder_in(names: Vec<str>, bits: [u64; 2]) -> Option<u64> {
+    for h in 0..HOLDERS.len() { if place_of(names, HOLDERS[h][1..].clone()) is .Some(bit) && bits[bit / 64] & (1u64 << (bit % 64)) != 0 { return .Some(h) } }
+    .None
+}
+
+/// How far from a side: `12px`, `50%`, or `calc(50% - 80px)`, as a part of the length and points after that.
+fn distance(value: str) -> Option<(f32, f32)> {
+    if sanguine.css.length(value) is .Some(n) { return .Some((0.0, n)) }
+    if sanguine.css.number_with(value, "%") is .Some(n) { return .Some((n / 100.0, 0.0)) }
+    let n = sanguine.css.parts_at(sanguine.css.inside_of(value, "calc") ?? { return .None }, ' ')
+    if n.len() != 3 || n[1] != "+" && n[1] != "-" { return .None }
+    let (part, far) = (sanguine.css.number_with(n[0], "%") ?? { return .None }, sanguine.css.length(n[2]) ?? { return .None })
+    .Some((part / 100.0, if n[1] == "-" { -far } else { far }))
 }
 
 /// One to four lengths, as CSS has them for sides or corners.
@@ -352,6 +397,10 @@ fn gradient(value: str) -> Option<ui.Gradient> {
         _ => .None
     }
 }
+
+/// How large letters get, in a part of the window and in what is added to one.
+const LARGE_LETTERS: f32 = 48.0
+const MOST_LETTERS: f32 = 200.0
 
 const PICTURES: [str; 4] = ["png", "jpg", "jpeg", "gif"]
 
@@ -381,11 +430,13 @@ fn changes_of(name: str, value: str, state: SkinState, own: bool = false, fonts:
         "order" => if sanguine.css.number_with(value, "") is .Some(n) { only(.Order(n)) } else { bad }
         "min-width" | "min-height" => if sanguine.css.length(value) is .Some(n) { only(.Least { wide: name == "min-width", to: std.f32.clamp(n, 0.0, 2_000.0) }) } else { bad }
         "max-width" | "max-height" => if sanguine.css.length(value) is .Some(n) { only(.Most { wide: name == "max-width", to: std.f32.clamp(n, 1.0, 2_000.0) }) } else { bad }
-        "position" => match value { "absolute" => only(.Free), "static" | "relative" => .Ok([]), _ => bad }
+        "position" => match value { "absolute" => only(.Free), "static" | "relative" => only(.InLine), _ => bad }
         "left" | "top" | "right" | "bottom" => {
             let side: u64 = match name { "left" => 0, "top" => 1, "right" => 2, _ => 3 }
-            if sanguine.css.length(value) is .Some(n) { only(.From(side, std.f32.clamp(n, -400.0, 2_000.0))) } else { bad }
+            if value == "auto" { return only(.Loose(side)) }
+            if distance(value) is .Some((part, n)) { only(.From(side, std.f32.clamp(part, -1.0, 2.0), std.f32.clamp(n, -2_000.0, 4_000.0))) } else { bad }
         }
+        "z-index" => if sanguine.css.number_with(value, "") is .Some(n) { only(.Under(n < 0.0)) } else { bad }
         "color" => if sanguine.css.color(value) is .Some(c) { only(.Ink(c)) } else { bad }
         "border-color" => if sanguine.css.color(value) is .Some(c) { only(.Edge(c)) } else { bad }
         "border-width" => if sanguine.css.length(value) is .Some(n) { only(.EdgeWide(std.f32.clamp(n, 0.0, 20.0))) } else { bad }
@@ -408,7 +459,7 @@ fn changes_of(name: str, value: str, state: SkinState, own: bool = false, fonts:
         "width" => if sanguine.css.length(value) is .Some(n) { only(.Wide(std.f32.clamp(n, 0.0, 2_000.0))) } else { bad }
         "height" => if sanguine.css.length(value) is .Some(n) { only(.High(std.f32.clamp(n, 0.0, 2_000.0))) } else { bad }
         "opacity" => if sanguine.css.share(value) is .Some(n) { only(.See(std.f32.max(n, FAINTEST))) } else { bad }
-        "font-size" => if sanguine.css.length(value) is .Some(n) { only(.Letters(std.f32.clamp(n, 6.0, 48.0))) } else { bad }
+        "font-size" => if sanguine.css.length(value) is .Some(n) { only(.Letters(std.f32.clamp(n, 6.0, MOST_LETTERS))) } else { bad }
         "font-weight" => match value { "400" | "normal" => only(.Weight(0)), "500" => only(.Weight(1)), "600" | "700" | "bold" => only(.Weight(2)), _ => bad }
         "text-align" => match value { "left" => only(.Side(.Left)), "center" => only(.Side(.Center)), "right" => only(.Side(.Right)), _ => bad }
         "display" => if value == "none" { only(.Gone) } else { bad }
@@ -468,6 +519,7 @@ pub fn Skin.from_sheet(sheet: sanguine.css.Sheet, dark: bool) -> Skin {
     // Of two for one part the one that says more about it counts, and of equal ones the later.
     skin.cuts.sort_by { (a: SkinRule, b: SkinRule) -> Ordering => a.weight.cmp(b.weight) }
     skin.problems = told.problems.clone()
+    skin.puts = puts_of(skin)
     skin
 }
 
@@ -530,65 +582,120 @@ pub fn App.theme_moves_in(s: App, now: u64) -> Option<u64> {
     if soonest is .Some(ms) { .Some(std.num.max(ms, 20)) } else { .None }
 }
 
-/// What a theme puts into the part called `name`, before or after all else in it. The part is a row or a column.
-fn adds(mut v: ui.View<Msg>, s: App, k: Look, name: str, after: bool) {
-    let .Some(a) = s.addition(".$name", after) else { return }
-    if !a.free { put_addition(mut v, k, a, after) }
-}
+/// Something a theme puts into a part: its words, or none for a picture or a shape, whether it lies free over the part or
+/// behind what is in it, and how far it is from its left, top, right and bottom.
+struct Addition { words: str = "", picture: str = "", free: bool = false, under: bool = false, from: [Option<(f32, f32)>; 4] = [.None, .None, .None, .None], letters: f32 = 14.0, share: f32 = 1.0 }
 
-/// Something a theme puts into a part: its words, or none for a picture or a shape, whether it lies free over the part, and
-/// how far it is from its left, top, right and bottom.
-struct Addition { words: str, free: bool = false, from: [Option<f32>; 4], wide: f32 = 0.0, high: f32 = 0.0, letters: f32 = 14.0 }
+/// An addition, and in which of `HOLDERS` it is.
+pub struct SkinPut { holder: u64, place: SkinPlace, key: str, a: Addition }
 
-fn App.addition(s: App, name: str, after: bool) -> Option<Addition> {
-    let .Some(skin) = s.skin else { return .None }
-    let bit = place_of(skin.names, name[1..].clone()) ?? { return .None }
-    let (found, a) = (false, Addition { words: "", from: [.None, .None, .None, .None] })
+/// Everything `skin` adds to the window. What has no `content`, or is hidden, isn't there.
+fn puts_of(skin: Skin) -> Vec<SkinPut> {
+    let (all, there): (Vec<SkinPut>, Vec<bool>) = ([], [])
     for cut in skin.cuts {
-        if cut.added != (if after { SkinPlace.After } else { SkinPlace.Before }) || cut.links[cut.links.len() - 1].names[bit / 64] & (1u64 << (bit % 64)) == 0 { continue }
+        if cut.added == .No { continue }
+        let .Some(h) = holder_in(skin.names, cut.links[cut.links.len() - 1].names) else { continue }
+        let at = all.find_index { p => p.holder == h && p.place == cut.added } ?? all.len()
+        if at == all.len() { all.push(SkinPut { holder: h, place: cut.added, key: cut.added.key(), a: Addition {} }); there.push(false) }
         for c in cut.changes {
             match c {
-                .Says(w) => { found = true; a.words = w.clone() }
-                .Free => a.free = true
-                .From(side, n) => a.from[side] = .Some(n)
-                .Wide(n) => a.wide = n
-                .High(n) => a.high = n
-                .Letters(n) => a.letters = n
+                .Says(w) => { there[at] = true; all[at].a.words = w.clone() }
+                .Gone => there[at] = false
+                .Picture(file) => all[at].a.picture = file.clone()
+                .Free => all[at].a.free = true
+                .InLine => all[at].a.free = false
+                .Under(on) => all[at].a.under = on
+                .From(side, part, n) => all[at].a.from[side] = .Some((part, n))
+                .Loose(side) => all[at].a.from[side] = .None
+                .Letters(n) => all[at].a.letters = n
+                .See(n) => all[at].a.share = n
                 _ => ()
             }
         }
     }
-    if found { .Some(move a) } else { .None }
+    let out = [all[i].clone() for i in 0..all.len() if there[i]]
+    out.sort_by { (a: SkinPut, b: SkinPut) -> Ordering => (a.holder * 100 + a.place.rank()).cmp(b.holder * 100 + b.place.rank()) }
+    out
 }
 
-fn put_addition(mut v: ui.View<Msg>, k: Look, a: Addition, after: bool) {
-    let key = if after { "::after" } else { "::before" }
-    if a.words == "" { v.rect(key, ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 } }) } else { v.text(key, a.words, k.quiet) }
+/// Addition `key` of the part called `name`.
+fn App.added_at(s: App, name: str, key: str) -> Option<SkinPut> {
+    let .Some(skin) = s.skin else { return .None }
+    for p in skin.puts { if p.key == key && HOLDERS[p.holder] == name { return .Some(p.clone()) } }
+    .None
+}
+
+/// Whether `p` is being dragged. It is drawn by itself then, over everything.
+fn App.carries(s: App, p: SkinPut) -> bool { (s.inspector.carried is .Some(c)) && !c.flows && c.moved && c.key == p.key && c.name == HOLDERS[p.holder] }
+
+/// What a theme puts into the part called `name`, before or after all else in it.
+fn adds(mut v: ui.View<Msg>, s: App, k: Look, name: str, after: bool) {
+    let .Some(skin) = s.skin else { return }
+    if skin.puts.len() == 0 { return }
+    let mine = [p.clone() for p in skin.puts if HOLDERS[p.holder][1..] == name && !s.carries(p)]
+    // What lies behind the rest is drawn first, and takes no room.
+    if !after && mine.any({ p => p.a.free && p.a.under }) {
+        v.stack("under", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v => for p in mine { if p.a.free && p.a.under { put_addition(mut v, k, p) } } }
+    }
+    for p in mine { if !p.a.free && (p.place == .Before) != after { put_addition(mut v, k, p) } }
+}
+
+fn put_addition(mut v: ui.View<Msg>, k: Look, p: SkinPut) {
+    if p.a.words == "" { v.rect(p.key, ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 } }) } else { v.text(p.key, p.a.words, k.quiet) }
     // It says nothing to a screen reader, as it is only for the looks.
     v.decorative()
 }
 
-/// The additions that lie free over their parts, where those were in the last frame.
+/// The additions that lie free over their parts. Each part's are cut off at its edges.
 fn floating(mut v: ui.View<Msg>, s: App, k: Look) {
-    if s.skin is .None || s.part_spots.len() == 0 { return }
+    let .Some(skin) = s.skin else { return }
+    if !(skin.puts.any { p => p.a.free || s.carries(p) }) { return }
+    let cut = v.style(ui.Style { clip_children: true })
     v.stack("floats", ui.Box { h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        for name in HOLDERS {
-            let .Some(r) = s.part_spots.lookup(name) else { continue }
-            for after in [false, true] {
-                let .Some(a) = s.addition(name, after) else { continue }
-                if !a.free { continue }
-                let wide = if a.wide > 0.0 { a.wide } else { std.f32.ceil(v.measure_text(a.words, ui.Font.sized(a.letters, ui.FACE_REGULAR))) }
-                let high = if a.high > 0.0 { a.high } else { std.f32.ceil(a.letters * 1.35) }
-                let x = if a.from[0] is .Some(n) { r.x + n } else if a.from[2] is .Some(n) { r.x + r.w - wide - n } else { r.x }
-                let y = if a.from[1] is .Some(n) { r.y + n } else if a.from[3] is .Some(n) { r.y + r.h - high - n } else { r.y }
-                v.row(name, ui.Box { pad: ui.Insets { left: std.f32.max(std.f32.round(x), 0.0), top: std.f32.max(std.f32.round(y), 0.0), right: 0.0, bottom: 0.0 } }) { mut v => put_addition(mut v, k, a, after) }
-            }
+        for h in 0..HOLDERS.len() {
+            let mine = [p.clone() for p in skin.puts if p.holder == h && p.a.free && !p.a.under && !s.carries(p)]
+            if mine.len() > 0 { v.stack(HOLDERS[h], ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: cut }) { mut v => for p in mine { put_addition(mut v, k, p) } } }
         }
+        for p in skin.puts { if s.carries(p) { v.stack("carried", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: cut }) { mut v => put_addition(mut v, k, p) } } }
     }
 }
 
-/// Whether anything lies free over a part, for the window to look up where the parts are.
-pub fn Skin.floats(k: Skin) -> bool { for cut in k.cuts { for c in cut.changes { if c is .Free { return true } } }; false }
+/// Has the free additions lie over their parts, wherever those come to be in this frame.
+fn pin_additions(mut v: ui.View<Msg>, s: App, skin: Skin, all: Vec<Dressed>) {
+    let spots: Vec<Option<u32>> = [.None for _ in 0..HOLDERS.len()]
+    let sought = false
+    let last = ui.NO_NODE
+    for i in 0..all.len() {
+        let d = all[i]
+        if !d.free { continue }
+        if !sought {
+            sought = true
+            for n in 0..all.len() { for h in 0..HOLDERS.len() { if spots[h] is .None && v.decl.id[n] == holder_id(HOLDERS[h]) { spots[h] = .Some(n.to_u32()) } } }
+        }
+        let .Some(at) = skin.puts.find_index { p => p.holder == d.holder.to_u64() && p.place == d.added } else { continue }
+        let a = skin.puts[at].a
+        let held = if s.inspector.carried is .Some(c) && s.carries(skin.puts[at]) { Option<Carried>.Some(c.clone()) } else { Option<Carried>.None }
+        let over = if held is .Some(c) { HOLDERS.find_index { h => h == c.over } ?? d.holder.to_u64() } else { d.holder.to_u64() }
+        // Without its part there is no room for it, so none of it shows.
+        let .Some(to) = spots[over] else { continue }
+        let box = v.decl.parent[i]
+        if box != last { v.decl.pins.push(ui.engine.Pin { node: box, to }); last = box }
+        let (w, h) = if a.words == "" { (fixed_of(v.decl.w[i]), fixed_of(v.decl.h[i])) } else {
+            let font = v.decl.font[i]
+            let pad = v.decl.pad_of(i)
+            (std.f32.ceil(v.measure_text(a.words, font)) + pad.left + pad.right, std.f32.ceil(font.effective_pt() * LINE_PART) + pad.top + pad.bottom)
+        }
+        v.decl.w[i] = .Fixed { pt: w }
+        v.decl.h[i] = .Fixed { pt: h }
+        let from = if held is .Some(c) { [Option<(f32, f32)>.Some((0.0, c.x)), .Some((0.0, c.y)), .None, .None] } else { a.from }
+        v.decl.pins.push(ui.engine.Pin { node: i.to_u32(), to: box, from, w: .Some(w), h: .Some(h) })
+    }
+}
+
+/// How tall a line of an addition is, as a part of its letters' size.
+const LINE_PART: f32 = 1.35
+
+fn fixed_of(l: ui.Sizing) -> f32 { if l is .Fixed { pt } { pt } else { 0.0 } }
 
 /// The part called `name`, one of `HOLDERS`.
 pub fn holder_id(name: str) -> ui.Id {
@@ -610,7 +717,7 @@ fn names_of(spots: Vec<SkinSpot>, name: str) -> [u64; 2] { for p in spots { if p
 
 /// What is known of a node of the frame while a theme is laid over it.
 @derive(Copy)
-struct Dressed { spot: Option<u64> = .None, names: [u64; 2] = [0, 0], playing: bool = false, added: SkinPlace = .No, kept: bool = false, ink: Option<ui.Color> = .None, draws: bool = false, floats: bool = false, ghost: bool = false }
+struct Dressed { spot: Option<u64> = .None, names: [u64; 2] = [0, 0], playing: bool = false, added: SkinPlace = .No, kept: bool = false, ink: Option<ui.Color> = .None, draws: bool = false, floats: bool = false, ghost: bool = false, holder: u8 = 0, free: bool = false }
 
 /// The parts whose icon takes the colour they are given.
 const DRAWS: [str; 3] = ["icon-button", "play-pause", "play-button"]
@@ -618,7 +725,7 @@ const DRAWS: [str; 3] = ["icon-button", "play-pause", "play-button"]
 fn SkinStep.fits(l: SkinStep, d: Dressed) -> bool { l.names[0] & d.names[0] == l.names[0] && l.names[1] & d.names[1] == l.names[1] && (!l.playing || d.playing) }
 
 /// Which part of the window each node of a frame is.
-fn known_parts(decl: ui.engine.Decl, spots: Vec<SkinSpot>) -> Vec<Dressed> {
+fn known_parts(decl: ui.engine.Decl, spots: Vec<SkinSpot>, puts: Vec<SkinPut>) -> Vec<Dressed> {
     let n = decl.len()
     let all: Vec<Dressed> = Vec.with_capacity(n)
     for i in 0..n {
@@ -627,36 +734,45 @@ fn known_parts(decl: ui.engine.Decl, spots: Vec<SkinSpot>) -> Vec<Dressed> {
         let over = all[up.to_u64()]
         let (id, from) = (decl.id[i], decl.id[up.to_u64()])
         // What has to stay readable whatever a theme does.
-        if over.kept || up == 0u32 && (id == from.child("settings") || id == from.child("login") || id == from.child("toasts") || id == from.child("inspector") || id == from.child("over_theme") || id == from.child("remove_theme")) { all.push(Dressed { kept: true }); continue }
+        if over.kept || up == 0u32 && (id == from.child("settings") || id == from.child("login") || id == from.child("toasts") || id == from.child("inspector") || id == from.child("over_theme") || id == from.child("remove_theme") || id == from.child("export_theme")) { all.push(Dressed { kept: true }); continue }
         // What lies free over a part is drawn apart from it, and named after it.
         if over.floats {
-            let g = Dressed { ghost: true }
-            for name in HOLDERS { if from.child(name) == id { g.names = names_of(spots, name) } }
+            let g = Dressed { ghost: true, holder: NOT_KNOWN }
+            for h in 0..HOLDERS.len() { if from.child(HOLDERS[h]) == id { g.names = names_of(spots, HOLDERS[h]); g.holder = h.to_u8() } }
             all.push(g)
             continue
         }
         if up == 0u32 && id == from.child("floats") { all.push(Dressed { floats: true }); continue }
         let d = Dressed {}
         if over.ghost {
-            if from.child("::before") == id { d = Dressed { names: over.names, added: .Before } } else if from.child("::after") == id { d = Dressed { names: over.names, added: .After } }
+            for p in puts { if (over.holder == NOT_KNOWN || p.holder == over.holder.to_u64()) && from.child(p.key) == id { d = Dressed { names: names_of(spots, HOLDERS[p.holder]), added: p.place, holder: p.holder.to_u8(), free: true }; if over.holder != NOT_KNOWN { break } } }
         }
         if over.spot is .Some(at) {
             let any: Option<u64> = .None
             for w in spots[at].ways { if w.key == "*" { any = .Some(w.to) } else if from.child(w.key) == id { d.spot = .Some(w.to) } }
             if d.spot is .None { d.spot = any }
-            if from.child("::before") == id { d = Dressed { names: over.names, added: .Before } } else if from.child("::after") == id { d = Dressed { names: over.names, added: .After } }
-            if d.added == .No && d.spot is .Some(to) { d.names = spots[to].names }
+            if puts.len() > 0 {
+                for p in puts {
+                    if HOLDERS[p.holder] != spots[at].own { continue }
+                    if from.child(p.key) == id { d = Dressed { names: over.names, added: p.place, holder: p.holder.to_u8() }; break }
+                    if from.child("under") == id { d = Dressed { names: over.names, ghost: true, holder: p.holder.to_u8() }; break }
+                }
+            }
+            if d.added == .No && !d.ghost && d.spot is .Some(to) { d.names = spots[to].names }
         }
         all.push(d)
     }
     all
 }
 
+/// In place of a holder, for the addition that is being dragged.
+const NOT_KNOWN: u8 = 255
+
 /// Lays the theme over the frame just drawn. `playing` is the look of a playing song's title, by which its row is known.
 fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
     let .Some(skin) = s.skin else { return }
     let n = v.decl.len()
-    let all = known_parts(v.decl, skin.spots)
+    let all = known_parts(v.decl, skin.spots, skin.puts)
     let on = v.lookup_style(playing)
     // The keyboard is always seen, whatever the colours.
     v.decl.focus_ink = .Some(if apart(skin.colors.primary, skin.colors.background) >= 3.0 { skin.colors.primary } else if apart(skin.colors.foreground, skin.colors.background) >= 3.0 { skin.colors.foreground } else { ui.Color.from_rgb(POINTED, 1.0) })
@@ -702,8 +818,12 @@ fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
                         (.Edge(_), .Press) => said.edge_down = true
                         _ => ()
                     }
-                    change(mut v, mut st, i, cut.state, c, s, skin)
+                    change(mut v, mut st, i, cut.state, c, s, skin, d.added != .No)
                 }
+            }
+            // While it is resized.
+            if d.added != .No && s.inspector.carried is .Some(c) && c.moved && c.key == d.added.key() && c.name == HOLDERS[d.holder.to_u64()] {
+                if v.decl.text_len[i] > 0 { change(mut v, mut st, i, .Rest, .Letters(c.letters), s, skin, true) } else { v.decl.w[i] = .Fixed { pt: c.w }; v.decl.h[i] = .Fixed { pt: c.h } }
             }
         }
         // A colour of its own stays under the pointer, with the shade the look has there.
@@ -726,6 +846,7 @@ fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
         if fit != .Cover { for im in mut v.decl.images { if im.node.to_u64() == i && im.shape > 0.0 { if fit == .Whole { im.whole = true } else { im.shape = 0.0 } } } }
         if st != had { let id = v.style(st); v.decl.style[i] = v.decl.intern_style(ui.engine.NO_SLOT, v.lookup_style(id)) }
     }
+    if skin.puts.len() > 0 { pin_additions(mut v, s, skin, all) }
 }
 
 /// How much of the words' colour is in the ground of what is under the pointer, and of what is pressed.
@@ -762,7 +883,7 @@ fn icons_in(mut v: ui.View<Msg>, i: u64, to: ui.Color) {
     }
 }
 
-fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: SkinChange, s: App, skin: Skin) {
+fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: SkinChange, s: App, skin: Skin, added: bool) {
     let page = skin.colors.background
     match c {
         .Ground(plain) => { let to = as_browser(plain, page); match state { .Rest => { st.bg = .Some(to); st.gradient = .None }, .Hover => st.hover_bg = .Some(to), .Press => st.pressed_bg = .Some(to) } }
@@ -793,7 +914,8 @@ fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: Sk
         .High(n) => v.decl.h[i] = .Fixed { pt: n }
         .See(n) => match state { .Rest => st.opacity = n, .Hover => st.hover_opacity = .Some(n), .Press => st.pressed_opacity = .Some(n) }
         .Shadow { down, blur, alpha } => { st.shadow_dy = down; st.shadow_blur = blur; st.shadow_alpha = alpha }
-        .Letters(n) => {
+        .Letters(large) => {
+            let n = if added { large } else { std.f32.min(large, LARGE_LETTERS) }
             let was = st.font.effective_pt()
             // Room that was measured for the letters it had.
             if v.decl.w[i] is .Fixed { pt } { v.decl.w[i] = .Fixed { pt: std.f32.ceil(pt * n / was) } }
@@ -823,38 +945,59 @@ fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: Sk
         }
         .Least { wide, to } => if wide { v.decl.min_w[i] = to } else { v.decl.min_h[i] = to }
         .Most { wide, to } => if wide { v.decl.max_w[i] = to } else { v.decl.max_h[i] = to }
-        .Order(_) | .Fit(_) | .Free | .From(_, _) | .Says(_) => ()
+        .Order(_) | .Fit(_) | .Free | .From(_, _, _) | .Loose(_) | .InLine | .Under(_) | .Says(_) => ()
     }
 }
 
 /// The part under the pointer while parts are looked for: where it is, its name as a rule has it, and the part around it. One
-/// with `words` has some of its own, and a `bare` one is nothing but them, without a ground or an edge.
+/// with `words` has some of its own, and a `bare` one is nothing but them, without a ground or an edge. `holder` is the closest
+/// part around it that something can be added to. With `added`, it is that addition of the part `name`.
 @derive(Eq)
-pub struct Inspected { pub at: ui.Rect, pub name: str, pub within: str, pub id: ui.Id = ui.Id.none(), pub words: bool = false, pub bare: bool = false, pub letters: f32 = 14.0 }
+pub struct Inspected { pub at: ui.Rect, pub name: str, pub within: str = "", pub id: ui.Id = ui.Id.none(), pub words: bool = false, pub bare: bool = false, pub letters: f32 = 14.0, pub holder: str = "", pub added: str = "" }
 
-/// The innermost part with a name at `x`, `y` in the frame that shows.
-pub fn part_at(scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<Inspected> {
-    let decl = scene.slab.v.decl
+fn named_parts(s: App, decl: ui.engine.Decl) -> (Vec<SkinSpot>, Vec<Dressed>) {
     let names: Vec<str> = []
     let spots = spots_of(mut names)
-    let all = known_parts(decl, spots)
-    let found: Option<u64> = .None
-    for i in 0..all.len() {
-        if !all[i].named() { continue }
-        let r = scene.slab.laid.target[i]
-        // What is drawn later lies on top, and is further in.
-        if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { found = .Some(i) }
-    }
-    if found is .Some(i) { .Some(inspected(scene, spots, all, i)) } else { .None }
+    let none: Vec<SkinPut> = []
+    let all = known_parts(decl, spots, if s.skin is .Some(k) { k.puts.clone() } else { none })
+    (spots, all)
 }
 
-/// The part with a name around the one that is `it`.
-pub fn part_around(scene: ui.Scene<Msg>, it: Inspected) -> Option<Inspected> {
+/// The innermost part or addition at `x`, `y` in the frame that shows.
+pub fn part_at(s: App, scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<Inspected> {
     let decl = scene.slab.v.decl
-    let names: Vec<str> = []
-    let spots = spots_of(mut names)
-    let all = known_parts(decl, spots)
-    for i in 0..all.len() { if decl.id[i] == it.id { return if part_over(decl, all, i) is .Some(up) { .Some(inspected(scene, spots, all, up)) } else { .None } } }
+    let (spots, all) = named_parts(s, decl)
+    let (found, front): (Option<u64>, Option<u64>) = (.None, .None)
+    for i in 0..all.len() {
+        if !all[i].named() && all[i].added == .No { continue }
+        if !holds(scene.slab.laid.target[i], x, y) { continue }
+        if !all[i].free { found = .Some(i); continue }
+        // No more of it can be seen than is over its part.
+        if !holds(scene.slab.laid.target[decl.parent[i].to_u64()], x, y) { continue }
+        // What is drawn later lies on top, and is further in. What floats is drawn apart, over all of it.
+        if all[decl.parent[decl.parent[i].to_u64()].to_u64()].floats { front = .Some(i) } else { found = .Some(i) }
+    }
+    let top: Option<u64> = if front is .Some(_) { front } else { found }
+    if top is .Some(i) { .Some(inspected(scene, spots, all, i)) } else { .None }
+}
+
+fn holds(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+/// The part with a name around the one that is `it`.
+pub fn part_around(s: App, scene: ui.Scene<Msg>, it: Inspected) -> Option<Inspected> {
+    let decl = scene.slab.v.decl
+    let (spots, all) = named_parts(s, decl)
+    for i in 0..all.len() {
+        if it.added != "" { if decl.id[i] == holder_id(it.name) { return .Some(inspected(scene, spots, all, i)) } else { continue } }
+        if decl.id[i] == it.id { return if part_over(decl, all, i) is .Some(up) { .Some(inspected(scene, spots, all, up)) } else { .None } }
+    }
+    .None
+}
+
+/// Where addition `key` of the part `name` is, in its part's line, over it, behind what is in it, or being dragged.
+pub fn addition_rect(scene: ui.Scene<Msg>, name: str, key: str) -> Option<ui.Rect> {
+    let floats = ui.key("root").child("floats")
+    for id in [floats.child("carried").child(key), floats.child(name).child(key), holder_id(name).child("under").child(key), holder_id(name).child(key)] { if scene.rect_of(id) is .Some(r) { return .Some(r) } }
     .None
 }
 
@@ -869,6 +1012,13 @@ fn part_over(decl: ui.engine.Decl, all: Vec<Dressed>, i: u64) -> Option<u64> {
 
 fn inspected(scene: ui.Scene<Msg>, spots: Vec<SkinSpot>, all: Vec<Dressed>, i: u64) -> Inspected {
     let decl = scene.slab.v.decl
+    let (at, words, letters) = (scene.slab.laid.target[i], decl.text_len[i] > 0, decl.font[i].effective_pt())
+    if all[i].added != .No {
+        let name = HOLDERS[all[i].holder.to_u64()].clone()
+        return Inspected { id: decl.id[i], at, words, bare: true, letters, name: name.clone(), holder: name, added: all[i].added.key() }
+    }
     let within = if part_over(decl, all, i) is .Some(up) { spots[all[up].spot ?? 0].own.clone() } else { "" }
-    Inspected { id: decl.id[i], words: decl.text_len[i] > 0, bare: decl.kind[i] is .Text, letters: decl.font[i].effective_pt(), at: scene.slab.laid.target[i], name: spots[all[i].spot ?? 0].own.clone(), within }
+    let (holder, up) = (".window", Option<u64>.Some(i))
+    while up is .Some(n) { let own = spots[all[n].spot ?? 0].own.clone(); if holds_more(own) { holder = own; break }; up = part_over(decl, all, n) }
+    Inspected { id: decl.id[i], words, bare: decl.kind[i] is .Text, letters, at, name: spots[all[i].spot ?? 0].own.clone(), within, holder }
 }

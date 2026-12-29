@@ -139,6 +139,7 @@ const TRUST_NS: u64 = 8_000_000_000
 
 /// Wears what was worn last, before the first picture, unless that seems to have ended the window or it was opened without.
 fn open_theme(mut l: Live, words: Vec<str>, bare: bool) needs { std.sys.Fs, ui.WindowHost } {
+    for word in words { if word.starts_with("maker:") { let spaced = std.text.replace(word["maker:".len()..].clone(), "%20", " "); l.s.themes.maker = std.text.replace(spaced, "%25", "%").clone() } }
     for word in words { if word.starts_with("theme:") { l.s.themes.chosen = word["theme:".len()..].clone() } }
     l.s.themes.own = !words.contains("unchanged")
     l.s.themes.off = words.contains("unthemed")
@@ -173,6 +174,9 @@ fn read_worn(mut l: Live) needs { std.sys.Fs } {
         l.s.themes.mine = mine
     }
     l.s.themes.css = css
+    // Two additions with one number would become one.
+    let apart = sanguine.own_apart(l.s.themes.mine, l.s.themes.css)
+    if apart != l.s.themes.mine { l.s.themes.mine = apart; l.s.themes.writes = true }
     l.s.themes.turn += 1
 }
 
@@ -190,9 +194,7 @@ fn tend_theme(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>) -
     if listed { l.s.themes.list = sanguine.theme_files.list(l.themes, l.s.dark) }
     l.s.keep_skin()
     if l.trusts_at != 0 && ui.WindowHost.now_ns() > l.trusts_at { trust_theme(mut l) }
-    let floats = false
     if l.s.skin is .Some(k) {
-        floats = k.floats()
         for i in 0..k.fonts.len() {
             let f = k.fonts[i]
             let path = std.path.join(sanguine.theme_files.folder_of(l.themes, if f.own { "" } else { l.s.themes.chosen }), f.file)
@@ -208,19 +210,8 @@ fn tend_theme(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>) -
             let _ = covers.try_send(sanguine.bridge.CoverJob { key: "${sanguine.bridge.THEME_JOB}$name", path })
         }
     }
-    let moved = if floats { find_spots(mut l) } else { let had = l.s.part_spots.len() > 0; if had { l.s.part_spots = Map.new() }; had }
     if l.asked.len() > 0 { forget_theme_pictures(mut l, false) }
-    listed || moved || t != l.s.themes.turn
-}
-
-/// Notes where the parts are that something can lie free over. Answers whether one has moved.
-fn find_spots(mut l: Live) -> bool {
-    let now: Map<str, ui.Rect> = Map.new()
-    let _ = l.r.read_window(ui.app.MAIN) { slot => for name in sanguine.HOLDERS { if slot.session.scene.rect_of(sanguine.holder_id(name)) is .Some(r) { now.insert(name.clone(), r) } } }
-    let same = now.len() == l.s.part_spots.len()
-    for name in sanguine.HOLDERS { if now.lookup(name) != l.s.part_spots.lookup(name) { same = false } }
-    if !same { l.s.part_spots = move now }
-    !same
+    listed || t != l.s.themes.turn
 }
 
 /// Lets go of the pictures that nothing asks for any more, or of `all`.
@@ -254,23 +245,8 @@ fn take_theme_picture(mut l: Live, name: str, read: Option<sanguine.theme_files.
 /// Finds the part under the pointer for the inspector, and keeps its boxes on the parts they are around.
 fn point_parts(mut l: Live) {
     if !l.s.inspector.open { return }
-    let (at, picked) = (l.s.inspector.at, l.s.inspector.picked.clone())
-    let outward = std.mem.replace(mut l.s.inspector.outward, false)
-    let found: Option<sanguine.Inspected> = .None
-    let _ = l.r.read_window(ui.app.MAIN) { slot =>
-        if at is .Some((x, y)) { found = sanguine.part_at(slot.session.scene, x, y) }
-        if picked is .Some(it) {
-            if outward { let up = sanguine.part_around(slot.session.scene, it); if up is .Some(_) { picked = up } } else if slot.session.scene.rect_of(it.id) is .Some(r) { picked = .Some(sanguine.Inspected { at: r, ..it }) }
-        }
-    }
-    let changed = picked != l.s.inspector.picked
-    if changed { l.s.inspector.picked = picked; if outward { l.s.inspector.mixing = ""; l.s.inspector.scroll = 0.0 } }
-    if at is .Some(_) {
-        if std.mem.replace(mut l.s.inspector.pressed, false) && !(found is .None) {
-            l.s.inspector = sanguine.Inspector { open: true, picked: found.clone() }
-            changed = true
-        } else if found != l.s.inspector.over { l.s.inspector.over = found; changed = true }
-    }
+    let changed = false
+    let _ = l.r.read_window(ui.app.MAIN) { slot => changed = l.s.follow_parts(slot.session.scene) }
     if changed { l.r.invalidate(ui.app.MAIN); l.r.wake_now() }
 }
 
@@ -465,6 +441,7 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .Blocked { list, here, failed } => l.s.set_blocked(list, here, failed)
         .BlockOver { id, on, done, offline } => l.s.block_over(id, on, done, offline)
         .Notice { why, fix, of } => l.s.went_wrong(why, fix, of)
+        .Picked { name, wide, high } => l.s.take_picked(name, wide.to_f32(), high.to_f32())
         .Theme { news, id, name, why } => l.s.hear_theme(news, id, name, why)
         .ThemeFrames { name, read } => take_theme_picture(mut l, name, read)
         .Photos(of) => l.s.library.photos = move of
@@ -695,7 +672,10 @@ fn follow_pointer(mut l: Live) needs { ui.WindowHost } {
         if under != l.under || down != l.down || l.s.tip is .Some(_) { place = slot.session.scene.rect_of(under); said.push(slot.session.scene.described(under)) }
         searching = slot.session.scene.focused() == search_id()
         grew = l.s.settings && l.s.measure_settings(slot.session.scene)
-        shape = .Some(cursor(slot.session.scene))
+        shape = .Some(l.s.grip_shape() ?? cursor(slot.session.scene))
+        let keys = slot.session.scene.focused()
+        let arrows = keys.is_none() || keys == sanguine.inspector_ground()
+        if arrows != l.s.inspector.arrows { l.s.inspector.arrows = arrows; if l.s.inspector.open { grew = true } }
         let (x, y) = slot.session.scene.pointer_at()
         if l.s.notes.open {
             l.s.measure_notes(slot.session.scene)
@@ -732,7 +712,7 @@ fn cursor(scene: ui.Scene<Msg>) -> ui.PointerCursor {
 }
 
 /// How the window is to look the next time it opens.
-fn choices(s: App) -> str { "${if s.dark { "dark" } else { "light" }}${if s.side_shut { " shut" } else { "" }}${if s.theme == .System { " system" } else { "" }}${if s.close_hides { " hides" } else { "" }}${if s.compact { " compact" } else { "" }}${match s.width { .Compact => " tight", .Loose => "", .Full => " full" }}${if s.zoom == 100 { "" } else { " zoom${s.zoom}" }}${if s.themes.chosen == "" { "" } else { " theme:${s.themes.chosen}" }}${if s.themes.own { "" } else { " unchanged" }}${if s.themes.off && !s.themes.once { " unthemed" } else { "" }} side:${std.f32.round(s.side_wide).to_i64()}" }
+fn choices(s: App) -> str { "${if s.dark { "dark" } else { "light" }}${if s.side_shut { " shut" } else { "" }}${if s.theme == .System { " system" } else { "" }}${if s.close_hides { " hides" } else { "" }}${if s.compact { " compact" } else { "" }}${match s.width { .Compact => " tight", .Loose => "", .Full => " full" }}${if s.zoom == 100 { "" } else { " zoom${s.zoom}" }}${if s.themes.chosen == "" { "" } else { " theme:${s.themes.chosen}" }}${if s.themes.own { "" } else { " unchanged" }}${if s.themes.maker == "" { "" } else { " maker:${std.text.replace(std.text.replace(s.themes.maker, "%", "%25"), " ", "%20")}" }}${if s.themes.off && !s.themes.once { " unthemed" } else { "" }} side:${std.f32.round(s.side_wide).to_i64()}" }
 
 /// How many parts the window's scene has room for when it opens. Home at the opening size needs more
 /// than the toolkit's 256, and growing to 512 leaves a megabyte more written than starting there.

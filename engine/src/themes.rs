@@ -170,8 +170,8 @@ pub fn remove(id: &str) {
     }
 }
 
-/// Has the person say where, and saves theme `id` there as one file, or with `own` their changes over it.
-pub async fn export(id: &str, own: bool) {
+/// Has the person say where, and saves theme `id` there as one file, or with `own` their changes over it, by `maker`.
+pub async fn export(id: &str, own: bool, maker: &str) {
     let parts = match gather(id, own) {
         Ok(parts) => parts,
         Err(fault) => {
@@ -186,7 +186,7 @@ pub async fn export(id: &str, own: bool) {
         Ok(None) => return,
         Err(e) => return no_dialog(&e),
     };
-    let done = save(parts, &to, own);
+    let done = save(parts, &to, own.then_some(maker));
     if let Err(e) = &done {
         log::error!("saving a theme: {e}");
     }
@@ -194,12 +194,19 @@ pub async fn export(id: &str, own: bool) {
     tell(Tell::Theme { news, id: String::new(), name: String::new(), why });
 }
 
-/// Writes `parts` to the file `to`. A look of one's own is called after that.
-fn save(mut parts: Vec<Part>, to: &Path, own: bool) -> std::io::Result<()> {
-    if own {
-        let stem = to.file_stem().map(|s| s.to_string_lossy().replace("*/", "")).unwrap_or_default();
+/// `text` as it can stand in a comment of CSS: on one line, and without what would end that.
+fn in_comment(text: &str) -> String {
+    let plain: String = text.chars().filter(|c| !c.is_control()).take(60).collect();
+    plain.replace("*/", "").trim().to_string()
+}
+
+/// Writes `parts` to the file `to`. A look of one's own is called after that, and says who made it when they gave a name.
+fn save(mut parts: Vec<Part>, to: &Path, maker: Option<&str>) -> std::io::Result<()> {
+    if let Some(maker) = maker {
+        let stem = to.file_stem().map(|s| in_comment(&s.to_string_lossy())).unwrap_or_default();
+        let by = Some(in_comment(maker)).filter(|m| !m.is_empty()).map(|m| format!("\n   @author {m}")).unwrap_or_default();
         if let Some(css) = parts.iter_mut().find(|p| p.name == CSS) {
-            let mut all = format!("/* @name {stem} */\n").into_bytes();
+            let mut all = format!("/* @name {stem}{by} */\n").into_bytes();
             all.append(&mut css.bytes);
             css.bytes = all;
         }
@@ -248,12 +255,13 @@ pub async fn picture() {
         Err(e) => return no_dialog(&e),
     };
     match keep_picture(&file) {
-        Ok(name) => tell(Tell::Theme { news: ThemeNews::Picture, id: String::new(), name, why: "" }),
+        Ok((name, (wide, high))) => tell(Tell::Picked { name, wide, high }),
         Err(fault) => tell(Tell::Theme { news: ThemeNews::Unused, id: String::new(), name: String::new(), why: fault.word() }),
     }
 }
 
-fn keep_picture(file: &Path) -> Result<String, Fault> {
+/// What the picture `file` is called beside their changes, and how large it is.
+fn keep_picture(file: &Path) -> Result<(String, (u32, u32)), Fault> {
     let own = folder("").ok_or(Fault::Disk)?;
     if std::fs::metadata(file).map_err(|_| Fault::Disk)?.len() > pack::MOST_PACKED as u64 {
         return Err(Fault::TooLarge);
@@ -267,9 +275,9 @@ fn keep_picture(file: &Path) -> Result<String, Fault> {
         .map(|n| if n == 1 { format!("{stem}.{end}") } else { format!("{stem}-{n}.{end}") })
         .find(|name| std::fs::read(own.join(name)).map_or(true, |there| there == bytes))
         .ok_or(Fault::TooMany)?;
-    pack::fits(&name, &bytes)?;
+    let size = pack::fits(&name, &bytes)?;
     std::fs::create_dir_all(&own).and_then(|()| std::fs::write(own.join(&name), &bytes)).map_err(|_| Fault::Disk)?;
-    Ok(name)
+    Ok((name, size))
 }
 
 /// Shows the files of theme `id`, or opens the person's own CSS in the program they write text with.
@@ -406,9 +414,11 @@ mod tests {
         std::fs::write(own.join("a.gif"), &other).unwrap();
         std::fs::write(own.join(CSS), ".b{background:url(a.gif)}").unwrap();
         let file = root.join("Night out.sanguine-theme");
-        save(gather("dusk", true).unwrap(), &file, true).unwrap();
+        save(gather("dusk", true).unwrap(), &file, Some("Ann */ B\n@name x")).unwrap();
         let (id, name, parts) = read(&file).unwrap();
         assert_eq!((id.as_str(), name.as_str()), ("night-out", "Night out"));
+        // Whatever a name has in it, it stays in the comment.
+        assert!(css_of(&parts).starts_with("/* @name Night out\n   @author Ann  B@name x */\n"));
         assert!(css_of(&parts).contains(".b{background:url(own-a.gif)}"));
         assert_eq!(parts.iter().find(|p| p.name == "own-a.gif").unwrap().bytes, other);
         assert_eq!(parts.iter().find(|p| p.name == "a.gif").unwrap().bytes, GIF);
@@ -424,10 +434,10 @@ mod tests {
         let root = fresh();
         let file = root.join("My Cat.GIF");
         std::fs::write(&file, GIF).unwrap();
-        assert_eq!(keep_picture(&file), Ok("my-cat.gif".into()));
-        assert_eq!(keep_picture(&file), Ok("my-cat.gif".into()));
+        assert_eq!(keep_picture(&file).unwrap().0, "my-cat.gif");
+        assert_eq!(keep_picture(&file).unwrap().0, "my-cat.gif");
         std::fs::write(&file, [GIF, b" "].concat()).unwrap();
-        assert_eq!(keep_picture(&file), Ok("my-cat-2.gif".into()));
+        assert_eq!(keep_picture(&file).unwrap().0, "my-cat-2.gif");
         std::fs::write(&file, b"not a picture").unwrap();
         assert_eq!(keep_picture(&file), Err(Fault::Picture));
         // Larger than it may be unpacked, by what its first bytes say.

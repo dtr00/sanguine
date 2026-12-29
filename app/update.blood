@@ -438,6 +438,7 @@ fn App.dialog_focus(s: App) -> Option<ui.Id> {
     if s.clearing { return .Some(keep_cache_id()) }
     if s.themes.over is .Some(_) { return .Some(keep_theme_id("over_theme")) }
     if s.themes.leaving is .Some(_) { return .Some(keep_theme_id("remove_theme")) }
+    if s.themes.signing is .Some(_) { return .Some(signer_id()) }
     if s.settings { .Some(s.settings_focus()) } else { .None }
 }
 
@@ -663,8 +664,17 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ReplaceTheme => { if s.themes.over is .Some(_) { s.themes.over = .None; s.ask(.ReplaceTheme); cmds.after(std.time.millis(0), .DialogDrawn) } }
         .AskRemoveTheme(id) => { s.themes.leaving = .Some((id.clone(), s.theme_name(id))); cmds.after(std.time.millis(0), .DialogDrawn) }
         .RemoveTheme => { if std.mem.replace(mut s.themes.leaving, .None) is .Some((id, _)) { s.ask(.RemoveTheme(id)); cmds.after(std.time.millis(0), .DialogDrawn) } }
-        .ExportTheme(id) => s.ask(.ExportTheme { id, own: false })
-        .ExportLook => s.ask(.ExportTheme { id: s.themes.chosen.clone(), own: s.themes.own })
+        .ExportTheme(id) => s.ask(.ExportTheme { id, own: false, maker: "" })
+        // One without changes stays by whoever made it.
+        .ExportLook => { if s.themes.own && s.themes.mine.trim() != "" { s.themes.signing = .Some(s.themes.maker.clone()); cmds.after(std.time.millis(0), .DialogDrawn) } else { s.ask(.ExportTheme { id: s.themes.chosen.clone(), own: false, maker: "" }) } }
+        .TypeMaker(text) => { if s.themes.signing is .Some(_) { s.themes.signing = .Some(maker_text(text)) } }
+        .SaveLook => {
+            if std.mem.replace(mut s.themes.signing, .None) is .Some(name) {
+                s.themes.maker = name.trim()
+                s.ask(.ExportTheme { id: s.themes.chosen.clone(), own: true, maker: name.trim() })
+                cmds.after(std.time.millis(0), .DialogDrawn)
+            }
+        }
         .ShowTheme(id) => s.ask(.ShowTheme(id))
         .MoreThemes => s.ask(.MoreThemes)
         .Customize => {
@@ -674,8 +684,21 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.inspector = Inspector { open: true }
         }
         .EndCustomize => { s.inspector = Inspector {}; s.themes.step = "" }
-        .PointPart { x, y } => { s.inspector.at = .Some((x, y)); s.inspector.pressed = false }
-        .PressPart { x, y } => { s.inspector.at = .Some((x, y)); s.inspector.pressed = true }
+        .PointPart { x, y, free } => { s.inspector.at = .Some((x, y)); s.carry_to(x, y, free) }
+        .PressPart { x, y } => { s.inspector.at = .Some((x, y)); s.inspector.pressed = .Some((x, y)); s.inspector.released = false }
+        .LetGo => { s.inspector.released = true; s.set_down() }
+        .LetSlip => { s.inspector.released = true; s.inspector.carried = .None }
+        .PickAdded(key) => { if s.inspector.picked is .Some(it) { s.inspector = Inspector { open: true, picked: .Some(Inspected { at: it.at, name: it.name.clone(), holder: it.name.clone(), bare: true, added: key }) } } }
+        .Nudge { dx, dy } => { s.nudge(dx, dy); s.soon_rests(mut cmds) }
+        .TypeMeasure { what, text } => { s.type_measure(what, text); s.soon_rests(mut cmds) }
+        .StepMeasure { what, by } => { let (n, side) = s.measured(what); s.inspector.number = .None; s.measure(what, side, n + by, "step $side"); s.soon_rests(mut cmds) }
+        .SlideMeasure { what, to } => { let (_, side) = s.measured(what); s.inspector.number = .None; s.measure(what, side, to, "slide $side") }
+        .PutUnder(on) => s.set_under(on)
+        .PutInLine => s.put_in_line()
+        .TypeAdded(text) => { s.type_added(text); s.soon_rests(mut cmds) }
+        .StyleRests(turn) => { if s.themes.turn == turn && !s.held { s.themes.step = "" } }
+        .KeyStyle { property, to, unit } => { s.slide_style(property, to, unit); s.soon_rests(mut cmds) }
+        .KeyMix { part, to } => { let name = "mix ${s.inspector.mixing}"; s.mix(part, to, name); s.soon_rests(mut cmds) }
         .LeavePart => { s.inspector.at = .None; s.inspector.over = .None }
         .DropPart => { s.inspector = Inspector { open: true } }
         .StyleHover(on) => { s.inspector.hovering = on; if s.inspector.mixing != "" { s.open_mixer(s.inspector.mixing.clone()) } }
@@ -692,7 +715,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if sanguine.css.color(text.trim()) is .Some(_) { s.set_style(property, .Some(text.trim()), "type $property"); s.open_mixer(property); s.inspector.shade = text }
         }
         .Style { property, value } => s.set_style(property, .Some(value), "")
-        .SlideStyle { property, to, unit } => { let name = "slide $property"; s.set_style(property, .Some("${std.f32.round(to).to_u64()}$unit"), name) }
+        .SlideStyle { property, to, unit } => s.slide_style(property, to, unit)
         .StyleDone => s.themes.step = ""
         .Unstyle(property) => { s.set_style(property, .None, ""); if s.inspector.mixing == property { s.open_mixer(property) } }
         .TypeCss(text) => s.inspector.typed = text
@@ -700,7 +723,10 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ResetPart => {
             if s.inspector.picked is .Some(it) {
                 let css = s.themes.mine.clone()
-                for end in ["", ":hover", "::before", "::after"] { css = sanguine.css.without_rule(css, "${it.name}$end") }
+                if it.added == "" {
+                    for end in ["", ":hover", "::before", "::after"] { css = sanguine.css.without_rule(css, "${it.name}$end") }
+                    for r in sanguine.css.read(css).rules { if r.selector.starts_with("${it.name} .added-") { css = sanguine.css.without_rule(css, r.selector) } }
+                } else { css = sanguine.css.without_rule(css, added_rule(it.name, it.added)) }
                 s.change_own(css, "")
                 s.inspector.mixing = ""
             }
@@ -711,10 +737,10 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .TypeWords(text) => s.inspector.adding = .Some(text)
         .PutEmoji(emoji) => s.inspector.adding = .Some("${s.inspector.adding ?? ""}$emoji")
         .AddWords => {
-            if s.inspector.adding is .Some(words) && words.trim() != "" { s.add_to_part([("content", quoted_css(words.trim())), ("font-size", "24px")]) }
+            if s.inspector.adding is .Some(words) && words.trim() != "" { s.add_to_part([("content", quoted_css(words.trim())), ("font-size", px(ADDED_LETTERS))]) }
             s.inspector.adding = .None
         }
-        .DropAdded(end) => { if s.inspector.picked is .Some(it) { s.change_own(sanguine.css.without_rule(s.themes.mine, "${it.name}$end"), "") } }
+        .DropAdded { name, key } => s.drop_added(name, key)
         .StepOwn(on) => s.step_own(on)
         .PickAround => s.inspector.outward = true
         .CheckUpdates => { if s.update_check != .Looking && !(s.update.step is .Downloading | .Restarting) { s.checked(.Looking); s.ask(.CheckUpdates) } }
@@ -749,6 +775,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else if s.asks_theme() {
                 s.themes.over = .None
                 s.themes.leaving = .None
+                s.themes.signing = .None
                 cmds.after(std.time.millis(0), .DialogDrawn)
             } else if s.step_out() {
                 return

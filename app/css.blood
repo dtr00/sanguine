@@ -412,6 +412,18 @@ pub fn with_value(text: str, selector: str, when: When, name: str, value: Option
     }
 }
 
+/// `text` with `to` in place of `selector` wherever that has a rule.
+pub fn renamed(text: str, selector: str, to: str) -> str {
+    let (out, rules) = (text.clone(), read(text).rules)
+    for i in 0..rules.len() {
+        let r = rules[rules.len() - 1 - i]
+        if r.selector != selector || r.to <= r.from { continue }
+        let at = r.from + (out[r.from..r.to].find(selector) ?? { continue })
+        out = "${out[0..at]}$to${out[at + selector.len()..]}"
+    }
+    out
+}
+
 /// `text` without the rules for `selector` that nothing is left in, and without an `@media` that has nothing but them.
 fn without_empty(text: str, selector: str, when: When) -> str {
     let sheet = read(text)
