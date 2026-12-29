@@ -275,8 +275,8 @@ fn new_beside(to: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
 /// come to be in one. Words that are only shown stay as they are, and so do notes.
 fn with_file(css: &str, from: &str, to: &str) -> String {
     let mut out = String::with_capacity(css.len());
-    // Where the declaration began that it is in, and how far it is.
-    let (mut line, mut at) = (0, 0);
+    // Where the declaration began that it is in, whether its words are only shown, once its name is read, and how far it is.
+    let (mut line, mut shown, mut at) = (0, None, 0);
     while at < css.len() {
         let rest = &css[at..];
         if let Some(note) = rest.strip_prefix("/*") {
@@ -289,31 +289,57 @@ fn with_file(css: &str, from: &str, to: &str) -> String {
             continue;
         }
         let first = rest.as_bytes()[0];
-        let long = match first {
-            b'"' | b'\'' => quoted_len(rest),
-            _ if rest.len() > 4 && rest.is_char_boundary(4) && rest[..4].eq_ignore_ascii_case("url(") && !rest[4..].trim_start().starts_with(['"', '\'']) => {
-                // A name without quotes can have brackets in it. One with a variable is looked at piece by piece.
-                let inner = bracketed_len(&rest[4..]);
-                if rest[4..4 + inner].contains("var(") { 4 } else { 4 + inner }
-            }
-            b'(' | b')' | b',' | b':' | b';' | b'{' | b'}' => 1,
-            _ => rest.find(['(', ')', ',', ':', ';', '{', '}', '"', '\'']).unwrap_or(rest.len()).min(rest.find("/*").unwrap_or(rest.len())),
-        };
+        let long = piece_len(rest);
         let piece = &rest[..long];
-        let shown = css[line..at].split_once(':').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("content"));
-        let inner = piece.get(4..).filter(|_| piece[..4.min(piece.len())].eq_ignore_ascii_case("url(")).unwrap_or(piece);
+        let (start, inner) = piece.split_at_checked(4).filter(|(start, _)| start.eq_ignore_ascii_case("url(")).unwrap_or(("", piece));
+        // Notes can stand in a url( ) without quotes.
+        let inner = if start.is_empty() { inner.to_owned() } else { without_notes(inner) };
         let name = inner.trim_matches(|c: char| "\"'".contains(c) || c.is_ascii_whitespace());
-        if !shown && name.strip_prefix("./").unwrap_or(name) == from {
-            out.push_str(&piece.replacen(from, to, 1));
+        if shown != Some(true) && name.strip_prefix("./").unwrap_or(name) == from {
+            out.push_str(start);
+            out.push_str(&inner.replacen(from, to, 1));
         } else {
             out.push_str(piece);
         }
+        if first == b':' && shown.is_none() {
+            shown = Some(css[line..at].trim().eq_ignore_ascii_case("content"));
+        }
         at += long;
         if matches!(first, b';' | b'{' | b'}') {
-            line = at;
+            (line, shown) = (at, None);
         }
     }
     out
+}
+
+/// How long the first piece of `text` is: words in quotes, a url( ) up to its bracket, one mark, or what is before the next of these.
+fn piece_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let url_at = |i: usize| bytes[i..].get(..4).is_some_and(|b| b.eq_ignore_ascii_case(b"url("));
+    match bytes[0] {
+        b'"' | b'\'' => quoted_len(text),
+        b'(' | b')' | b',' | b':' | b';' | b'{' | b'}' => 1,
+        _ if url_at(0) => {
+            // A name without quotes can have brackets in it. One in quotes or with a variable is looked at piece by piece.
+            let inner = &text[4..4 + bracketed_len(&text[4..])];
+            if inner.contains("var(") || inner.trim_start().starts_with(['"', '\'']) { 4 } else { 4 + inner.len() }
+        }
+        _ => {
+            let ends = |i: &usize| b"(),:;{}\"'".contains(&bytes[*i]) || bytes[*i..].starts_with(b"/*");
+            let long = (0..bytes.len()).find(ends).unwrap_or(bytes.len());
+            if long > 3 && url_at(long - 3) { long - 3 } else { long }
+        }
+    }
+}
+
+/// `text` with none of its notes.
+fn without_notes(text: &str) -> String {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some((before, note)) = rest.split_once("/*") {
+        out.push_str(before);
+        rest = note.split_once("*/").map_or("", |(_, after)| after);
+    }
+    out + rest
 }
 
 /// How long the words in quotes are that `text` starts with, with both quotes. A line ends them, too.
@@ -331,16 +357,16 @@ fn quoted_len(text: &str) -> usize {
     text.len()
 }
 
-/// How far it is in `text` to the bracket that closes the one before it.
+/// How far it is in `text` to the bracket that closes the one before it. No file name is as long as where it gives up.
 fn bracketed_len(text: &str) -> usize {
     let mut open = 1;
-    for (i, b) in text.bytes().enumerate() {
+    for (i, b) in text.bytes().enumerate().take(2000) {
         open += i32::from(b == b'(') - i32::from(b == b')');
         if open == 0 {
             return i;
         }
     }
-    text.len()
+    0
 }
 
 /// What is in theme `id`, or in none for "", and with `own` the person's changes after it.
@@ -573,6 +599,7 @@ mod tests {
             (".g{background:url(var(--none,a.gif))}", ".g{background:url(var(--none,z.gif))}"),
             (".h{--i:var(--none, \"a.gif\")}", ".h{--i:var(--none, \"z.gif\")}"),
             (".e{ /* a.gif: */ background: URL('a.gif') }", ".e{ /* a.gif: */ background: URL('z.gif') }"),
+            (".f{background: red url(/* note */ a.gif)}", ".f{background: red url( z.gif)}"),
         ] {
             assert_eq!(with_file(css, "a.gif", "z.gif"), then);
         }
@@ -583,13 +610,22 @@ mod tests {
             ".f{background:url(\"b a.gif\")}",
             ".f{background:url(b a.gif)}",
             ".f{background:url(b (a.gif))}",
+            ".f{background: url(b (a.gif))}",
+            ".f{background: url(/* a.gif */ b.gif)}",
             "/* a.gif",
             "\"a.gif x",
             "",
         ] {
             assert_eq!(with_file(same, "a.gif", "z.gif"), same);
         }
+        for hostile in ["url(", "url(var(", "a b\n", "url(/* var( */ ", "\"", ":a ", "/* */ "] {
+            let css = hostile.repeat(256 * 1024 / hostile.len());
+            let begun = std::time::Instant::now();
+            with_file(&css, "a.gif", "z.gif");
+            assert!(begun.elapsed().as_secs() < 5, "{hostile:?} takes too long");
+        }
         assert_eq!(with_file(".é{background:url(a (1).gif)}", "a (1).gif", "z.gif"), ".é{background:url(z.gif)}");
+        assert_eq!(with_file(".é{background: é url(a (1).gif)}", "a (1).gif", "z.gif"), ".é{background: é url(z.gif)}");
     }
 
     #[test]
