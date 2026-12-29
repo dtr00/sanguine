@@ -399,7 +399,7 @@ mod tests {
     #[test]
     fn a_look_goes_out_and_comes_in_again() {
         let root = fresh();
-        put("dusk", &[part(CSS, b"/* @name Dusk */ .a{}"), part("a.gif", GIF)]).unwrap();
+        put("dusk", &[part(CSS, b"/* @name Dusk */ .a{background:url(a.gif)}"), part("a.gif", GIF), part("shown.gif", GIF)]).unwrap();
         let own = root.join(OWN);
         std::fs::create_dir_all(&own).unwrap();
         let other = [GIF, b" "].concat();
@@ -412,6 +412,8 @@ mod tests {
         assert!(css_of(&parts).contains(".b{background:url(own-a.gif)}"));
         assert_eq!(parts.iter().find(|p| p.name == "own-a.gif").unwrap().bytes, other);
         assert_eq!(parts.iter().find(|p| p.name == "a.gif").unwrap().bytes, GIF);
+        // Nothing in it asks for this one.
+        assert!(parts.iter().all(|p| p.name != "shown.gif"));
         // The theme alone is as it came.
         assert_eq!(gather("dusk", false).unwrap(), pack::from_folder(&root.join("dusk")).unwrap());
         std::fs::remove_dir_all(root).unwrap();

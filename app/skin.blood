@@ -247,7 +247,7 @@ fn worked_out(had: sanguine.theme.Colors, set: Set<str>, back: ui.Color, ink: ui
         c.card = ui.Color.mix_srgb(back, ink, if dark { 0.02 } else { 0.0 })
         c.sidebar = if dark { ui.Color.mix_srgb(back, ui.Color.from_rgb(0, 1.0), 0.4) } else { ui.Color.mix_srgb(back, ink, 0.03) }
         c.muted = ui.Color.mix_srgb(back, ink, 0.09)
-        c.muted_foreground = ui.Color.mix_srgb(back, ink, if dark { 0.62 } else { 0.6 })
+        c.muted_foreground = ui.Color.mix_srgb(back, ink, if dark { 0.62 } else { 0.65 })
         c.sung = ui.Color.mix_srgb(back, ink, 0.4)
         c.disabled = ui.Color.mix_srgb(back, ink, 0.29)
         c.band = ui.Color.mix_srgb(back, ink, 0.035)

@@ -242,9 +242,11 @@ pub fn open(name: &str, bytes: &[u8]) -> Result<Vec<Part>, Fault> {
     unpack(bytes)
 }
 
-/// The files of a theme that is a folder here, checked in the same way.
+/// The files of a theme that is a folder here, checked in the same way. Only what its CSS names is a part of it: a picture that
+/// isn’t used any more, or one that shows the theme, is not.
 pub fn from_folder(folder: &std::path::Path) -> Result<Vec<Part>, Fault> {
     let mut taken = Taken::default();
+    let css = std::fs::read_to_string(folder.join(CSS)).map_err(|_| Fault::NoCss)?;
     let mut found: Vec<_> = std::fs::read_dir(folder).map_err(|_| Fault::Disk)?.flatten().take(MOST_ENTRIES).collect();
     found.sort_by_key(|e| e.file_name());
     for entry in found {
@@ -255,7 +257,7 @@ pub fn from_folder(folder: &std::path::Path) -> Result<Vec<Part>, Fault> {
             continue;
         }
         let Ok(kind) = kind_of(&name) else { continue };
-        if kind == Kind::Aside {
+        if kind == Kind::Aside || (kind != Kind::Css && !css.contains(&name)) {
             continue;
         }
         if about.len() > MOST_PICTURE as u64 {

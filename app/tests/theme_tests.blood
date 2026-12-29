@@ -217,3 +217,47 @@ test "the library can be on the right and the player bar at the top" {
     let (side, page, player) = (w.rect_of(holder_id(".sidebar")), w.rect_of(holder_id(".page")), w.rect_of(holder_id(".player-bar")))
     assert side is .Some(a) && page is .Some(b) && player is .Some(c) && a.x >= b.x + b.w && c.y < b.y && a.x + a.w <= OPEN_W && b.y + b.h <= OPEN_H
 }
+
+/// What stands between backticks in `text`.
+priv fn ticked(text: str) -> Vec<str> { let all = text.split("`"); [all[i].clone() for i in 0..all.len() if i % 2 == 1] }
+
+test "the documentation has every part, variable and property, and nothing that isn't there" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("themes/README.md") ?? ""
+        let words = ticked(text)
+        let names: Vec<str> = []
+        let _ = spots_of(mut names)
+        let lost = ""
+        for name in names { if !words.contains(".$name") { lost = "$lost .$name" } }
+        for name in COLOR_NAMES { if !words.contains("--$name") { lost = "$lost --$name" } }
+        for name in HOLDERS { if !words.contains(name) { lost = "$lost $name" } }
+        assert lost == ""
+        // Every part it names is one, and every property it names is taken.
+        let extra = ""
+        let part = text.split("\n## Parts\n")[1].split("\n## ")[0].clone()
+        for word in ticked(part) { if !names.contains(word[1..].clone()) { extra = "$extra $word" } }
+        let table = text.split("\n## Properties\n")[1].split("\nLengths are")[0].clone()
+        for line in table.split("\n") {
+            if !line.starts_with("| `") { continue }
+            for name in ticked(line.split(" | ")[0].clone()) { if changes_of(name, "?", .Rest) is .Err(why) && why.contains("isn’t something") { extra = "$extra $name" } }
+        }
+        assert extra == ""
+        // And its example works as it is.
+        let example = text.split("```css\n")[1].split("```")[0]
+        assert Skin.from_sheet(sanguine.css.read(example), true).problems.len() == 0
+    }
+}
+
+test "the examples have no line that isn't used" {
+    provide { std.sys.Host } {
+        for id in ["arcade", "dusk", "newsprint"] {
+            let css = std.sys.Fs.read_text("themes/$id/theme.css") ?? ""
+            for dark in [true, false] {
+                let k = Skin.from_sheet(sanguine.css.read(css), dark)
+                assert css != "" && k.problems == []
+                // Their words can be read on their page.
+                assert apart(k.colors.foreground, k.colors.background) >= 7.0 && apart(k.colors.muted_foreground, k.colors.background) >= 4.5
+            }
+        }
+    }
+}
