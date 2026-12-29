@@ -106,7 +106,8 @@ async fn follow_look(bus: &Bus, tell: impl Fn(bool)) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the desktop's animations are off, by what its portal says of its own settings.
+/// Whether the desktop's animations are off, by what its portal says of its own settings: GNOME turns them off, and KDE gives them no
+/// time.
 pub async fn less_motion() -> bool {
     let Ok(bus) = dbus::session().await else { return false };
     let read = async |place: &str, name: &str| {

@@ -68,10 +68,9 @@ pub enum Event {
     Theme { news: str, id: str, name: str, why: str }
     /// A picture was picked and is beside the person's changes, so many pixels large.
     Picked { name: str, wide: u64, high: u64 }
-    /// Something went wrong. `fix` is what to do about it, or "", and `of` the request it went wrong with.
-    /// What became of a theme.
     /// A picture of what is worn, or nothing where it can’t be read.
     ThemeFrames { name: str, read: Option<sanguine.theme_files.Frames> }
+    /// Something went wrong. `fix` is what to do about it, or "", and `of` the request it went wrong with.
     Notice { why: str, fix: str, of: Option<sanguine.player.Ask> }
     /// Whose account it is, the address of their picture, and whether Spotify said it has Premium. The first two may be empty.
     Me { name: str, cover: str, premium: bool }

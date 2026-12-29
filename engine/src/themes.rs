@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
-use crate::protocol::{Tell, ThemeNews};
+use crate::protocol::{Ask, Tell, ThemeNews};
 use crate::{
     lock,
     platform::{self, dialog::Pick},
@@ -51,12 +51,8 @@ fn plain_id(name: &str) -> String {
         }
     }
     let out = out.trim_end_matches('-');
-    // Names Windows keeps for itself, and those without a letter that is known here.
-    if out.is_empty() || matches!(out, "con" | "prn" | "aux" | "nul") || (out.len() == 4 && (out.starts_with("com") || out.starts_with("lpt"))) {
-        format!("theme-{out}").trim_end_matches('-').into()
-    } else {
-        out.into()
-    }
+    // One without a letter that is known here, or that Windows keeps for itself.
+    if out.is_empty() || pack::kept_by_windows(out) { format!("theme-{out}").trim_end_matches('-').into() } else { out.into() }
 }
 
 /// What a theme's CSS says it is called, as `@name` in its first comment.
@@ -74,6 +70,30 @@ fn css_of(parts: &[Part]) -> &str {
 /// A theme that was read and passed, waiting for the person to say whether it may take the place of one they have.
 static WAITING: Mutex<Option<(String, Vec<Part>)>> = Mutex::new(None);
 
+/// Does what the window asks about themes.
+pub fn answer(ask: Ask) {
+    /// What looks for changed files of what is worn now.
+    static WATCHING: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+    let task = match ask {
+        Ask::AddTheme => tokio::spawn(add()),
+        Ask::ReplaceTheme => tokio::spawn(replace()),
+        Ask::RemoveTheme { id } => tokio::spawn(remove(id)),
+        Ask::ExportTheme { id, own, maker } => tokio::spawn(export(id, own, maker)),
+        Ask::ShowTheme { id } => tokio::spawn(show(id)),
+        Ask::MoreThemes => tokio::spawn(more()),
+        Ask::ThemePicture => tokio::spawn(picture()),
+        Ask::WearTheme { id, own } => {
+            if let Some(old) = lock(&WATCHING).replace(tokio::spawn(watch(Worn { id, own }))) {
+                old.abort();
+            }
+            return;
+        }
+        _ => return,
+    };
+    // It goes on by itself.
+    drop(task);
+}
+
 /// Does `work` with files on a thread of its own, as a slow disk must not hold up the music, and one after another, as they share
 /// folders. Nothing when it broke off.
 async fn on_disk<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
@@ -86,7 +106,7 @@ async fn on_disk<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -
 }
 
 /// Has the person pick a file and adds the theme in it.
-pub async fn add() {
+async fn add() {
     match platform::dialog::open(Pick::Theme).await {
         Ok(Some(file)) => {
             on_disk(move || add_file(&file)).await;
@@ -97,7 +117,7 @@ pub async fn add() {
 }
 
 /// Adds the theme that waits in place of the one with its name.
-pub async fn replace() {
+async fn replace() {
     let Some((id, parts)) = lock(&WAITING).take() else { return };
     on_disk(move || say_added(&id, put(&id, &parts))).await;
 }
@@ -173,7 +193,7 @@ fn put(id: &str, parts: &[Part]) -> Result<(), Fault> {
     })
 }
 
-pub async fn remove(id: String) {
+async fn remove(id: String) {
     if !id.is_empty() {
         on_disk(move || remove_folder(&id)).await;
     }
@@ -191,7 +211,7 @@ fn remove_folder(id: &str) {
 }
 
 /// Has the person say where, and saves theme `id` there as one file, or with `own` their changes over it, by `maker`.
-pub async fn export(id: String, own: bool, maker: String) {
+async fn export(id: String, own: bool, maker: String) {
     let Some(gathered) = on_disk(move || gather(&id, own)).await else { return };
     let parts = match gathered {
         Ok(parts) => parts,
@@ -251,14 +271,17 @@ fn new_beside(to: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
-/// `css` with `to` wherever it asks for the file `from`.
+/// `css` with `to` wherever it asks for the file `from`. Words that are only shown stay.
 fn with_file(css: &str, from: &str, to: &str) -> String {
     let mut out = String::with_capacity(css.len());
     let mut rest = css;
     while let Some(at) = rest.find(from) {
         let (before, after) = (&rest[..at], &rest[at + from.len()..]);
-        let asks = before.strip_suffix("./").unwrap_or(before).trim_end_matches(|c: char| "\"'".contains(c) || c.is_ascii_whitespace()).ends_with("url(");
-        let ends = after.starts_with(|c: char| ")\"'".contains(c) || c.is_ascii_whitespace());
+        let head = before.strip_suffix("./").unwrap_or(before).trim_end_matches(|c: char| "\"'".contains(c) || c.is_ascii_whitespace());
+        // In a url( ), or as what a variable stands for, which can come to be in one.
+        let variable = head.strip_suffix(':').map(|h| h.trim_end().rsplit(|c: char| ";{/".contains(c) || c.is_ascii_whitespace()).next().unwrap_or_default());
+        let asks = head.ends_with("url(") || variable.is_some_and(|v| v.starts_with("--"));
+        let ends = after.is_empty() || after.starts_with(|c: char| ")\"';}".contains(c) || c.is_ascii_whitespace());
         out.push_str(before);
         out.push_str(if asks && ends { to } else { from });
         rest = after;
@@ -300,7 +323,7 @@ fn gather(id: &str, own: bool) -> Result<Vec<Part>, Fault> {
 }
 
 /// Has the person pick a picture and puts it beside their own changes. The window hears what it is called there.
-pub async fn picture() {
+async fn picture() {
     let file = match platform::dialog::open(Pick::Picture).await {
         Ok(Some(file)) => file,
         Ok(None) => return,
@@ -333,8 +356,8 @@ fn keep_picture(file: &Path) -> Result<(String, (u32, u32)), Fault> {
 }
 
 /// Shows the files of theme `id`, or opens the person's own CSS in the program they write text with.
-pub async fn show(id: &str) {
-    let Some(at) = folder(id) else { return };
+async fn show(id: String) {
+    let Some(at) = folder(&id) else { return };
     if !id.is_empty() {
         platform::open_in_browser(&at.to_string_lossy()).await;
         return;
@@ -363,7 +386,7 @@ fn start_own(at: &Path, css: &Path) -> std::io::Result<()> {
     std::fs::write(css, start)
 }
 
-pub async fn more() {
+async fn more() {
     platform::open_in_browser(MORE).await;
 }
 
@@ -374,9 +397,9 @@ fn no_dialog(e: &std::io::Error) {
 
 /// What the window looks like: the theme that is chosen, if any, and whether the person's own changes lie over it.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Worn {
-    pub id: String,
-    pub own: bool,
+struct Worn {
+    id: String,
+    own: bool,
 }
 
 /// When each file of what is worn was last written, and how large it is.
@@ -394,7 +417,7 @@ fn stamp(worn: &Worn) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
 }
 
 /// Tells the window whenever a file of what it wears is saved. Without a theme nothing is looked at.
-pub async fn watch(worn: Worn) {
+async fn watch(worn: Worn) {
     if worn.id.is_empty() && !worn.own {
         return;
     }
@@ -485,6 +508,15 @@ mod tests {
         let of = |name: &str| parts.iter().find(|p| p.name == name).unwrap().bytes.clone();
         assert_eq!((of("a.gif"), of("own-a.gif"), of("own-2-a.gif"), of("ba.gif")), (one, two.clone(), three, two));
         assert!(css_of(&parts).ends_with(".c{background:url(\n\t\"./own-2-a.gif\"\n)} .d{background:url( 'ba.gif' )} .e::after{content:\"a.gif\"}"));
+    }
+
+    #[test]
+    fn a_file_gets_its_new_name_wherever_it_is_asked_for() {
+        let css = ":root{--picture: a.gif;--b:\"./a.gif\"}.c{background:url(var(--picture))}.d{background:url(\n a.gif )}.e::after{content:\"a.gif\"}.f{background:url(ba.gif)}";
+        assert_eq!(
+            with_file(css, "a.gif", "z.gif"),
+            ":root{--picture: z.gif;--b:\"./z.gif\"}.c{background:url(var(--picture))}.d{background:url(\n z.gif )}.e::after{content:\"a.gif\"}.f{background:url(ba.gif)}"
+        );
     }
 
     #[test]

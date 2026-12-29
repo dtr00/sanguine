@@ -105,15 +105,18 @@ fn kind_of(name: &str) -> Result<Kind, Fault> {
     }
 }
 
+/// Whether Windows keeps the name `stem`, in small letters, for itself, whatever comes after its dot.
+pub fn kept_by_windows(stem: &str) -> bool {
+    matches!(stem, "con" | "prn" | "aux" | "nul")
+        || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.as_bytes()[3].is_ascii_digit())
+}
+
 /// Whether every system can have a file called `name`, and it is only a name.
 fn plain(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().to_ascii_lowercase();
-    // Windows keeps these for itself, whatever comes after the dot.
-    let kept = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
-        || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.as_bytes()[3].is_ascii_digit());
     !name.is_empty()
         && name.len() <= 64
-        && !kept
+        && !kept_by_windows(&stem)
         && !name.starts_with(['.', ' ', '-'])
         && !name.ends_with(['.', ' '])
         && name.chars().all(|c| c.is_ascii_alphanumeric() || " ._-()".contains(c))

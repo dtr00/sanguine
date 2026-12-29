@@ -6,6 +6,7 @@ mod memory;
 
 use std::path::{Path, PathBuf};
 
+pub use desktop::less_motion;
 pub use memory::give_back as give_memory_back;
 
 /// Sanguine's folder for what must last: the sign-in, the saved library, the player.
@@ -24,11 +25,6 @@ pub fn browser(url: &str) -> tokio::process::Command {
     command.arg(url);
     memory::as_set_by_the_computer(&mut command);
     command
-}
-
-/// GNOME turns its animations off, and KDE gives them no time.
-pub async fn less_motion() -> bool {
-    desktop::less_motion().await
 }
 
 /// The command that opens `file` in the editor for plain text: what opens CSS is often the browser.

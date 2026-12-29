@@ -55,24 +55,22 @@ async fn open_from(what: Pick, from: Option<&Path>) -> io::Result<Option<PathBuf
         // Bytes with a zero after them, as a path needn't be text.
         options.push(("current_folder", Value::Array("y".into(), from.as_os_str().as_bytes().iter().chain(&[0]).map(|b| Value::Byte(*b)).collect())));
     }
-    match dbus::session().await {
-        Ok(bus) => match ask(&bus, "OpenFile", title, options).await {
-            Err(e) => plainer(title, None, ends, from).await.map_err(|_| e),
-            done => done,
-        },
+    match portal("OpenFile", title, options).await {
         Err(e) => plainer(title, None, ends, from).await.map_err(|_| e),
+        done => done,
     }
 }
 
 /// Has the person say where a file goes, which is called `name` unless they say otherwise.
 pub async fn save(title: &str, name: &str, _end: &str) -> io::Result<Option<PathBuf>> {
-    match dbus::session().await {
-        Ok(bus) => match ask(&bus, "SaveFile", title, vec![("current_name", Value::str(name))]).await {
-            Err(e) => plainer(title, Some(name), &[], None).await.map_err(|_| e),
-            done => done,
-        },
+    match portal("SaveFile", title, vec![("current_name", Value::str(name))]).await {
         Err(e) => plainer(title, Some(name), &[], None).await.map_err(|_| e),
+        done => done,
     }
+}
+
+async fn portal(what: &str, title: &str, options: Vec<(&str, Value)>) -> io::Result<Option<PathBuf>> {
+    ask(&dbus::session().await?, what, title, options).await
 }
 
 async fn ask(bus: &Bus, what: &str, title: &str, mut options: Vec<(&str, Value)>) -> io::Result<Option<PathBuf>> {

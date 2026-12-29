@@ -37,7 +37,7 @@ pub struct Pictures {
     /// How often `wanted` was worked out, and when that last was, on the host's clock.
     turn: u64 = 0
     at: u64 = 0
-    /// The room that all of this was last found to fit in, until anything changes.
+    /// The room and the most pictures that all of this was last found to fit in, until anything changes.
     fits: Option<(u64, u64)> = .None
     /// Whether there may be something to get since that was last looked for.
     due: bool = false

@@ -174,12 +174,19 @@ fn part_panel(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected) {
     let own = s.panel_lines(it)
     panel_head(mut v, k, it)
     panel_middle(mut v, s, k) { mut v => panel_body(mut v, s, k, it, own) }
-    v.row("ends", ui.Box { h: .Fixed { pt: PANEL_FOOT - 1.0 }, gap: 4.0, align: .Center, pad: ui.Insets { left: 9.0, top: 0.0, right: 13.0, bottom: 0.0 } }) { mut v =>
-        step_buttons(mut v, s, k)
-        v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+    panel_foot(mut v, s, k) { mut v =>
         let plain = own.len() == 0 && s.added_to(it).len() == 0
         word_button(mut v, "reset", "Reset part", BUTTON, if plain { k.waiting } else { k.outline }, .Styling(.ResetPart))
         if plain { v.describe(ui.DISABLED, "") }
+    }
+}
+
+/// The panel's last line: a step back and forward, `button` that takes away what was done, and Done.
+fn panel_foot(mut v: ui.View<Msg>, s: App, k: Look, button: |mut ui.View<Msg>| -> ()) {
+    v.row("ends", ui.Box { h: .Fixed { pt: PANEL_FOOT - 1.0 }, gap: 4.0, align: .Center, pad: ui.Insets { left: 9.0, top: 0.0, right: 13.0, bottom: 0.0 } }) { mut v =>
+        step_buttons(mut v, s, k)
+        v.spacer("room", .Fill, .Fixed { pt: 1.0 })
+        button(mut v)
         v.spacer("gap", .Fixed { pt: 5.0 }, .Fixed { pt: 1.0 })
         word_button(mut v, "done", "Done", BUTTON, k.primary, .Styling(.EndCustomize))
     }

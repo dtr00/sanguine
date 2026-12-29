@@ -167,7 +167,7 @@ fn trust_theme(mut l: Live) needs { std.sys.Fs } {
 
 /// Takes `css` for the person's own, as it is in their file now.
 fn take_own(mut l: Live, css: str) {
-    if l.s.themes.made > 0 { l.s.themes.before.push(l.s.themes.mine.clone()); l.s.themes.after = [] }
+    if l.s.themes.made > 0 { l.s.keep_step() }
     l.s.themes.saved = css.clone()
     l.s.themes.mine = css.clone()
     l.s.themes.writes = false
@@ -494,7 +494,7 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .Settings { kept, waiting, applying, volume_fixed } => { l.s.kept = .Some(kept); l.s.waiting = waiting; l.s.applying = applying; l.s.volume_fixed = volume_fixed }
         .Plays(list) => l.s.set_plays(move list)
         .Theirs(shelves) => l.s.set_theirs(shelves)
-        .Computer { computer, look } => { l.s.themes.calm = computer.calm; l.s.on_computer(computer, look); if !l.told_worn { l.told_worn = true; l.s.tell_worn() } }
+        .Computer { computer, look } => { l.s.on_computer(computer, look); if !l.told_worn { l.told_worn = true; l.s.tell_worn() } }
         .Update { update } => l.s.take_update(move update)
         .UpdateChecked { how } => l.s.checked(how)
         .Leave => l.leaves = true

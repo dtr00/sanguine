@@ -62,10 +62,9 @@ test "every part with a name is somewhere in the window" {
             for i in 0..there.len() { if there[i] { seen[i] = true } }
         }
     }
-    let lost = std.text.join([PARTS[i].0.clone() for i in 0..PARTS.len() if !seen[i]], "\n")
-    let all = lost.split("\n")
-    for i in 0..all.len() { if all[i] != "" { let _ = dbg(all[i].clone()) } }
-    assert lost == ""
+    let lost = [PARTS[i].0.clone() for i in 0..PARTS.len() if !seen[i]]
+    for path in lost { let _ = dbg(path.clone()) }
+    assert lost.len() == 0
 }
 
 /// The window with the inspector open on the part at `x`, `y`.
@@ -203,7 +202,7 @@ test "a moving picture shows each frame for its time and rests with the window" 
     s.frame.unseen = true
     assert s.theme_moves_in(40) is .None
     s.frame.unseen = false
-    s.themes.calm = true
+    s.computer.calm = true
     assert s.theme_moves_in(40) is .None
 }
 
@@ -392,4 +391,14 @@ test "a color that is typed is one step that ends, and a file that can't be read
 test "moving pictures leave room for covers" {
     assert every_frame(20, 0) == 1 && every_frame(96, 0) == 1 && every_frame(240, 0) == 3 && every_frame(1, 127) == 1 && every_frame(1, 128) == 0
     for n in [1u64, 97, 240] { for used in [0u64, 60, 120] { let each = every_frame(n, used); assert (n + each - 1) / each + used <= MOST_FRAMES } }
+}
+
+test "a mistake in one's own changes isn't blamed on the theme" {
+    let s = real()
+    s.themes.chosen = "dusk"
+    s.themes.css = ":root { --radius: round; }"
+    s.themes.mine = ":root {\n  --primary: no;\n  --font: none;\n}"
+    s.restyled()
+    s.keep_skin()
+    assert [(f.of.clone(), f.line) for f in s.themes.faults if f.of == ""] == [("", 2), ("", 3)] && [f.line for f in s.themes.faults if f.of == "dusk"] == [1]
 }

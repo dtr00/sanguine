@@ -12,6 +12,7 @@ mod ahead;
 mod blocked;
 mod budget;
 mod cache;
+mod computer;
 #[cfg(test)]
 mod counted;
 mod cover;
@@ -492,7 +493,7 @@ async fn serve() {
     #[cfg(feature = "update-rehearsal")]
     tokio::spawn(update::clicked(shared.clone()));
     settings::show(&shared);
-    tokio::spawn(watch_desktop());
+    tokio::spawn(computer::watch());
     tokio::spawn(announce_songs(shared.clone()));
     let (keys, mut pressed) = tokio::sync::mpsc::unbounded_channel();
     // A second engine, run for a test, must not take the media keys from the real one.
@@ -506,7 +507,6 @@ async fn serve() {
         tell(Tell::Sound { needs_key: true, why: "" });
     }
     let mut running = None;
-    let mut worn: Option<tokio::task::JoinHandle<()>> = None;
     match shared.cache.credentials() {
         Some(c) => {
             // Before the home page, which has artists on it.
@@ -630,14 +630,14 @@ async fn serve() {
                     log::error!("opening at login: {e}");
                     tell(Tell::Notice { why: "Couldn’t change the setting", fix: "Try again", of: None });
                 }
-                tell_computer(None);
+                computer::tell_window(None);
             }
             // One on its way while the account is forgotten would leave its history to the next.
             Ask::Played { thing, started } if shared.cache.credentials().is_some() => plays::note(thing, started),
             Ask::Played { .. } => {}
             // The greeting goes by the clock, which may have been moved since.
             Ask::Home => {
-                tell_computer(None);
+                computer::tell_window(None);
                 shared.spawn(home::refresh(shared.clone()));
             }
             Ask::OpenText { path } => {
@@ -652,32 +652,14 @@ async fn serve() {
             Ask::OpenReleases => {
                 tokio::spawn(platform::open_in_browser(update::RELEASES));
             }
-            Ask::AddTheme => {
-                tokio::spawn(themes::add());
-            }
-            Ask::ReplaceTheme => {
-                tokio::spawn(themes::replace());
-            }
-            Ask::RemoveTheme { id } => {
-                tokio::spawn(themes::remove(id));
-            }
-            Ask::ExportTheme { id, own, maker } => {
-                tokio::spawn(themes::export(id, own, maker));
-            }
-            Ask::ShowTheme { id } => {
-                tokio::spawn(async move { themes::show(&id).await });
-            }
-            Ask::MoreThemes => {
-                tokio::spawn(themes::more());
-            }
-            Ask::ThemePicture => {
-                tokio::spawn(themes::picture());
-            }
-            Ask::WearTheme { id, own } => {
-                if let Some(old) = worn.replace(tokio::spawn(themes::watch(themes::Worn { id, own }))) {
-                    old.abort();
-                }
-            }
+            ask @ (Ask::AddTheme
+            | Ask::ReplaceTheme
+            | Ask::RemoveTheme { .. }
+            | Ask::ExportTheme { .. }
+            | Ask::ShowTheme { .. }
+            | Ask::MoreThemes
+            | Ask::ThemePicture
+            | Ask::WearTheme { .. }) => themes::answer(ask),
             ask => requests::answer(&shared, ask),
         }
     }
@@ -725,40 +707,6 @@ fn forget_files() {
     sound::forget();
     cache::clear();
     cover::clear();
-}
-
-/// Tells the window about the computer it is on, `dark` or not when that is new.
-fn tell_computer(dark: Option<bool>) {
-    static LOOK: Mutex<&str> = Mutex::new("");
-    let look = {
-        let mut look = lock(&LOOK);
-        if let Some(dark) = dark {
-            *look = if dark { "dark" } else { "light" };
-        }
-        *look
-    };
-    tell(Tell::Computer {
-        calm: CALM.load(std::sync::atomic::Ordering::Relaxed),
-        version: update::ours().to_string(),
-        offset: chrono::Local::now().offset().local_minus_utc() / 60,
-        look,
-        at_login: platform::desktop::at_login().unwrap_or_default(),
-        notifies: cfg!(target_os = "linux"),
-        updates: update::able(),
-        notes: update::notes(),
-    });
-}
-
-/// Whether the desktop asks for less motion.
-static CALM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-async fn watch_desktop() {
-    tell_computer(None);
-    if platform::less_motion().await {
-        CALM.store(true, std::sync::atomic::Ordering::Relaxed);
-        tell_computer(None);
-    }
-    platform::desktop::watch_look(|dark| tell_computer(Some(dark))).await;
 }
 
 /// Has the desktop say which song plays when it changes, if the person wants that.

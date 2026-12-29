@@ -33,8 +33,6 @@ pub struct Themes {
     /// Whether all of it is turned off by the keys, or for this once by `--no-theme`, which isn't kept.
     pub off: bool = false
     pub once: bool = false
-    /// Whether pictures hold still, as the system asks for less motion.
-    pub calm: bool = false
     /// Goes up with each change, and at which one, in which look, `App.skin` was made.
     pub turn: u64 = 1
     pub made: u64 = 0
@@ -176,14 +174,19 @@ fn App.flip_themes(mut s: App) {
     if s.themes.off { s.toast(Toast { id: 0, words: "Themes turned off", button: "Turn on", deeds: [Deed { does: .Some(.Styling(.FlipThemes)) }] }) } else { s.say("Themes turned on", "") }
 }
 
+/// Keeps the person's CSS as it is now for Undo.
+pub fn App.keep_step(mut s: App) {
+    s.themes.before.push(s.themes.mine.clone())
+    if s.themes.before.len() > MOST_STEPS { s.themes.before = s.themes.before.slice(1, s.themes.before.len()) }
+    s.themes.after = []
+}
+
 /// Takes in the person's own CSS as it is now, as the next step or, with the same `step` as before, as more of that one.
 fn App.change_own(mut s: App, move css: str, step: str) {
     if css == s.themes.mine { return }
     if s.themes.unread { s.say_failed("Couldn’t read your CSS file. Fix it first.", "", .None); return }
     if step == "" || step != s.themes.step {
-        s.themes.before.push(s.themes.mine.clone())
-        if s.themes.before.len() > MOST_STEPS { s.themes.before = s.themes.before.slice(1, s.themes.before.len()) }
-        s.themes.after = []
+        s.keep_step()
     }
     s.themes.step = step.clone()
     let unwatched = s.themes.mine == "" || !s.themes.own || s.themes.off
@@ -252,7 +255,7 @@ fn App.open_mixer(mut s: App, property: str) {
 }
 
 /// Moves strip `part` (hue, strength or lightness) to `to`, from 0 to 1.
-fn App.mix(mut s: App, part: u64, to: f32, step: str) {
+fn App.mix(mut s: App, part: u64, to: f32) {
     let at = ui.clamp01(to)
     match part { 0 => s.inspector.hue = at * 359.9, 1 => s.inspector.strength = at, _ => s.inspector.lightness = at }
     // On black, white or grey the hue alone would change nothing.
@@ -263,7 +266,7 @@ fn App.mix(mut s: App, part: u64, to: f32, step: str) {
     let c = sanguine.css.from_hsl(s.inspector.hue, s.inspector.strength, s.inspector.lightness, 1.0)
     s.inspector.shade = sanguine.css.hex_text(c)
     let property = s.inspector.mixing.clone()
-    s.set_style(property, .Some(s.inspector.shade.clone()), step)
+    s.set_style(property, .Some(s.inspector.shade.clone()), "mix $property")
 }
 
 fn App.mixed_at(s: App, part: u64) -> f32 { match part { 0 => s.inspector.hue / 359.9, 1 => s.inspector.strength, _ => s.inspector.lightness } }
@@ -275,7 +278,7 @@ fn App.add_css(mut s: App) -> bool {
     let at = whole.find(":") ?? { return false }
     let (name, value) = (std.text.lower(whole[0..at].trim()), whole[at + 1..].trim())
     if name.contains("{") || name.contains("}") || value.contains("{") || value.contains("}") || value.contains(";") || value.contains("/*") { return false }
-    if !(changes_of(name, value, if s.inspector.hovering { .Hover } else { .Rest }) is .Ok(_)) && !value.contains("var(") { return false }
+    if !(changes_of(name, value, if s.inspector.hovering { .Hover } else { .Rest }, true, if s.skin is .Some(k) { k.fonts.clone() } else { [] }) is .Ok(_)) && !value.contains("var(") { return false }
     s.set_style(name, .Some(value), "")
     s.inspector.typed = ""
     true
@@ -362,6 +365,85 @@ fn App.step_out(mut s: App) -> bool {
     true
 }
 
+/// What is asked of themes and of the inspector. `App.act_theme` does it.
+@derive(Eq, Show)
+pub enum ThemeMsg {
+    /// Wears a theme, or none for "", and shows or hides the person's own changes over it.
+    WearTheme { id: str }
+    WearOwn { on: bool }
+    /// Turns all of it off, or on again.
+    FlipThemes
+    AddTheme
+    /// Puts the theme that waits in the place of the one with its name.
+    ReplaceTheme
+    AskRemoveTheme { id: str }
+    RemoveTheme
+    ExportTheme { id: str }
+    ExportLook
+    TypeMaker { text: str }
+    SaveLook
+    /// Shows a theme's files, or for "" opens the person's own CSS.
+    ShowTheme { id: str }
+    MoreThemes
+    /// Opens the inspector, and closes it.
+    Customize
+    EndCustomize
+    /// The pointer is at a place over the window, was pressed there, or left it.
+    /// `free` is with the key that keeps what is dragged from going to edges and the middle.
+    PointPart { x: f32, y: f32, free: bool }
+    PressPart { x: f32, y: f32 }
+    LeavePart
+    /// Shuts the panel, to select another part.
+    DropPart
+    /// Whether what is changed counts only under the pointer.
+    StyleHover { on: bool }
+    /// Opens the strips of a colour, or shuts them, and moves strip `part` to `to`.
+    MixColor { property: str }
+    Mix { part: u64, to: f32 }
+    PickShade { c: u32 }
+    TypeShade { text: str }
+    /// Sets something of the part or takes it away. While something is dragged it is one step.
+    Style { property: str, value: str }
+    SlideStyle { property: str, to: f32, unit: str }
+    StyleDone
+    Unstyle { property: str }
+    TypeCss { text: str }
+    AddCss
+    ResetPart
+    CopyPart
+    PartPicture { what: PictureFor }
+    StartWords
+    TypeWords { text: str }
+    /// Puts an emoji after what was typed.
+    PutEmoji { emoji: str }
+    AddWords
+    /// Takes addition `key` out of the part `name`.
+    DropAdded { name: str, key: str }
+    /// Picks an addition of the part that is picked, by its panel.
+    PickAdded { key: str }
+    /// The pointer lets go of an addition, or is taken away from it.
+    LetGo
+    LetSlip
+    /// The arrow keys move an addition.
+    Nudge { dx: f32, dy: f32 }
+    /// A number of an addition's panel, typed or stepped through with the keys.
+    TypeMeasure { what: Measure, text: str }
+    StepMeasure { what: Measure, by: f32 }
+    PutUnder { on: bool }
+    PutInLine
+    /// Other words for the addition.
+    TypeAdded { text: str }
+    /// Something was changed with the keys. When nothing else was since, that step is over.
+    StyleRests { turn: u64 }
+    /// A step along a slider or a strip with the keys.
+    KeyStyle { property: str, to: f32, unit: str }
+    KeyMix { part: u64, to: f32 }
+    /// Takes back a step, or with `on` brings it again.
+    StepOwn { on: bool }
+    /// Selects the part around the one that is selected.
+    PickAround
+}
+
 /// Does what was asked of themes and of the inspector.
 fn App.act_theme(mut s: App, move what: ThemeMsg, mut cmds: ui.Cmds<Msg>) {
     match what {
@@ -406,12 +488,12 @@ fn App.act_theme(mut s: App, move what: ThemeMsg, mut cmds: ui.Cmds<Msg>) {
         .TypeAdded(text) => { s.type_added(text); s.soon_rests(mut cmds) }
         .StyleRests(turn) => { if s.themes.turn == turn && !s.held { s.themes.step = "" } }
         .KeyStyle { property, to, unit } => { s.slide_style(property, to, unit); s.soon_rests(mut cmds) }
-        .KeyMix { part, to } => { let name = "mix ${s.inspector.mixing}"; s.mix(part, to, name); s.soon_rests(mut cmds) }
+        .KeyMix { part, to } => { s.mix(part, to); s.soon_rests(mut cmds) }
         .LeavePart => { s.inspector.at = .None; s.inspector.over = .None }
         .DropPart => { s.inspector = Inspector { open: true } }
         .StyleHover(on) => { s.inspector.hovering = on; if s.inspector.mixing != "" { s.open_mixer(s.inspector.mixing.clone()) } }
         .MixColor(property) => { if s.inspector.mixing == property { s.inspector.mixing = "" } else { s.open_mixer(property) } }
-        .Mix { part, to } => { let name = "mix ${s.inspector.mixing}"; s.mix(part, to, name) }
+        .Mix { part, to } => s.mix(part, to)
         .PickShade(c) => {
             let (property, value) = (s.inspector.mixing.clone(), sanguine.css.hex_text(ui.Color.from_rgb(c, 1.0)))
             s.set_style(property, .Some(value), "")

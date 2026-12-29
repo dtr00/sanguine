@@ -63,11 +63,11 @@ pub fn App.grip_at(s: App, x: f32, y: f32) -> Option<Grip> {
 /// The pointer's shape over additions while the window is changed, or nothing where it is as anywhere.
 pub fn App.grip_shape(s: App) -> Option<ui.PointerCursor> {
     if !s.inspector.open { return .None }
-    let grip = if s.inspector.carried is .Some(c) { Option<Grip>.Some(c.grip) } else {
+    let grip = if s.inspector.carried is .Some(c) { c.grip } else {
         let .Some((x, y)) = s.inspector.at else { return .None }
-        if s.grip_at(x, y) is .Some(g) && g != .Whole { Option<Grip>.Some(g) } else if s.inspector.over is .Some(it) && it.added != "" { Option<Grip>.Some(.Whole) } else { return .None }
+        if s.grip_at(x, y) is .Some(g) && g != .Whole { g } else if s.inspector.over is .Some(it) && it.added != "" { Grip.Whole } else { return .None }
     }
-    match grip { .Some(.Whole) => .Some(.Move), .Some(.TopLeft) | .Some(.BottomRight) => .Some(.ResizeNWSE), .Some(_) => .Some(.ResizeNESW), .None => .None }
+    .Some(match grip { .Whole => .Move, .TopLeft | .BottomRight => .ResizeNWSE, _ => .ResizeNESW })
 }
 
 /// Takes hold of the addition `it` at `x`, `y`.

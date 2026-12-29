@@ -221,8 +221,8 @@ fn Vars.fill(v: Vars, value: str, deep: u64) -> Option<str> {
     v.fill("${value[0..at]}$filled${value[end..]}", deep + 1)
 }
 
-/// Sets the colour called `name`. Answers whether there is one.
-fn put_color(mut c: sanguine.theme.Colors, name: str, to: ui.Color) -> bool {
+/// Sets the colour called `name`, one of `COLOR_NAMES`.
+fn put_color(mut c: sanguine.theme.Colors, name: str, to: ui.Color) {
     match name {
         "background" => c.background = to
         "foreground" => c.foreground = to
@@ -247,9 +247,8 @@ fn put_color(mut c: sanguine.theme.Colors, name: str, to: ui.Color) -> bool {
         "destructive" => c.destructive = to
         "scrim" => c.scrim = to
         "scrollbar" => { c.bar = to.with_alpha(0.36); c.bar_hover = to.with_alpha(0.52); c.bar_held = to.with_alpha(0.68) }
-        _ => return false
+        _ => ()
     }
-    true
 }
 
 const COLOR_NAMES: [str; 23] = ["background", "foreground", "card", "sidebar", "primary", "primary-icon", "primary-text", "primary-hover", "primary-foreground", "muted", "muted-foreground", "sung", "disabled", "band", "border", "input", "field", "hover", "pressed", "selected", "destructive", "scrim", "scrollbar"]
@@ -390,8 +389,6 @@ const PICTURES: [str; 4] = ["png", "jpg", "jpeg", "gif"]
 /// As faint as a part gets. At nothing at all it would be gone for the keyboard and for screen readers, too.
 const FAINTEST: f32 = 0.004
 
-const NO_SUCH: str = "isn’t something that can be changed here."
-
 fn only(move c: SkinChange) -> Result<Vec<SkinChange>, str> { let all: Vec<SkinChange> = []; all.push(move c); .Ok(all) }
 
 /// What `name: value` changes. In words what is wrong, otherwise.
@@ -455,7 +452,7 @@ fn changes_of(name: str, value: str, state: SkinState, own: bool = false, fonts:
             let (down, blur, c) = (sanguine.css.length(n[1]) ?? { return bad }, sanguine.css.length(n[2]) ?? { return bad }, sanguine.css.color(n[3]) ?? { return bad })
             only(.Shadow { down: std.f32.clamp(down, 0.0, 60.0), blur: std.f32.clamp(blur, 0.0, 60.0), alpha: c.a })
         }
-        _ => .Err("“${sanguine.css.quoted(name)}” $NO_SUCH")
+        _ => .Err("“${sanguine.css.quoted(name)}” isn’t something that can be changed here.")
     }
 }
 
@@ -472,19 +469,19 @@ pub fn Skin.from_sheet(sheet: sanguine.css.Sheet, dark: bool) -> Skin {
     let own = plain
     for name in COLOR_NAMES {
         let value = vars.all.get_cloned("--$name") ?? { continue }
-        let line = line_of(now, "--$name")
-        if sanguine.css.color(vars.fill(value, 0) ?? "") is .Some(c) { let _ = put_color(mut own, name, c); set.insert(name.clone()) } else { told.wrong(line, "“${sanguine.css.quoted(value)}” isn’t a color.") }
+        let (line, own_line) = line_of(now, "--$name")
+        if sanguine.css.color(vars.fill(value, 0) ?? "") is .Some(c) { put_color(mut own, name, c); set.insert(name.clone()) } else { told.wrong(line, "“${sanguine.css.quoted(value)}” isn’t a color.", own_line) }
     }
     let c = worked_out(plain, set, own.background, own.foreground, own.primary, brightness_of(own.background) < 0.18)
     sanguine.theme.select(mut c, dark)
     // What it names itself counts over what was worked out.
-    for name in COLOR_NAMES { if set.contains(name) && sanguine.css.color(vars.fill(vars.all.get_cloned("--$name") ?? "", 0) ?? "") is .Some(to) { let _ = put_color(mut c, name, to) } }
+    for name in COLOR_NAMES { if set.contains(name) && sanguine.css.color(vars.fill(vars.all.get_cloned("--$name") ?? "", 0) ?? "") is .Some(to) { put_color(mut c, name, to) } }
     sanguine.theme.select_over(mut c)
     let skin = Skin { colors: if set.len() == 0 { plain } else { c }, problems: [], spots, names, fonts: sheet.fonts.clone() }
-    if vars.all.get_view("--radius") is .Some(v) { if sanguine.css.length(v) is .Some(n) { skin.round = std.f32.clamp(n, 0.0, 40.0) / 9.0 } else { told.wrong(line_of(now, "--radius"), "“${sanguine.css.quoted(v)}” isn’t a length.") } }
+    if vars.all.get_view("--radius") is .Some(v) { if sanguine.css.length(v) is .Some(n) { skin.round = std.f32.clamp(n, 0.0, 40.0) / 9.0 } else { let (line, own_line) = line_of(now, "--radius"); told.wrong(line, "“${sanguine.css.quoted(v)}” isn’t a length.", own_line) } }
     if vars.all.get_view("--font") is .Some(v) { match v { "monospace" => skin.face = .Some(ui.FACE_MONO), "system-ui" => skin.face = .Some(ui.FACE_REGULAR), _ => {
         let name = sanguine.css.unquoted(v) ?? v.clone()
-        if sheet.fonts.find_index({ f => f.name == name }) is .Some(i) { skin.face = .Some(THEME_FACE + i.to_u8()) } else { told.wrong(line_of(now, "--font"), "“${sanguine.css.quoted(v)}” isn’t a font. Use monospace or system-ui.") }
+        if sheet.fonts.find_index({ f => f.name == name }) is .Some(i) { skin.face = .Some(THEME_FACE + i.to_u8()) } else { let (line, own_line) = line_of(now, "--font"); told.wrong(line, "“${sanguine.css.quoted(v)}” isn’t a font. Use monospace or system-ui.", own_line) }
     } } }
 
     // One rule can name many parts, each of which gets all it says.
@@ -516,10 +513,11 @@ pub fn Skin.from_sheet(sheet: sanguine.css.Sheet, dark: bool) -> Skin {
 
 fn fits_window(c: SkinChange) -> bool { match c { .Ground(_) | .Plain | .Fade(_) | .Picture(_) | .Fit(_) | .Ink(_) => true, _ => false } }
 
-fn line_of(rules: Vec<sanguine.css.Rule>, name: str) -> u64 {
-    let line: u64 = 1
-    for r in rules { for x in r.sets { if x.name == name { line = x.line } } }
-    line
+/// Where `name` is set last, and whether that is in the person's own changes.
+fn line_of(rules: Vec<sanguine.css.Rule>, name: str) -> (u64, bool) {
+    let at = (1u64, false)
+    for r in rules { for x in r.sets { if x.name == name { at = (x.line, r.own) } } }
+    at
 }
 
 /// The names of the pictures it asks for.
@@ -565,7 +563,7 @@ fn apart(a: ui.Color, b: ui.Color) -> f32 {
 /// Its pictures that move: when the next frame of any that is asked for is due, in ms from `now`.
 pub fn App.theme_moves_in(s: App, now: u64) -> Option<u64> {
     let .Some(k) = s.skin else { return .None }
-    if s.themes.calm || s.frame.unseen || s.theme_pictures.len() == 0 { return .None }
+    if s.computer.calm || s.frame.unseen || s.theme_pictures.len() == 0 { return .None }
     let soonest: Option<u64> = .None
     for name in k.wants() {
         let .Some(p) = s.theme_pictures.get_view(name) else { continue }
@@ -759,7 +757,7 @@ fn icons_in(mut v: ui.View<Msg>, i: u64, to: ui.Color) {
 fn put_picture(mut v: ui.View<Msg>, s: App, i: u64, name: str) {
     let .Some(p) = s.theme_pictures.get_view(name) else { return }
     if p.frames.len() == 0 { return }
-    let id = p.frames[p.frame(if s.themes.calm { 0 } else { v.now_ns / 1_000_000 })]
+    let id = p.frames[p.frame(if s.computer.calm { 0 } else { v.now_ns / 1_000_000 })]
     let shape = p.shape
     // They are drawn in the order of what they are on.
     let at = v.decl.images.len()
