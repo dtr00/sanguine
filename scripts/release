@@ -90,6 +90,8 @@ def words():
     news = next((n for n in log() if n["version"] in (v, "Unreleased")), {})
     if re.search(r"-alpha\.\d+$", v):
         print("This is an alpha: expect rough edges.\n")
+    else:
+        print("Sanguine is a small, fast, native Spotify player for Linux, macOS and Windows. It needs Spotify Premium.\n")
     for name, key in GROUPS.items():
         if news.get(key):
             print(f"## {name}\n\n" + "\n".join(f"- {line}" for line in news[key]) + "\n")
@@ -111,7 +113,8 @@ updates.
 ## Known limits
 
 - On macOS and Windows, the media keys work from the first song you start
-- On macOS and Windows, Sanguine was only tried on GitHub's computers so far
+- On macOS and Windows, Sanguine was tried less than on Linux: [say so](https://github.com/dtr00/sanguine/issues) when something
+  goes wrong
 - On macOS and Windows, long Arabic and Hebrew titles may slide from the wrong end
 
 Sanguine is a personal project, not affiliated with or endorsed by Spotify. Use it at your own risk.""")
