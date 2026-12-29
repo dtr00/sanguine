@@ -206,7 +206,6 @@ fn App.step_own(mut s: App, on: bool) {
     s.themes.step = ""
     s.themes.writes = true
     s.follow_own()
-    s.restyled()
 }
 
 /// Has what is open for changing show the person's CSS as it is now, after it became another.
@@ -214,6 +213,7 @@ pub fn App.follow_own(mut s: App) {
     s.inspector.number = .None
     s.inspector.carried = .None
     s.inspector.adding = .None
+    s.restyled()
     if s.inspector.mixing != "" { s.open_mixer(s.inspector.mixing.clone()) }
 }
 
@@ -249,6 +249,8 @@ fn App.shade_now(s: App, property: str) -> ui.Color {
 }
 
 fn App.open_mixer(mut s: App, property: str) {
+    // What isn't set has the look's own colour, as that is now.
+    s.keep_skin()
     let c = s.shade_now(property)
     let (h, st, l) = sanguine.css.to_hsl(c)
     // A grey has no hue, and black and white no strength, so those stay where they were.
