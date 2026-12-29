@@ -22,7 +22,7 @@ pub async fn open(title: &str, ends: &[&str]) -> io::Result<Option<PathBuf>> {
 }
 
 pub async fn save(title: &str, name: &str, end: &str) -> io::Result<Option<PathBuf>> {
-    Ok(show(title.into(), Some(name.into()), "Theme", format!("*.{end}"), end.into()).await?.map(|p| super::super::dialog::ending(p, end)))
+    show(title.into(), Some(name.into()), "Theme", format!("*.{end}"), end.into()).await
 }
 
 async fn show(title: String, name: Option<String>, kind: &'static str, patterns: String, end: String) -> io::Result<Option<PathBuf>> {

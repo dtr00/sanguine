@@ -655,10 +655,14 @@ async fn serve() {
             Ask::AddTheme => {
                 tokio::spawn(themes::add());
             }
-            Ask::ReplaceTheme => themes::replace(),
-            Ask::RemoveTheme { id } => themes::remove(&id),
+            Ask::ReplaceTheme => {
+                tokio::spawn(themes::replace());
+            }
+            Ask::RemoveTheme { id } => {
+                tokio::spawn(themes::remove(id));
+            }
             Ask::ExportTheme { id, own, maker } => {
-                tokio::spawn(async move { themes::export(&id, own, &maker).await });
+                tokio::spawn(themes::export(id, own, maker));
             }
             Ask::ShowTheme { id } => {
                 tokio::spawn(async move { themes::show(&id).await });

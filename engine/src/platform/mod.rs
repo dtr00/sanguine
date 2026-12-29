@@ -38,7 +38,10 @@ pub use unpacked::{apart, exchange, prepare, replace, restore};
 /// Picking a file, and saying where one goes, with the system's own dialogs.
 pub mod dialog {
     use super::os::dialog as own;
-    use std::{io::Result, path::PathBuf};
+    use std::{
+        io::Result,
+        path::{Path, PathBuf},
+    };
 
     /// Held while one is open. A second would lie over the first, which waits all the same.
     static OPEN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -52,18 +55,36 @@ pub mod dialog {
     /// Has the person say where a file goes, which is called `name` unless they say otherwise. It always ends in `end`.
     pub async fn save(title: &str, name: &str, end: &str) -> Result<Option<PathBuf>> {
         let Ok(_one) = OPEN.try_lock() else { return Ok(None) };
-        own::save(title, name, end).await
+        // The dialog asked about the name that was typed. With its ending added it can be that of a file it didn't ask about.
+        Ok(own::save(title, name, end).await?.map(|p| if ends_in(&p, end) { p } else { unused(&p, end) }))
     }
 
-    /// `path`, ending in `end` however it was typed.
-    pub fn ending(path: std::path::PathBuf, end: &str) -> std::path::PathBuf {
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(end)) {
-            return path;
+    fn ends_in(path: &Path, end: &str) -> bool {
+        path.extension().is_some_and(|e| e.eq_ignore_ascii_case(end))
+    }
+
+    /// `path` with `end` after it, and a number before that when there is such a file already.
+    fn unused(path: &Path, end: &str) -> PathBuf {
+        let named = |n: u32| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(if n == 1 { format!(".{end}") } else { format!(" {n}.{end}") });
+            PathBuf::from(name)
+        };
+        (1..).map(named).find(|p| !p.exists()).unwrap_or_else(|| named(1))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_file_the_dialog_did_not_ask_about_is_left_alone() {
+            let dir = std::env::temp_dir().join(format!("sanguine-dialog-tests-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            assert_eq!(super::unused(&dir.join("Night 1.5"), "sanguine-theme"), dir.join("Night 1.5.sanguine-theme"));
+            std::fs::write(dir.join("Night.sanguine-theme"), "mine").unwrap();
+            assert_eq!(super::unused(&dir.join("Night"), "sanguine-theme"), dir.join("Night 2.sanguine-theme"));
+            assert!(super::ends_in(&dir.join("Night.SANGUINE-theme"), "sanguine-theme"));
+            std::fs::remove_dir_all(dir).unwrap();
         }
-        let mut name = path.into_os_string();
-        name.push(".");
-        name.push(end);
-        name.into()
     }
 }
 

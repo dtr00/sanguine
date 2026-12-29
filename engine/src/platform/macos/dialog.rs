@@ -18,8 +18,8 @@ function run([what, title, name, ends, where]) {
     } else {
         panel.canChooseDirectories = false;
         panel.allowsMultipleSelection = false;
-        panel.allowedFileTypes = $(ends.split(" "));
     }
+    panel.allowedFileTypes = $(ends.split(" "));
     if (where === "pictures") panel.directoryURL = $.NSFileManager.defaultManager.URLsForDirectoryInDomains(19, 1).firstObject;
     // Over Sanguine's window.
     panel.level = 3;
@@ -40,7 +40,7 @@ pub async fn open(title: &str, ends: &[&str]) -> io::Result<Option<PathBuf>> {
 }
 
 pub async fn save(title: &str, name: &str, end: &str) -> io::Result<Option<PathBuf>> {
-    Ok(run(&["save", title, name, "", ""]).await?.map(|p| super::super::dialog::ending(p, end)))
+    run(&["save", title, name, end, ""]).await
 }
 
 async fn run(args: &[&str]) -> io::Result<Option<PathBuf>> {

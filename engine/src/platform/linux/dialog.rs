@@ -62,16 +62,15 @@ async fn open_from(title: &str, ends: &[&str], from: Option<&Path>) -> io::Resul
     }
 }
 
-/// Has the person say where a file goes, which is called `name` unless they say otherwise. It always ends in `end`.
-pub async fn save(title: &str, name: &str, end: &str) -> io::Result<Option<PathBuf>> {
-    let picked = match dbus::session().await {
+/// Has the person say where a file goes, which is called `name` unless they say otherwise.
+pub async fn save(title: &str, name: &str, _end: &str) -> io::Result<Option<PathBuf>> {
+    match dbus::session().await {
         Ok(bus) => match ask(&bus, "SaveFile", title, vec![("current_name", Value::str(name))]).await {
             Err(e) => plainer(title, Some(name), &[], None).await.map_err(|_| e),
             done => done,
         },
         Err(e) => plainer(title, Some(name), &[], None).await.map_err(|_| e),
-    };
-    Ok(picked?.map(|p| super::super::dialog::ending(p, end)))
+    }
 }
 
 async fn ask(bus: &Bus, what: &str, title: &str, mut options: Vec<(&str, Value)>) -> io::Result<Option<PathBuf>> {
@@ -119,7 +118,7 @@ async fn plainer(title: &str, save: Option<&str>, ends: &[&str], from: Option<&P
     let patterns = ends.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(" ");
     let from = from.map(|f| format!("{}/", f.display()));
     let mut zenity: Vec<String> = match save {
-        Some(name) => vec!["--file-selection".into(), format!("--title={title}"), "--save".into(), format!("--filename={name}")],
+        Some(name) => vec!["--file-selection".into(), format!("--title={title}"), "--save".into(), "--confirm-overwrite".into(), format!("--filename={name}")],
         None => vec!["--file-selection".into(), format!("--title={title}"), format!("--file-filter={patterns}")],
     };
     let kdialog: Vec<String> = match save {

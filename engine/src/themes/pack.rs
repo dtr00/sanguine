@@ -126,6 +126,9 @@ pub fn fits(name: &str, bytes: &[u8]) -> Result<(u32, u32), Fault> {
     if kind_of(name)? != Kind::Picture {
         return Err(Fault::Kind);
     }
+    if bytes.len() > MOST_PICTURE {
+        return Err(Fault::TooLarge);
+    }
     picture_fits(name, bytes)
 }
 
