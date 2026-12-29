@@ -149,7 +149,7 @@ fn open_theme(mut l: Live, words: Vec<str>, bare: bool) needs { std.sys.Fs, ui.W
     let fell = !l.s.themes.off && (std.sys.Fs.exists(trying(l)) ?? false)
     if fell { l.s.themes.off = true; let _ = try std.sys.Fs.remove(trying(l)) }
     read_worn(mut l)
-    if fell && l.s.has_look() { l.s.toast(sanguine.Toast { id: 0, tone: .Failed, words: "Your theme is off after an unexpected close", button: "Turn on", deeds: [sanguine.Deed { does: .Some(.Styling(.FlipThemes)) }] }) }
+    if fell && l.s.has_look() { l.s.toast(sanguine.Toast { id: 0, kind: "themes", tone: .Failed, words: "Your theme is off after an unexpected close", button: "Turn on", deeds: [sanguine.Deed { does: .Some(.Styling(.TurnOnThemes)) }] }) }
     l.s.keep_skin()
 }
 

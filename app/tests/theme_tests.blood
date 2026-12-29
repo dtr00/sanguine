@@ -164,6 +164,22 @@ test "there is always a way back" {
     assert !s.themes.off && s.skin is .Some(_)
 }
 
+test "the notice that offers to turn themes on never turns them off" {
+    let s = real()
+    s.themes.mine = ".page { opacity: 0.5 }"
+    s.restyled()
+    // One notice, however often, that says how it is now.
+    for _ in 0..3 { on(mut s, .ByKey(.FlipThemes)) }
+    assert s.themes.off && s.toasts.list.len() == 1 && said(s) == "Themes turned off [Turn on]"
+    // Turned on another way while it is still there.
+    on(mut s, .Styling(.WearOwn { on: true }))
+    on(mut s, .TakeToast { id: s.toasts.list[0].id })
+    assert !s.themes.off
+    on(mut s, .ByKey(.FlipThemes))
+    on(mut s, .ByKey(.FlipThemes))
+    assert !s.themes.off && said(s) == "Themes turned on"
+}
+
 test "a part keeps its name for screen readers however it looks, and is gone for them only when it is hidden" {
     let plain = real()
     plain.heard(playing("a", .Playing))

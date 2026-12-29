@@ -171,7 +171,8 @@ fn App.flip_themes(mut s: App) {
     s.inspector = Inspector {}
     s.restyled()
     s.tell_worn()
-    if s.themes.off { s.toast(Toast { id: 0, words: "Themes turned off", button: "Turn on", deeds: [Deed { does: .Some(.Styling(.FlipThemes)) }] }) } else { s.say("Themes turned on", "") }
+    let on = Toast { id: 0, kind: "themes", words: "Themes turned on" }
+    s.toast(if s.themes.off { Toast { words: "Themes turned off", button: "Turn on", deeds: [Deed { does: .Some(.Styling(.TurnOnThemes)) }], ..on } } else { on })
 }
 
 /// Keeps the person's CSS as it is now for Undo.
@@ -380,6 +381,8 @@ pub enum ThemeMsg {
     WearOwn { on: bool }
     /// Turns all of it off, or on again.
     FlipThemes
+    /// Only turns it on. A notice can offer that after it was done another way.
+    TurnOnThemes
     AddTheme
     /// Puts the theme that waits in the place of the one with its name.
     ReplaceTheme
@@ -457,6 +460,7 @@ fn App.act_theme(mut s: App, move what: ThemeMsg, mut cmds: ui.Cmds<Msg>) {
         .WearTheme(id) => s.wear(id)
         .WearOwn(on) => { s.themes.own = on; s.themes.off = false; s.restyled(); s.tell_worn() }
         .FlipThemes => s.flip_themes()
+        .TurnOnThemes => if s.themes.off { s.flip_themes() }
         .AddTheme => s.ask(.AddTheme)
         .ReplaceTheme => { if s.themes.over is .Some(_) { s.themes.over = .None; s.ask(.ReplaceTheme); cmds.after(std.time.millis(0), .DialogDrawn) } }
         .AskRemoveTheme(id) => { s.themes.leaving = .Some((id.clone(), s.theme_name(id))); cmds.after(std.time.millis(0), .DialogDrawn) }
