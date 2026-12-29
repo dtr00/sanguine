@@ -28,6 +28,7 @@ fn artist_page(mut v: ui.View<Msg>, s: App, k: Look) {
 fn artist_header(mut v: ui.View<Msg>, s: App, k: Look, d: ArtistPage) {
     let p = s.library.playlists[s.open]
     v.row("header", ui.Box { h: .Fixed { pt: d.top }, gap: COVER_GAP, align: .Center, pad: ui.Insets { left: PAGE_PAD, top: COVER_TOP, right: PAGE_PAD, bottom: 0.0 } }) { mut v =>
+        adds(mut v, s, k, "page-header", false)
         let rest = s.rest_part()
         if rest == .Blank { v.spacer("face", .Fixed { pt: d.photo }, .Fixed { pt: d.photo }) } else { landing_art(mut v, "face", s, k, .Releases, 0, rest == .Bones, s.page_picture(), seed_of(p.id), d.photo, d.photo / 2.0) }
         v.col("words", ui.Box {}) { mut v =>
@@ -40,6 +41,7 @@ fn artist_header(mut v: ui.View<Msg>, s: App, k: Look, d: ArtistPage) {
                 more_button(mut v, s, k, d.button, .List(p.id.clone()), scrolls_songs)
             }
         }
+        adds(mut v, s, k, "page-header", true)
     }
     offers(mut v, s, v.scope_id().child("header"), .List(p.id.clone())) { e => match lets_go(s, e) { .Pass => scrolls_songs(e), done => done } }
 }

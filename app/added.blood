@@ -33,6 +33,8 @@ pub struct Carried {
     pub moved: bool = false
     /// Whether it stays in the line of its part, as one that is only resized does.
     pub flows: bool = false
+    /// Whether the person added it.
+    own: bool = true
 }
 
 /// How far the pointer goes before something moves, how close to an edge or the middle it lets itself be drawn there, and how
@@ -72,7 +74,7 @@ pub fn App.grip_shape(s: App) -> Option<ui.PointerCursor> {
 pub fn App.grab(mut s: App, it: Inspected, grip: Grip, x: f32, y: f32) {
     if !s.part_spots.contains(it.name) { return }
     let flows = grip != .Whole && !((s.added_at(it.name, it.added) is .Some(p)) && p.a.free)
-    s.inspector.carried = .Some(Carried { name: it.name.clone(), key: it.added.clone(), over: it.name.clone(), grip, from: it.at, at: (x, y), was: it.letters, w: it.at.w, h: it.at.h, letters: it.letters, flows })
+    s.inspector.carried = .Some(Carried { name: it.name.clone(), key: it.added.clone(), over: it.name.clone(), grip, from: it.at, at: (x, y), was: it.letters, w: it.at.w, h: it.at.h, letters: it.letters, flows, own: s.owns(it.name, it.added) })
 }
 
 /// The part that something let go of at `x`, `y` would be in: the innermost, or none between them.
@@ -80,6 +82,10 @@ fn App.holder_under(s: App, x: f32, y: f32) -> Option<str> {
     for name in [".page-header", ".sidebar", ".queue", ".title-bar", ".player-bar", ".page"] { if s.part_spots.get_view(name) is .Some(r) && holds(r, x, y) { return .Some(name.clone()) } }
     .None
 }
+
+/// The selector for what is changed about addition `key` of the part `name`. One of a theme's gets one that says the part twice,
+/// `.sidebar.sidebar .added-1`, which counts over the theme's: by that it is told from one the person added, whatever is changed.
+fn App.rule_of(s: App, name: str, key: str) -> str { if s.owns(name, key) { added_rule(name, key) } else { added_rule("$name$name", key) } }
 
 /// Whether the person added it, and not the theme.
 fn App.owns(s: App, name: str, key: str) -> bool { sanguine.css.value_of(s.themes.mine, added_rule(name, key), .Always, "content") is .Some(_) }
@@ -105,7 +111,7 @@ pub fn App.carry_to(mut s: App, x: f32, y: f32, freely: bool) {
     s.inspector.over = .None
     if c.grip == .Whole {
         // One from a theme, or over the whole window, stays where it belongs.
-        if c.name != ".window" && s.owns(c.name, c.key) && s.holder_under(x, y) is .Some(name) { c.over = name }
+        if c.name != ".window" && c.own && s.holder_under(x, y) is .Some(name) { c.over = name }
         let r = s.part_spots.lookup(c.over) ?? { return }
         let (left, across) = held_in(c.from.x + dx - r.x, c.w, r.w, freely)
         let (top, down) = held_in(c.from.y + dy - r.y, c.h, r.h, freely)
@@ -148,7 +154,7 @@ pub fn App.set_down(mut s: App) {
         key = s.free_key(c.over) ?? { s.say_failed("There is no room for more in this part", "", .None); return }
         css = sanguine.css.renamed(css, added_rule(c.name, c.key), added_rule(c.over, key))
     }
-    let on = added_rule(c.over, key)
+    let on = if c.over == c.name { s.rule_of(c.name, c.key) } else { added_rule(c.over, key) }
     if c.grip != .Whole {
         if s.is_words(c.name, c.key) { css = sanguine.css.with_value(css, on, .Always, "font-size", .Some(px(c.letters))) } else {
             css = sanguine.css.with_value(css, on, .Always, "width", .Some(px(c.w)))
@@ -182,7 +188,7 @@ const SIDES: [str; 4] = ["left", "top", "right", "bottom"]
 /// The window is a frame behind the keys.
 fn App.sides_now(s: App) -> Option<[Option<(f32, f32)>; 4]> {
     let .Some(it) = s.inspector.picked else { return .None }
-    let rule = added_rule(it.name, it.added)
+    let rule = s.rule_of(it.name, it.added)
     let out: [Option<(f32, f32)>; 4] = [.None, .None, .None, .None]
     let free = false
     if !s.owns(it.name, it.added) && s.added_at(it.name, it.added) is .Some(p) { out = p.a.from; free = p.a.free }
@@ -213,7 +219,7 @@ fn App.nudge(mut s: App, dx: f32, dy: f32) {
     let (left, _) = held_in(x + dx, it.at.w, r.w, true)
     let (top, _) = held_in(y + dy, it.at.h, r.h, true)
     s.inspector.number = .None
-    s.change_own(placed(s.themes.mine, added_rule(it.name, it.added), left, top, it.at.w, it.at.h, r, (false, false), s.no_side(it.name, it.added)), "nudge")
+    s.change_own(placed(s.themes.mine, s.rule_of(it.name, it.added), left, top, it.at.w, it.at.h, r, (false, false), s.no_side(it.name, it.added)), "nudge")
 }
 
 /// What the numbers in an addition's panel are about.
@@ -247,7 +253,7 @@ fn App.type_measure(mut s: App, m: Measure, text: str) {
 
 fn App.measure(mut s: App, m: Measure, side: str, n: f32, step: str) {
     let .Some(it) = s.inspector.picked else { return }
-    let on = added_rule(it.name, it.added)
+    let on = s.rule_of(it.name, it.added)
     let css = s.themes.mine.clone()
     match m {
         .Size => { css = sanguine.css.with_value(css, on, .Always, "font-size", .Some(px(std.f32.clamp(n, LEAST_LETTERS, MOST_LETTERS)))) }
@@ -301,7 +307,7 @@ fn App.add_picture(mut s: App, file: str, w: f32, h: f32) {
 fn App.swap_picture(mut s: App, file: str, w: f32, h: f32) {
     let .Some(it) = s.inspector.picked else { return }
     if it.added == "" { return }
-    let on = added_rule(it.name, it.added)
+    let on = s.rule_of(it.name, it.added)
     let css = sanguine.css.with_value(s.themes.mine, on, .Always, "background-image", .Some("url(\"$file\")"))
     let wide = std.f32.max(it.at.w, LEAST_SIDE)
     css = sanguine.css.with_value(css, on, .Always, "width", .Some(px(wide)))
@@ -312,7 +318,7 @@ fn App.swap_picture(mut s: App, file: str, w: f32, h: f32) {
 /// Puts the picked addition behind what is in its part, or in front of it. It has to lie free for that.
 fn App.set_under(mut s: App, on: bool) {
     let .Some(it) = s.inspector.picked else { return }
-    let rule = added_rule(it.name, it.added)
+    let rule = s.rule_of(it.name, it.added)
     let css = s.themes.mine.clone()
     if s.sides_now() is .None { let (x, y, r) = s.place_now() ?? { return }; css = placed(css, rule, x, y, it.at.w, it.at.h, r, (false, false), s.no_side(it.name, it.added)) }
     s.change_own(sanguine.css.with_value(css, rule, .Always, "z-index", .Some(if on { "-1" } else { "1" })), "")
@@ -321,7 +327,7 @@ fn App.set_under(mut s: App, on: bool) {
 /// Puts it back in the line of its part, after all else there.
 fn App.put_in_line(mut s: App) {
     let .Some(it) = s.inspector.picked else { return }
-    let (rule, css) = (added_rule(it.name, it.added), s.themes.mine.clone())
+    let (rule, css) = (s.rule_of(it.name, it.added), s.themes.mine.clone())
     for name in ["position", "left", "top", "right", "bottom", "z-index"] { css = sanguine.css.with_value(css, rule, .Always, name, .None) }
     // One of a theme's lies free without the person's doing.
     if !s.owns(it.name, it.added) { css = sanguine.css.with_value(css, rule, .Always, "position", .Some("static")) }
@@ -331,7 +337,7 @@ fn App.put_in_line(mut s: App) {
 
 /// Takes addition `key` out of the part `name`. A theme's own is only hidden.
 fn App.drop_added(mut s: App, name: str, key: str) {
-    let rule = added_rule(name, key)
+    let rule = s.rule_of(name, key)
     let css = sanguine.css.without_rule(s.themes.mine, rule)
     s.change_own(if s.owns(name, key) { css } else { sanguine.css.with_value(css, rule, .Always, "display", .Some("none")) }, "")
     if s.inspector.picked is .Some(it) && it.added == key { s.inspector = Inspector { open: true } }
@@ -342,7 +348,7 @@ pub fn own_apart(mine: str, theme: str) -> str {
     let out = mine.clone()
     let theirs = sanguine.css.read(theme).rules
     for r in sanguine.css.read(mine).rules {
-        if !r.selector.contains(" .added-") || !(r.sets.any { x => x.name == "content" }) { continue }
+        if !holds_more(r.selector[0..r.selector.find(" .added-") ?? 0].clone()) || !(r.sets.any { x => x.name == "content" }) { continue }
         let clashes = theirs.any { t => t.selector == r.selector && t.sets.any { x => x.name == "content" } }
         if !clashes { continue }
         let name = r.selector[0..r.selector.find(" .added-") ?? 0].clone()
@@ -365,22 +371,20 @@ fn App.type_added(mut s: App, text: str) {
     let .Some(it) = s.inspector.picked else { return }
     s.inspector.adding = .Some(text.clone())
     if text.trim() == "" { return }
-    s.change_own(sanguine.css.with_value(s.themes.mine, added_rule(it.name, it.added), .Always, "content", .Some(quoted_css(text.trim()))), "words")
+    s.change_own(sanguine.css.with_value(s.themes.mine, s.rule_of(it.name, it.added), .Always, "content", .Some(quoted_css(text.trim()))), "words")
 }
 
 /// Looks up in the frame that shows what the pointer is on and pressed, and where the picked part, and those that can hold
 /// something, are now. Answers whether anything looks different.
 pub fn App.follow_parts(mut s: App, scene: ui.Scene<Msg>) -> bool {
-    let spots: Map<str, ui.Rect> = Map.new()
-    for name in HOLDERS { if scene.rect_of(holder_id(name)) is .Some(r) { spots.insert(name.clone(), r) } }
-    s.part_spots = move spots
+    s.part_spots = holder_rects(s, scene)
     let (at, press) = (s.inspector.at, std.mem.replace(mut s.inspector.pressed, .None))
     let (picked, was) = (s.inspector.picked.clone(), s.inspector.picked.clone())
     if was is .Some(it) {
         if std.mem.replace(mut s.inspector.outward, false) {
             if part_around(s, scene, it) is .Some(up) { s.inspector = Inspector { open: true, picked: .Some(up) }; return true }
         }
-        let r = if it.added != "" { addition_rect(scene, it.name, it.added) } else { scene.rect_of(it.id) }
+        let r = if it.added != "" { addition_rect(s, scene, it.name, it.added) } else { scene.rect_of(it.id) }
         if r is .Some(r) { picked = .Some(Inspected { at: r, ..it.clone() }) }
         if s.added_at(it.name, it.added) is .Some(p) && it.added != "" && picked is .Some(one) { let now = one.clone(); picked = .Some(Inspected { words: p.a.words != "", letters: p.a.letters, ..now }) }
         // What was undone or taken away by hand is no longer there to be changed.

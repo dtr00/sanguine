@@ -186,7 +186,7 @@ fn look_in(mut v: ui.View<Msg>, c: sanguine.theme.Colors, dark: bool, inter: boo
         heading: label(mut v, HEADING, f.semibold, c.foreground),
         strong: label(mut v, TEXT, f.medium, c.foreground),
         strong_right: v.style(ui.Style { color: .Some(c.foreground), font: ui.Font.sized(TEXT, f.medium), text_align: .Some(.Right) }),
-        strong_on: label(mut v, TEXT, f.medium, c.primary_text),
+        strong_on: v.style(ui.Style { focus_gap: PLAYS, ..v.lookup_style(label(mut v, TEXT, f.medium, c.primary_text)) }),
         quiet: label(mut v, TEXT, f.regular, c.muted_foreground),
         quiet_strong: label(mut v, TEXT, f.medium, c.muted_foreground),
         on_primary: label(mut v, TEXT, f.medium, c.primary_foreground),

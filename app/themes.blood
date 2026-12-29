@@ -25,6 +25,10 @@ pub struct Themes {
     /// Whether the person's own changes are shown, and their CSS.
     pub own: bool = true
     pub mine: str = ""
+    /// What was in their file when it was last read or written, whether it can't be read, and whether it is open in an editor.
+    pub saved: str = ""
+    pub unread: bool = false
+    pub opened: bool = false
     pub faults: Vec<ThemeFault> = []
     /// Whether all of it is turned off by the keys, or for this once by `--no-theme`, which isn't kept.
     pub off: bool = false
@@ -138,11 +142,13 @@ pub fn App.keep_skin(mut s: App) {
     if s.themes.made == s.themes.turn && s.themes.made_dark == s.dark { return }
     s.themes.made = s.themes.turn
     s.themes.made_dark = s.dark
+    // Off, not even a line of it is read, or there would be no way back from one that is too much.
+    if s.themes.off { s.skin = .None; s.themes.faults = []; return }
     let own = if s.themes.own { s.themes.mine.clone() } else { "" }
     if s.themes.css.trim() == "" && own.trim() == "" { s.skin = .None; s.themes.faults = []; return }
     let skin = Skin.from_sheet(sanguine.css.read(s.themes.css).with_own(sanguine.css.read(own)), s.dark)
     s.themes.faults = [ThemeFault { of: if p.own { "" } else { s.themes.chosen.clone() }, line: p.line, words: p.words.clone() } for p in skin.problems]
-    s.skin = if s.themes.off { .None } else { .Some(move skin) }
+    s.skin = .Some(move skin)
 }
 
 fn App.restyled(mut s: App) { s.themes.turn += 1 }
@@ -157,13 +163,14 @@ fn App.wear(mut s: App, id: str) {
 }
 
 /// Has the engine say when a file of what shows is saved elsewhere.
-pub fn App.tell_worn(mut s: App) { s.ask(.WearTheme { id: if s.themes.off { "" } else { s.themes.chosen.clone() }, own: !s.themes.off && s.themes.own && s.themes.mine != "" }) }
+pub fn App.tell_worn(mut s: App) { s.ask(.WearTheme { id: if s.themes.off { "" } else { s.themes.chosen.clone() }, own: !s.themes.off && s.themes.own && (s.themes.mine != "" || s.themes.opened) }) }
 
 /// Turns everything off, or on again.
 fn App.flip_themes(mut s: App) {
     if !s.has_look() { return }
     s.themes.off = !s.themes.off
     s.themes.once = false
+    s.themes.reads = !s.themes.off
     s.inspector = Inspector {}
     s.restyled()
     s.tell_worn()
@@ -173,19 +180,20 @@ fn App.flip_themes(mut s: App) {
 /// Takes in the person's own CSS as it is now, as the next step or, with the same `step` as before, as more of that one.
 fn App.change_own(mut s: App, move css: str, step: str) {
     if css == s.themes.mine { return }
+    if s.themes.unread { s.say_failed("Couldn’t read your CSS file. Fix it first.", "", .None); return }
     if step == "" || step != s.themes.step {
         s.themes.before.push(s.themes.mine.clone())
         if s.themes.before.len() > MOST_STEPS { s.themes.before = s.themes.before.slice(1, s.themes.before.len()) }
         s.themes.after = []
     }
     s.themes.step = step.clone()
-    let first = s.themes.mine.trim() == ""
+    let unwatched = s.themes.mine == "" || !s.themes.own || s.themes.off
     s.themes.mine = move css
     s.themes.own = true
     s.themes.off = false
     s.themes.writes = true
     s.restyled()
-    if first { s.tell_worn() }
+    if unwatched { s.tell_worn() }
 }
 
 /// One step back, or with `on` forward again.
@@ -197,6 +205,7 @@ fn App.step_own(mut s: App, on: bool) {
     s.themes.writes = true
     s.inspector.number = .None
     s.inspector.carried = .None
+    s.inspector.adding = .None
     s.restyled()
     if s.inspector.mixing != "" { s.open_mixer(s.inspector.mixing.clone()) }
 }
@@ -204,7 +213,7 @@ fn App.step_own(mut s: App, on: bool) {
 /// What a property is set on: a main colour on the window, and all else on the part that is picked.
 fn App.styled(s: App, property: str) -> (str, sanguine.css.When) {
     if property.starts_with("--") { return (":root", s.worn_when()) }
-    let name = if s.inspector.picked is .Some(it) { if it.added != "" { added_rule(it.name, it.added) } else { it.name.clone() } } else { "" }
+    let name = if s.inspector.picked is .Some(it) { if it.added != "" { s.rule_of(it.name, it.added) } else { it.name.clone() } } else { "" }
     (if s.inspector.hovering { "$name:hover" } else { name }, .Always)
 }
 
@@ -352,6 +361,7 @@ pub fn App.take_picked(mut s: App, name: str, w: f32, h: f32) {
 /// Closes one thing of the inspector: words being added, the strips, the panel, and then all of it. Answers whether there was any.
 fn App.step_out(mut s: App) -> bool {
     if !s.inspector.open { return false }
+    s.themes.step = ""
     if s.inspector.carried is .Some(_) { s.inspector.carried = .None } else if s.inspector.adding is .Some(_) { s.inspector.adding = .None } else if s.inspector.mixing != "" { s.inspector.mixing = "" } else if s.inspector.picked is .Some(_) { s.inspector.picked = .None } else { s.inspector = Inspector {} }
     true
 }

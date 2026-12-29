@@ -57,7 +57,7 @@ test "dragging puts it where it is let go of, in one step, and counts from the n
     b.goes(x + 1.0, y - 2.0)
     assert b.s.themes.mine == mine && b.picked_rect() == from
     b.goes(x + 9.0, y - 90.0)
-    let held = addition_rect(b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
+    let held = addition_rect(b.s, b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
     assert held.y == from.y - 90.0 && b.s.themes.mine == mine
     b.goes(x + 9.0, y - 200.0)
     b.lets_go(x + 9.0, y - 200.0)
@@ -71,7 +71,7 @@ test "dragging puts it where it is let go of, in one step, and counts from the n
     on(mut b.s, .ByKey(.RedoOwn))
     b.looks()
     b.looks()
-    assert addition_rect(b.w, ".sidebar", ".added-1") == .Some(r)
+    assert addition_rect(b.s, b.w, ".sidebar", ".added-1") == .Some(r)
 }
 
 test "it goes to edges and the middle when it is close, and stays there in a window of another size" {
@@ -88,7 +88,7 @@ test "it goes to edges and the middle when it is close, and stays there in a win
         b.w.input_with(mut b.s, .Resize { width: wide, height: 700.0 }, show, update_into)
         b.looks()
         let now = b.w.rect_of(holder_id(".page")) ?? ui.Rect.zero()
-        let r = addition_rect(b.w, ".page", ".added-1") ?? ui.Rect.zero()
+        let r = addition_rect(b.s, b.w, ".page", ".added-1") ?? ui.Rect.zero()
         assert std.f32.abs(r.x + r.w / 2.0 - (now.x + now.w / 2.0)) <= 1.0
         // As far from the bottom as before.
         assert std.f32.abs(now.y + now.h - r.y - r.h - 50.0) <= 1.0
@@ -157,7 +157,7 @@ test "one that lies free moves nothing, takes no click, and is cut off at its pa
         b.s.themes.mine = sanguine.css.with_value(b.s.themes.mine, ".sidebar .added-1", .Always, "z-index", .Some(if under { "-1" } else { "1" }))
         b.s.restyled()
         b.looks()
-        let r = addition_rect(b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
+        let r = addition_rect(b.s, b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
         assert r.w == 160.0
         for y in 0..10u64 {
             let (px, py) = (r.x + 20.0, r.y + 5.0 + y.to_f32() * 9.0)
@@ -197,12 +197,12 @@ test "a theme's addition is moved without being copied, and one's own gets anoth
     b.s.restyled()
     on(mut b.s, .Customize)
     b.looks()
-    let r = addition_rect(b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
+    let r = addition_rect(b.s, b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()
     let (x, y) = middle_of(r)
     b.pulls_from(x, y, x + 180.0, y + 20.0)
-    assert !b.s.owns(".sidebar", ".added-1") && b.says(".sidebar .added-1", "left") == "auto" && b.says(".sidebar .added-1", "right") != ""
+    assert !b.s.owns(".sidebar", ".added-1") && b.says(".sidebar.sidebar .added-1", "left") == "auto" && b.says(".sidebar.sidebar .added-1", "right") != ""
     b.looks()
-    assert (addition_rect(b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()).x > r.x + 100.0
+    assert (addition_rect(b.s, b.w, ".sidebar", ".added-1") ?? ui.Rect.zero()).x > r.x + 100.0
     let mine = ".sidebar .added-1 {\n  content: \"B\";\n}\n\n.page .added-1 {\n  content: \"C\";\n}\n"
     assert own_apart(mine, theirs) == ".sidebar .added-2 {\n  content: \"B\";\n}\n\n.page .added-1 {\n  content: \"C\";\n}\n"
     assert own_apart(".sidebar .added-1 { left: 3px; }", theirs) == ".sidebar .added-1 { left: 3px; }"
@@ -230,4 +230,50 @@ test "its panel fits with every number in view, in the smallest window and in ev
         let (now, side) = (b.picked_rect(), b.w.rect_of(holder_id(".sidebar")) ?? ui.Rect.zero())
         assert now.x == side.x && now.y + now.h == side.y + side.h
     }
+}
+
+/// The part called `name`, one of `HOLDERS`.
+fn holder_id(name: str) -> ui.Id {
+    let root = ui.key("root")
+    match name { ".sidebar" => root.child("body").child("side"), ".page" => root.child("body").child("page"), ".title-bar" => root.child("title"), ".player-bar" => root.child("player"), ".queue" => root.child("body").child("panel").child("inside"), ".page-header" => root.child("body").child("page").child("header"), _ => root }
+}
+
+test "what is added to the head of a page is there on an artist's page too, and follows every selector" {
+    let css = ".page .page-header .added-1 { content: \"Hello\"; position: absolute; right: 10px; bottom: 6px; font-size: 48px; }"
+    for s in [real(), artist(10, 1, 1)] {
+        let one = s.clone()
+        one.themes.mine = css.clone()
+        let b = Bench.new(one)
+        b.s.restyled()
+        b.looks()
+        let r = addition_rect(b.s, b.w, ".page-header", ".added-1") ?? ui.Rect.zero()
+        let head = holder_rects(b.s, b.w).lookup(".page-header") ?? ui.Rect.zero()
+        assert head.w > 0.0 && r.x + r.w == head.x + head.w - 10.0 && r.y + r.h == head.y + head.h - 6.0
+        assert r.h == std.f32.ceil(48.0 * LINE_PART)
+    }
+}
+
+test "other words for a theme's text are a change to it, not another one" {
+    let b = Bench.new(real())
+    b.s.themes.css = ".sidebar .added-1 { content: \"A\"; position: absolute; left: 20px; top: 300px; }"
+    b.s.themes.chosen = "x"
+    b.s.restyled()
+    on(mut b.s, .Customize)
+    b.looks()
+    let (x, y) = middle_of(addition_rect(b.s, b.w, ".sidebar", ".added-1") ?? ui.Rect.zero())
+    b.presses(x, y)
+    b.lets_go(x, y)
+    on(mut b.s, .TypeAdded("B"))
+    b.looks()
+    assert b.s.added_at(".sidebar", ".added-1") is .Some(p) && p.a.words == "B" && !b.s.owns(".sidebar", ".added-1")
+    assert own_apart(b.s.themes.mine, b.s.themes.css) == b.s.themes.mine
+    // Undone, the field says what the window does.
+    on(mut b.s, .ByKey(.UndoOwn))
+    b.looks()
+    assert b.s.inspector.adding is .None && b.s.added_at(".sidebar", ".added-1") is .Some(p) && p.a.words == "A"
+    on(mut b.s, .TypeAdded("C"))
+    b.looks()
+    b.s.drop_added(".sidebar", ".added-1")
+    b.looks()
+    assert b.s.skin is .Some(k) && k.puts.len() == 0
 }

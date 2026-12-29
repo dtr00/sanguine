@@ -182,6 +182,7 @@ pub fn read(text: str) -> Sheet {
 fn read_settings(mut sheet: Sheet, mut p: Place, b: [u8]) -> Vec<Setting> {
     let sets: Vec<Setting> = []
     while true {
+        if sets.len() >= MOST_SETTINGS { sheet.wrong(p.line, "There is too much in this rule, so none of it is used."); p.at = b.len; return [] }
         p.skip_space(b)
         if p.at >= b.len { sheet.wrong(p.line, "The last rule has no } at its end."); return sets }
         let (from, line) = (p.at, p.line)
@@ -387,22 +388,27 @@ pub fn with_value(text: str, selector: str, when: When, name: str, value: Option
         let Some((from, end)) = line else { return text.clone() }
         // With the empty room before it.
         while from > 0 && is_space(text.byte(from - 1)) { from -= 1 }
-        let less = "${text[0..from]}${text[end..]}"
+        let notes = notes_in(text[from..end])
+        let less = "${text[0..from]}${if notes == "" { "" } else { " $notes" }}${text[end..]}"
         // Another one before it would count now.
         if value_of(less, selector, when, name) is .Some(_) { return with_value(less, selector, when, name, .None) }
         return without_empty(less, selector, when)
     }
-    if line is .Some((from, end)) { return "${text[0..from]}$name: $to;${text[end..]}" }
+    // What someone noted in the line stays, beside what is there now.
+    if line is .Some((from, end)) { let notes = notes_in(text[from..end]); return "${text[0..from]}$name: $to;${if notes == "" { "" } else { " $notes" }}${text[end..]}" }
     if rule is .Some(i) {
         let r = sheet.rules[i]
         // Before its `}`, after the last thing in it.
         let end = r.to
         if end > 0 && end <= text.len() && text.byte(end - 1) == '}' {
+            // A last line without its `;` gets one, right after it and not after someone's note.
+            let bare = without_comments(text)
             let at = end - 1
-            while at > r.from && is_space(text.byte(at - 1)) { at -= 1 }
-            let mark = text.byte(at - 1)
+            while at > r.from && is_space(bare[at - 1]) { at -= 1 }
+            let last = end - 1
+            while last > at && is_space(text.byte(last - 1)) { last -= 1 }
             let pad = if when is .Always { "  " } else { "    " }
-            return "${text[0..at]}${if mark == ';' || mark == '{' || mark == '/' { "" } else { ";" }}\n$pad$name: $to;\n${if when is .Always { "" } else { "  " }}}${text[end..]}"
+            return "${text[0..at]}${if bare[at - 1] == ';' || bare[at - 1] == '{' { "" } else { ";" }}${text[at..last]}\n$pad$name: $to;\n${if when is .Always { "" } else { "  " }}}${text[end..]}"
         }
     }
     let before = if text.trim() == "" { "" } else { "${text.trim_end()}\n\n" }
@@ -424,6 +430,21 @@ pub fn renamed(text: str, selector: str, to: str) -> str {
     out
 }
 
+/// The notes in `text`, one after another.
+fn notes_in(text: str) -> str {
+    let bare = without_comments(text)
+    let (out, i) = ("", 0u64)
+    while i + 1 < text.len() {
+        // Where it differs from what it is without them, one begins.
+        if text.byte(i) == '/' && bare[i] == ' ' {
+            let end = i + 2 + (text[i + 2..].find("*/") ?? { return out }) + 2
+            out = "$out${if out == "" { "" } else { " " }}${text[i..end]}"
+            i = end
+        } else { i += 1 }
+    }
+    out
+}
+
 /// `text` without the rules for `selector` that nothing is left in, and without an `@media` that has nothing but them.
 fn without_empty(text: str, selector: str, when: When) -> str {
     let sheet = read(text)
@@ -431,9 +452,8 @@ fn without_empty(text: str, selector: str, when: When) -> str {
         if !r.holds(selector, when) || r.sets.len() > 0 || r.to <= r.from { continue }
         // Someone's note in it is kept.
         if text[r.from..r.to].contains("/*") { continue }
-        let alone = r.closes > r.opens
-        if alone { alone = !shares(sheet.rules, r) }
-        let (from, to) = if alone && !text[r.opens..r.closes].contains("/*") { (r.opens, r.closes) } else { (r.from, r.to) }
+        // With the `@media` around it, when that has nothing else at all.
+        let (from, to) = if r.closes > r.opens && r.closes <= text.len() && is_alone(text, r) { (r.opens, r.closes) } else { (r.from, r.to) }
         while from > 0 && is_space(text.byte(from - 1)) { from -= 1 }
         let rest = "${text[0..from]}${text[to..]}"
         return without_empty(if rest.trim() == "" { "" } else { rest }, selector, when)
@@ -457,8 +477,11 @@ pub fn hex_text(c: ui.Color) -> str {
     out
 }
 
-/// Whether another rule is in the same `@media` as `r`.
-fn shares(rules: Vec<Rule>, r: Rule) -> bool { rules.find_index { o => o.from != r.from && o.from > r.opens && o.to < r.closes } is .Some(_) }
+/// Whether there is only room around `r` in its `@media`.
+fn is_alone(text: str, r: Rule) -> bool {
+    let head = text[r.opens..r.closes].find("{") ?? { return false }
+    text[r.opens + head + 1..r.from].trim() == "" && text[r.to..r.closes - 1].trim() == ""
+}
 
 /// The words between quotation marks of either kind.
 pub fn unquoted(value: str) -> Option<str> {

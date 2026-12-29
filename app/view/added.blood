@@ -43,7 +43,7 @@ fn App.added_tall(s: App, it: Inspected) -> f32 {
 
 fn added_panel(mut v: ui.View<Msg>, s: App, k: Look, it: Inspected) {
     let own: Vec<sanguine.css.Setting> = []
-    for r in sanguine.css.read(s.themes.mine).rules { if r.selector == added_rule(it.name, it.added) && r.when == .Always { for x in r.sets { own.push(x.clone()) } } }
+    for r in sanguine.css.read(s.themes.mine).rules { if r.selector == s.rule_of(it.name, it.added) && r.when == .Always { for x in r.sets { own.push(x.clone()) } } }
     let words = s.is_words(it.name, it.added)
     let a = if s.added_at(it.name, it.added) is .Some(p) { p.a } else { Addition {} }
     panel_head(mut v, k, it)

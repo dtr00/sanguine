@@ -83,10 +83,13 @@ const LIST_END: f32 = 13.0;
 fn App.max_scroll(s: App) -> f32 { s.room(.Songs, s.view_w, s.view_h).most() }
 
 pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
-    let k = look_in(mut v, if s.at_login() { sanguine.theme.colors(s.dark) } else { s.colors() }, s.dark, s.inter, if s.skin is .Some(skin) { skin.face } else { .None })
+    let k = look_in(mut v, if s.at_login() { sanguine.theme.colors(s.dark) } else { s.colors() }, s.dark, s.inter, if s.skin is .Some(skin) && !s.at_login() { skin.face } else { .None })
+    // What has to be read whatever a theme does.
+    let safe = if s.skin is .Some(_) { look_in(mut v, s.settings_colors(), s.dark, s.inter, .None) } else { k }
     let root = v.style(ui.Style { bg: .Some(k.c.sidebar) })
     v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        if s.at_login() { login_screen(mut v, s, k); return }
+        // Also where nothing else of the window is.
+        if s.at_login() { theme_keys(mut v, s); login_screen(mut v, s, k); return }
         // A shortcut is taken before the field being typed in sees it, so Space stays free for names
         // and for a search that has words in it.
         if (s.query == "" || s.lyrics.open) && !s.menu.types() { v.key(.Space, ui.Mods {}, .ByKey(.Toggle)) }
@@ -117,23 +120,22 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         inspector(mut v, s)
         // First, to start from the corner of the window. They are drawn over the rest all the same, but for the settings, which would
         // hide what is said about them.
-        if !s.settings { toasts(mut v, s, k) }
-        let setting = settings_dialog(mut v, s, if s.skin is .Some(_) { look_in(mut v, s.settings_colors(), s.dark, s.inter, .None) } else { k })
-        if s.settings { toasts(mut v, s, k) }
+        if !s.settings { toasts(mut v, s, safe) }
+        let setting = settings_dialog(mut v, s, safe)
+        if s.settings { toasts(mut v, s, safe) }
         // Over the settings, for the lists in them.
         menus(mut v, s, k)
         let naming = new_playlist(mut v, s, k)
         let renaming = rename_playlist(mut v, s, k)
         let clearing = clear_cache(mut v, s, k)
         let leaving = sign_out(mut v, s, k)
-        let replacing = replace_theme(mut v, s, k)
-        let removing = remove_theme(mut v, s, k)
-        let signing = export_theme(mut v, s, k)
+        let replacing = replace_theme(mut v, s, safe)
+        let removing = remove_theme(mut v, s, safe)
+        let signing = export_theme(mut v, s, safe)
         let asking = delete_playlist(mut v, s, k) || naming || renaming || setting || clearing || leaving || replacing || removing || signing
         // Over the dialogs, for the icons in them.
         link_tip(mut v, s, k)
         notes_card(mut v, s, k)
-        floating(mut v, s, k)
         adds(mut v, s, k, "window", false)
         // A theme can have the player bar at the top and the library on the right.
         let (high, right) = (s.order_of("player-bar") < 0.0, s.library_right())
@@ -148,7 +150,7 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         if !high { player_bar(mut v, s, k) }
         adds(mut v, s, k, "window", true)
     }
-    dress(mut v, s, k.strong_on)
+    dress(mut v, s)
 }
 
 /// Whether a theme has the library on the right. Its edge can't be dragged there.

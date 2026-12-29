@@ -125,6 +125,8 @@ fn added_number(step: str) -> Option<u8> {
 enum SkinChange {
     Ground(ui.Color)
     Fade(ui.Gradient)
+    /// Without the picture or the fade it had.
+    Plain
     /// By its name, after `own/` for one of the person's own.
     Picture(str)
     /// Whether a picture covers the part, is in it whole, or is stretched over it.
@@ -169,6 +171,16 @@ enum Fit { Cover, Whole, Stretch }
 
 /// A picture of a theme, with when each of its frames ends, in ms, for one that moves.
 pub struct ThemePicture { pub frames: Vec<ui.ImageId> = [], pub ends: Vec<u64> = [], pub shape: f32 = 1.0 }
+
+/// How many pictures all themes' frames may be, of the 256 that a window has room for on a Mac, and how many one of them.
+const MOST_FRAMES: u64 = 128
+const MOST_OF_ONE: u64 = 96
+
+/// Every how many frames of a picture with `n` one is shown, with `used` taken by others. 0 when there is no room.
+pub fn every_frame(n: u64, used: u64) -> u64 {
+    let room = std.num.min(MOST_FRAMES.saturating_sub(used), MOST_OF_ONE)
+    if room == 0 { 0 } else { std.num.max((n + room - 1) / room, 1) }
+}
 
 /// Which frame shows at `now` ms.
 fn ThemePicture.frame(p: ThemePicture, now: u64) -> u64 {
@@ -417,10 +429,11 @@ fn changes_of(name: str, value: str, state: SkinState, own: bool = false, fonts:
     if state != .Rest && !(name == "background" || name == "background-color" || name == "color" || name == "border-color" || name == "opacity") { return .Err("“$name” can’t change under the pointer. Only colors and opacity can.") }
     match name {
         "background" | "background-color" | "background-image" => {
-            if value == "none" { return only(.Ground(ui.Color.clear())) }
+            if value == "none" { return if name == "background-image" { only(.Plain) } else { .Ok([.Plain, .Ground(ui.Color.clear())]) } }
             if value.starts_with("url") { return if state != .Rest { bad } else if sanguine.css.file_name(value, PICTURES) is .Some(file) { only(.Picture(if own { "own/$file" } else { file })) } else { .Err("A picture has to be a PNG, JPEG or GIF beside the theme’s file.") } }
             if value.starts_with("linear-gradient") { return if state == .Rest && gradient(value) is .Some(g) { only(.Fade(g)) } else { bad } }
-            if sanguine.css.color(value) is .Some(c) { only(.Ground(c)) } else { bad }
+            // Without `-color` it says all there is about the ground.
+            if sanguine.css.color(value) is .Some(c) { if name == "background" && state == .Rest { .Ok([.Plain, .Ground(c)]) } else { only(.Ground(c)) } } else { bad }
         }
         "background-size" => match value { "cover" => only(.Fit(.Cover)), "contain" => only(.Fit(.Whole)), "100% 100%" => only(.Fit(.Stretch)), _ => bad }
         "font-family" => match value { "monospace" => only(.Face(ui.FACE_MONO)), "system-ui" | "sans-serif" => only(.Face(ui.FACE_REGULAR)), "Inter" | "\"Inter\"" => only(.Face(INTER)), _ => {
@@ -503,14 +516,21 @@ pub fn Skin.from_sheet(sheet: sanguine.css.Sheet, dark: bool) -> Skin {
         if sheet.fonts.find_index({ f => f.name == name }) is .Some(i) { skin.face = .Some(THEME_FACE + i.to_u8()) } else { told.wrong(line_of(now, "--font"), "“${sanguine.css.quoted(v)}” isn’t a font. Use monospace or system-ui.") }
     } } }
 
+    // One rule can name many parts, each of which gets all it says.
+    let (many, full) = (0u64, false)
     for r in now {
         if r.selector == ":root" { continue }
         for one in sanguine.css.parts_at(r.selector, ',') {
+            if full { break }
+            if skin.cuts.len() >= sanguine.css.MOST_RULES || many + r.sets.len() > sanguine.css.MOST_SETTINGS { full = true; told.wrong(r.line, "There is too much from here on, so the rest isn’t used.", r.own); break }
+            many += r.sets.len()
             let cut = match cut_of(one, skin.names) { .Ok(cut) => cut, .Err(why) => { told.wrong(r.line, why, r.own); continue } }
+            // The settings, the login and notices are in the window too, and have to stay where they can be seen.
+            let of_window = cut.added == .No && place_of(skin.names, "window") is .Some(bit) && cut.links[cut.links.len() - 1].names[bit / 64] & (1u64 << (bit % 64)) != 0
             for x in r.sets {
                 if x.name.starts_with("--") { told.wrong(x.line, "Variables can only be set on :root.", r.own); continue }
                 let value = vars.fill(x.value, 0) ?? { told.wrong(x.line, "“${sanguine.css.quoted(x.value)}” has a variable that isn’t set.", r.own); continue }
-                match changes_of(x.name, value, cut.state, r.own, sheet.fonts) { .Ok(some) => { for c in move some { cut.changes.push(move c) } }, .Err(why) => told.wrong(x.line, why, r.own) }
+                match changes_of(x.name, value, cut.state, r.own, sheet.fonts) { .Ok(some) => { for c in move some { if of_window && !fits_window(c) { told.wrong(x.line, "“${x.name}” can’t change the whole window. Try .page or .sidebar.", r.own) } else { cut.changes.push(move c) } } }, .Err(why) => told.wrong(x.line, why, r.own) }
             }
             if r.own { cut.weight += OWN_WEIGHT }
             if cut.changes.len() > 0 { skin.cuts.push(move cut) }
@@ -522,6 +542,8 @@ pub fn Skin.from_sheet(sheet: sanguine.css.Sheet, dark: bool) -> Skin {
     skin.puts = puts_of(skin)
     skin
 }
+
+fn fits_window(c: SkinChange) -> bool { match c { .Ground(_) | .Plain | .Fade(_) | .Picture(_) | .Fit(_) | .Ink(_) => true, _ => false } }
 
 fn line_of(rules: Vec<sanguine.css.Rule>, name: str) -> u64 {
     let line: u64 = 1
@@ -602,6 +624,7 @@ fn puts_of(skin: Skin) -> Vec<SkinPut> {
                 .Says(w) => { there[at] = true; all[at].a.words = w.clone() }
                 .Gone => there[at] = false
                 .Picture(file) => all[at].a.picture = file.clone()
+                .Plain | .Fade(_) => all[at].a.picture = ""
                 .Free => all[at].a.free = true
                 .InLine => all[at].a.free = false
                 .Under(on) => all[at].a.under = on
@@ -628,16 +651,23 @@ fn App.added_at(s: App, name: str, key: str) -> Option<SkinPut> {
 /// Whether `p` is being dragged. It is drawn by itself then, over everything.
 fn App.carries(s: App, p: SkinPut) -> bool { (s.inspector.carried is .Some(c)) && !c.flows && c.moved && c.key == p.key && c.name == HOLDERS[p.holder] }
 
-/// What a theme puts into the part called `name`, before or after all else in it.
+/// What a theme puts into the part called `name`: before all else in it, or `after` it. What lies free is drawn first or last of
+/// all there, so that it is behind the rest or in front of it, takes no room, and is cut off and scrolled with the part.
 fn adds(mut v: ui.View<Msg>, s: App, k: Look, name: str, after: bool) {
     let .Some(skin) = s.skin else { return }
     if skin.puts.len() == 0 { return }
     let mine = [p.clone() for p in skin.puts if HOLDERS[p.holder][1..] == name && !s.carries(p)]
-    // What lies behind the rest is drawn first, and takes no room.
-    if !after && mine.any({ p => p.a.free && p.a.under }) {
-        v.stack("under", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v => for p in mine { if p.a.free && p.a.under { put_addition(mut v, k, p) } } }
-    }
+    if !after { layer(mut v, k, "under", [p.clone() for p in mine if p.a.free && p.a.under]) }
     for p in mine { if !p.a.free && (p.place == .Before) != after { put_addition(mut v, k, p) } }
+    if after {
+        layer(mut v, k, "over", [p.clone() for p in mine if p.a.free && !p.a.under])
+        if s.inspector.carried is .Some(c) && c.over[1..] == name { layer(mut v, k, "carried", [p.clone() for p in skin.puts if s.carries(p)]) }
+    }
+}
+
+fn layer(mut v: ui.View<Msg>, k: Look, key: str, all: Vec<SkinPut>) {
+    if all.len() == 0 { return }
+    v.stack(key, ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v => for p in all { put_addition(mut v, k, p) } }
 }
 
 fn put_addition(mut v: ui.View<Msg>, k: Look, p: SkinPut) {
@@ -646,48 +676,22 @@ fn put_addition(mut v: ui.View<Msg>, k: Look, p: SkinPut) {
     v.decorative()
 }
 
-/// The additions that lie free over their parts. Each part's are cut off at its edges.
-fn floating(mut v: ui.View<Msg>, s: App, k: Look) {
-    let .Some(skin) = s.skin else { return }
-    if !(skin.puts.any { p => p.a.free || s.carries(p) }) { return }
-    let cut = v.style(ui.Style { clip_children: true })
-    v.stack("floats", ui.Box { h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        for h in 0..HOLDERS.len() {
-            let mine = [p.clone() for p in skin.puts if p.holder == h && p.a.free && !p.a.under && !s.carries(p)]
-            if mine.len() > 0 { v.stack(HOLDERS[h], ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: cut }) { mut v => for p in mine { put_addition(mut v, k, p) } } }
-        }
-        for p in skin.puts { if s.carries(p) { v.stack("carried", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: cut }) { mut v => put_addition(mut v, k, p) } } }
-    }
-}
-
-/// Has the free additions lie over their parts, wherever those come to be in this frame.
+/// Lays the free additions over their parts, wherever those come to be in this frame.
 fn pin_additions(mut v: ui.View<Msg>, s: App, skin: Skin, all: Vec<Dressed>) {
-    let spots: Vec<Option<u32>> = [.None for _ in 0..HOLDERS.len()]
-    let sought = false
     let last = ui.NO_NODE
     for i in 0..all.len() {
         let d = all[i]
         if !d.free { continue }
-        if !sought {
-            sought = true
-            for n in 0..all.len() { for h in 0..HOLDERS.len() { if spots[h] is .None && v.decl.id[n] == holder_id(HOLDERS[h]) { spots[h] = .Some(n.to_u32()) } } }
-        }
         let .Some(at) = skin.puts.find_index { p => p.holder == d.holder.to_u64() && p.place == d.added } else { continue }
-        let a = skin.puts[at].a
-        let held = if s.inspector.carried is .Some(c) && s.carries(skin.puts[at]) { Option<Carried>.Some(c.clone()) } else { Option<Carried>.None }
-        let over = if held is .Some(c) { HOLDERS.find_index { h => h == c.over } ?? d.holder.to_u64() } else { d.holder.to_u64() }
-        // Without its part there is no room for it, so none of it shows.
-        let .Some(to) = spots[over] else { continue }
         let box = v.decl.parent[i]
-        if box != last { v.decl.pins.push(ui.engine.Pin { node: box, to }); last = box }
+        if box != last { v.decl.pins.push(ui.engine.Pin { node: box, to: v.decl.parent[box.to_u64()] }); last = box }
+        let a = skin.puts[at].a
         let (w, h) = if a.words == "" { (fixed_of(v.decl.w[i]), fixed_of(v.decl.h[i])) } else {
             let font = v.decl.font[i]
             let pad = v.decl.pad_of(i)
             (std.f32.ceil(v.measure_text(a.words, font)) + pad.left + pad.right, std.f32.ceil(font.effective_pt() * LINE_PART) + pad.top + pad.bottom)
         }
-        v.decl.w[i] = .Fixed { pt: w }
-        v.decl.h[i] = .Fixed { pt: h }
-        let from = if held is .Some(c) { [Option<(f32, f32)>.Some((0.0, c.x)), .Some((0.0, c.y)), .None, .None] } else { a.from }
+        let from = if s.inspector.carried is .Some(c) && s.carries(skin.puts[at]) { [Option<(f32, f32)>.Some((0.0, c.x)), .Some((0.0, c.y)), .None, .None] } else { a.from }
         v.decl.pins.push(ui.engine.Pin { node: i.to_u32(), to: box, from, w: .Some(w), h: .Some(h) })
     }
 }
@@ -696,12 +700,6 @@ fn pin_additions(mut v: ui.View<Msg>, s: App, skin: Skin, all: Vec<Dressed>) {
 const LINE_PART: f32 = 1.35
 
 fn fixed_of(l: ui.Sizing) -> f32 { if l is .Fixed { pt } { pt } else { 0.0 } }
-
-/// The part called `name`, one of `HOLDERS`.
-pub fn holder_id(name: str) -> ui.Id {
-    let root = ui.key("root")
-    match name { ".sidebar" => root.child("body").child("side"), ".page" => root.child("body").child("page"), ".title-bar" => root.child("title"), ".player-bar" => root.child("player"), ".queue" => root.child("body").child("panel").child("inside"), ".page-header" => root.child("body").child("page").child("header"), _ => root }
-}
 
 /// Where a theme puts the part called `name` among those beside it: before them under 0, after them over it.
 fn App.order_of(s: App, name: str) -> f32 {
@@ -717,7 +715,7 @@ fn names_of(spots: Vec<SkinSpot>, name: str) -> [u64; 2] { for p in spots { if p
 
 /// What is known of a node of the frame while a theme is laid over it.
 @derive(Copy)
-struct Dressed { spot: Option<u64> = .None, names: [u64; 2] = [0, 0], playing: bool = false, added: SkinPlace = .No, kept: bool = false, ink: Option<ui.Color> = .None, draws: bool = false, floats: bool = false, ghost: bool = false, holder: u8 = 0, free: bool = false }
+struct Dressed { spot: Option<u64> = .None, names: [u64; 2] = [0, 0], playing: bool = false, added: SkinPlace = .No, kept: bool = false, ink: Option<ui.Color> = .None, draws: bool = false, ghost: bool = false, holder: u8 = 0, free: bool = false }
 
 /// The parts whose icon takes the colour they are given.
 const DRAWS: [str; 3] = ["icon-button", "play-pause", "play-button"]
@@ -735,14 +733,6 @@ fn known_parts(decl: ui.engine.Decl, spots: Vec<SkinSpot>, puts: Vec<SkinPut>) -
         let (id, from) = (decl.id[i], decl.id[up.to_u64()])
         // What has to stay readable whatever a theme does.
         if over.kept || up == 0u32 && (id == from.child("settings") || id == from.child("login") || id == from.child("toasts") || id == from.child("inspector") || id == from.child("over_theme") || id == from.child("remove_theme") || id == from.child("export_theme")) { all.push(Dressed { kept: true }); continue }
-        // What lies free over a part is drawn apart from it, and named after it.
-        if over.floats {
-            let g = Dressed { ghost: true, holder: NOT_KNOWN }
-            for h in 0..HOLDERS.len() { if from.child(HOLDERS[h]) == id { g.names = names_of(spots, HOLDERS[h]); g.holder = h.to_u8() } }
-            all.push(g)
-            continue
-        }
-        if up == 0u32 && id == from.child("floats") { all.push(Dressed { floats: true }); continue }
         let d = Dressed {}
         if over.ghost {
             for p in puts { if (over.holder == NOT_KNOWN || p.holder == over.holder.to_u64()) && from.child(p.key) == id { d = Dressed { names: names_of(spots, HOLDERS[p.holder]), added: p.place, holder: p.holder.to_u8(), free: true }; if over.holder != NOT_KNOWN { break } } }
@@ -755,9 +745,10 @@ fn known_parts(decl: ui.engine.Decl, spots: Vec<SkinSpot>, puts: Vec<SkinPut>) -
                 for p in puts {
                     if HOLDERS[p.holder] != spots[at].own { continue }
                     if from.child(p.key) == id { d = Dressed { names: over.names, added: p.place, holder: p.holder.to_u8() }; break }
-                    if from.child("under") == id { d = Dressed { names: over.names, ghost: true, holder: p.holder.to_u8() }; break }
+                    if from.child("under") == id || from.child("over") == id { d = Dressed { ghost: true, holder: p.holder.to_u8() }; break }
                 }
             }
+            if from.child("carried") == id && puts.len() > 0 { d = Dressed { ghost: true, holder: NOT_KNOWN } }
             if d.added == .No && !d.ghost && d.spot is .Some(to) { d.names = spots[to].names }
         }
         all.push(d)
@@ -768,17 +759,16 @@ fn known_parts(decl: ui.engine.Decl, spots: Vec<SkinSpot>, puts: Vec<SkinPut>) -
 /// In place of a holder, for the addition that is being dragged.
 const NOT_KNOWN: u8 = 255
 
-/// Lays the theme over the frame just drawn. `playing` is the look of a playing song's title, by which its row is known.
-fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
+/// Lays the theme over the frame just drawn. The row of a playing song is known by the mark its title has, `PLAYS`.
+fn dress(mut v: ui.View<Msg>, s: App) {
     let .Some(skin) = s.skin else { return }
     let n = v.decl.len()
     let all = known_parts(v.decl, skin.spots, skin.puts)
-    let on = v.lookup_style(playing)
     // The keyboard is always seen, whatever the colours.
     v.decl.focus_ink = .Some(if apart(skin.colors.primary, skin.colors.background) >= 3.0 { skin.colors.primary } else if apart(skin.colors.foreground, skin.colors.background) >= 3.0 { skin.colors.foreground } else { ui.Color.from_rgb(POINTED, 1.0) })
     if place_of(skin.names, "song-title") is .Some(bit) {
         for i in 0..n {
-            if all[i].names[bit / 64] & (1u64 << (bit % 64)) == 0 || v.decl.style_of(i).color != on.color { continue }
+            if all[i].names[bit / 64] & (1u64 << (bit % 64)) == 0 || v.decl.style_of(i).focus_gap != PLAYS { continue }
             let at = i.to_u32()
             // Up to its row, which is a few steps.
             for _ in 0..4 { all[at.to_u64()].playing = true; at = v.decl.parent[at.to_u64()]; if at == ui.NO_NODE { break } }
@@ -789,7 +779,7 @@ fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
     }
     for i in 0..n {
         let d = all[i]
-        if d.kept || d.ghost || d.floats { continue }
+        if d.kept || d.ghost { continue }
         let had = v.decl.style_of(i)
         let st = had
         if skin.round != 1.0 {
@@ -798,6 +788,7 @@ fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
         }
         let ink = if v.decl.parent[i] == ui.NO_NODE { Option<ui.Color>.None } else { all[v.decl.parent[i].to_u64()].ink }
         let (own_ink, fit) = (Option<ui.Color>.None, Fit.Cover)
+        let picture = ""
         // What it has at rest, and whether a rule says what becomes of that under the pointer and when it is pressed.
         let (ground, edge) = (Option<ui.Color>.None, false)
         let said = SkinSaid {}
@@ -807,6 +798,8 @@ fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
                 for c in cut.changes {
                     if (c is .Ink(to)) && cut.state == .Rest { own_ink = .Some(to) }
                     if c is .Fit(to) { fit = to }
+                    // Of several pictures the last one counts.
+                    match c { .Picture(name) => { picture = name.clone(); continue }, .Plain | .Fade(_) => picture = "", _ => () }
                     match (c, cut.state) {
                         (.Ground(to), .Rest) => ground = .Some(to)
                         (.Ground(_), .Hover) => said.ground_over = true
@@ -826,6 +819,7 @@ fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
                 if v.decl.text_len[i] > 0 { change(mut v, mut st, i, .Rest, .Letters(c.letters), s, skin, true) } else { v.decl.w[i] = .Fixed { pt: c.w }; v.decl.h[i] = .Fixed { pt: c.h } }
             }
         }
+        if picture != "" { put_picture(mut v, s, i, picture) }
         // A colour of its own stays under the pointer, with the shade the look has there.
         if ground is .Some(to) && to.a > 0.0 {
             if !said.ground_over && st.hover_bg is .Some(_) { st.hover_bg = .Some(as_browser(shaded(to, skin.colors, OVER), skin.colors.background)) }
@@ -849,6 +843,10 @@ fn dress(mut v: ui.View<Msg>, s: App, playing: ui.StyleId) {
     if skin.puts.len() > 0 { pin_additions(mut v, s, skin, all) }
 }
 
+/// The room around the keyboard's line of a playing song's title, which has none: what the theme knows its row by, whatever the
+/// colours are.
+const PLAYS: f32 = 1.5
+
 /// How much of the words' colour is in the ground of what is under the pointer, and of what is pressed.
 const OVER: f32 = 0.07
 const DOWN: f32 = 0.12
@@ -865,8 +863,11 @@ fn shaded(c: ui.Color, look: sanguine.theme.Colors, much: f32) -> ui.Color {
 fn in_line(all: Vec<Dressed>, parent: Vec<u32>, cut: SkinRule, i: u64, added: SkinPlace) -> bool {
     let left = cut.links.len() - 1
     let at = parent[i]
-    // What a theme added belongs to the part it is in, which is the last of them.
-    if added != .No && at != ui.NO_NODE { at = parent[at.to_u64()] }
+    // What a theme added belongs to the part it is in, which is the last of them. One that lies free is in a layer of that.
+    if added != .No {
+        if at != ui.NO_NODE && all[at.to_u64()].ghost { at = parent[at.to_u64()] }
+        if at != ui.NO_NODE { at = parent[at.to_u64()] }
+    }
     while left > 0 && at != ui.NO_NODE {
         if cut.links[left - 1].fits(all[at.to_u64()]) { left -= 1 }
         at = parent[at.to_u64()]
@@ -883,21 +884,24 @@ fn icons_in(mut v: ui.View<Msg>, i: u64, to: ui.Color) {
     }
 }
 
+/// Lays the picture called `name` over the ground of node `i`.
+fn put_picture(mut v: ui.View<Msg>, s: App, i: u64, name: str) {
+    let .Some(p) = s.theme_pictures.get_view(name) else { return }
+    if p.frames.len() == 0 { return }
+    let id = p.frames[std.num.min(p.frame(if s.themes.calm { 0 } else { v.now_ns / 1_000_000 }), p.frames.len() - 1)]
+    let shape = p.shape
+    // They are drawn in the order of what they are on.
+    let at = v.decl.images.len()
+    while at > 0 && v.decl.images[at - 1].node.to_u64() > i { at -= 1 }
+    v.decl.images.insert(at, ui.engine.ImageAt { node: i.to_u32(), image: id, shape }) ?? ()
+}
+
 fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: SkinChange, s: App, skin: Skin, added: bool) {
     let page = skin.colors.background
     match c {
         .Ground(plain) => { let to = as_browser(plain, page); match state { .Rest => { st.bg = .Some(to); st.gradient = .None }, .Hover => st.hover_bg = .Some(to), .Press => st.pressed_bg = .Some(to) } }
+        .Plain => st.gradient = .None
         .Fade(g) => st.gradient = .Some(ui.Gradient { from: as_browser(g.from, page), to: as_browser(g.to, page), vertical: g.vertical })
-        .Picture(name) => {
-            let .Some(p) = s.theme_pictures.get_view(name) else { return }
-            if p.frames.len() == 0 { return }
-            let id = p.frames[std.num.min(p.frame(if s.themes.calm { 0 } else { v.now_ns / 1_000_000 }), p.frames.len() - 1)]
-            let shape = p.shape
-            // They are drawn in the order of what they are on.
-            let at = v.decl.images.len()
-            while at > 0 && v.decl.images[at - 1].node.to_u64() > i { at -= 1 }
-            v.decl.images.insert(at, ui.engine.ImageAt { node: i.to_u32(), image: id, shape }) ?? ()
-        }
         .Ink(to) => match state { .Rest => st.color = .Some(to), .Hover => st.hover_color = .Some(to), .Press => st.pressed_color = .Some(to) }
         .Edge(plain) => { let to = as_browser(plain, page); match state { .Rest => st.border = .Some(to), .Hover => st.hover_border = .Some(to), .Press => st.pressed_border = .Some(to) } }
         .EdgeWide(n) => st.border_w = n
@@ -945,7 +949,7 @@ fn change(mut v: ui.View<Msg>, mut st: ui.Style, i: u64, state: SkinState, c: Sk
         }
         .Least { wide, to } => if wide { v.decl.min_w[i] = to } else { v.decl.min_h[i] = to }
         .Most { wide, to } => if wide { v.decl.max_w[i] = to } else { v.decl.max_h[i] = to }
-        .Order(_) | .Fit(_) | .Free | .From(_, _, _) | .Loose(_) | .InLine | .Under(_) | .Says(_) => ()
+        .Order(_) | .Fit(_) | .Picture(_) | .Free | .From(_, _, _) | .Loose(_) | .InLine | .Under(_) | .Says(_) => ()
     }
 }
 
@@ -967,18 +971,14 @@ fn named_parts(s: App, decl: ui.engine.Decl) -> (Vec<SkinSpot>, Vec<Dressed>) {
 pub fn part_at(s: App, scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<Inspected> {
     let decl = scene.slab.v.decl
     let (spots, all) = named_parts(s, decl)
-    let (found, front): (Option<u64>, Option<u64>) = (.None, .None)
+    let found: Option<u64> = .None
     for i in 0..all.len() {
         if !all[i].named() && all[i].added == .No { continue }
         if !holds(scene.slab.laid.target[i], x, y) { continue }
-        if !all[i].free { found = .Some(i); continue }
-        // No more of it can be seen than is over its part.
-        if !holds(scene.slab.laid.target[decl.parent[i].to_u64()], x, y) { continue }
-        // What is drawn later lies on top, and is further in. What floats is drawn apart, over all of it.
-        if all[decl.parent[decl.parent[i].to_u64()].to_u64()].floats { front = .Some(i) } else { found = .Some(i) }
+        // No more of what lies free can be seen than is over its part. What is drawn later lies on top, and is further in.
+        if !all[i].free || holds(scene.slab.laid.target[decl.parent[i].to_u64()], x, y) { found = .Some(i) }
     }
-    let top: Option<u64> = if front is .Some(_) { front } else { found }
-    if top is .Some(i) { .Some(inspected(scene, spots, all, i)) } else { .None }
+    if found is .Some(i) { .Some(inspected(scene, spots, all, i)) } else { .None }
 }
 
 fn holds(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
@@ -988,17 +988,25 @@ pub fn part_around(s: App, scene: ui.Scene<Msg>, it: Inspected) -> Option<Inspec
     let decl = scene.slab.v.decl
     let (spots, all) = named_parts(s, decl)
     for i in 0..all.len() {
-        if it.added != "" { if decl.id[i] == holder_id(it.name) { return .Some(inspected(scene, spots, all, i)) } else { continue } }
+        if it.added != "" { if all[i].named() && spots[all[i].spot ?? 0].own == it.name { return .Some(inspected(scene, spots, all, i)) } else { continue } }
         if decl.id[i] == it.id { return if part_over(decl, all, i) is .Some(up) { .Some(inspected(scene, spots, all, up)) } else { .None } }
     }
     .None
 }
 
-/// Where addition `key` of the part `name` is, in its part's line, over it, behind what is in it, or being dragged.
-pub fn addition_rect(scene: ui.Scene<Msg>, name: str, key: str) -> Option<ui.Rect> {
-    let floats = ui.key("root").child("floats")
-    for id in [floats.child("carried").child(key), floats.child(name).child(key), holder_id(name).child("under").child(key), holder_id(name).child(key)] { if scene.rect_of(id) is .Some(r) { return .Some(r) } }
+/// Where addition `key` of the part `name` is in the frame that shows.
+pub fn addition_rect(s: App, scene: ui.Scene<Msg>, name: str, key: str) -> Option<ui.Rect> {
+    let (_, all) = named_parts(s, scene.slab.v.decl)
+    for i in 0..all.len() { if all[i].added != .No && all[i].added.key() == key && HOLDERS[all[i].holder.to_u64()] == name { return .Some(scene.slab.laid.target[i]) } }
     .None
+}
+
+/// Where each part is that something can be added to, of those the frame shows.
+pub fn holder_rects(s: App, scene: ui.Scene<Msg>) -> Map<str, ui.Rect> {
+    let out: Map<str, ui.Rect> = Map.new()
+    let (spots, all) = named_parts(s, scene.slab.v.decl)
+    for i in 0..all.len() { if all[i].named() { let own = spots[all[i].spot ?? 0].own; if holds_more(own) && !out.contains(own) { out.insert(own.clone(), scene.slab.laid.target[i]) } } }
+    out
 }
 
 fn Dressed.named(d: Dressed) -> bool { !d.kept && !d.ghost && d.added == .No && d.names[0] | d.names[1] != 0 }

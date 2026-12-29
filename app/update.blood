@@ -675,11 +675,12 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 cmds.after(std.time.millis(0), .DialogDrawn)
             }
         }
-        .ShowTheme(id) => s.ask(.ShowTheme(id))
+        // Their own file may only come to be now, and each save in the editor is to show.
+        .ShowTheme(id) => { let own = id == ""; s.ask(.ShowTheme(id)); if own && !s.themes.opened { s.themes.opened = true; s.tell_worn() } }
         .MoreThemes => s.ask(.MoreThemes)
         .Customize => {
             s.shut_settings(mut cmds)
-            s.themes.off = false
+            if s.themes.off { s.themes.off = false; s.themes.reads = true; s.tell_worn() }
             s.restyled()
             s.inspector = Inspector { open: true }
         }
@@ -712,7 +713,7 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .TypeShade(text) => {
             s.inspector.shade = text.clone()
             let property = s.inspector.mixing.clone()
-            if sanguine.css.color(text.trim()) is .Some(_) { s.set_style(property, .Some(text.trim()), "type $property"); s.open_mixer(property); s.inspector.shade = text }
+            if sanguine.css.color(text.trim()) is .Some(_) { s.set_style(property, .Some(text.trim()), "type $property"); s.open_mixer(property); s.inspector.shade = text; s.soon_rests(mut cmds) }
         }
         .Style { property, value } => s.set_style(property, .Some(value), "")
         .SlideStyle { property, to, unit } => s.slide_style(property, to, unit)
@@ -725,8 +726,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 let css = s.themes.mine.clone()
                 if it.added == "" {
                     for end in ["", ":hover", "::before", "::after"] { css = sanguine.css.without_rule(css, "${it.name}$end") }
-                    for r in sanguine.css.read(css).rules { if r.selector.starts_with("${it.name} .added-") { css = sanguine.css.without_rule(css, r.selector) } }
-                } else { css = sanguine.css.without_rule(css, added_rule(it.name, it.added)) }
+                    for r in sanguine.css.read(css).rules { if r.selector.starts_with("${it.name} .added-") || r.selector.starts_with("${it.name}${it.name}") { css = sanguine.css.without_rule(css, r.selector) } }
+                } else { css = sanguine.css.without_rule(css, s.rule_of(it.name, it.added)) }
                 s.change_own(css, "")
                 s.inspector.mixing = ""
             }

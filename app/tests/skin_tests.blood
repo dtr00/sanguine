@@ -14,7 +14,7 @@ test "a mistake is named with its line and the rest works" {
     let k = css_of(":root {\n  --primary: #e11d48;\n  --muted: nothing;\n}\n.sidbar { color: red }\n.sidebar {\n  colour: red;\n  background: #101014;\n  float\n}\n.sidebar { position: fixed }")
     assert k.colors.primary == ui.Color.from_rgb(0xe11d48, 1.0)
     assert [p.line for p in k.problems] == [9, 3, 5, 7, 11]
-    assert k.cuts.len() == 1 && k.cuts[0].changes.len() == 1
+    assert k.cuts.len() == 1 && k.cuts[0].changes.len() == 2
 }
 
 test "variables stand for others and never go in circles" {
@@ -105,4 +105,73 @@ test "a color given to a part stays under the pointer, a shade lighter, unless a
     assert over.b > over.r && over.b > blue.b && over.b - blue.b < 0.08 && ground == blue
     assert both[1] == .Some(ui.Color.from_rgb(0xff0000, 1.0))
     assert row_grounds(".song-row { background: transparent }")[1] == plain[1]
+}
+
+test "a rule for thousands of parts stays small, and says so" {
+    let names = ".sidebar"
+    for _ in 0..3_000u64 { names.push(",.sidebar") }
+    let sets = ""
+    for _ in 0..3_000u64 { sets.push("color:red;") }
+    let k = css_of("$names{$sets}")
+    let changes: u64 = 0
+    for c in k.cuts { changes += c.changes.len() }
+    assert k.cuts.len() <= sanguine.css.MOST_RULES && changes <= 2 * sanguine.css.MOST_SETTINGS
+    assert k.problems.len() > 0
+    let long = ""
+    for _ in 0..20_000u64 { long.push("a:b;") }
+    assert sanguine.css.read(".sidebar{$long}").problems.len() > 0
+}
+
+test "a theme can't hide the whole window, nor what has to stay in it" {
+    for bad in ["display: none", "opacity: 0", "padding: 400px", "height: 1px", "font-size: 6px"] {
+        let k = css_of(".window { $bad }")
+        assert k.cuts.len() == 0 && k.problems.len() == 1
+    }
+    let k = css_of(".window { background: linear-gradient(red, blue); color: white } .page, .window { background: url(\"a.png\") }")
+    assert k.problems.len() == 0 && k.cuts.len() == 3
+}
+
+test "the last picture counts, and none takes it away" {
+    let s = sanguine.dev.made_up.app()
+    s.frame.drawn_by_app = true
+    s.theme_pictures.insert("a.png", ThemePicture { frames: [ui.ImageId { raw: 901 }] })
+    s.theme_pictures.insert("b.png", ThemePicture { frames: [ui.ImageId { raw: 902 }] })
+    let cases: [(str, u64, u64); 5] = [
+        (".window { background: url(a.png) }", 1, 0), (".window { background: url(a.png) } .window { background: url(b.png) }", 0, 1),
+        (".window { background: url(a.png) } .window { background: none }", 0, 0), (".window { background: url(a.png) } .window { background: red }", 0, 0),
+        (".window { background: url(a.png) } .window { background-color: red }", 1, 0),
+    ]
+    for (css, a, b) in cases {
+        let one = s.clone()
+        one.skin = .Some(css_of(css))
+        let w = opened(one, OPEN_W, OPEN_H)
+        let (na, nb): (u64, u64) = (0, 0)
+        for im in w.slab.v.decl.images { if im.image == (ui.ImageId { raw: 901 }) { na += 1 }; if im.image == (ui.ImageId { raw: 902 }) { nb += 1 } }
+        assert (na, nb) == (a, b)
+    }
+}
+
+test "only the song that plays is playing, whatever its colors are" {
+    let s = real()
+    s.skin = .Some(css_of(":root { --foreground: white; --primary-text: white; } .song-row.playing { height: 41px }"))
+    let w = opened(s, OPEN_W, OPEN_H)
+    let rows: u64 = 0
+    for i in 0..w.slab.laid.target.len() { if w.slab.laid.target[i].h == 41.0 && !(w.slab.v.decl.style_of(i).hover_bg is .None) { rows += 1 } }
+    assert rows <= 1
+}
+
+test "what has to be read keeps readable colors and letters" {
+    let s = real()
+    s.skin = .Some(css_of(":root { --foreground: black; --card: black; --background: black; --font: monospace }"))
+    s.say("Theme added", "")
+    let w = opened(s, OPEN_W, OPEN_H)
+    let seen = false
+    for i in 0..w.slab.v.decl.len() {
+        let d = w.slab.v.decl
+        let from = d.text_at[i].to_u64()
+        if d.text_len[i] == 0 || (std.text.from_utf8_slice(d.bytes[from..from + d.text_len[i].to_u64()]) ?? "") != "Theme added" { continue }
+        seen = true
+        assert d.font[i].face != ui.FACE_MONO && apart(d.style_of(i).color ?? ui.Color.clear(), ui.Color.from_rgb(0, 1.0)) > 4.5
+    }
+    assert seen
 }

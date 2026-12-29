@@ -76,6 +76,7 @@ fn page_header(mut v: ui.View<Msg>, s: App, k: Look, width: f32) {
             }
         }
         header_buttons(mut v, s, k, head, if head.under { PAGE_PAD } else { left })
+        adds(mut v, s, k, "page-header", true)
     }
     offers(mut v, s, v.scope_id().child("header"), .List(p.id.clone())) { e => lets_go(s, e) }
 }

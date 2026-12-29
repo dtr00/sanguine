@@ -48,3 +48,28 @@ test "nothing that people may have typed breaks the changing of it" {
 test "a colour is written as it is read" {
     for text in ["#e11d48", "#000000", "#ffffff", "#e11d4880"] { assert sanguine.css.color(text) is .Some(c) && sanguine.css.hex_text(c) == text }
 }
+
+test "notes in a line stay when it is changed or taken away" {
+    let was = ".sidebar { color: red /* keep this */; }"
+    let now = sanguine.css.with_value(was, ".sidebar", .Always, "color", .Some("blue"))
+    assert now == ".sidebar { color: blue; /* keep this */ }" && sanguine.css.value_of(now, ".sidebar", .Always, "color") == .Some("blue")
+    let less = sanguine.css.with_value(was, ".sidebar", .Always, "color", .None)
+    assert less.contains("/* keep this */") && sanguine.css.value_of(less, ".sidebar", .Always, "color") is .None
+    assert sanguine.css.without_rule(was, ".sidebar").contains("/* keep this */")
+}
+
+test "a line is added after one that ends in a note and has no semicolon" {
+    for was in [".sidebar { color: red /* note */ }", ".sidebar { color: red; /* note */ }", ".sidebar {\n  color: red\n}", ".sidebar { /* a; b */ }"] {
+        let now = sanguine.css.with_value(was, ".sidebar", .Always, "padding", .Some("4px"))
+        assert sanguine.css.value_of(now, ".sidebar", .Always, "padding") == .Some("4px") && sanguine.css.read(now).problems.len() == 0
+        if was.contains("color") { assert sanguine.css.value_of(now, ".sidebar", .Always, "color") == .Some("red") }
+        if was.contains("note") { assert now.contains("/* note */") }
+    }
+}
+
+test "the last rule of a look goes without what else is in its block" {
+    let was = "@media (prefers-color-scheme: dark) {\n  @font-face { font-family: \"Mine\"; src: url(\"mine.ttf\"); }\n  .sidebar { color: red; }\n}\n.page { color: blue; }\n"
+    let now = sanguine.css.with_value(was, ".sidebar", .Dark, "color", .None)
+    assert now.contains("mine.ttf") && now.contains(".page { color: blue; }") && !now.contains(".sidebar") && sanguine.css.read(now).fonts.len() == 1
+    assert sanguine.css.with_value("@media (prefers-color-scheme: dark) {\n  .sidebar { color: red; }\n}\n", ".sidebar", .Dark, "color", .None) == ""
+}

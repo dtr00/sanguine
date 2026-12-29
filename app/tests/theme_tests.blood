@@ -349,3 +349,47 @@ test "each question about a theme shows over the settings, and has the keys" {
         assert !(s.dialog_focus() is .None) && s.dialog_focus() != .Some(s.settings_focus())
     }
 }
+
+test "turned off, a theme isn't even read" {
+    let s = real()
+    s.themes.css = ".nothing { color: red }"
+    s.restyled()
+    s.keep_skin()
+    assert s.themes.faults.len() == 1
+    s.themes.off = true
+    s.restyled()
+    s.keep_skin()
+    assert s.themes.faults.len() == 0 && s.skin is .None
+}
+
+test "the engine watches the person's file once there is one, or it is open in an editor" {
+    let s = real()
+    on(mut s, .ShowTheme(""))
+    assert s.asks.contains(.WearTheme { id: "", own: true })
+    let t = real()
+    t.themes.mine = ".page { color: red }"
+    on(mut t, .WearOwn(false))
+    t.asks.clear()
+    on(mut t, .MixColor("--primary"))
+    on(mut t, .PickShade(0xff0000))
+    assert t.themes.own && t.asks.contains(.WearTheme { id: "", own: true })
+}
+
+test "a color that is typed is one step that ends, and a file that can't be read isn't written over" {
+    let s = real()
+    on(mut s, .MixColor("--primary"))
+    on(mut s, .TypeShade("#ff0000"))
+    assert s.themes.writes && s.themes.step != ""
+    on(mut s, .StyleRests(s.themes.turn))
+    assert s.themes.step == ""
+    let t = real()
+    t.themes.unread = true
+    on(mut t, .MixColor("--primary"))
+    on(mut t, .PickShade(0xff0000))
+    assert t.themes.mine == "" && !t.themes.writes && all_said(t) == "Couldn’t read your CSS file. Fix it first."
+}
+
+test "moving pictures leave room for covers" {
+    assert every_frame(20, 0) == 1 && every_frame(96, 0) == 1 && every_frame(240, 0) == 3 && every_frame(1, 127) == 1 && every_frame(1, 128) == 0
+    for n in [1u64, 97, 240] { for used in [0u64, 60, 120] { let each = every_frame(n, used); assert (n + each - 1) / each + used <= MOST_FRAMES } }
+}
