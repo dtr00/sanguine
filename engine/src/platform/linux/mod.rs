@@ -72,6 +72,16 @@ pub fn updatable(exe: &Path) -> Option<PathBuf> {
     (super::same_folder(exe.parent()?, &app) && cfg!(target_arch = "x86_64")).then_some(app)
 }
 
+/// As `apart`, in a scope of its own from the person's systemd. Where that started Sanguine as a service, it ends all that is
+/// left of it with the window. The program takes systemd-run's place, and so keeps its pipes and its environment.
+pub fn in_own_scope(program: &Path) -> Option<tokio::process::Command> {
+    let mut command = super::apart(Path::new("systemd-run"));
+    // Named as desktops name the scopes of the apps they start.
+    command.args(["--user", "--scope", "--quiet", "--collect", "--slice=app.slice"]);
+    command.arg(format!("--unit=app-sanguine-{}.scope", std::process::id())).arg("--").arg(program);
+    Some(command)
+}
+
 pub fn window_in(app: &Path) -> PathBuf {
     app.join("sanguine")
 }

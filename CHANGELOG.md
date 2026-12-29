@@ -7,6 +7,7 @@ What people who use Sanguine notice, a line for each change. The settings, the u
 ### Fixed
 
 - The first song you start in Liked Songs is marked as playing, too
+- Sanguine opens again after every update, however it was started
 
 ## 0.1.0-alpha.5 (2026-12-28)
 

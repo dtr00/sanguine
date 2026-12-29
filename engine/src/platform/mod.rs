@@ -23,7 +23,7 @@ mod unpacked;
 
 pub use input::stdin;
 #[cfg(target_os = "linux")]
-pub use linux::desktop;
+pub use linux::{desktop, in_own_scope};
 pub use os::{DOWNLOAD, NEEDED_BESIDE, OLD, SYSTEM, updatable, window_in};
 #[cfg(windows)]
 pub use os::{apart, exchange, prepare, replace, restore};
@@ -57,6 +57,12 @@ pub mod desktop {
     pub fn set_at_login(_how: &str) -> std::io::Result<()> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
+}
+
+/// `apart` is enough elsewhere: only systemd also ends what has left the program's group.
+#[cfg(not(target_os = "linux"))]
+pub fn in_own_scope(_program: &Path) -> Option<tokio::process::Command> {
+    None
 }
 
 /// A network card of this computer: its address, and how much of that is the network's.
