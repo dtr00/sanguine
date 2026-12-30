@@ -442,6 +442,7 @@ struct UiMetal {
     size_t                     large_glyph_bytes;
     bool                       glyph_limit_reported;
     bool                       atlas_overflowed;
+    bool                       atlas_grown;  // and no frame drawn from the taller sheet was shown yet
     uint64_t                   last_atlas_reset_ns;
 #ifdef UI_METAL_TEST
     bool                       used_metallib;
@@ -6063,9 +6064,9 @@ uint64_t ui_metal_render_frame(
         // Icons or glyphs staged by a frame that never committed name unwritten atlas texels: start over.
         if (m->icon_upload_n > 0 || m->icon_atlas_prev) atomic_store_explicit(&m->icon_atlas_full, true, memory_order_release);
         if (m->glyph_blit_n > 0) atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
-        const bool grown = m->atlas_overflowed && grow_glyph_atlas(m);
-        if (grown) {
+        if (m->atlas_overflowed && grow_glyph_atlas(m)) {
             m->atlas_overflowed = false;
+            m->atlas_grown = true;
             atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
         }
         if (m->atlas_overflowed && atlas_reset_ready(m)) {
@@ -6178,10 +6179,10 @@ uint64_t ui_metal_render_frame(
         m->glyph_raster_ns = 0uLL;
         bool can_wake = atomic_load_explicit(&m->has_icon_ready_cb, memory_order_acquire);
 #ifdef UI_METAL_TEST
-        m->glyph_budget_active = (!use_offscreen && !sync_transaction && !no_glyph_budget && !grown && can_wake) || m->test_glyph_budget_force;
+        m->glyph_budget_active = (!use_offscreen && !sync_transaction && !no_glyph_budget && !m->atlas_grown && can_wake) || m->test_glyph_budget_force;
 #else
-        // No letter is left out of the frame that draws them all anew for a taller sheet.
-        m->glyph_budget_active = !use_offscreen && !sync_transaction && !no_glyph_budget && !grown && can_wake;
+        // No letter is left out of the frames that draw them all anew for a taller sheet.
+        m->glyph_budget_active = !use_offscreen && !sync_transaction && !no_glyph_budget && !m->atlas_grown && can_wake;
 #endif
         flush_ready_icons(m);
         if (tracing) { uint64_t t = now_ns(m); t_tr_ic += trace_ns_diff(t, t_tr_p); t_tr_p = t; }
@@ -6758,7 +6759,10 @@ uint64_t ui_metal_render_frame(
                 if (ov_drawable) [cb presentDrawable:ov_drawable];
                 [cb commit];
             }
-            if (!lost) note_shown(m, target_tex);
+            if (!lost) {
+                note_shown(m, target_tex);
+                m->atlas_grown = false;
+            }
         } else {
             [cb commit];
         }

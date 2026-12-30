@@ -1876,33 +1876,35 @@ static void promote_ready_post_pass(void *ctx, void *mtl_device, void *mtl_cmd_b
     (void)ui_metal_test_promote_ready_icon((UiMetal *)ctx, 99u);
 }
 
-// Letters of many sizes fill the sheet of glyphs, which grows. The words after them look as they do from a sheet of their own.
+// Letters of many sizes fill the sheet of glyphs, which grows. Each size looks, a frame later, as it does from a sheet of its own.
 static bool verify_glyph_sheet_growth(void) {
     enum { W = 600, H = 120, PIXELS = W * 2 * H * 2 };
     const uint8_t words[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkl";
     uint32_t *got[2] = { calloc(PIXELS, 4), calloc(PIXELS, 4) };
-    bool ok = got[0] && got[1];
-    for (int fresh = 0; ok && fresh < 2; fresh++) {
-        UiMetal *m = ui_metal_create(NULL, W, H, 2.0f, true);
-        ok = m != NULL;
-        for (uint32_t size = fresh ? 60u : 14u; ok && size <= 60u; size++) {
-            TextRun tr;
-            memset(&tr, 0, sizeof(tr));
-            tr.rect = (blood_f32x4){ 2.0f, 2.0f, W - 4.0f, H - 4.0f };
-            tr.size_milli = (uint16_t)((size == 60u ? 15u : size) * 16u);
-            tr.rgba[0] = tr.rgba[1] = tr.rgba[2] = tr.rgba[3] = 255u;
-            tr.byte_len = sizeof(words) - 1u;
-            ok = ui_metal_render(m, NULL, 0, &tr, 1, words, sizeof(words) - 1u, NULL, 0, NULL, 0, false, 0) > 0;
-        }
-        ok = ok && ui_metal_read_pixels(m, (uint8_t *)got[fresh], PIXELS * 4u) == PIXELS * 4u;
-        ui_metal_destroy(m);
+    UiMetal *m[2] = { ui_metal_create(NULL, W, H, 2.0f, true), ui_metal_create(NULL, W, H, 2.0f, true) };
+    bool ok = got[0] && got[1] && m[0] && m[1];
+    uint32_t inked = 0u, size = 14u;
+    // Beyond these sizes even the tallest sheet is full.
+    for (; ok && size < 46u; size++) {
+        TextRun tr;
+        memset(&tr, 0, sizeof(tr));
+        tr.rect = (blood_f32x4){ 2.0f, 2.0f, W - 4.0f, H - 4.0f };
+        tr.size_milli = (uint16_t)(size * 16u);
+        tr.rgba[0] = tr.rgba[1] = tr.rgba[2] = tr.rgba[3] = 255u;
+        tr.byte_len = sizeof(words) - 1u;
+        ui_metal_test_mark_atlas_other(m[1]);
+        for (int i = 0; ok && i < 3; i++)
+            ok = ui_metal_render(m[i / 2], NULL, 0, &tr, 1, words, sizeof(words) - 1u, NULL, 0, NULL, 0, false, 0) > 0;
+        for (int i = 0; ok && i < 2; i++) ok = ui_metal_read_pixels(m[i], (uint8_t *)got[i], PIXELS * 4u) == PIXELS * 4u;
+        inked = 0u;
+        for (uint32_t i = 0; ok && i < PIXELS; i++) inked += (got[0][i] >> 24) != 0u;
+        ok = ok && inked > 1000u && memcmp(got[0], got[1], PIXELS * 4u) == 0;
     }
-    uint32_t inked = 0u;
-    for (uint32_t i = 0; ok && i < PIXELS; i++) inked += (got[0][i] >> 24) != 0u;
-    ok = ok && inked > 1000u && memcmp(got[0], got[1], PIXELS * 4u) == 0;
-    free(got[0]);
-    free(got[1]);
-    if (!ok) fprintf(stderr, "glyph_sheet_growth failed: %u pixels inked\n", inked);
+    for (int i = 0; i < 2; i++) {
+        ui_metal_destroy(m[i]);
+        free(got[i]);
+    }
+    if (!ok) fprintf(stderr, "glyph_sheet_growth failed before size %u: %u pixels inked\n", size, inked);
     return ok;
 }
 
