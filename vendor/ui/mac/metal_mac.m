@@ -434,7 +434,6 @@ struct UiMetal {
     uint32_t                   test_offscreen_h;
 #endif
     id<MTLTexture>             atlas_tex;
-    id<MTLTexture>             atlas_prev;   // the smaller sheet this frame takes over into atlas_tex
     uint32_t                   atlas_rows;
     id<MTLTexture>             color_atlas_tex;
     id<MTLTexture>             large_glyph_tex[LARGE_GLYPH_CAP];
@@ -2523,13 +2522,12 @@ static id<MTLTexture> make_glyph_atlas(UiMetal *m, uint32_t rows) {
     return [m->device newTextureWithDescriptor:ad];
 }
 
-// Makes room below what the sheet holds. Every glyph keeps its place: the frame copies them over before it draws. False
-// when the sheet is as tall as it gets, or there is no memory for a taller one.
+// Makes the sheet twice as tall, for the caller to have every glyph drawn anew. False when it is as tall as it gets, or there is
+// no memory for a taller one.
 static bool grow_glyph_atlas(UiMetal *m) {
-    if (!m->atlas_tex || m->atlas_prev || m->atlas_rows >= ATLAS_SIZE) return false;
+    if (!m->atlas_tex || m->atlas_rows >= ATLAS_SIZE) return false;
     id<MTLTexture> taller = make_glyph_atlas(m, m->atlas_rows * 2u);
     if (!taller) return false;
-    m->atlas_prev = m->atlas_needs_clear ? nil : m->atlas_tex;
     m->atlas_tex = taller;
     m->atlas_rows *= 2u;
     m->atlas_needs_clear = true;
@@ -2784,7 +2782,11 @@ miss:;
         // Overflow spills to the bounded dedicated cache instead of wiping live glyphs mid-frame.
         uint32_t x = cur_sx, y = cur_sy, sh = cur_sh;
         if (x + (uint32_t)gw + 1 >= atlas_lim) { x = 1; y += sh + 1; sh = 0; }
-        if (y + (uint32_t)gh + 1 >= atlas_rows) dedicated = true;
+        if (y + (uint32_t)gh + 1 >= atlas_rows) {
+            dedicated = true;
+            // The next frame has a taller sheet, before those of their own run out.
+            if (!is_color && atlas_rows < ATLAS_SIZE) m->atlas_overflowed = true;
+        }
         else {
             ax = (uint16_t)x; ay = (uint16_t)y;
             shelf_base_h = sh;
@@ -5820,7 +5822,7 @@ static void finish_onscreen_drop(UiMetal *m, bool use_offscreen) {
     if (use_offscreen || !m->icon_mu_init) return;
     bool need_reset = atomic_load_explicit(&m->atlas_reset_bits, memory_order_acquire) != 0u ||
                       atomic_load_explicit(&m->icon_atlas_full, memory_order_acquire) ||
-                      m->glyph_blit_n > 0u || m->icon_upload_n > 0u || m->icon_atlas_prev != nil || m->atlas_prev != nil;
+                      m->glyph_blit_n > 0u || m->icon_upload_n > 0u || m->icon_atlas_prev != nil;
     bool has_urgent_ready = false;
     pthread_mutex_lock(&m->icon_mu);
     for (uint32_t i = 0; i < m->ready_count; i++) {
@@ -6060,8 +6062,12 @@ uint64_t ui_metal_render_frame(
         uint32_t async_fail = consume_async_failures(m);
         // Icons or glyphs staged by a frame that never committed name unwritten atlas texels: start over.
         if (m->icon_upload_n > 0 || m->icon_atlas_prev) atomic_store_explicit(&m->icon_atlas_full, true, memory_order_release);
-        if (m->glyph_blit_n > 0 || m->atlas_prev) atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
-        if (m->atlas_overflowed && grow_glyph_atlas(m)) m->atlas_overflowed = false;
+        if (m->glyph_blit_n > 0) atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
+        const bool grown = m->atlas_overflowed && grow_glyph_atlas(m);
+        if (grown) {
+            m->atlas_overflowed = false;
+            atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
+        }
         if (m->atlas_overflowed && atlas_reset_ready(m)) {
             m->atlas_overflowed = false;
             atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OVERFLOW, memory_order_release);
@@ -6098,7 +6104,6 @@ uint64_t ui_metal_render_frame(
                 m->shelf_x = 1; m->shelf_y = 1; m->shelf_h = 0;
                 m->color_shelf_x = 1; m->color_shelf_y = 1; m->color_shelf_h = 0;
                 if (m->atlas_tex) m->atlas_needs_clear = true;
-                m->atlas_prev = nil;
                 if (m->color_atlas_tex) m->color_atlas_needs_clear = true;
                 clear_font_ids(m);
                 txb_frame_cache_clear(m);
@@ -6173,9 +6178,10 @@ uint64_t ui_metal_render_frame(
         m->glyph_raster_ns = 0uLL;
         bool can_wake = atomic_load_explicit(&m->has_icon_ready_cb, memory_order_acquire);
 #ifdef UI_METAL_TEST
-        m->glyph_budget_active = (!use_offscreen && !sync_transaction && !no_glyph_budget && can_wake) || m->test_glyph_budget_force;
+        m->glyph_budget_active = (!use_offscreen && !sync_transaction && !no_glyph_budget && !grown && can_wake) || m->test_glyph_budget_force;
 #else
-        m->glyph_budget_active = !use_offscreen && !sync_transaction && !no_glyph_budget && can_wake;
+        // No letter is left out of the frame that draws them all anew for a taller sheet.
+        m->glyph_budget_active = !use_offscreen && !sync_transaction && !no_glyph_budget && !grown && can_wake;
 #endif
         flush_ready_icons(m);
         if (tracing) { uint64_t t = now_ns(m); t_tr_ic += trace_ns_diff(t, t_tr_p); t_tr_p = t; }
@@ -6558,7 +6564,7 @@ uint64_t ui_metal_render_frame(
             [cenc endEncoding];
             color_atlas_cleared = true;
         }
-        if (m->icon_atlas_prev || m->atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
+        if (m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
             id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
             if (!blit) {
                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
@@ -6569,12 +6575,6 @@ uint64_t ui_metal_render_frame(
                 [blit copyFromTexture:m->icon_atlas_prev sourceSlice:0 sourceLevel:0
                          sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ps, ps, 1)
                             toTexture:m->icon_atlas_tex destinationSlice:0 destinationLevel:0
-                    destinationOrigin:MTLOriginMake(0, 0, 0)];
-            }
-            if (m->atlas_prev) {
-                [blit copyFromTexture:m->atlas_prev sourceSlice:0 sourceLevel:0
-                         sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ATLAS_SIZE, m->atlas_prev.height, 1)
-                            toTexture:m->atlas_tex destinationSlice:0 destinationLevel:0
                     destinationOrigin:MTLOriginMake(0, 0, 0)];
             }
             if (m->icon_atlas_tex && m->icon_stage[ri]) {
@@ -6707,7 +6707,6 @@ uint64_t ui_metal_render_frame(
             if (color_atlas_cleared) m->color_atlas_needs_clear = false;
         }
         m->icon_atlas_prev = nil;
-        m->atlas_prev = nil;
         m->icon_upload_n = 0;
         m->glyph_blit_n = 0;
         m->last_frame = lf;
@@ -7128,7 +7127,6 @@ void ui_metal_destroy(UiMetal *m) {
     m->base = nil;
     m->offscreen_tex = nil;
     m->atlas_tex = nil;
-    m->atlas_prev = nil;
     m->color_atlas_tex = nil;
     for (uint32_t i = 0; i < LARGE_GLYPH_CAP; i++) m->large_glyph_tex[i] = nil;
     m->glyph_fallback_tex = nil;
