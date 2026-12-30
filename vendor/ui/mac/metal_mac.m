@@ -23,6 +23,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <mach/mach_time.h>
+#include <malloc/malloc.h>
 #include <math.h>
 #include <objc/runtime.h>
 #include <os/lock.h>
@@ -50,6 +51,8 @@
 #define MAX_CLIPS         16384u
 _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
 #define ATLAS_SIZE        2048
+// The sheet of glyphs begins this tall and doubles when it is full, up to ATLAS_SIZE.
+#define ATLAS_FIRST_ROWS  512
 #define COLOR_ATLAS_SIZE  1024
 #define ATLAS_RESET_COOLDOWN_NS 1000000000uLL
 // Reset provenance is a bitmask: a concurrent non-overflow reset (face rebind, scale change)
@@ -409,7 +412,18 @@ struct UiMetal {
     uint32_t                   blur_w;
     uint32_t                   blur_h;
     uint32_t                   blur_idle_frames;
+    // The layer that shows the frames, nil while the window rests (rest_mac.inc), and the view's own under it.
     CAMetalLayer              *layer;
+    CALayer                   *base;
+    UiMetalLayerFn             layer_fn;
+    void                      *layer_ctx;
+    id<MTLTexture>             on_screen;    // the last picture handed to the layer
+    uint32_t                   px_w, px_h;   // the window's size; a picture may be larger while that changes
+    uint64_t                   sized_ns;     // when it last changed
+    uint64_t                   drawn_ns;     // when a frame was last shown
+    uint64_t                   lively_ns;    // when something last moved
+    uint32_t                   close_frames;
+    bool                       calm;         // see ui_metal_rest
     // Optional transparent overlay CAMetalLayer drawn above hosted sibling NSViews when live.
     CAMetalLayer              *overlay_layer;
     bool                       overlay_dirty;
@@ -420,6 +434,8 @@ struct UiMetal {
     uint32_t                   test_offscreen_h;
 #endif
     id<MTLTexture>             atlas_tex;
+    id<MTLTexture>             atlas_prev;   // the smaller sheet this frame takes over into atlas_tex
+    uint32_t                   atlas_rows;
     id<MTLTexture>             color_atlas_tex;
     id<MTLTexture>             large_glyph_tex[LARGE_GLYPH_CAP];
     id<MTLTexture>             glyph_fallback_tex;
@@ -639,6 +655,8 @@ static inline uint64_t now_ns(const UiMetal *m) {
     uint64_t denom = m->tb.denom ? (uint64_t)m->tb.denom : 1u;
     return (uint64_t)(((__uint128_t)t * (__uint128_t)numer) / (__uint128_t)denom);
 }
+
+#include "rest_mac.inc"
 
 static inline uint64_t trace_ns_diff(uint64_t t1, uint64_t t0) { return t1 >= t0 ? (t1 - t0) : 0uLL; }
 static inline uint32_t trace_ns_to_us(uint64_t ns) {
@@ -2272,14 +2290,14 @@ bool ui_metal_test_atlas_state(UiMetal *m, uint32_t *out_usage, uint32_t *out_st
     if (out_storage) *out_storage = (uint32_t)m->atlas_tex.storageMode;
     if (out_needs_clear) *out_needs_clear = m->atlas_needs_clear;
     if (out_nonzero) {
-        size_t bytes = (size_t)ATLAS_SIZE * ATLAS_SIZE;
+        size_t bytes = (size_t)ATLAS_SIZE * m->atlas_rows;
         id<MTLBuffer> buf = [m->device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         id<MTLCommandBuffer> cb = [m->queue commandBuffer];
         if (!buf || !cb) return false;
         id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
         if (!blit) return false;
         [blit copyFromTexture:m->atlas_tex sourceSlice:0 sourceLevel:0
-                 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ATLAS_SIZE, ATLAS_SIZE, 1)
+                 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ATLAS_SIZE, m->atlas_rows, 1)
                      toBuffer:buf destinationOffset:0 destinationBytesPerRow:ATLAS_SIZE
           destinationBytesPerImage:bytes];
         [blit endEncoding];
@@ -2498,15 +2516,32 @@ static CFDictionaryRef font_attrs_for_ctfont(UiMetal *m, CTFontRef font) {
     return NULL;
 }
 
+static id<MTLTexture> make_glyph_atlas(UiMetal *m, uint32_t rows) {
+    MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:rows mipmapped:NO];
+    ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+    ad.storageMode = MTLStorageModePrivate;
+    return [m->device newTextureWithDescriptor:ad];
+}
+
+// Makes room below what the sheet holds. Every glyph keeps its place: the frame copies them over before it draws. False
+// when the sheet is as tall as it gets, or there is no memory for a taller one.
+static bool grow_glyph_atlas(UiMetal *m) {
+    if (!m->atlas_tex || m->atlas_prev || m->atlas_rows >= ATLAS_SIZE) return false;
+    id<MTLTexture> taller = make_glyph_atlas(m, m->atlas_rows * 2u);
+    if (!taller) return false;
+    m->atlas_prev = m->atlas_needs_clear ? nil : m->atlas_tex;
+    m->atlas_tex = taller;
+    m->atlas_rows *= 2u;
+    m->atlas_needs_clear = true;
+    return true;
+}
+
 // No atlas allocation in windows without text. The private texture is cleared
 // to zero on the GPU before first use and after each atlas reset so
 // uninitialized 1 px gutters cannot bleed along glyph edges.
 static bool ensure_glyph_atlas(UiMetal *m) {
     if (m->atlas_tex) return true;
-    MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:ATLAS_SIZE mipmapped:NO];
-    ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
-    ad.storageMode = MTLStorageModePrivate;
-    id<MTLTexture> atlas = [m->device newTextureWithDescriptor:ad];
+    id<MTLTexture> atlas = make_glyph_atlas(m, ATLAS_FIRST_ROWS);
     MTLTextureDescriptor *fd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:16 height:24 mipmapped:NO];
     fd.usage = MTLTextureUsageShaderRead;
     fd.storageMode = cpu_tex_storage_mode(m->device);
@@ -2517,6 +2552,7 @@ static bool ensure_glyph_atlas(UiMetal *m) {
         if (x == 1 || x == 14 || y == 1 || y == 22 || x == 1 + y / 2) box[y * 16 + x] = 255;
     [fallback replaceRegion:MTLRegionMake2D(0, 0, 16, 24) mipmapLevel:0 withBytes:box bytesPerRow:16];
     m->atlas_tex = atlas;
+    m->atlas_rows = ATLAS_FIRST_ROWS;
     m->atlas_needs_clear = true;
     m->glyph_fallback_tex = fallback;
     return true;
@@ -2736,7 +2772,7 @@ miss:;
     uint16_t cur_sx = is_color ? m->color_shelf_x : m->shelf_x;
     uint16_t cur_sy = is_color ? m->color_shelf_y : m->shelf_y;
     uint16_t cur_sh = is_color ? m->color_shelf_h : m->shelf_h;
-    uint32_t atlas_lim = is_color ? COLOR_ATLAS_SIZE : ATLAS_SIZE;
+    uint32_t atlas_lim = is_color ? COLOR_ATLAS_SIZE : ATLAS_SIZE, atlas_rows = is_color ? COLOR_ATLAS_SIZE : m->atlas_rows;
     uint16_t next_sx = cur_sx, next_sy = cur_sy, next_sh = cur_sh;
     uint32_t shelf_base_h = cur_sh;
     if (!dedicated) {
@@ -2745,7 +2781,7 @@ miss:;
         // Overflow spills to the bounded dedicated cache instead of wiping live glyphs mid-frame.
         uint32_t x = cur_sx, y = cur_sy, sh = cur_sh;
         if (x + (uint32_t)gw + 1 >= atlas_lim) { x = 1; y += sh + 1; sh = 0; }
-        if (y + (uint32_t)gh + 1 >= atlas_lim) dedicated = true;
+        if (y + (uint32_t)gh + 1 >= atlas_rows) dedicated = true;
         else {
             ax = (uint16_t)x; ay = (uint16_t)y;
             shelf_base_h = sh;
@@ -2941,11 +2977,12 @@ static bool emit_glyph_inst(
         gi->uv_pos[0] = 0; gi->uv_pos[1] = 0;
         gi->uv_size[0] = 1; gi->uv_size[1] = 1;
     } else {
-        float inv = ((e->texture & GLYPH_COLOR_BIT) != 0u) ? (1.0f / (float)COLOR_ATLAS_SIZE) : inv_atlas;
+        bool colored = (e->texture & GLYPH_COLOR_BIT) != 0u;
+        float inv = colored ? (1.0f / (float)COLOR_ATLAS_SIZE) : inv_atlas, inv_y = colored ? inv : 1.0f / (float)m->atlas_rows;
         gi->uv_pos[0] = (_Float16)((float)e->ax * inv);
-        gi->uv_pos[1] = (_Float16)((float)e->ay * inv);
+        gi->uv_pos[1] = (_Float16)((float)e->ay * inv_y);
         gi->uv_size[0] = (_Float16)((float)e->w * inv);
-        gi->uv_size[1] = (_Float16)((float)e->h * inv);
+        gi->uv_size[1] = (_Float16)((float)e->h * inv_y);
     }
     memcpy(&gi->color, col, sizeof(gi->color));
     gi->clip_ix = clip_ix;
@@ -3332,6 +3369,27 @@ static bool emit_ct_line_glyphs(
         if (owned_rf) CFRelease(owned_rf);
     }
     return true;
+}
+
+// Forgets the shaped lines of earlier pages: all but the last few hundred that were asked for.
+#define LABELS_AT_REST 512u
+static void rest_labels(UiMetal *m) {
+    for (uint32_t s = 0; s < LABEL_SETS; s++) {
+        uint32_t kept = 0;
+        for (uint32_t i = 0; i < LABEL_WAYS; i++) {
+            Label *l = &m->labels[s][i];
+            if (l->line && l->used + LABELS_AT_REST >= m->label_clock) {
+                // The first empty place ends a search.
+                if (kept != i) { m->labels[s][kept] = *l; *l = (Label){ 0 }; }
+                kept++;
+                continue;
+            }
+            if (l->line) CFRelease(l->line);
+            if (l->trunc) CFRelease(l->trunc);
+            free(l->bytes);
+            *l = (Label){ 0 };
+        }
+    }
 }
 
 // Return an owned, full-width line and, when it is cacheable, the slot that keeps it. Layout and
@@ -4987,7 +5045,7 @@ void ui_metal_set_overlay_layer(UiMetal *m, void *ca_metal_layer_or_null) {
         CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         if (srgb) { ov.colorspace = srgb; CGColorSpaceRelease(srgb); }
         ov.contentsScale = m->scale;
-        ov.drawableSize = m->layer ? m->layer.drawableSize : CGSizeMake(m->width_pt * m->scale, m->height_pt * m->scale);
+        ov.drawableSize = CGSizeMake(m->px_w, m->px_h);
         // Valid values are 2 or 3 (1 throws NSInvalidArgumentException). Double buffering cuts
         // one full-window drawable while the overlay layer is active above sibling views.
         ov.maximumDrawableCount = 2;
@@ -5276,7 +5334,7 @@ static id<MTLDevice> ui_default_device(void) {
     return MTLCreateSystemDefaultDevice();
 }
 
-UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32_t height_pt, float scale, bool headless) {
+UiMetal *ui_metal_create(void *layer_or_null, uint32_t width_pt, uint32_t height_pt, float scale, bool headless) {
     UiMetal *m = calloc(1, sizeof(UiMetal));
     if (!m) return NULL;
     if (mach_timebase_info(&m->tb) != KERN_SUCCESS || m->tb.numer == 0 || m->tb.denom == 0) {
@@ -5288,6 +5346,7 @@ UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32
     m->height_pt = height_pt;
     m->scale = (isfinite(scale) && scale > 0.0f) ? scale : 2.0f;
     m->headless = headless;
+    m->drawn_ns = m->lively_ns = now_ns(m);
     m->shelf_x = 1; m->shelf_y = 1; m->shelf_h = 0;
     m->color_shelf_x = 1; m->color_shelf_y = 1; m->color_shelf_h = 0;
     m->icon_shelf_x = 2; m->icon_shelf_y = 2; m->icon_shelf_h = 0;
@@ -5335,29 +5394,28 @@ UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32
 
     if (headless) {
         // offscreen_tex is allocated lazily on the first headless render or capture.
-    } else if (ca_metal_layer_or_null) {
-        m->layer = (__bridge CAMetalLayer *)ca_metal_layer_or_null;
-        m->layer.device = m->device;
-        m->layer.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
-        // Framebuffer-only until a frame first frosts: the blur reads the drawable, and a drawable
-        // still framebuffer-only skips its frost (ui_metal_render) rather than fault.
-        m->layer.framebufferOnly = YES;
-        m->layer.opaque = NO;
-        // Tag sRGB consistently with srgb_to_lin, shell_mac.m content_bg, uploaded sRGB images,
-        // and Linux wgpu so WindowServer performs the exact sRGB -> display gamut transform.
-        CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        if (srgb) { m->layer.colorspace = srgb; CGColorSpaceRelease(srgb); }
-        m->layer.contentsScale = m->scale;
-        m->layer.drawableSize = CGSizeMake(width_pt * m->scale, height_pt * m->scale);
-        // Keep 3 on the main layer to match RING_COUNT for stall-free 120 Hz ProMotion triple buffering.
-        m->layer.maximumDrawableCount = 3;
+    } else if (layer_or_null) {
+        CALayer *layer = (__bridge CALayer *)layer_or_null;
+        if ([layer isKindOfClass:[CAMetalLayer class]]) m->layer = (CAMetalLayer *)layer;
+        else m->base = layer;
+        if (m->layer) {
+            set_up_layer(m);
+            m->layer.contentsScale = m->scale;
+        }
+        ui_metal_window_px(m, (uint32_t)(width_pt * m->scale), (uint32_t)(height_pt * m->scale));
     } else {
-        // A windowed renderer without a drawable layer can never present a frame.
-        fprintf(stderr, "ui metal: windowed renderer without a CAMetalLayer\n");
+        // A windowed renderer without a layer can never present a frame.
+        fprintf(stderr, "ui metal: windowed renderer without a layer\n");
         ui_metal_destroy(m);
         return NULL;
     }
     return m;
+}
+
+void ui_metal_set_layer_fn(UiMetal *m, UiMetalLayerFn fn, void *ctx) {
+    if (!m) return;
+    m->layer_fn = fn;
+    m->layer_ctx = ctx;
 }
 
 void ui_metal_resize(UiMetal *m, uint32_t width_pt, uint32_t height_pt, float scale) {
@@ -5384,10 +5442,8 @@ void ui_metal_resize(UiMetal *m, uint32_t width_pt, uint32_t height_pt, float sc
     m->blur_h = 0u;
     m->blur_idle_frames = 0u;
     if (!m->headless) {
-        if (m->layer) {
-            m->layer.contentsScale = m->scale;
-            m->layer.drawableSize = CGSizeMake(width_pt * m->scale, height_pt * m->scale);
-        }
+        if (!m->base) m->layer.contentsScale = m->scale;
+        ui_metal_window_px(m, (uint32_t)(width_pt * m->scale), (uint32_t)(height_pt * m->scale));
         if (m->overlay_layer) {
             m->overlay_layer.contentsScale = m->scale;
             m->overlay_layer.drawableSize = CGSizeMake(width_pt * m->scale, height_pt * m->scale);
@@ -5596,8 +5652,13 @@ static void draw_layer(
 
 // Bind the active render-target pixel dimensions for frag_pt, since live CAMetalLayer
 // drawableSize can differ by 1-2 px from round(viewport_pt * scale) under sync_metal_scale.
-static inline void bind_target_px(id<MTLRenderCommandEncoder> enc, id<MTLTexture> tex) {
+static inline void bind_target_px(const UiMetal *m, id<MTLRenderCommandEncoder> enc, id<MTLTexture> tex) {
     float px[2] = { (float)(tex ? tex.width : 1u), (float)(tex ? tex.height : 1u) };
+    // While the window's size changes its picture is larger than it, and the rest lies beyond the window's edge.
+    if (tex && tex == m->on_screen) {
+        px[0] = (float)m->px_w; px[1] = (float)m->px_h;
+        [enc setViewport:(MTLViewport){ 0.0, 0.0, (double)px[0], (double)px[1], 0.0, 1.0 }];
+    }
     [enc setFragmentBytes:px length:sizeof(px) atIndex:4];
 }
 
@@ -5635,7 +5696,7 @@ static bool encode_frame_passes(
 
     id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
     if (!enc) return false;
-    bind_target_px(enc, target_tex);
+    bind_target_px(m, enc, target_tex);
 
     draw_layer(
         m, enc, ri, &u, &psos, &mats,
@@ -5666,7 +5727,7 @@ static bool encode_frame_passes(
         op.colorAttachments[0].storeAction = MTLStoreActionStore;
         enc = [cb renderCommandEncoderWithDescriptor:op];
         if (!enc) return false;
-        bind_target_px(enc, target_tex);
+        bind_target_px(m, enc, target_tex);
         if (blurred && m->slots[ri].quads.buffer && m->slots[ri].clips.buffer) {
             [enc setRenderPipelineState:psos.state[PIPE_FROST]];
             [enc setFragmentTexture:m->blur_tex_b atIndex:0];
@@ -5691,7 +5752,7 @@ static bool encode_frame_passes(
         orpd.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
         enc = [cb renderCommandEncoderWithDescriptor:orpd];
         if (!enc) return false;
-        bind_target_px(enc, overlay_tex);
+        bind_target_px(m, enc, overlay_tex);
     }
     if (!skip_overlay) {
         draw_layer(
@@ -6013,7 +6074,8 @@ uint64_t ui_metal_render_frame(
         uint32_t async_fail = consume_async_failures(m);
         // Icons or glyphs staged by a frame that never committed name unwritten atlas texels: start over.
         if (m->icon_upload_n > 0 || m->icon_atlas_prev) atomic_store_explicit(&m->icon_atlas_full, true, memory_order_release);
-        if (m->glyph_blit_n > 0) atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
+        if (m->glyph_blit_n > 0 || m->atlas_prev) atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
+        if (m->atlas_overflowed && !m->atlas_prev && grow_glyph_atlas(m)) m->atlas_overflowed = false;
         if (m->atlas_overflowed && atlas_reset_ready(m)) {
             m->atlas_overflowed = false;
             atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OVERFLOW, memory_order_release);
@@ -6050,6 +6112,7 @@ uint64_t ui_metal_render_frame(
                 m->shelf_x = 1; m->shelf_y = 1; m->shelf_h = 0;
                 m->color_shelf_x = 1; m->color_shelf_y = 1; m->color_shelf_h = 0;
                 if (m->atlas_tex) m->atlas_needs_clear = true;
+                m->atlas_prev = nil;
                 if (m->color_atlas_tex) m->color_atlas_needs_clear = true;
                 clear_font_ids(m);
                 txb_frame_cache_clear(m);
@@ -6187,7 +6250,9 @@ uint64_t ui_metal_render_frame(
         pthread_mutex_lock(&m->post_pass_mu);
         bool post_pass_on = m->post_pass_fn != NULL;
         pthread_mutex_unlock(&m->post_pass_mu);
-        if (((frost_n > 0 && !m->overlay_layer) || post_pass_on) && !use_offscreen && m->layer.framebufferOnly) m->layer.framebufferOnly = NO;
+        const bool read_back = (frost_n > 0 && !m->overlay_layer) || post_pass_on;
+        if (!use_offscreen && !wake_layer(m, read_back)) return drop_frame(m);
+        if (read_back && !use_offscreen && m->layer.framebufferOnly) m->layer.framebufferOnly = NO;
 
         // The frame's own clips take slots 0..fb_cn, the ones StrokeInst/TriInst meta[0] name; the
         // clips shaped below for IconRuns and TextRuns follow them, so neither overwrites the other.
@@ -6421,6 +6486,7 @@ uint64_t ui_metal_render_frame(
             tf.ph[TRACE_PH_UPLOAD] = trace_ns_to_us(t_tr_up);
         }
         id<CAMetalDrawable> drawable = nil;
+        bool woke = false;
         id<CAMetalDrawable> ov_drawable = nil;
         id<MTLTexture> target_tex = nil;
         id<MTLTexture> overlay_tex = nil;
@@ -6433,6 +6499,8 @@ uint64_t ui_metal_render_frame(
             }
             target_tex = m->offscreen_tex;
         } else {
+            // A layer just made shows itself and its first picture at once, over the one that was there while it rested.
+            sync_transaction = sync_transaction || !m->on_screen;
             m->layer.presentsWithTransaction = sync_transaction ? YES : NO;
             drawable = [m->layer nextDrawable];
             if (!drawable) {
@@ -6440,6 +6508,8 @@ uint64_t ui_metal_render_frame(
                 return drop_frame(m);
             }
             target_tex = drawable.texture;
+            woke = !m->on_screen;
+            m->on_screen = target_tex;
             if (m->overlay_layer) {
                 // Acquire an overlay drawable only when visible overlay primitives exist or once
                 // to clear previously drawn content so stale pixels never freeze if clipped away.
@@ -6504,7 +6574,7 @@ uint64_t ui_metal_render_frame(
             [cenc endEncoding];
             color_atlas_cleared = true;
         }
-        if (m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
+        if (m->icon_atlas_prev || m->atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
             id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
             if (!blit) {
                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
@@ -6515,6 +6585,12 @@ uint64_t ui_metal_render_frame(
                 [blit copyFromTexture:m->icon_atlas_prev sourceSlice:0 sourceLevel:0
                          sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ps, ps, 1)
                             toTexture:m->icon_atlas_tex destinationSlice:0 destinationLevel:0
+                    destinationOrigin:MTLOriginMake(0, 0, 0)];
+            }
+            if (m->atlas_prev) {
+                [blit copyFromTexture:m->atlas_prev sourceSlice:0 sourceLevel:0
+                         sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ATLAS_SIZE, m->atlas_prev.height, 1)
+                            toTexture:m->atlas_tex destinationSlice:0 destinationLevel:0
                     destinationOrigin:MTLOriginMake(0, 0, 0)];
             }
             if (m->icon_atlas_tex && m->icon_stage[ri]) {
@@ -6647,6 +6723,7 @@ uint64_t ui_metal_render_frame(
             if (color_atlas_cleared) m->color_atlas_needs_clear = false;
         }
         m->icon_atlas_prev = nil;
+        m->atlas_prev = nil;
         m->icon_upload_n = 0;
         m->glyph_blit_n = 0;
         m->last_frame = lf;
@@ -6684,11 +6761,13 @@ uint64_t ui_metal_render_frame(
                 if (tracing) tf.ph[TRACE_PH_SCHED] = trace_ns_to_us(trace_ns_diff(now_ns(m), t_sc0));
                 [drawable present];
                 if (ov_drawable) [ov_drawable present];
+                if (woke) [CATransaction flush];
             } else {
                 [cb presentDrawable:drawable];
                 if (ov_drawable) [cb presentDrawable:ov_drawable];
                 [cb commit];
             }
+            note_shown(m);
         } else {
             [cb commit];
         }
@@ -7047,9 +7126,11 @@ void ui_metal_destroy(UiMetal *m) {
     m->overlay_layer = nil;
     m->overlay_dirty = false;
     m->overlay_allocated = false;
-    m->layer = nil;
+    drop_layer(m);
+    m->base = nil;
     m->offscreen_tex = nil;
     m->atlas_tex = nil;
+    m->atlas_prev = nil;
     m->color_atlas_tex = nil;
     for (uint32_t i = 0; i < LARGE_GLYPH_CAP; i++) m->large_glyph_tex[i] = nil;
     m->glyph_fallback_tex = nil;

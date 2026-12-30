@@ -75,8 +75,16 @@ void       ui_mac_a11y_destroy(UiMacA11y *a);
 
 // Metal renderer internal C interface (metal_mac.m -> shell_mac.m).
 typedef struct UiMetal UiMetal;
-UiMetal *ui_metal_create(void *ca_metal_layer_or_null, uint32_t width_pt, uint32_t height_pt, float scale, bool headless);
+// A CAMetalLayer shows the frames for as long as the renderer lives. Over any other layer `layer_fn` makes one and answers it
+// when there is something to draw, and takes it away when the window rests.
+typedef void *(*UiMetalLayerFn)(void *ctx, bool wanted);
+void     ui_metal_set_layer_fn(UiMetal *m, UiMetalLayerFn fn, void *ctx);
+UiMetal *ui_metal_create(void *layer_or_null, uint32_t width_pt, uint32_t height_pt, float scale, bool headless);
 void     ui_metal_resize(UiMetal *m, uint32_t width_pt, uint32_t height_pt, float scale);
+void     ui_metal_window_px(UiMetal *m, uint32_t w, uint32_t h);
+int      ui_metal_rest_due(const UiMetal *m, bool unseen);
+bool     ui_metal_rest(UiMetal *m);
+void     ui_metal_seen(UiMetal *m);
 uint64_t ui_metal_render(
     UiMetal *m,
     const QuadInst *quads, uint32_t quad_count,

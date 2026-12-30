@@ -115,6 +115,7 @@ typedef struct MacShell {
     NSVisualEffectView *vibrancy;
     NSView            *content_bg;
     NSView            *metal_view;
+    NSView            *frames_view;
     // Lazily created transparent CAMetalLayer above hosted sibling NSViews. Once
     // overlay_hits_explicit is set via blood_ui_set_overlay_hits, only overlay_hits_* capture
     // input while decorative blocks_input: false overlays keep painting on top.
@@ -147,6 +148,8 @@ typedef struct MacShell {
     bool               in_set_frame_size;
     atomic_bool        sync_next_present;
     bool               shadow_dirty;
+    // Nobody sees the window: it is minimized, hidden, on another space or covered all over.
+    bool               unseen;
     bool               resizing_programmatic;
     float              scale;
     float              ui_scale;
@@ -710,15 +713,15 @@ static void post_wakeup_event(void) {
 static void sync_metal_view_layer(const MacShell *s, NSView *view) {
     if (!s || s->headless || !view) return;
     CALayer *ml = view.layer;
-    if ([ml isKindOfClass:[CAMetalLayer class]]) {
-        NSSize bsz = view.bounds.size;
-        CGFloat pw = round(bsz.width * (CGFloat)s->scale);
-        CGFloat ph = round(bsz.height * (CGFloat)s->scale);
-        if (pw >= 1.0 && ph >= 1.0) {
-            ((CAMetalLayer *)ml).drawableSize = CGSizeMake(pw, ph);
-        }
-        ml.contentsScale = (CGFloat)s->scale;
+    NSSize bsz = view.bounds.size;
+    CGFloat pw = round(bsz.width * (CGFloat)s->scale);
+    CGFloat ph = round(bsz.height * (CGFloat)s->scale);
+    if (pw >= 1.0 && ph >= 1.0) {
+        if (view == s->metal_view) ui_metal_window_px(s->metal, (uint32_t)pw, (uint32_t)ph);
+        else if ([ml isKindOfClass:[CAMetalLayer class]]) ((CAMetalLayer *)ml).drawableSize = CGSizeMake(pw, ph);
     }
+    ml.contentsScale = (CGFloat)s->scale;
+    if (view == s->metal_view) s->frames_view.layer.contentsScale = (CGFloat)s->scale;
 }
 
 static void sync_metal_scale(MacShell *s) {
@@ -1373,8 +1376,41 @@ static _Thread_local bool     tl_test_ime_skip_saw_repeat = false;
 
 static uint32_t translate_mods(NSEventModifierFlags flags);
 
-@implementation UiMetalView
+// Shows Metal's frames over a UiMetalView for as long as there are any (rest_mac.inc). The pointer goes to the view under it.
+@interface UiFramesView : NSView
+@end
+@implementation UiFramesView
 - (CALayer *)makeBackingLayer { return [CAMetalLayer layer]; }
+- (BOOL)isFlipped { return YES; }
+- (BOOL)wantsUpdateLayer { return YES; }
+- (BOOL)isAccessibilityElement { return NO; }
+- (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
+@end
+
+static void *frames_layer(void *ctx, bool wanted) {
+    MacShell *s = ctx;
+    NSView *under = s->metal_view;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [s->frames_view removeFromSuperview];
+    s->frames_view = nil;
+    if (wanted) {
+        UiFramesView *v = [[UiFramesView alloc] initWithFrame:under.bounds];
+        // As in blood_ui_open, before wantsLayer.
+        v.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
+        v.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
+        v.wantsLayer = YES;
+        v.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [under addSubview:v];
+        v.layer.contentsScale = (CGFloat)s->scale;
+        s->frames_view = v;
+    }
+    [CATransaction commit];
+    return (__bridge void *)s->frames_view.layer;
+}
+
+@implementation UiMetalView
+- (CALayer *)makeBackingLayer { return [CALayer layer]; }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)wantsUpdateLayer { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
@@ -1943,7 +1979,28 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
 @interface UiWinDelegate : NSObject <NSWindowDelegate>
 @property (nonatomic, assign) uint64_t shellHandle;
 - (void)onDisplayLink:(id)link;
+- (void)unseen:(bool)unseen;
 @end
+
+// A window that comes back from the Dock by itself says so as it sets out, not when it has arrived, so that it shows what is new.
+// After a click on it in the Dock its occlusion state tells at once.
+@interface UiWindow : NSWindow
+@end
+@implementation UiWindow
+- (void)deminiaturize:(id)sender {
+    if (self.isMiniaturized && [self.delegate isKindOfClass:[UiWinDelegate class]]) [(UiWinDelegate *)self.delegate unseen:false];
+    [super deminiaturize:sender];
+}
+@end
+
+// Has the app hand over a frame although nothing changed.
+static void ask_for_frame(MacShell *s) {
+    pthread_mutex_lock(&s->mu);
+    s->repaint_pending = true;
+    (void)inbox_flush_repaint_locked(s);
+    pthread_mutex_unlock(&s->mu);
+    post_wakeup_event();
+}
 
 @implementation UiWinDelegate
 // In full screen a toolbar, though empty, is a strip of its own over the top of what the app draws.
@@ -1961,6 +2018,19 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
     notify_fullscreen_transition_failed(
         self.shellHandle, window, @UI_MAC_WINDOW_DID_FAIL_TO_EXIT_FULLSCREEN_NOTIFICATION
     );
+}
+- (void)windowDidChangeOcclusionState:(NSNotification *)n {
+    [self unseen:(((NSWindow *)n.object).occlusionState & NSWindowOcclusionStateVisible) == 0];
+}
+- (void)windowDidMiniaturize:(NSNotification *)n { (void)n; [self unseen:true]; }
+- (void)windowDidDeminiaturize:(NSNotification *)n { (void)n; [self unseen:false]; }
+- (void)unseen:(bool)unseen {
+    BORROW_SHELL(s, self.shellHandle);
+    if (!s || s->unseen == unseen) return;
+    s->unseen = unseen;
+    if (!unseen) ui_metal_seen(s->metal);
+    // The app looks then whether it is seen.
+    ask_for_frame(s);
 }
 - (void)windowDidResignKey:(NSNotification *)n {
     (void)n;
@@ -2392,7 +2462,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
             NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                      NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
                                      NSWindowStyleMaskFullSizeContentView;
-            win = [[NSWindow alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];
+            win = [[UiWindow alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];
             win.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
             win.titlebarAppearsTransparent = YES;
             win.titleVisibility = NSWindowTitleHidden;
@@ -2457,8 +2527,8 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
             [root addSubview:cbg];
         }
 
-        // Transparent CAMetalLayer view above the sidebar vibrancy + opaque content backing.
-        // Set layerContentsPlacement before wantsLayer so AppKit initializes CAMetalLayer's
+        // Transparent view of the window's picture above the sidebar vibrancy + opaque content backing.
+        // Set layerContentsPlacement before wantsLayer so AppKit initializes its layer's
         // contentsGravity to top-left instead of kCAGravityResize (preventing frame stretch).
         UiMetalView *mv = [[UiMetalView alloc] initWithFrame:rect];
         mv.shellHandle = handle;
@@ -2487,6 +2557,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
             return 0;
         }
 
+        ui_metal_set_layer_fn(s->metal, frames_layer, s);
         s->metal_trace = ui_metal_trace_enabled(s->metal);
         s->a11y = ui_mac_a11y_create((__bridge void *)mv, on_a11y_action, s);
         ui_metal_set_icon_ready_cb(s->metal, on_icon_ready, s);
@@ -2900,6 +2971,12 @@ static uint64_t blood_ui_poll_impl(
     // Check all live shell inboxes before blocking on NSApp; wait_ms == 0 is strictly non-blocking.
     bool has_pending = any_live_inbox_pending();
     if (wake_pending) has_pending = true;
+    if (!has_pending) {
+        if (ui_metal_rest_due(s->metal, s->unseen) == 0 && ui_metal_rest(s->metal)) ask_for_frame(s);
+        // A calm window may rest further, and nothing else wakes it for that.
+        int rest = ui_metal_rest_due(s->metal, s->unseen);
+        if (rest >= 0 && (uint64_t)rest < wait_ms) wait_ms = rest ? (uint64_t)rest : 1u;
+    }
     // Release the slot borrow before pumping NSApp so modal callbacks can present or close
     // any shell cleanly without deferring teardown on UiHostTable's in-flight drain.
     end_shell_borrow(s);
@@ -3396,7 +3473,10 @@ uint64_t blood_ui_present_frame(
     bool on_main = [NSThread isMainThread];
     bool caller_sync_tx = ((flags & UI_PRESENT_SYNC_TX) != 0) && on_main;
 
-    if (!offscreen_only) set_display_link_active(s, any_active);
+    // Nobody would see the frame, and it would take back what a window at rest has put away. Seen again, it is asked for one.
+    bool unseen = s->unseen && !s->headless && !offscreen_only;
+    if (!offscreen_only) set_display_link_active(s, any_active && !unseen);
+    if (unseen) return 0;
 
     uint32_t qn = (uint32_t)(quad_count < UINT32_MAX ? quad_count : UINT32_MAX);
     uint32_t tn = (uint32_t)(tri_count < UINT32_MAX ? tri_count : UINT32_MAX);
@@ -3529,7 +3609,7 @@ uint64_t blood_linux_frame(uint64_t host, uint64_t act) {
         } else if (act == 3u) {
             [win performZoom:nil];
         }
-        return (win.styleMask & NSWindowStyleMaskFullScreen) != 0 ? 0u : 16u;
+        return ((win.styleMask & NSWindowStyleMaskFullScreen) != 0 ? 0u : 16u) | (s->unseen ? 4u : 0u);
     }
 }
 

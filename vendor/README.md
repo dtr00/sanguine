@@ -79,6 +79,14 @@ Blood: replace `abi/` and `ui/`, change `include: ["pkg/` to `include: ["vendor/
 - `ui.frame_state` also says when the system's title bar shows the icon and the name (`titled`, on Windows), and when
   macOS's three buttons lie over what the app draws (`lights`, not in full screen). `ui.frame_act` moves, minimizes and zooms
   a Mac's window too (`blood_linux_frame` in `ui/mac/shell_mac.m` and `ui/win/shell_win.c`).
+- A Mac's window lets go of what it doesn't need just now (`ui/mac/rest_mac.inc`). Metal's layer keeps three pictures of the window,
+  47 MB for 1248 by 820 points on a Retina screen, for as long as the layer lives. It is now a view of its own over the
+  window's (`UiFramesView` in `ui/mac/shell_mac.m`), made when there is something to draw. After ten seconds without anything new it goes
+  away and the window's own layer shows the last picture. It does so while minimized, too, as the Dock shows it before the app hears
+  that the window comes back. The layer isn't taken away while nobody sees the window: it could stay in memory for good. While only small things move, as when music plays, the layer keeps two. A window nobody sees isn't drawn, and says so (`unseen`). While its size
+  changes, the pictures grow in steps, as each new size takes new ones. The sheet of glyphs in `ui/mac/metal_mac.m` begins at a quarter of its
+  size and grows when it is full. Drawing on the processor, as on Linux and Windows, was tried on Retina: scrolling took 54% of a
+  core instead of 15 and was uneven.
 - A Mac's unified toolbar is put away in full screen (`windowWillEnterFullScreen` in `ui/mac/shell_mac.m`), where it would
   cover the top of what the app draws.
 - A window that doesn't open on Wayland tries again, up to five times, before it opens under X11 with the desktop's
