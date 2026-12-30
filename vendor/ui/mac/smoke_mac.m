@@ -1876,8 +1876,40 @@ static void promote_ready_post_pass(void *ctx, void *mtl_device, void *mtl_cmd_b
     (void)ui_metal_test_promote_ready_icon((UiMetal *)ctx, 99u);
 }
 
+// Letters of many sizes fill the sheet of glyphs, which grows. Each size looks, a frame later, as it does from a sheet of its own.
+static bool verify_glyph_sheet_growth(void) {
+    enum { W = 600, H = 120, PIXELS = W * 2 * H * 2 };
+    const uint8_t words[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkl";
+    uint32_t *got[2] = { calloc(PIXELS, 4), calloc(PIXELS, 4) };
+    UiMetal *m[2] = { ui_metal_create(NULL, W, H, 2.0f, true), ui_metal_create(NULL, W, H, 2.0f, true) };
+    bool ok = got[0] && got[1] && m[0] && m[1];
+    uint32_t inked = 0u, size = 14u;
+    // The sheet has grown once by the last of these sizes.
+    for (; ok && size < 46u; size++) {
+        TextRun tr;
+        memset(&tr, 0, sizeof(tr));
+        tr.rect = (blood_f32x4){ 2.0f, 2.0f, W - 4.0f, H - 4.0f };
+        tr.size_milli = (uint16_t)(size * 16u);
+        tr.rgba[0] = tr.rgba[1] = tr.rgba[2] = tr.rgba[3] = 255u;
+        tr.byte_len = sizeof(words) - 1u;
+        ui_metal_test_mark_atlas_other(m[1]);
+        for (int i = 0; ok && i < 3; i++)
+            ok = ui_metal_render(m[i / 2], NULL, 0, &tr, 1, words, sizeof(words) - 1u, NULL, 0, NULL, 0, false, 0) > 0;
+        for (int i = 0; ok && i < 2; i++) ok = ui_metal_read_pixels(m[i], (uint8_t *)got[i], PIXELS * 4u) == PIXELS * 4u;
+        inked = 0u;
+        for (uint32_t i = 0; ok && i < PIXELS; i++) inked += (got[0][i] >> 24) != 0u;
+        ok = ok && inked > 1000u && memcmp(got[0], got[1], PIXELS * 4u) == 0;
+    }
+    for (int i = 0; i < 2; i++) {
+        ui_metal_destroy(m[i]);
+        free(got[i]);
+    }
+    if (!ok) fprintf(stderr, "glyph_sheet_growth failed before size %u: %u pixels inked\n", size, inked);
+    return ok;
+}
+
 static bool verify_glyph_budget_and_atlas_wake(void) {
-    bool ok = true;
+    bool ok = verify_glyph_sheet_growth();
 
     // 1-2. Non-overflow resets do not stamp last_atlas_reset_ns; overflow resets do.
     UiMetal *m = ui_metal_create(NULL, 64, 32, 1.0f, true);
@@ -1894,9 +1926,12 @@ static bool verify_glyph_budget_and_atlas_wake(void) {
     ui_metal_resize(m, 64, 32, 2.0f);
     ok = ok && ui_metal_render(m, NULL, 0, &tr, 1, hi, 2, NULL, 0, NULL, 0, false, 0) > 0 &&
          ui_metal_test_last_atlas_reset_ns(m) == 0uLL;
-    ui_metal_test_mark_atlas_overflow(m);
-    ok = ok && ui_metal_render(m, NULL, 0, &tr, 1, hi, 2, NULL, 0, NULL, 0, false, 0) > 0 &&
-         ui_metal_test_last_atlas_reset_ns(m) != 0uLL;
+    // A full sheet of glyphs grows twice before it starts over.
+    for (int full = 1; full <= 3; full++) {
+        ui_metal_test_mark_atlas_overflow(m);
+        ok = ok && ui_metal_render(m, NULL, 0, &tr, 1, hi, 2, NULL, 0, NULL, 0, false, 0) > 0 &&
+             (ui_metal_test_last_atlas_reset_ns(m) != 0uLL) == (full == 3);
+    }
 
     // 3. Cold-glyph budget is gated on a live icon-ready callback; combined OTHER+OVERFLOW never stamps cooldown.
     ok = ok && !ui_metal_test_budget_active_for_live(m);
@@ -2604,8 +2639,10 @@ static bool verify_glyph_budget_and_atlas_wake(void) {
 
         // (e) Overflow cooldown schedules a wake instead of firing immediately; a non-overflow
         //     reset then cancels it without restamping the overflow timestamp.
-        ui_metal_test_mark_atlas_overflow(live);
-        (void)ui_metal_render(live, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, false, 0);
+        for (int full = 1; full <= 3; full++) { // it grows twice first
+            ui_metal_test_mark_atlas_overflow(live);
+            (void)ui_metal_render(live, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, false, 0);
+        }
         uint64_t overflow_stamp = ui_metal_test_last_atlas_reset_ns(live);
         int before_e = atomic_load_explicit(&lprobe.count, memory_order_acquire);
         ui_metal_test_mark_atlas_overflow(live);

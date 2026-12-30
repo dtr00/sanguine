@@ -2,6 +2,12 @@
 
 What people who use Sanguine notice, a line for each change. The settings, the update button and the releases show these lines.
 
+## Unreleased
+
+### Changed
+
+- On a Mac, Sanguine takes less memory, most of all while it rests or is minimized
+
 ## 0.2.0 (2026-12-29)
 
 ### New
