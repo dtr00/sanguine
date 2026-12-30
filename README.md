@@ -45,6 +45,12 @@ Sanguine says when a new version is out, and updates itself with one click.
 To take Sanguine off again, run `./install --remove` on Linux, or uninstall it under Apps in the settings of Windows. Your
 login stays, unless you tell Windows to delete it, too.
 
+## Make it yours
+
+In Settings > Themes, change the main colors, or point at any part of the window to change it. You can add pictures and words
+of your own, write CSS, and share the result as one file. The [guide](./themes/README.md) lists every part, and has three
+themes to start from.
+
 ## Your files
 
 Your login, settings and saved library stay on your computer:
