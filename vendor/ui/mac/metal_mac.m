@@ -5650,15 +5650,12 @@ static void draw_layer(
     }
 }
 
-// Bind the active render-target pixel dimensions for frag_pt, since live CAMetalLayer
+// Draws into the top left `size` pixels of the target: while the window's size changes its picture is larger than it, and
+// the rest lies beyond the window's edge. frag_pt needs the size, too, since live CAMetalLayer
 // drawableSize can differ by 1-2 px from round(viewport_pt * scale) under sync_metal_scale.
-static inline void bind_target_px(const UiMetal *m, id<MTLRenderCommandEncoder> enc, id<MTLTexture> tex) {
-    float px[2] = { (float)(tex ? tex.width : 1u), (float)(tex ? tex.height : 1u) };
-    // While the window's size changes its picture is larger than it, and the rest lies beyond the window's edge.
-    if (tex && tex == m->on_screen) {
-        px[0] = (float)m->px_w; px[1] = (float)m->px_h;
-        [enc setViewport:(MTLViewport){ 0.0, 0.0, (double)px[0], (double)px[1], 0.0, 1.0 }];
-    }
+static inline void bind_target_px(id<MTLRenderCommandEncoder> enc, MTLSize size) {
+    float px[2] = { (float)size.width, (float)size.height };
+    [enc setViewport:(MTLViewport){ 0.0, 0.0, (double)size.width, (double)size.height, 0.0, 1.0 }];
     [enc setFragmentBytes:px length:sizeof(px) atIndex:4];
 }
 
@@ -5675,6 +5672,7 @@ static bool encode_frame_passes(
     if (!target_tex) return false;
     FrameUniforms u = f->uniforms;
 
+    const MTLSize target_px = target_tex == m->offscreen_tex ? MTLSizeMake(target_tex.width, target_tex.height, 1) : MTLSizeMake(m->px_w, m->px_h, 1);
     UiMetalPipelines psos = {0};
     UiMaterialPipelines mats = {0};
     bool split_overlay = overlay_tex != nil;
@@ -5696,7 +5694,7 @@ static bool encode_frame_passes(
 
     id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
     if (!enc) return false;
-    bind_target_px(m, enc, target_tex);
+    bind_target_px(enc, target_px);
 
     draw_layer(
         m, enc, ri, &u, &psos, &mats,
@@ -5727,7 +5725,7 @@ static bool encode_frame_passes(
         op.colorAttachments[0].storeAction = MTLStoreActionStore;
         enc = [cb renderCommandEncoderWithDescriptor:op];
         if (!enc) return false;
-        bind_target_px(m, enc, target_tex);
+        bind_target_px(enc, target_px);
         if (blurred && m->slots[ri].quads.buffer && m->slots[ri].clips.buffer) {
             [enc setRenderPipelineState:psos.state[PIPE_FROST]];
             [enc setFragmentTexture:m->blur_tex_b atIndex:0];
@@ -5752,7 +5750,7 @@ static bool encode_frame_passes(
         orpd.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
         enc = [cb renderCommandEncoderWithDescriptor:orpd];
         if (!enc) return false;
-        bind_target_px(m, enc, overlay_tex);
+        bind_target_px(enc, MTLSizeMake(overlay_tex.width, overlay_tex.height, 1));
     }
     if (!skip_overlay) {
         draw_layer(
@@ -5836,14 +5834,16 @@ static void finish_onscreen_drop(UiMetal *m, bool use_offscreen) {
     if (use_offscreen || !m->icon_mu_init) return;
     bool need_reset = atomic_load_explicit(&m->atlas_reset_bits, memory_order_acquire) != 0u ||
                       atomic_load_explicit(&m->icon_atlas_full, memory_order_acquire) ||
-                      m->glyph_blit_n > 0u || m->icon_upload_n > 0u || m->icon_atlas_prev != nil;
+                      m->glyph_blit_n > 0u || m->icon_upload_n > 0u || m->icon_atlas_prev != nil || m->atlas_prev != nil;
     bool has_urgent_ready = false;
     pthread_mutex_lock(&m->icon_mu);
     for (uint32_t i = 0; i < m->ready_count; i++) {
         if (m->ready_icons[i].urgent) { has_urgent_ready = true; break; }
     }
     pthread_mutex_unlock(&m->icon_mu);
-    bool has_immediate = m->immediate_wake_needed || need_reset || has_urgent_ready ||
+    // A window that has just woken shows its picture from before until a frame gets through.
+    bool woke = m->layer_fn && !m->on_screen;
+    bool has_immediate = woke || m->immediate_wake_needed || need_reset || has_urgent_ready ||
                          m->icon_stage_short || m->glyph_stage_short || m->glyph_budget_short;
     uint64_t rem_ns = m->atlas_overflowed ? atlas_reset_remaining_ns(m) : 0uLL;
     if (m->atlas_overflowed && rem_ns == 0uLL) has_immediate = true;
@@ -5972,7 +5972,7 @@ static void recover_icon_grow_drain_timeout(UiMetal *m, uint32_t async_fail, boo
 // Only after taking an in-flight permit. A failed encode keeps the slot free;
 // pending blits still mark the atlas for reset before its next use.
 static uint64_t drop_frame(UiMetal *m) {
-    if (m->icon_atlas_prev) {
+    if (m->icon_atlas_prev || m->atlas_prev) {
         m->last_frame.valid = false;
         atomic_store(&m->offscreen_fresh, false);
     }
@@ -6509,7 +6509,6 @@ uint64_t ui_metal_render_frame(
             }
             target_tex = drawable.texture;
             woke = !m->on_screen;
-            m->on_screen = target_tex;
             if (m->overlay_layer) {
                 // Acquire an overlay drawable only when visible overlay primitives exist or once
                 // to clear previously drawn content so stale pixels never freeze if clipped away.
@@ -6767,7 +6766,7 @@ uint64_t ui_metal_render_frame(
                 if (ov_drawable) [cb presentDrawable:ov_drawable];
                 [cb commit];
             }
-            note_shown(m);
+            note_shown(m, target_tex);
         } else {
             [cb commit];
         }

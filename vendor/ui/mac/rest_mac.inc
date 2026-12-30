@@ -65,8 +65,9 @@ static void set_calm(UiMetal *m, bool calm) {
     m->layer.maximumDrawableCount = calm ? 2 : 3;
 }
 
-static void note_shown(UiMetal *m) {
+static void note_shown(UiMetal *m, id<MTLTexture> picture) {
     uint64_t now = now_ns(m);
+    m->on_screen = picture;
     // The one from while the window rested is under the layer now.
     if (m->base.contents) {
         [CATransaction begin];

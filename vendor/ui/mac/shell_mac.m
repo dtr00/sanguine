@@ -1388,6 +1388,7 @@ static uint32_t translate_mods(NSEventModifierFlags flags);
 @end
 
 static void *frames_layer(void *ctx, bool wanted) {
+    if (![NSThread isMainThread]) return NULL;
     MacShell *s = ctx;
     NSView *under = s->metal_view;
     [CATransaction begin];
@@ -3473,6 +3474,11 @@ uint64_t blood_ui_present_frame(
     bool on_main = [NSThread isMainThread];
     bool caller_sync_tx = ((flags & UI_PRESENT_SYNC_TX) != 0) && on_main;
 
+    // AppKit may have been too busy to tell that the window can be seen again.
+    if (s->unseen && on_main && !s->window.isMiniaturized && (s->window.occlusionState & NSWindowOcclusionStateVisible) != 0) {
+        s->unseen = false;
+        ui_metal_seen(s->metal);
+    }
     // Nobody would see the frame, and it would take back what a window at rest has put away. Seen again, it is asked for one.
     bool unseen = s->unseen && !s->headless && !offscreen_only;
     if (!offscreen_only) set_display_link_active(s, any_active && !unseen);
