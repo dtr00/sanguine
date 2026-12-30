@@ -2533,6 +2533,9 @@ static bool grow_glyph_atlas(UiMetal *m) {
     m->atlas_tex = taller;
     m->atlas_rows *= 2u;
     m->atlas_needs_clear = true;
+    // The last frame names places in the smaller one.
+    m->last_frame.valid = false;
+    atomic_store(&m->offscreen_fresh, false);
     return true;
 }
 
@@ -3369,27 +3372,6 @@ static bool emit_ct_line_glyphs(
         if (owned_rf) CFRelease(owned_rf);
     }
     return true;
-}
-
-// Forgets the shaped lines of earlier pages: all but the last few hundred that were asked for.
-#define LABELS_AT_REST 512u
-static void rest_labels(UiMetal *m) {
-    for (uint32_t s = 0; s < LABEL_SETS; s++) {
-        uint32_t kept = 0;
-        for (uint32_t i = 0; i < LABEL_WAYS; i++) {
-            Label *l = &m->labels[s][i];
-            if (l->line && l->used + LABELS_AT_REST >= m->label_clock) {
-                // The first empty place ends a search.
-                if (kept != i) { m->labels[s][kept] = *l; *l = (Label){ 0 }; }
-                kept++;
-                continue;
-            }
-            if (l->line) CFRelease(l->line);
-            if (l->trunc) CFRelease(l->trunc);
-            free(l->bytes);
-            *l = (Label){ 0 };
-        }
-    }
 }
 
 // Return an owned, full-width line and, when it is cacheable, the slot that keeps it. Layout and
@@ -5396,11 +5378,12 @@ UiMetal *ui_metal_create(void *layer_or_null, uint32_t width_pt, uint32_t height
         // offscreen_tex is allocated lazily on the first headless render or capture.
     } else if (layer_or_null) {
         CALayer *layer = (__bridge CALayer *)layer_or_null;
-        if ([layer isKindOfClass:[CAMetalLayer class]]) m->layer = (CAMetalLayer *)layer;
-        else m->base = layer;
-        if (m->layer) {
+        if ([layer isKindOfClass:[CAMetalLayer class]]) {
+            m->layer = (CAMetalLayer *)layer;
             set_up_layer(m);
             m->layer.contentsScale = m->scale;
+        } else {
+            m->base = layer;
         }
         ui_metal_window_px(m, (uint32_t)(width_pt * m->scale), (uint32_t)(height_pt * m->scale));
     } else {
@@ -5442,8 +5425,11 @@ void ui_metal_resize(UiMetal *m, uint32_t width_pt, uint32_t height_pt, float sc
     m->blur_h = 0u;
     m->blur_idle_frames = 0u;
     if (!m->headless) {
-        if (!m->base) m->layer.contentsScale = m->scale;
-        ui_metal_window_px(m, (uint32_t)(width_pt * m->scale), (uint32_t)(height_pt * m->scale));
+        // Whoever has the frames shown over a layer of its own says how large the window is, to the pixel.
+        if (!m->base) {
+            m->layer.contentsScale = m->scale;
+            ui_metal_window_px(m, (uint32_t)(width_pt * m->scale), (uint32_t)(height_pt * m->scale));
+        }
         if (m->overlay_layer) {
             m->overlay_layer.contentsScale = m->scale;
             m->overlay_layer.drawableSize = CGSizeMake(width_pt * m->scale, height_pt * m->scale);
@@ -5842,8 +5828,8 @@ static void finish_onscreen_drop(UiMetal *m, bool use_offscreen) {
     }
     pthread_mutex_unlock(&m->icon_mu);
     // A window that has just woken shows its picture from before until a frame gets through.
-    bool woke = m->layer_fn && !m->on_screen;
-    bool has_immediate = woke || m->immediate_wake_needed || need_reset || has_urgent_ready ||
+    bool still_resting = m->layer_fn && !m->on_screen;
+    bool has_immediate = still_resting || m->immediate_wake_needed || need_reset || has_urgent_ready ||
                          m->icon_stage_short || m->glyph_stage_short || m->glyph_budget_short;
     uint64_t rem_ns = m->atlas_overflowed ? atlas_reset_remaining_ns(m) : 0uLL;
     if (m->atlas_overflowed && rem_ns == 0uLL) has_immediate = true;
@@ -5972,7 +5958,7 @@ static void recover_icon_grow_drain_timeout(UiMetal *m, uint32_t async_fail, boo
 // Only after taking an in-flight permit. A failed encode keeps the slot free;
 // pending blits still mark the atlas for reset before its next use.
 static uint64_t drop_frame(UiMetal *m) {
-    if (m->icon_atlas_prev || m->atlas_prev) {
+    if (m->icon_atlas_prev) {
         m->last_frame.valid = false;
         atomic_store(&m->offscreen_fresh, false);
     }
@@ -6075,7 +6061,7 @@ uint64_t ui_metal_render_frame(
         // Icons or glyphs staged by a frame that never committed name unwritten atlas texels: start over.
         if (m->icon_upload_n > 0 || m->icon_atlas_prev) atomic_store_explicit(&m->icon_atlas_full, true, memory_order_release);
         if (m->glyph_blit_n > 0 || m->atlas_prev) atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OTHER, memory_order_release);
-        if (m->atlas_overflowed && !m->atlas_prev && grow_glyph_atlas(m)) m->atlas_overflowed = false;
+        if (m->atlas_overflowed && grow_glyph_atlas(m)) m->atlas_overflowed = false;
         if (m->atlas_overflowed && atlas_reset_ready(m)) {
             m->atlas_overflowed = false;
             atomic_fetch_or_explicit(&m->atlas_reset_bits, ATLAS_RESET_OVERFLOW, memory_order_release);
@@ -6486,7 +6472,7 @@ uint64_t ui_metal_render_frame(
             tf.ph[TRACE_PH_UPLOAD] = trace_ns_to_us(t_tr_up);
         }
         id<CAMetalDrawable> drawable = nil;
-        bool woke = false;
+        const bool woke = !use_offscreen && !m->on_screen;
         id<CAMetalDrawable> ov_drawable = nil;
         id<MTLTexture> target_tex = nil;
         id<MTLTexture> overlay_tex = nil;
@@ -6500,7 +6486,7 @@ uint64_t ui_metal_render_frame(
             target_tex = m->offscreen_tex;
         } else {
             // A layer just made shows itself and its first picture at once, over the one that was there while it rested.
-            sync_transaction = sync_transaction || !m->on_screen;
+            sync_transaction = sync_transaction || woke;
             m->layer.presentsWithTransaction = sync_transaction ? YES : NO;
             drawable = [m->layer nextDrawable];
             if (!drawable) {
@@ -6508,7 +6494,6 @@ uint64_t ui_metal_render_frame(
                 return drop_frame(m);
             }
             target_tex = drawable.texture;
-            woke = !m->on_screen;
             if (m->overlay_layer) {
                 // Acquire an overlay drawable only when visible overlay primitives exist or once
                 // to clear previously drawn content so stale pixels never freeze if clipped away.
@@ -6778,13 +6763,14 @@ uint64_t ui_metal_render_frame(
         } else {
             [cb commit];
         }
-        if (ov_drawable) m->overlay_dirty = has_overlay;
         m->ring_ix = (ri + 1) % RING_COUNT;
         if (lost) {
+            if (tracing) trace_finish_drop(m, false, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
             m->dropped_frames++;
             finish_onscreen_drop(m, false);
             return 0;
         }
+        if (ov_drawable) m->overlay_dirty = has_overlay;
         uint64_t t_sub1 = now_ns(m);
         if (tracing) tf.ph[TRACE_PH_ENCODE] = trace_ns_to_us(trace_ns_diff(t_sub1, t_tr_dr));
         if (use_offscreen) {

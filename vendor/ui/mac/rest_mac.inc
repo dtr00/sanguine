@@ -8,8 +8,8 @@
 // song's progress and its clock, of which two may come close together.
 #define LIVELY_NS     25000000uLL
 #define LIVELY_FRAMES 3u
-// While the window's size changes, its pictures grow in steps of this many pixels. Each step takes new ones, and every
-// size had its own before: 635 MB at the most for one drag.
+// While the window's size changes, its pictures grow in steps of this many pixels. Each new size takes new ones:
+// without the steps, one drag took up to 635 MB.
 #define SIZE_STEP     256u
 #define SIZED_NS      500000000uLL
 
@@ -19,6 +19,11 @@ void ui_metal_window_px(UiMetal *m, uint32_t w, uint32_t h) {
     if (m->on_screen) m->sized_ns = now_ns(m);
     m->px_w = w;
     m->px_h = h;
+}
+
+static void set_calm(UiMetal *m, bool calm) {
+    m->calm = calm;
+    m->layer.maximumDrawableCount = calm ? 2 : 3;
 }
 
 static void set_up_layer(UiMetal *m) {
@@ -32,9 +37,8 @@ static void set_up_layer(UiMetal *m) {
     // and Linux wgpu so WindowServer performs the exact sRGB -> display gamut transform.
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (srgb) { m->layer.colorspace = srgb; CGColorSpaceRelease(srgb); }
-    m->calm = false;
-    // Match RING_COUNT for stall-free 120 Hz ProMotion triple buffering.
-    m->layer.maximumDrawableCount = 3;
+    // Three pictures, to match RING_COUNT for stall-free 120 Hz ProMotion triple buffering.
+    set_calm(m, false);
 }
 
 // Makes the layer if there is none, and sees to its size. False when it can't be had.
@@ -58,11 +62,6 @@ static void drop_layer(UiMetal *m) {
     if (m->layer && m->layer_fn) (void)m->layer_fn(m->layer_ctx, false);
     m->layer = nil;
     m->on_screen = nil;
-}
-
-static void set_calm(UiMetal *m, bool calm) {
-    m->calm = calm;
-    m->layer.maximumDrawableCount = calm ? 2 : 3;
 }
 
 static void note_shown(UiMetal *m, id<MTLTexture> picture) {
@@ -98,7 +97,26 @@ int ui_metal_rest_due(const UiMetal *m, bool unseen) {
     return now >= at ? 0 : (int)((at - now) / 1000000uLL) + 1;
 }
 
-static void rest_labels(UiMetal *m);
+// Forgets the shaped lines of earlier pages: all but the last few hundred that were asked for.
+#define LABELS_AT_REST 512u
+static void rest_labels(UiMetal *m) {
+    for (uint32_t s = 0; s < LABEL_SETS; s++) {
+        uint32_t kept = 0;
+        for (uint32_t i = 0; i < LABEL_WAYS; i++) {
+            Label *l = &m->labels[s][i];
+            if (l->line && l->used + LABELS_AT_REST >= m->label_clock) {
+                // The first empty place ends a search.
+                if (kept != i) { m->labels[s][kept] = *l; *l = (Label){ 0 }; }
+                kept++;
+                continue;
+            }
+            if (l->line) CFRelease(l->line);
+            if (l->trunc) CFRelease(l->trunc);
+            free(l->bytes);
+            *l = (Label){ 0 };
+        }
+    }
+}
 
 // The window can be seen again: whatever moves next has all the pictures it may need.
 void ui_metal_seen(UiMetal *m) {
@@ -108,10 +126,9 @@ void ui_metal_seen(UiMetal *m) {
 }
 
 // Puts away what comes back when it is needed. First a window gets calm, which may be playing music, and keeps two pictures.
-// Then one that shows nothing new keeps only the last, minimized or not: the Dock shows it before the app hears that the
-// window comes back. True asks for a frame, for a picture of the window's own size.
+// Then one that can be seen and shows nothing new keeps only the last. One nobody sees stays calm (ui_metal_rest_due). True
+// asks for a frame, for a picture of the window's own size.
 bool ui_metal_rest(UiMetal *m) {
-    if (!m || !m->layer_fn || !m->on_screen) return false;
     if (oversized(m)) { m->sized_ns = 0uLL; return true; }
     // The event loop has no pool here, and what lands in none would hold the layer and its pictures for good.
     @autoreleasepool {

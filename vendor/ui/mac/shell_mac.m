@@ -3480,7 +3480,7 @@ uint64_t blood_ui_present_frame(
         ui_metal_seen(s->metal);
     }
     // Nobody would see the frame, and it would take back what a window at rest has put away. Seen again, it is asked for one.
-    bool unseen = s->unseen && !s->headless && !offscreen_only;
+    bool unseen = s->unseen && !offscreen_only;
     if (!offscreen_only) set_display_link_active(s, any_active && !unseen);
     if (unseen) return 0;
 
