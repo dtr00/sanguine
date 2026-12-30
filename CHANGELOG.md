@@ -2,7 +2,7 @@
 
 What people who use Sanguine notice, a line for each change. The settings, the update button and the releases show these lines.
 
-## Unreleased
+## 0.2.1 (2026-12-30)
 
 ### Changed
 
