@@ -1884,7 +1884,7 @@ static bool verify_glyph_sheet_growth(void) {
     UiMetal *m[2] = { ui_metal_create(NULL, W, H, 2.0f, true), ui_metal_create(NULL, W, H, 2.0f, true) };
     bool ok = got[0] && got[1] && m[0] && m[1];
     uint32_t inked = 0u, size = 14u;
-    // Beyond these sizes even the tallest sheet is full.
+    // The sheet has grown once by the last of these sizes.
     for (; ok && size < 46u; size++) {
         TextRun tr;
         memset(&tr, 0, sizeof(tr));
