@@ -6731,7 +6731,7 @@ uint64_t ui_metal_render_frame(
         // The block holds only signals and async_state, never m: a destroy racing the GPU may free
         // m before this handler runs. No early returns occur between enter and [cb commit].
         dispatch_semaphore_t sem = m->inflight;
-        dispatch_semaphore_t done_sem = use_offscreen ? dispatch_semaphore_create(0) : nil;
+        dispatch_semaphore_t done_sem = use_offscreen || woke ? dispatch_semaphore_create(0) : nil;
         dispatch_group_t slot_done = m->slot_done[ri];
         UiMetalAsyncState *astate = m->async_state;
         dispatch_group_enter(slot_done);
@@ -6751,6 +6751,7 @@ uint64_t ui_metal_render_frame(
             dispatch_semaphore_signal(sem);
         }];
 
+        bool lost = false;
         if (!use_offscreen) {
             release_windowed_offscreen(m, false);
             if (sync_transaction) {
@@ -6758,20 +6759,32 @@ uint64_t ui_metal_render_frame(
                 uint64_t t_sc0 = tracing ? now_ns(m) : 0uLL;
                 [cb waitUntilScheduled];
                 if (tracing) tf.ph[TRACE_PH_SCHED] = trace_ns_to_us(trace_ns_diff(now_ns(m), t_sc0));
-                [drawable present];
-                if (ov_drawable) [ov_drawable present];
-                if (woke) [CATransaction flush];
+                // The first picture takes the place of the one from before the rest, so it has to be whole.
+                if (woke) {
+                    lost = !done_sem || dispatch_semaphore_wait(done_sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)FRAME_WAIT_NS)) != 0 ||
+                           cb.status != MTLCommandBufferStatusCompleted;
+                }
+                if (!lost) {
+                    [drawable present];
+                    if (ov_drawable) [ov_drawable present];
+                    if (woke) [CATransaction flush];
+                }
             } else {
                 [cb presentDrawable:drawable];
                 if (ov_drawable) [cb presentDrawable:ov_drawable];
                 [cb commit];
             }
-            note_shown(m, target_tex);
+            if (!lost) note_shown(m, target_tex);
         } else {
             [cb commit];
         }
         if (ov_drawable) m->overlay_dirty = has_overlay;
         m->ring_ix = (ri + 1) % RING_COUNT;
+        if (lost) {
+            m->dropped_frames++;
+            finish_onscreen_drop(m, false);
+            return 0;
+        }
         uint64_t t_sub1 = now_ns(m);
         if (tracing) tf.ph[TRACE_PH_ENCODE] = trace_ns_to_us(trace_ns_diff(t_sub1, t_tr_dr));
         if (use_offscreen) {

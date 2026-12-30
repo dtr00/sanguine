@@ -1894,9 +1894,12 @@ static bool verify_glyph_budget_and_atlas_wake(void) {
     ui_metal_resize(m, 64, 32, 2.0f);
     ok = ok && ui_metal_render(m, NULL, 0, &tr, 1, hi, 2, NULL, 0, NULL, 0, false, 0) > 0 &&
          ui_metal_test_last_atlas_reset_ns(m) == 0uLL;
-    ui_metal_test_mark_atlas_overflow(m);
-    ok = ok && ui_metal_render(m, NULL, 0, &tr, 1, hi, 2, NULL, 0, NULL, 0, false, 0) > 0 &&
-         ui_metal_test_last_atlas_reset_ns(m) != 0uLL;
+    // A full sheet of glyphs grows twice before it starts over.
+    for (int full = 1; full <= 3; full++) {
+        ui_metal_test_mark_atlas_overflow(m);
+        ok = ok && ui_metal_render(m, NULL, 0, &tr, 1, hi, 2, NULL, 0, NULL, 0, false, 0) > 0 &&
+             (ui_metal_test_last_atlas_reset_ns(m) != 0uLL) == (full == 3);
+    }
 
     // 3. Cold-glyph budget is gated on a live icon-ready callback; combined OTHER+OVERFLOW never stamps cooldown.
     ok = ok && !ui_metal_test_budget_active_for_live(m);
