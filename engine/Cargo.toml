@@ -1,6 +1,6 @@
 [package]
 name = "sanguine-engine"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 description = "Sanguine's sound and Spotify connection, driven over stdin and stdout"
