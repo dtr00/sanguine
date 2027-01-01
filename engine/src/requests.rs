@@ -265,7 +265,9 @@ async fn make_change(shared: &Shared, session: &Session, ask: Ask) {
         Ask::SetCover { id, made } => {
             let done = own_cover::set(shared, session, &id, &made, of).await;
             tell(Tell::Settled { id, what: Settled::Cover });
-            show_playlists(shared, session, done).await;
+            if show_playlists(shared, session, done).await && done {
+                own_cover::forget(&made);
+            }
         }
         Ask::RemoveCover { id } => {
             let done = change(shared, session, &id, library::Edit::Cover(None), "Couldn’t remove the cover", of).await;
@@ -446,11 +448,13 @@ async fn refuse(shared: &Shared, ask: Ask) {
 }
 
 /// Shows the playlists after a change. When they can't be read and it wasn't made, the saved ones take
-/// back what the window already shows as done.
-async fn show_playlists(shared: &Shared, session: &Session, changed: bool) {
-    if !send_playlists(shared, session).await && !changed {
+/// back what the window already shows as done. Answers whether they could be read.
+async fn show_playlists(shared: &Shared, session: &Session, changed: bool) -> bool {
+    let read = send_playlists(shared, session).await;
+    if !read && !changed {
         show_saved_playlists();
     }
+    read
 }
 
 fn show_saved_playlists() {

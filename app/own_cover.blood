@@ -1,9 +1,18 @@
-/// Makes the cover of a playlist out of a picture the person picked: its middle, cut square, as a small JPEG.
+/// Makes the cover of a playlist out of a picture the person picked: its middle, cut square, as a small JPEG. Whatever Spotify's own
+/// app takes is taken here: one that can't be read goes to Spotify as it is, as that app sends all of them.
 namespace sanguine.own_cover
 
 /// Pixels each way, as Spotify shows covers at the most, and how many bytes one may take.
 const SIDE: u32 = 640
 const MOST_BYTES: u64 = 190_000
+
+/// What Spotify's app takes: a JPEG or PNG of up to 10 MB, with sides in these bounds. A smaller one is enlarged here.
+const LEAST_SIDE: u32 = 300
+const MOST_SIDE: u32 = 10_000
+const MOST_AS_IT_IS: u64 = 10_485_760
+
+/// The most parts a file may have. PNGs are often written in parts of 8 KB.
+const MOST_PARTS: u64 = 65_536
 
 /// The most pixels of a photo, which is read shrunk, and of any other picture, which takes 4 bytes for each while it is made.
 const MOST_IN_PHOTO: u64 = 64_000_000
@@ -14,10 +23,18 @@ const MOST_PIXELS: u64 = 32_000_000
 pub fn make(path: str, to: str) -> str needs { std.sys.Fs } {
     let read: Option<Vec<u8>> = try std.sys.Fs.read(path)
     let bytes = move read ?? { return "disk" }
-    let jpeg = try { made(bytes)? } catch { e => return word(e, bytes) }
-    let done: Option<()> = try std.sys.Fs.write_atomic(to, std.bytes.Bytes.from_vec(move jpeg))
+    let cover = try { made(bytes)? } catch { e => if goes_as_it_is(bytes) { bytes.clone() } else { return word(e, bytes) } }
+    let done: Option<()> = try std.sys.Fs.write_atomic(to, std.bytes.Bytes.from_vec(move cover))
     if done is .Some(_) { "" } else { "full" }
 }
+
+/// Whether Spotify's app would take the picture in `bytes`, going by its first ones.
+fn goes_as_it_is(bytes: [u8]) -> bool {
+    let .Some(about) = image.probe(bytes, room(MOST_SIDE.to_u64() * MOST_SIDE.to_u64())) else { return false }
+    (about.format is .Jpeg | .Png) && bytes.len() <= MOST_AS_IT_IS && std.num.min(about.w, about.h) >= LEAST_SIDE && std.num.max(about.w, about.h) <= MOST_SIDE
+}
+
+fn room(pixels: u64) -> image.Caps { image.Caps { max_pixels: pixels, max_chunks: MOST_PARTS } }
 
 /// Why no cover could be made of `bytes`.
 fn word(e: image.Error, bytes: [u8]) -> str {
@@ -40,7 +57,8 @@ fn is_other_kind(b: [u8]) -> bool {
 /// The cover made of the picture in `bytes`.
 fn made(bytes: [u8]) -> Vec<u8> fails { image.Error } {
     let cut = sanguine.bridge.squared(picture(bytes)?)
-    let small = if cut.w > SIDE { image.resample(cut, SIDE, SIDE, .Lanczos)? } else { cut }
+    let side = std.num.clamp(cut.w, LEAST_SIDE, SIDE)
+    let small = if cut.w == side { cut } else { image.resample(cut, side, side, .Lanczos)? }
     // What shows through is white, as on paper.
     let flat = turned(image.flatten_rgba(small, 0xff_ffff)?, turn_of(bytes))
     let quality: u32 = 90
@@ -54,8 +72,8 @@ fn made(bytes: [u8]) -> Vec<u8> fails { image.Error } {
 
 /// The pixels of a picture, by what is in it and not by what its file is called. A large photo is read at a part of its size.
 fn picture(bytes: [u8]) -> image.Image fails { image.Error } {
-    let about = image.inspect(bytes, image.Caps { max_pixels: MOST_IN_PHOTO, ..image.Caps.default() })?
-    let caps = image.Caps { max_pixels: if about.format == .Jpeg { MOST_IN_PHOTO } else { MOST_PIXELS }, ..image.Caps.default() }
+    let about = image.inspect(bytes, room(MOST_IN_PHOTO))?
+    let caps = room(if about.format == .Jpeg { MOST_IN_PHOTO } else { MOST_PIXELS })
     match about.format {
         .Jpeg => {
             let scale: u32 = 1
@@ -149,9 +167,9 @@ test "a cover is the middle of a picture, square, small and a JPEG, whatever it 
             assert if wide { across >= 6 && across <= 7 && down >= 12 && down <= 13 } else { across <= 1 && down >= 12 && down <= 13 }
         }
     }
-    // A small one isn't blown up.
+    // Spotify wants at least this much of a small one.
     let small = image.jpeg_decode_with(made(image.png_encode(painted(90, 60))?)?, image.Caps.default(), image.JpegOptions {})?
-    assert small.w == 60 && small.h == 60
+    assert small.w == LEAST_SIDE && small.h == LEAST_SIDE
 }
 
 test "what shows through is white, and a picture full of detail still fits" {
@@ -209,8 +227,37 @@ priv const MOVING_WEBP: [u8; 192] = [82, 73, 70, 70, 184, 0, 0, 0, 87, 69, 66, 8
 test "every sort of WebP becomes a cover, and a broken one says so" {
     for (bytes, red, green, blue) in [(RED_WEBP[0..], true, false, false), (BLUE_WEBP[0..], false, false, true), (CLEAR_WEBP[0..], true, true, true), (MOVING_WEBP[0..], false, true, false)] {
         let cover = image.jpeg_decode_with(made(bytes)?, image.Caps.default(), image.JpegOptions {})?
-        assert cover.w == 16 && cover.h == 16
+        assert cover.w == LEAST_SIDE && cover.h == LEAST_SIDE
         assert (cover.pixels[0] > 128) == red && (cover.pixels[1] > 128) == green && (cover.pixels[2] > 128) == blue
         assert refused(bytes[0..bytes.len() - 9]) == "broken"
     }
+}
+
+/// `jpeg` with other numbers for its size, where a decoder looks for them.
+priv fn said_to_be(jpeg: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(jpeg)
+    for i in 0..out.len() - 9 {
+        if out[i] == 0xff && out[i + 1] == 0xc0 {
+            for (at, n) in [(i + 5, h), (i + 7, w)] { out[at] = (n / 256).to_u8(); out[at + 1] = (n % 256).to_u8() }
+            return out
+        }
+    }
+    out
+}
+
+test "what Spotify's app takes goes to it as it is when it can't be read here" {
+    let photo = image.jpeg_encode(painted(400, 300), 80)?
+    for (w, h, goes) in [(10_000u64, 10_000u64, true), (10_000, 300, true), (10_001, 300, false), (299, 400, false)] {
+        assert goes_as_it_is(said_to_be(photo, w, h)) == goes
+    }
+    // Too many pixels for here, and a PNG with something after its end.
+    assert refused(said_to_be(photo, 10_000, 10_000)) == "too_wide"
+    let odd = image.png_encode(painted(300, 300))?
+    odd.push_bytes([0, 0, 0])
+    assert refused(odd) != "" && goes_as_it_is(odd)
+    // Spotify's app takes no other kinds, and nothing larger.
+    assert !goes_as_it_is(image.bmp_encode(painted(300, 300))?) && !goes_as_it_is(image.gif_encode(image.Image { w: 1, h: 1, pixels: [255, 0, 0, 255] })?) && !goes_as_it_is([])
+    for _ in 0..MOST_AS_IT_IS / 64 { photo.push_bytes([0u8; 64]) }
+    assert !goes_as_it_is(photo)
 }

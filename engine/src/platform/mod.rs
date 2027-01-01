@@ -74,7 +74,8 @@ pub mod dialog {
             match self {
                 Pick::Theme => &["sanguine-theme", "zip", "css"],
                 Pick::Picture => &["png", "jpg", "jpeg", "gif"],
-                Pick::Cover => &["png", "jpg", "jpeg", "webp", "gif"],
+                // With all that browsers, and so Spotify's app, take for a JPEG.
+                Pick::Cover => &["png", "jpg", "jpeg", "jfif", "pjpeg", "pjp", "webp", "gif"],
             }
         }
     }

@@ -61,6 +61,13 @@ pub async fn set(shared: &Shared, session: &Session, id: &str, made: &str, of: A
     }
 }
 
+/// Deletes the cover made at the address `made`. Spotify has it now, at an address of its own.
+pub fn forget(made: &str) {
+    if let Some(file) = cover::saved(made) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

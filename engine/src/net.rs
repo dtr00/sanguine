@@ -24,7 +24,11 @@ pub async fn send(session: &Session, method: &str, url: &str, headers: &[(&str, 
     send_by(session.http_client(), method, url, headers, body).await
 }
 
+/// The slowest line that something is sent over in time, in bytes a second. The largest picture of a playlist takes two minutes there.
+const SLOWEST: u64 = 100_000;
+
 async fn send_by(client: &HttpClient, method: &str, url: &str, headers: &[(&str, &str)], body: Vec<u8>) -> Result<(u16, Bytes), Fail> {
+    let most = Duration::from_secs(20 + body.len() as u64 / SLOWEST);
     let mut req = Request::builder().method(method).uri(url);
     for (name, value) in headers {
         req = req.header(*name, *value);
@@ -38,7 +42,7 @@ async fn send_by(client: &HttpClient, method: &str, url: &str, headers: &[(&str,
         Ok::<_, Fail>((status, Limited::new(reply.into_body(), BIGGEST).collect().await?.to_bytes()))
     };
     let picture = method == "GET" && !url.contains(".spotify.com");
-    budget::watch(picture, tokio::time::timeout(Duration::from_secs(20), answer)).await.ok_or("no time for guesses")??
+    budget::watch(picture, tokio::time::timeout(most, answer)).await.ok_or("no time for guesses")??
 }
 
 /// The same, signed the way Spotify's own apps sign theirs.
