@@ -1,0 +1,67 @@
+/// The covers that the person gives their playlists: shown at once, sent to Spotify, and known by its address once it has them.
+/// `own_cover` makes the pictures.
+namespace sanguine
+
+/// Gives playlist `id` the cover at the address `cover`, which was `made` here, or none of its own for "".
+fn App.put_cover(mut s: App, id: str, cover: str) {
+    let .Some(i) = s.library.find(id) else { return }
+    if !s.editable(i) || (cover == "" && !s.library.playlists[i].pictured) { return }
+    s.library.playlists[i].cover = cover.clone()
+    s.library.playlists[i].pictured = cover != ""
+    s.library.rev += 1
+    s.note_change(id, .Covered { cover: cover.clone(), pictured: cover != "" })
+    s.ask(if cover == "" { .RemoveCover(id.clone()) } else { .SetCover { id: id.clone(), made: cover.clone() } })
+}
+
+/// The window made the cover `made` for playlist `id`, or couldn't.
+pub fn App.cover_made(mut s: App, id: str, made: str, why: str) { if why == "" { s.put_cover(id, made) } else { s.say_failed(cover_fault(why), "", .None) } }
+
+fn cover_fault(why: str) -> str {
+    match why {
+        "full" => "Couldn’t save the cover. Check your free space."
+        "kind" => "Can’t use this kind of picture. Try a JPEG or PNG."
+        _ => picture_fault(why)
+    }
+}
+
+/// Asks whether to remove the cover of playlist `id`.
+fn App.ask_uncover(mut s: App, id: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.library.find(id) else { return }
+    if !s.editable(i) || !s.library.playlists[i].pictured { return }
+    s.leave_side()
+    s.drop_carried()
+    s.uncovering = .Some(id.clone())
+    cmds.focus(keep_cover_id())
+}
+
+fn App.shut_uncovering(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    s.uncovering = .None
+    cmds.after(std.time.millis(0), .DialogDrawn)
+}
+
+fn App.remove_cover(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    let .Some(id) = s.uncovering.clone() else { return }
+    s.shut_uncovering(mut cmds)
+    s.put_cover(id, "")
+}
+
+/// Takes out the covers made here that Spotify has now, each with its address there, but for those that the library still shows by
+/// the address from here.
+pub fn App.covers_to_readdress(mut s: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let later: Vec<(str, str)> = []
+    for (made, cover) in std.mem.take(mut s.taken_covers) {
+        let shows = false
+        for p in s.library.playlists { if p.cover == made { shows = true } }
+        let pair = (made.clone(), cover.clone())
+        if shows { later.push(move pair) } else { out.push(move pair) }
+    }
+    s.taken_covers = move later
+    out
+}
+
+/// What the address of a picture has in it that someone gave a playlist, and not of one that Spotify made of its songs.
+const GIVEN: str = "/ab67706c"
+
+/// `cover`, which a page has for a playlist without one in the library, or "" when it was given and so has been removed since.
+fn unless_removed(cover: str) -> str { if cover.contains(GIVEN) { "" } else { cover.clone() } }

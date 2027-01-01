@@ -261,6 +261,10 @@ pub enum Msg {
     /// Plays a playlist, album or artist from its first song.
     PlayList { id: str, name: str, cover: str }
     RenameList { id: str }
+    /// Has the person pick a picture for a playlist, asks whether to remove that, and removes it.
+    ChooseCover { id: str }
+    AskUncover { id: str }
+    RemoveCover
     /// Puts someone else's playlist in the library, or takes it out.
     KeepList { id: str, on: bool }
     CopyLink { link: str }
@@ -309,7 +313,7 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Shortcut { Toggle, Next, Previous, ClearSearch, ToggleSide, FocusSearch, GoHome, Back, Forward, StartNaming, CreatePlaylist, SaveName, DeletePlaylist, ClearCache, ApplyNow, PickAll, UnqueueMany, ToggleMenu, CloseMenu, MenuUp, MenuDown, MenuInto, MenuOut, MenuPick, OpenSettings, CloseSettings, ListUp, ListDown, ZoomIn, ZoomOut, ZoomReset, Connect, CancelLogin, CopyLogin, SignOut, SaveKey, OpenKeyPage, KeyLater, FlipThemes, UndoOwn, RedoOwn, AddCss, AddWords, ReplaceTheme, RemoveTheme, SaveLook }
+pub enum Shortcut { Toggle, Next, Previous, ClearSearch, ToggleSide, FocusSearch, GoHome, Back, Forward, StartNaming, CreatePlaylist, SaveName, DeletePlaylist, RemoveCover, ClearCache, ApplyNow, PickAll, UnqueueMany, ToggleMenu, CloseMenu, MenuUp, MenuDown, MenuInto, MenuOut, MenuPick, OpenSettings, CloseSettings, ListUp, ListDown, ZoomIn, ZoomOut, ZoomReset, Connect, CancelLogin, CopyLogin, SignOut, SaveKey, OpenKeyPage, KeyLater, FlipThemes, UndoOwn, RedoOwn, AddCss, AddWords, ReplaceTheme, RemoveTheme, SaveLook }
 
 /// The same thing asked for with the mouse.
 fn Shortcut.msg(what: Shortcut) -> Msg {
@@ -327,6 +331,7 @@ fn Shortcut.msg(what: Shortcut) -> Msg {
         .CreatePlaylist => .CreatePlaylist
         .SaveName => .SaveName
         .DeletePlaylist => .DeletePlaylist
+        .RemoveCover => .RemoveCover
         .ClearCache => .ClearCache
         .ApplyNow => .ApplyNow
         .PickAll => .PickAll
@@ -673,6 +678,10 @@ pub struct App {
     /// The playlist that may be deleted, by its address, while the person is asked. Its name stays to be seen while the dialog leaves.
     pub deleting: Option<str> = .None
     pub delete_name: str = ""
+    /// The playlist whose cover may be removed, while the person is asked.
+    pub uncovering: Option<str> = .None
+    /// Covers made here that Spotify has now, each with its address there.
+    pub taken_covers: Vec<(str, str)> = []
     /// Where the menu a dialog came from was asked for, for the keyboard to go back to.
     pub came_from: Option<ui.Id> = .None
     /// The list to play once its songs are here, by its address.
@@ -836,6 +845,7 @@ fn App.dialog_focus(s: App) -> Option<ui.Id> {
     if s.naming is .Some(_) { return .Some(naming_id()) }
     if s.renaming is .Some(_) { return .Some(rename_id()) }
     if s.deleting is .Some(_) { return .Some(keep_id()) }
+    if s.uncovering is .Some(_) { return .Some(keep_cover_id()) }
     if s.leaving_account { return .Some(stay_id()) }
     if s.clearing { return .Some(keep_cache_id()) }
     if s.themes.over is .Some(_) { return .Some(keep_theme_id("over_theme")) }

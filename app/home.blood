@@ -81,7 +81,7 @@ pub struct Profile { pub lists: Vec<Thing>, pub total: u64 }
 
 /// `t` with the picture Spotify's profile has of it, where the library has none.
 fn App.pictured(s: App, t: Thing) -> Thing {
-    if t.cover == "" && s.library.people.lookup(ME) is .Some(me) { for old in me.lists { if old.id == t.id { return Thing { cover: old.cover.clone(), ..t.clone() } } } }
+    if t.cover == "" && s.library.people.lookup(ME) is .Some(me) { for old in me.lists { if old.id == t.id { return Thing { cover: unless_removed(old.cover), ..t.clone() } } } }
     t.clone()
 }
 

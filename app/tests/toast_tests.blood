@@ -342,7 +342,7 @@ test "a failure takes the place of what was said as done, and Try again does it 
     on(mut s, .KeepList { id: "spotify:playlist:b", on: false })
     let ask = s.asks[0].clone()
     s.went_wrong("Couldn’t remove the playlist", "Try again", .Some(ask.clone()))
-    s.settled("spotify:playlist:b", false)
+    s.settled("spotify:playlist:b", "gone")
     s.set_playlists([sanguine.library.Playlist { songs: [], ..p.clone() } for p in three_lists().library.playlists if p.id != "liked"])
     assert all_said(s) == "Couldn’t remove the playlist [Try again]" && s.toasts.list[0].tone == .Failed
     s.asks = []

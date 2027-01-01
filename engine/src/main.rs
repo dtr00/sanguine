@@ -30,6 +30,7 @@ mod nearby;
 mod net;
 mod news;
 mod others;
+mod own_cover;
 mod pair;
 mod platform;
 mod playback;
@@ -660,6 +661,7 @@ async fn serve() {
             | Ask::MoreThemes
             | Ask::ThemePicture
             | Ask::WearTheme { .. }) => themes::answer(ask),
+            Ask::PickCover { id } => drop(tokio::spawn(own_cover::pick(id))),
             ask => requests::answer(&shared, ask),
         }
     }

@@ -10,10 +10,11 @@ use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::playback::{self, begin, carry_on, stopped};
-use crate::protocol::{Ask, Part, Status, Tell};
+use crate::protocol::{Ask, Part, Settled, Status, Tell};
 use crate::sync::{self, change, like, send_playlists};
 use crate::{
-    Shared, ahead, blocked, cache, cover, failed, find, holders, library, lock, lyrics, many, news, now_ms, others, queue, save_volume, settings, tell,
+    Shared, ahead, blocked, cache, cover, failed, find, holders, library, lock, lyrics, many, news, now_ms, others, own_cover, queue, save_volume, settings,
+    tell,
 };
 
 pub const UNREACHED: (&str, &str) = ("No connection", "Check your internet");
@@ -82,6 +83,8 @@ pub fn answer_here(shared: &Arc<Shared>, ask: Ask) {
         | Ask::InsertIn { .. }
         | Ask::MoveIn { .. }
         | Ask::Rename { .. }
+        | Ask::SetCover { .. }
+        | Ask::RemoveCover { .. }
         | Ask::MovePlaylist { .. }
         | Ask::NewPlaylist { .. }
         | Ask::Keep { .. }
@@ -171,6 +174,8 @@ fn subject(ask: &Ask) -> Option<&str> {
         | Ask::InsertIn { id, .. }
         | Ask::MoveIn { id, .. }
         | Ask::Rename { id, .. }
+        | Ask::SetCover { id, .. }
+        | Ask::RemoveCover { id }
         | Ask::Keep { id, .. }
         | Ask::DeletePlaylist { id }
         | Ask::BringBack { id, .. }
@@ -254,7 +259,19 @@ async fn make_change(shared: &Shared, session: &Session, ask: Ask) {
         }
         Ask::Rename { id, name } => {
             let done = change(shared, session, &id, library::Edit::Rename(name.trim().into()), "Couldn’t rename the playlist", of).await;
-            tell(Tell::Settled { id, renamed: true });
+            tell(Tell::Settled { id, what: Settled::Name });
+            show_playlists(shared, session, done).await;
+        }
+        Ask::SetCover { id, made } => {
+            let done = own_cover::set(shared, session, &id, &made, of).await;
+            tell(Tell::Settled { id, what: Settled::Cover });
+            if show_playlists(shared, session, done).await && done {
+                own_cover::forget(&made);
+            }
+        }
+        Ask::RemoveCover { id } => {
+            let done = own_cover::remove(shared, session, &id, of).await;
+            tell(Tell::Settled { id, what: Settled::Cover });
             show_playlists(shared, session, done).await;
         }
         Ask::MovePlaylist { id, before } => {
@@ -293,7 +310,7 @@ async fn make_change(shared: &Shared, session: &Session, ask: Ask) {
                 failed("library", e, sorry, of);
             }
             if !on {
-                tell(Tell::Settled { id, renamed: false });
+                tell(Tell::Settled { id, what: Settled::Gone });
             }
             show_playlists(shared, session, kept).await;
         }
@@ -309,7 +326,7 @@ async fn make_change(shared: &Shared, session: &Session, ask: Ask) {
                 Ok(()) => sync::drop_thing(shared, &id),
                 Err(e) => failed("delete", e, "Couldn’t delete the playlist", of),
             }
-            tell(Tell::Settled { id, renamed: false });
+            tell(Tell::Settled { id, what: Settled::Gone });
             show_playlists(shared, session, deleted).await;
         }
         Ask::BringBack { id, before } => {
@@ -410,11 +427,15 @@ async fn refuse(shared: &Shared, ask: Ask) {
             show_saved_playlists();
         }
         Ask::Rename { id, .. } => {
-            tell(Tell::Settled { id, renamed: true });
+            tell(Tell::Settled { id, what: Settled::Name });
+            show_saved_playlists();
+        }
+        Ask::SetCover { id, .. } | Ask::RemoveCover { id } => {
+            tell(Tell::Settled { id, what: Settled::Cover });
             show_saved_playlists();
         }
         Ask::Keep { id, .. } | Ask::DeletePlaylist { id } => {
-            tell(Tell::Settled { id, renamed: false });
+            tell(Tell::Settled { id, what: Settled::Gone });
             show_saved_playlists();
         }
         // The window says why itself.
@@ -427,11 +448,13 @@ async fn refuse(shared: &Shared, ask: Ask) {
 }
 
 /// Shows the playlists after a change. When they can't be read and it wasn't made, the saved ones take
-/// back what the window already shows as done.
-async fn show_playlists(shared: &Shared, session: &Session, changed: bool) {
-    if !send_playlists(shared, session).await && !changed {
+/// back what the window already shows as done. Answers whether they could be read.
+async fn show_playlists(shared: &Shared, session: &Session, changed: bool) -> bool {
+    let read = send_playlists(shared, session).await;
+    if !read && !changed {
         show_saved_playlists();
     }
+    read
 }
 
 fn show_saved_playlists() {

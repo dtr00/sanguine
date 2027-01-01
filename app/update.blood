@@ -697,6 +697,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.shut_renaming(mut cmds)
             } else if s.deleting is .Some(_) {
                 s.shut_deleting(mut cmds)
+            } else if s.uncovering is .Some(_) {
+                s.shut_uncovering(mut cmds)
             } else if s.leaving_account {
                 s.leaving_account = false
                 cmds.after(std.time.millis(0), .DialogDrawn)
@@ -759,6 +761,9 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.renames = id
             cmds.focus(rename_id())
         }
+        .ChooseCover(id) => { if s.library.find(id) is .Some(i) && s.editable(i) { s.ask(.PickCover(id)) } }
+        .AskUncover(id) => s.ask_uncover(id, mut cmds)
+        .RemoveCover => s.remove_cover(mut cmds)
         .AskDelete(id) => {
             let .Some(i) = s.library.find(id) else { return }
             if !s.editable(i) { return }

@@ -94,6 +94,11 @@ fn delete_playlist(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
     dialog(mut v, s, k, "delete_playlist", s.deleting is .Some(_), "Delete “${s.delete_name}”?", "Delete playlist", true, true, .DeletePlaylist, "Removes it from your library on every device.")
 }
 
+/// Asks before a playlist's own cover is removed, as the picture may be nowhere else. The keyboard starts on Cancel.
+fn remove_cover(mut v: ui.View<Msg>, s: App, k: Look) -> bool {
+    dialog(mut v, s, k, "remove_cover", s.uncovering is .Some(_), "Remove cover?", "Remove cover", true, true, .RemoveCover, "Deletes this picture from the playlist on every device.")
+}
+
 /// Asks before the account is let go of. The keyboard starts on Cancel. What is said here is what the engine's
 /// `forget_account` does.
 fn sign_out(mut v: ui.View<Msg>, s: App, k: Look) -> bool {

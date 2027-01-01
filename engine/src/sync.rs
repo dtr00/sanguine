@@ -558,6 +558,11 @@ pub async fn show(shared: &Shared, session: &Session, id: &str, name: &str, uris
 /// Makes one change to a playlist, as `of` asked, and shows how the playlist now stands. Answers
 /// whether it worked; when it didn't, says `sorry` and shows the playlist as Spotify has it.
 pub async fn change(shared: &Shared, session: &Session, id: &str, edit: library::Edit, sorry: &'static str, of: Ask) -> bool {
+    change_or(shared, session, id, edit, |e| failed("change", e, sorry, of)).await
+}
+
+/// The same, where `refused` says why it didn't work.
+pub async fn change_or(shared: &Shared, session: &Session, id: &str, edit: library::Edit, refused: impl FnOnce(library::Fail)) -> bool {
     let _turn = shared.turn(id).await;
     match edit_playlist(shared, session, id, &edit).await {
         Ok(None) if matches!(edit, library::Edit::Put { .. }) => {
@@ -568,11 +573,11 @@ pub async fn change(shared: &Shared, session: &Session, id: &str, edit: library:
         }
         Ok(rows) => {
             holders::put_over(shared, id, &edit);
-            show_changed(shared, session, id, rows.filter(|_| !matches!(edit, library::Edit::Rename(_)))).await;
+            show_changed(shared, session, id, rows.filter(|_| !matches!(edit, library::Edit::Rename(_) | library::Edit::Cover(_)))).await;
             true
         }
         Err(e) => {
-            failed("change", e, sorry, of);
+            refused(e);
             holders::put_over(shared, id, &edit);
             show_unchanged(shared, session, id).await;
             false
@@ -623,7 +628,7 @@ pub async fn rows_now(shared: &Shared, session: &Session, id: &str) -> Result<li
 /// Sends one change to Spotify and answers the playlist's rows afterwards, or nothing when there
 /// was nothing to change. What was last seen of the playlist is used when there is something, so
 /// it needn't be read again; when Spotify says it has changed since, songs
-/// are still added and names changed, but a row picked from the old list is not touched.
+/// are still added, and names and covers changed, but a row picked from the old list is not touched.
 pub async fn edit_playlist(shared: &Shared, session: &Session, id: &str, edit: &library::Edit) -> Result<Option<library::Rows>, library::Fail> {
     let list = library::playlist_id(id)?;
     let mut tries = 0;
@@ -639,8 +644,12 @@ pub async fn edit_playlist(shared: &Shared, session: &Session, id: &str, edit: &
             }
         };
         // Which copy of a song was meant is only certain in the rows it was picked from.
-        let again =
-            !fresh && tries == 1 && matches!(edit, library::Edit::Add(_) | library::Edit::Insert { .. } | library::Edit::Rename(_) | library::Edit::Put { .. });
+        let again = !fresh
+            && tries == 1
+            && matches!(
+                edit,
+                library::Edit::Add(_) | library::Edit::Insert { .. } | library::Edit::Rename(_) | library::Edit::Cover(_) | library::Edit::Put { .. }
+            );
         let (ops, after) = match library::plan(&before.uris, edit) {
             Ok(Some(planned)) => planned,
             // The window wouldn't have asked, so it is what is remembered that is wrong.

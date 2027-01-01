@@ -82,7 +82,7 @@ test "the engine's lines are understood" {
     let .Some(.Notice { why, fix, of }) = read(r#"{"t":"notice","why":"Couldn't add","fix":"Try again","of":{"do":"put","id":"p","uri":"u","on":true}}"#)? else { assert false; return }
     assert why == "Couldn't add" && fix == "Try again" && of == .Some(.Put { id: "p", uri: "u", on: true })
     // What the engine gives back is read as it was asked.
-    for ask in [sanguine.player.Ask.Like { uri: "u", on: false }, .AddTo { id: "p", uris: ["u", "w"] }, .Quality(3), .Tune(.CrossfadeFor(7)), .Tune(.Gapless(false)), .Queue("u"), .Person("p"), .RemoveFrom { id: "p", uri: "u", copy: 2, asked: 5 }, .InsertIn { id: "p", uri: "u", before: "b", before_copy: 1, removed: 5 }, .Rename { id: "p", name: "N" }, .Keep { id: "p", on: true }, .DeletePlaylist("p"), .BringBack { id: "p", before: "q" }, .RemoveFromQueue { n: 2, uri: "u", uid: "7", asked: 3 }, .RemoveAllFromQueue { songs: [(4, "u", "71"), (2, "v", "72")], asked: 3 }, .OpenAccountPage(.Apps)] {
+    for ask in [sanguine.player.Ask.Like { uri: "u", on: false }, .AddTo { id: "p", uris: ["u", "w"] }, .Quality(3), .Tune(.CrossfadeFor(7)), .Tune(.Gapless(false)), .Queue("u"), .Person("p"), .RemoveFrom { id: "p", uri: "u", copy: 2, asked: 5 }, .InsertIn { id: "p", uri: "u", before: "b", before_copy: 1, removed: 5 }, .Rename { id: "p", name: "N" }, .SetCover { id: "p", made: "m" }, .RemoveCover("p"), .Keep { id: "p", on: true }, .DeletePlaylist("p"), .BringBack { id: "p", before: "q" }, .RemoveFromQueue { n: 2, uri: "u", uid: "7", asked: 3 }, .RemoveAllFromQueue { songs: [(4, "u", "71"), (2, "v", "72")], asked: 3 }, .OpenAccountPage(.Apps)] {
         let line = "{\"t\":\"notice\",\"why\":\"w\",\"fix\":\"\",\"of\":${ask.encode()}}"
         let .Some(.Notice { of, .. }) = read(std.bytes.of_str(line).view_of())? else { assert false; return }
         assert of == .Some(ask.clone())
@@ -90,6 +90,15 @@ test "the engine's lines are understood" {
     assert read(r#"{"t":"notice","why":"w","fix":""}"#)? is .Some(.Notice { of: none, .. }) && none is .None
     assert read(r#"{"t":"notice","why":"w","fix":"","of":{"do":"seek","ms":5}}"#)? is .Some(.Notice { of: none, .. }) && none is .None
     assert read(r#"{"t":"from the future"}"#)? is .None
+}
+
+test "what becomes of a playlist's cover is read" {
+    assert read(r#"{"t":"settled","id":"p","what":"cover"}"#)? is .Some(.Settled { id, what }) && id == "p" && what == "cover"
+    assert read(r#"{"t":"cover_taken","made":"m","cover":"c"}"#)? is .Some(.CoverTaken { made, cover }) && made == "m" && cover == "c"
+    let .Some(.CoverPicked { id, path, to, made }) = read(r#"{"t":"cover_picked","id":"p","path":"/a.png","to":"/c/1","made":"https://m/1"}"#)? else { assert false; return }
+    assert id == "p" && path == "/a.png" && to == "/c/1" && made == "https://m/1"
+    let .Some(.Playlists(lists)) = read(r#"{"t":"playlists","list":[{"id":"a","pictured":true},{"id":"b"}]}"#)? else { assert false; return }
+    assert lists[0].pictured && !lists[1].pictured
 }
 
 test "who is blocked is read" {

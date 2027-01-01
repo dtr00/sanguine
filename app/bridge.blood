@@ -45,8 +45,14 @@ pub enum Event {
     PutOver { id: str, uri: str }
     /// A playlist was moved in the library, or couldn't be.
     Moved { id: str }
-    /// A playlist was renamed or taken out of the library, or couldn't be.
-    Settled { id: str, renamed: bool }
+    /// A change of a playlist is over, made or not: `what` is as `Change.word` has it.
+    Settled { id: str, what: str }
+    /// The person picked the picture at `path` for a playlist. The cover made of it goes to the file `to`, and by the address `made`.
+    CoverPicked { id: str, path: str, to: str, made: str }
+    /// Spotify has the cover `made` now, at the address `cover`.
+    CoverTaken { made: str, cover: str }
+    /// That cover is there, or couldn't be made: `why` is a word for `cover_fault`.
+    CoverMade { id: str, made: str, why: str }
     /// The song to be played from the queue doesn't play.
     NotPlayed
     /// The songs coming up. `removed` is the number of the last change to the queue that this knows of.
@@ -176,7 +182,11 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
     } else if kind == "moved" {
         .Some(.Moved(c.str_or("id", "")?))
     } else if kind == "settled" {
-        .Some(.Settled { id: c.str_or("id", "")?, renamed: c.bool_or("renamed", false)? })
+        .Some(.Settled { id: c.str_or("id", "")?, what: c.str_or("what", "")? })
+    } else if kind == "cover_taken" {
+        .Some(.CoverTaken { made: c.str_or("made", "")?, cover: c.str_or("cover", "")? })
+    } else if kind == "cover_picked" {
+        .Some(.CoverPicked { id: c.str_or("id", "")?, path: c.str_or("path", "")?, to: c.str_or("to", "")?, made: c.str_or("made", "")? })
     } else if kind == "queue" {
         let songs: Vec<sanguine.Coming> = []
         let list = c.field("songs")?
@@ -339,7 +349,7 @@ priv fn read_things(move list: std.json.Cursor) -> Vec<sanguine.Thing> fails { s
 }
 
 priv fn read_list(p: std.json.Cursor) -> sanguine.library.Playlist fails { std.json.Bad } {
-    sanguine.library.Playlist { id: p.str_or("id", "")?, name: p.str_or("name", "")?, cover: p.str_or("cover", "")?, state: .Waiting, mine: p.bool_or("mine", false)?, for_you: p.bool_or("for_you", false)?, public: read_public(p)?, shown: p.bool_or("shown", false)? }
+    sanguine.library.Playlist { id: p.str_or("id", "")?, name: p.str_or("name", "")?, cover: p.str_or("cover", "")?, state: .Waiting, mine: p.bool_or("mine", false)?, for_you: p.bool_or("for_you", false)?, public: read_public(p)?, shown: p.bool_or("shown", false)?, pictured: p.bool_or("pictured", false)? }
 }
 
 /// What is new in a version, where that is said.
@@ -597,6 +607,8 @@ priv fn read_ask(c: std.json.Cursor) -> Option<sanguine.player.Ask> fails { std.
     else if what == "remove_from" { .Some(.RemoveFrom { id, uri, copy: c.u64_or("copy", 0)?, asked: c.u64_or("asked", 0)? }) }
     else if what == "insert_in" { .Some(.InsertIn { id, uri, before: c.str_or("before", "")?, before_copy: c.u64_or("before_copy", 0)?, removed: c.u64_or("removed", 0)? }) }
     else if what == "rename" { .Some(.Rename { id, name: c.str_or("name", "")? }) }
+    else if what == "set_cover" { .Some(.SetCover { id, made: c.str_or("made", "")? }) }
+    else if what == "remove_cover" { .Some(.RemoveCover(id)) }
     else if what == "keep" { .Some(.Keep { id, on: c.bool_or("on", false)? }) }
     else if what == "delete_playlist" { .Some(.DeletePlaylist(id)) }
     else if what == "bring_back" { .Some(.BringBack { id, before: c.str_or("before", "")? }) }
@@ -604,14 +616,15 @@ priv fn read_ask(c: std.json.Cursor) -> Option<sanguine.player.Ask> fails { std.
     else { .None }
 }
 
-/// A picture the engine has put on disk, and the window's name for it.
-pub struct CoverJob {
-    pub key: str
-    pub path: str
+/// A picture the engine has put on disk or the person picked, and what it is for.
+pub enum CoverJob {
+    /// To be shown, under the window's name for it.
+    Shown { key: str, path: str }
+    /// A picture of a theme, by its name there.
+    Theme { name: str, path: str }
+    /// To be made into the cover of playlist `id`, in the file `to` and at the address `made`.
+    Own { id: str, path: str, to: str, made: str }
 }
-
-/// What the name of a job starts with that is about a picture of a theme.
-pub const THEME_JOB: str = "theme "
 
 /// Reads each picture the engine fetched and shrinks it to `ART` pixels, or `THUMB` for a small
 /// one, so a big library stays light. The engine does the downloading and keeps the files.
@@ -628,27 +641,31 @@ pub fn load_covers(jobs: std.sync.Channel<CoverJob>, out: std.sync.Channel<Event
             }
         }
         if jobs.is_closed() { return }
-        if job.key.starts_with(THEME_JOB) {
-            post(out, wake, .ThemeFrames { name: job.key[THEME_JOB.len()..].clone(), read: sanguine.theme_files.picture(job.path) })
-            continue
+        match job {
+            .Shown { key, path } => post(out, wake, shown(key, path))
+            .Theme { name, path } => post(out, wake, .ThemeFrames { name: name.clone(), read: sanguine.theme_files.picture(path) })
+            .Own { id, path, to, made } => post(out, wake, .CoverMade { id: id.clone(), made: made.clone(), why: sanguine.own_cover.make(path, to) })
         }
-        let small = job.key.starts_with(sanguine.SMALL)
-        let side = if small { THUMB } else { ART }
-        let read: Option<image.Image> = try shrunk(job.path, side)
-        match read {
-            .Some(fit) => {
-                let tones = sanguine.tones_of(fit.pixels, side.to_u64())
-                post(out, wake, .Cover { url: job.key.clone(), path: job.path.clone(), w: side.to_u64(), h: side.to_u64(), rgba: fit.pixels, tones })
-            }
-            .None => post(out, wake, .CoverLost(job.key.clone()))
+    }
+}
+
+/// The picture `key` in the file at `path` at the size it is shown, or that it can't be.
+fn shown(key: str, path: str) -> Event needs { std.sys.Fs } {
+    let side = if key.starts_with(sanguine.SMALL) { THUMB } else { ART }
+    let read: Option<image.Image> = try shrunk(path, side)
+    match read {
+        .Some(fit) => {
+            let tones = sanguine.tones_of(fit.pixels, side.to_u64())
+            .Cover { url: key.clone(), path: path.clone(), w: side.to_u64(), h: side.to_u64(), rgba: fit.pixels, tones }
         }
+        .None => .CoverLost(key.clone())
     }
 }
 
 /// The picture in the file at `path`, cut square and `side` pixels each way. Read here, so that the whole picture is let go
 /// before the next one is waited for: it is 0.4 MB for a cover and 1.6 MB for a photo.
 fn shrunk(path: str, side: u32) -> image.Image needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
-    let img = squared(picture(std.sys.Fs.read(path)?)?)
+    let img = sanguine.own_cover.squared(picture(std.sys.Fs.read(path)?)?)
     image.resample(img, side, side, .Bilinear)?
 }
 
@@ -656,24 +673,6 @@ fn shrunk(path: str, side: u32) -> image.Image needs { std.sys.Fs } fails { std.
 /// one, keeps those for WebP, PNG, GIF, BMP, QOI and PPM out of the program: a seventh of its size.
 fn picture(bytes: [u8]) -> image.Image fails { image.Error } {
     image.jpeg_decode_with(bytes, image.Caps.default(), image.JpegOptions {})?
-}
-
-/// The middle of a picture that isn't square, as some photos of artists aren't.
-fn squared(move img: image.Image) -> image.Image {
-    let (w, h) = (img.w.to_u64(), img.h.to_u64())
-    if w == h { return img }
-    let side = std.num.min(w, h)
-    let (left, top) = ((w - side) / 2, (h - side) / 2)
-    let pixels: Vec<u8> = []
-    for y in top..top + side { for i in (y * w + left) * 4..(y * w + left + side) * 4 { pixels.push(img.pixels[i]) } }
-    image.Image { w: side.to_u32(), h: side.to_u32(), pixels }
-}
-
-test "a picture that isn't square is cut to its middle" {
-    let pixels: Vec<u8> = []
-    for y in 0..2u8 { for x in 0..4u8 { for _ in 0..4u64 { pixels.push(y * 10 + x) } } }
-    let cut = squared(image.Image { w: 4, h: 2, pixels })
-    assert cut.w == 2 && cut.h == 2 && [cut.pixels[i * 4] for i in 0..4u64] == [1, 2, 11, 12]
 }
 
 const ART: u32 = 212

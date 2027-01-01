@@ -633,6 +633,27 @@ pub fn main() -> u8 {
                 if name != "list" && name != "page" { sanguine.update(mut real, .ByKey(.MenuDown), mut cmds); sanguine.update(mut real, .ByKey(.MenuInto), mut cmds) }
                 ok = shot(real, std.path.join(dir, "menu-$name$look.png"), w, h) && ok
             }
+            // With a cover of the person's own, which can be removed.
+            let own = real.library.find("spotify:playlist:1") ?? 0
+            real.library.playlists[own].pictured = true
+            sanguine.update(mut real, .OpenMenu { about: .List("spotify:playlist:1"), x: 132.0, y: 176.0, above: 176.0, by_key: true, from: ui.Id.none() }, mut cmds)
+            ok = shot(real, std.path.join(dir, "cover-menu$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+            sanguine.update(mut real, .CloseMenu, mut cmds)
+            sanguine.update(mut real, .AskUncover("spotify:playlist:1"), mut cmds)
+            ok = shot(real, std.path.join(dir, "cover-remove$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+            sanguine.update(mut real, .ClearSearch, mut cmds)
+            real.library.playlists[own].pictured = false
+            for (name, why, fix) in [("large", "This picture is too large", "40 MB is the most"), ("unwanted", "Spotify didn’t take this picture", "Try another one"), ("forbidden", "You can’t change this playlist’s cover", "")] {
+                real.went_wrong(why, fix, .None)
+                ok = shot(real, std.path.join(dir, "cover-$name$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+                real.clear_toasts()
+            }
+            real.cover_made("spotify:playlist:1", "", "broken")
+            ok = shot(real, std.path.join(dir, "cover-broken$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+            real.clear_toasts()
+            real.went_wrong("Couldn’t change the cover", "Try again", .Some(.SetCover { id: "spotify:playlist:1", made: "x" }))
+            ok = shot(real, std.path.join(dir, "cover-again$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
+            real.clear_toasts()
             sanguine.update(mut real, .AskDelete("spotify:playlist:1"), mut cmds)
             ok = shot(real, std.path.join(dir, "delete$look.png"), sanguine.OPEN_W, sanguine.OPEN_H) && ok
             sanguine.update(mut real, .ClearSearch, mut cmds)

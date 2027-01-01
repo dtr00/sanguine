@@ -20,7 +20,7 @@ static CAME_FROM: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Has the person pick a file. Nothing when they think better of it.
 pub async fn open(what: Pick) -> io::Result<Option<PathBuf>> {
-    let pictures = what == Pick::Picture;
+    let pictures = what != Pick::Theme;
     let from = pictures.then(|| lock(&CAME_FROM).clone().or_else(pictures_folder)).flatten().filter(|d| d.is_dir());
     let picked = open_from(what, from.as_deref()).await;
     if let (true, Ok(Some(file))) = (pictures, &picked) {

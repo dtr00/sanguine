@@ -166,6 +166,18 @@ pub fn Pictures.miss(mut f: Pictures, key: str) {
     if f.files.remove(address(key)) is .None { let _ = f.lost.insert(key.clone()) }
 }
 
+/// The picture held at `from` goes by the address `to` from now on. Its file goes, so the engine is asked when more of it is wanted.
+/// One that is held under both stays under both.
+pub fn Pictures.readdress(mut f: Pictures, from: str, to: str) {
+    let _ = f.files.remove(from)
+    for size in ["", SMALL] {
+        if f.held.contains("$size$to") { continue }
+        if f.held.remove("$size$from") is .Some(k) { f.held.insert("$size$to", k) }
+    }
+    f.fits = .None
+    f.due = true
+}
+
 /// What was asked of the engine won't come.
 pub fn Pictures.give_up(mut f: Pictures) { f.asked = Set.new(); f.loading = Set.new(); f.due = true }
 

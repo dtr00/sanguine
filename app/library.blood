@@ -92,6 +92,8 @@ pub struct Playlist {
     pub public: Option<bool> = .None
     /// Whether one of someone else's in this library shows on the account's profile too.
     pub shown: bool = false
+    /// Whether its cover is a picture someone gave it.
+    pub pictured: bool = false
     /// What it was opened as the radio of, by address.
     pub radio_of: str = ""
     /// Whether it is on its way into the library.

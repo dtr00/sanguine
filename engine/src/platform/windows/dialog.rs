@@ -19,7 +19,7 @@ const PICTURES: GUID = GUID::from_u128(0x6f0c2b1e_4b7d_4c0e_9a53_2d1f8e5a7c94);
 
 pub async fn open(what: Pick) -> io::Result<Option<PathBuf>> {
     let patterns = what.ends().iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
-    show(what.title().into(), None, what.kind(), patterns, String::new(), what == Pick::Picture).await
+    show(what.title().into(), None, what.kind(), patterns, String::new(), what != Pick::Theme).await
 }
 
 pub async fn save(title: &str, name: &str, end: &str) -> io::Result<Option<PathBuf>> {

@@ -81,7 +81,7 @@ test "a song's menu offers what applies to it, what it does before where it goes
 test "playlists, albums and artists have menus of their own" {
     let s = real()
     ask(mut s, .List("m"))
-    assert offered(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "Delete playlist"]
+    assert offered(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "Change cover", "Delete playlist"]
     for id in ["liked", "t"] {
         ask(mut s, .List(id.clone()))
         assert offered(s.menu.items) == ["Play", "Add to playlist"]
@@ -104,7 +104,11 @@ test "a line parts the groups of a menu, never at an end and never twice in a ro
     ask(mut s, .Row(0))
     assert laid_out(s.menu.items) == ["Add to Liked Songs", "Add to playlist", "Remove from this playlist", "Add to queue", "-", "Go to song radio", "Go to artist", "Go to album", "-", "Copy link", "-", "Block Ann"]
     ask(mut s, .List("spotify:playlist:m"))
-    assert laid_out(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "-", "Copy link", "-", "Delete playlist"]
+    assert laid_out(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "Change cover", "-", "Copy link", "-", "Delete playlist"]
+    // Only a picture someone gave it can be removed.
+    s.library.playlists[1].pictured = true
+    ask(mut s, .List("spotify:playlist:m"))
+    assert laid_out(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "Change cover", "Remove cover", "-", "Copy link", "-", "Delete playlist"]
     ask(mut s, .List("spotify:playlist:t"))
     assert laid_out(s.menu.items) == ["Play", "Add to playlist", "Remove from library", "-", "Copy link"]
     ask(mut s, .List("liked"))

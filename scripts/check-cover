@@ -1,0 +1,12 @@
+#!/bin/sh
+# Tries on a real account whether a playlist can be given a cover, with the engine's own code. Only the owner runs it.
+#   scripts/check-cover <Sanguine's folder>
+# It makes a private playlist "Sanguine cover check" with four songs, gives it a cover, looks, removes the cover, looks again, and takes
+# the playlist out of the library. It says only kinds and numbers. The login is read in that folder, usually
+# ~/.local/share/sanguine, and nothing is written there.
+set -e
+here=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+[ -d "$1" ] || { sed -n '2,6s/^# *//p' "$0"; exit 2; }
+SANGUINE_CHECK_FOLDER=$(CDPATH='' cd -- "$1" && pwd)
+export SANGUINE_CHECK_FOLDER
+cd "$here/engine" && exec cargo test --quiet --bin sanguine-engine own_cover::on_the_account::check -- --exact --ignored --nocapture
