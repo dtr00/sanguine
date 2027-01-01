@@ -94,7 +94,7 @@ test "the engine's lines are understood" {
 
 test "what becomes of a playlist's cover is read" {
     assert read(r#"{"t":"settled","id":"p","what":"cover"}"#)? is .Some(.Settled { id, what }) && id == "p" && what == "cover"
-    assert read(r#"{"t":"cover_taken","id":"p","made":"m"}"#)? is .Some(.CoverTaken { id, made }) && id == "p" && made == "m"
+    assert read(r#"{"t":"cover_taken","made":"m","cover":"c"}"#)? is .Some(.CoverTaken { made, cover }) && made == "m" && cover == "c"
     let .Some(.CoverPicked { id, path, to, made }) = read(r#"{"t":"cover_picked","id":"p","path":"/a.png","to":"/c/1","made":"https://m/1"}"#)? else { assert false; return }
     assert id == "p" && path == "/a.png" && to == "/c/1" && made == "https://m/1"
     let .Some(.Playlists(lists)) = read(r#"{"t":"playlists","list":[{"id":"a","pictured":true},{"id":"b"}]}"#)? else { assert false; return }

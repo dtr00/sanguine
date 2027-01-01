@@ -2,9 +2,9 @@
 /// app takes is taken here: one that can't be read goes to Spotify as it is, as that app sends all of them.
 namespace sanguine.own_cover
 
-/// Pixels each way, as Spotify shows covers at the most, and how many bytes one may take.
+/// Pixels each way, as Spotify shows covers at the most, and how many bytes are aimed for. One full of detail may take more.
 const SIDE: u32 = 640
-const MOST_BYTES: u64 = 190_000
+const AIMED_BYTES: u64 = 190_000
 
 /// What Spotify's app takes: a JPEG or PNG of up to 10 MB, with sides in these bounds. A smaller one is enlarged here.
 const LEAST_SIDE: u32 = 300
@@ -56,18 +56,29 @@ fn is_other_kind(b: [u8]) -> bool {
 
 /// The cover made of the picture in `bytes`.
 fn made(bytes: [u8]) -> Vec<u8> fails { image.Error } {
-    let cut = sanguine.bridge.squared(picture(bytes)?)
+    let cut = squared(picture(bytes)?)
     let side = std.num.clamp(cut.w, LEAST_SIDE, SIDE)
     let small = if cut.w == side { cut } else { image.resample(cut, side, side, .Lanczos)? }
     // What shows through is white, as on paper.
     let flat = turned(image.flatten_rgba(small, 0xff_ffff)?, turn_of(bytes))
     let quality: u32 = 90
     let out = image.jpeg_encode_420(flat, quality)?
-    while out.len() > MOST_BYTES && quality > 40 {
+    while out.len() > AIMED_BYTES && quality > 40 {
         quality -= 10
         out = image.jpeg_encode_420(flat, quality)?
     }
     out
+}
+
+/// The middle of a picture that isn't square, as some photos of artists aren't.
+pub fn squared(move img: image.Image) -> image.Image {
+    let (w, h) = (img.w.to_u64(), img.h.to_u64())
+    if w == h { return img }
+    let side = std.num.min(w, h)
+    let (left, top) = ((w - side) / 2, (h - side) / 2)
+    let pixels: Vec<u8> = Vec.with_capacity(side * side * 4)
+    for y in top..top + side { pixels.push_bytes(img.pixels[(y * w + left) * 4..(y * w + left + side) * 4]) }
+    image.Image { w: side.to_u32(), h: side.to_u32(), pixels }
 }
 
 /// The pixels of a picture, by what is in it and not by what its file is called. A large photo is read at a part of its size.
@@ -154,12 +165,19 @@ priv fn near(img: image.Image, x: u64, y: u64) -> (u64, u64) {
     ((img.pixels[at].to_u64() + 5) / 10, (img.pixels[at + 1].to_u64() + 5) / 10)
 }
 
+test "a picture that isn't square is cut to its middle" {
+    let pixels: Vec<u8> = []
+    for y in 0..2u8 { for x in 0..4u8 { for _ in 0..4u64 { pixels.push(y * 10 + x) } } }
+    let cut = squared(image.Image { w: 4, h: 2, pixels })
+    assert cut.w == 2 && cut.h == 2 && [cut.pixels[i * 4] for i in 0..4u64] == [1, 2, 11, 12]
+}
+
 test "a cover is the middle of a picture, square, small and a JPEG, whatever it was" {
     for wide in [true, false] {
         let whole = if wide { painted(1500, 750) } else { painted(750, 1500) }
         for bytes in [image.png_encode(whole)?, image.jpeg_encode(whole, 95)?, image.webp_encode(whole)?] {
             let out = made(bytes)?
-            assert out[0] == 0xff && out[1] == 0xd8 && out.len() <= MOST_BYTES
+            assert out[0] == 0xff && out[1] == 0xd8 && out.len() <= AIMED_BYTES
             let cover = image.jpeg_decode_with(out, image.Caps.default(), image.JpegOptions {})?
             assert cover.w == SIDE && cover.h == SIDE
             let (across, down) = near(cover, 3, 320)

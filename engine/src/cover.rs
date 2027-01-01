@@ -50,6 +50,9 @@ pub async fn fetch(shared: Arc<Shared>, key: String, url: String, get: bool) {
     if path.exists() {
         return tell(Tell::Cover { key, path: path.to_string_lossy().into_owned() });
     }
+    if url.starts_with(crate::own_cover::MADE) {
+        return tell(Tell::CoverLost { key });
+    }
     if !get {
         return tell(Tell::CoverAway { key });
     }

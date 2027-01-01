@@ -264,16 +264,13 @@ async fn make_change(shared: &Shared, session: &Session, ask: Ask) {
         }
         Ask::SetCover { id, made } => {
             let done = own_cover::set(shared, session, &id, &made, of).await;
-            if done {
-                tell(Tell::CoverTaken { id: id.clone(), made: made.clone() });
-            }
             tell(Tell::Settled { id, what: Settled::Cover });
             if show_playlists(shared, session, done).await && done {
                 own_cover::forget(&made);
             }
         }
         Ask::RemoveCover { id } => {
-            let done = change(shared, session, &id, library::Edit::Cover(None), "Couldn’t remove the cover", of).await;
+            let done = own_cover::remove(shared, session, &id, of).await;
             tell(Tell::Settled { id, what: Settled::Cover });
             show_playlists(shared, session, done).await;
         }

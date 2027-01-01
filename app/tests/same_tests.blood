@@ -280,37 +280,35 @@ test "a new cover shows everywhere at once, stays the same picture at Spotify's 
     assert s.asks == [sanguine.player.Ask.SetCover { id: "spotify:playlist:a", made: "made" }]
     // A list from before that doesn't take it back.
     s.set_playlists(given_cover("cover a", false))
-    assert all_are(faces(s), "List a made") && s.readdressed.len() == 0
-    s.cover_taken("spotify:playlist:a", "made")
+    s.taken_covers.push(("made", "theirs"))
+    assert all_are(faces(s), "List a made") && s.covers_to_readdress().len() == 0
     s.settled("spotify:playlist:a", "cover")
     s.set_playlists(given_cover("theirs", true))
-    assert all_are(faces(s), "List a theirs") && s.readdressed == [("made", "theirs")]
+    assert all_are(faces(s), "List a theirs") && s.covers_to_readdress() == [("made", "theirs")]
     // Refused: the one before is back, which isn't the picture that was made.
-    s.readdressed = []
     s.cover_made("spotify:playlist:a", "other", "")
     assert all_are(faces(s), "List a other")
     s.settled("spotify:playlist:a", "cover")
     s.set_playlists(given_cover("theirs", true))
-    assert all_are(faces(s), "List a theirs") && s.readdressed.len() == 0
+    assert all_are(faces(s), "List a theirs") && s.covers_to_readdress().len() == 0
     // One from another device comes as ever.
     s.set_playlists(given_cover("phone", true))
     assert all_are(faces(s), "List a phone")
 }
 
-test "a refused cover doesn't take the place of the one before it, which Spotify took meanwhile" {
+test "of two covers given one after another each keeps to its own address, though the list waits for a drag" {
     let s = everywhere()
     s.cover_made("spotify:playlist:a", "first", "")
     s.cover_made("spotify:playlist:a", "second", "")
-    s.cover_taken("spotify:playlist:a", "first")
+    s.taken_covers.push(("first", "theirs 1"))
     s.settled("spotify:playlist:a", "cover")
-    // A list read before that.
-    s.set_playlists(given_cover("cover a", false))
-    assert s.readdressed.len() == 0
-    s.set_playlists(given_cover("theirs", true))
-    assert all_are(faces(s), "List a second") && s.readdressed == [("first", "theirs")]
+    s.late_lists = .Some(given_cover("theirs 1", true))
+    s.taken_covers.push(("second", "theirs 2"))
+    // The second still shows by its address from here.
+    assert s.covers_to_readdress() == [("first", "theirs 1")]
     s.settled("spotify:playlist:a", "cover")
-    s.set_playlists(given_cover("theirs", true))
-    assert all_are(faces(s), "List a theirs") && s.readdressed == [("first", "theirs")]
+    s.set_playlists(given_cover("theirs 2", true))
+    assert all_are(faces(s), "List a theirs 2") && s.covers_to_readdress() == [("second", "theirs 2")]
 }
 
 test "removing a cover asks first, and no page brings the old one back" {

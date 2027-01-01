@@ -236,7 +236,7 @@ fn tend_theme(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>) -
             l.asked.insert(name.clone())
             let own = name.starts_with("own/")
             let path = std.path.join(sanguine.theme_files.folder_of(l.themes, if own { "" } else { l.s.themes.chosen }), if own { name["own/".len()..].clone() } else { name.clone() })
-            let _ = covers.try_send(sanguine.bridge.CoverJob { key: "${sanguine.bridge.THEME_JOB}$name", path })
+            let _ = covers.try_send(sanguine.bridge.CoverJob.Theme { name: name.clone(), path })
         }
     }
     if l.asked.len() > 0 { forget_theme_pictures(mut l, false) }
@@ -470,8 +470,8 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .PutOver { id, uri } => l.s.put_over(id, uri)
         .Moved(id) => l.s.moved(id)
         .Settled { id, what } => l.s.settled(id, what)
-        .CoverPicked { id, path, to, made } => { let _ = covers.try_send(sanguine.bridge.CoverJob { key: made, path, to, list: id }); return false }
-        .CoverTaken { id, made } => l.s.cover_taken(id, made)
+        .CoverPicked { id, path, to, made } => { let _ = covers.try_send(sanguine.bridge.CoverJob.Own { id, path, to, made }); return false }
+        .CoverTaken { made, cover } => l.s.taken_covers.push((made, cover))
         .CoverMade { id, made, why } => l.s.cover_made(id, made, why)
         .Queue { songs, removed } => l.s.set_queue(move songs, removed)
         .Albums { id, photo, albums } => l.s.set_albums(id, photo, move albums)
@@ -521,7 +521,7 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
             l.pics.give_up()
         }
         // The engine has the file; reading and shrinking it happens off to the side.
-        .CoverAt { key, path } => { if l.pics.told(key) { let _ = covers.try_send(sanguine.bridge.CoverJob { key, path }) }; return false }
+        .CoverAt { key, path } => { if l.pics.told(key) { let _ = covers.try_send(sanguine.bridge.CoverJob.Shown { key, path }) }; return false }
         .CoverAway(key) => { l.pics.none_here(key); l.s.note_far(key, false) }
         .Cover { url, path, w, h, rgba, tones } => {
             if !take_picture(mut l, url, rgba, w, h) { l.pics.miss(url); return changed }
@@ -552,7 +552,7 @@ fn follow_up(mut l: Live, asks: std.sync.Channel<sanguine.player.Ask>, covers: s
     l.s.note_heard()
     l.s.watch_others()
     for a in move std.mem.take(mut l.s.asks) { let _ = asks.try_send(move a) }
-    for (from, to) in std.mem.take(mut l.s.readdressed) { readdress(mut l, from, to) }
+    for (made, cover) in l.s.covers_to_readdress() { readdress(mut l, made, cover) }
     let now = Option<sanguine.CoverStamp>.Some(l.s.cover_stamp())
     let fresh = now != l.stamp
     if fresh {
@@ -797,7 +797,7 @@ fn fetch(asks: std.sync.Channel<sanguine.player.Ask>, covers: std.sync.Channel<s
     let key = f.key.clone()
     let url = sanguine.address(key)
     match f.from {
-        .File(path) => { let _ = covers.try_send(sanguine.bridge.CoverJob { key, path: path.clone() }) }
+        .File(path) => { let _ = covers.try_send(sanguine.bridge.CoverJob.Shown { key, path: path.clone() }) }
         .Engine => { let _ = asks.try_send(.Cover { key, url, download: false }) }
         .Spotify => { let _ = asks.try_send(.Cover { key, url, download: true }) }
     }

@@ -2,13 +2,16 @@
 //! window makes of it, which has what reads pictures already.
 
 use librespot_core::Session;
+use librespot_protocol::playlist4_external::{RegisterPlaylistImageRequest, RegisterPlaylistImageResponse};
+use protobuf::Message as _;
 
+use crate::library::{self, Edit, Fail};
 use crate::platform::{self, dialog::Pick};
 use crate::protocol::{Ask, Tell};
-use crate::{Shared, cover, failed, library, others, sync, tell, themes};
+use crate::{Shared, cover, failed, net, others, sync, tell, themes};
 
-/// What the address of a cover made here starts with, until Spotify has one for it. Nothing is ever asked of it.
-const MADE: &str = "https://made-here.invalid/";
+/// What the address of a cover made here starts with, until Spotify has one for it. Nobody can be asked for it.
+pub const MADE: &str = "https://made-here.invalid/";
 
 /// The largest file that is looked at. A photo of a good camera takes half of that.
 const MOST_BYTES: u64 = 40 * 1024 * 1024;
@@ -21,10 +24,11 @@ pub async fn pick(id: String) {
         Err(e) => return themes::no_dialog(&e),
     };
     let refuse = |why, fix| tell(Tell::Notice { why, fix, of: None });
-    match std::fs::metadata(&file) {
-        Ok(about) if about.is_file() && about.len() > MOST_BYTES => return refuse("This picture is too large", "40 MB is the most"),
-        Ok(about) if about.is_file() => {}
-        _ => return refuse("Couldn’t read the picture", "Try another one"),
+    let Some(about) = std::fs::metadata(&file).ok().filter(|about| about.is_file()) else {
+        return refuse("Couldn’t read the picture", "Try another one");
+    };
+    if about.len() > MOST_BYTES {
+        return refuse("This picture is too large", "40 MB is the most");
     }
     let made = others::random_name().ok().map(|name| format!("{MADE}{name}"));
     let to = made.as_deref().and_then(cover::place).filter(|_| std::fs::create_dir_all(cover::dir()).is_ok());
@@ -38,27 +42,90 @@ pub async fn pick(id: String) {
 /// didn't.
 pub async fn set(shared: &Shared, session: &Session, id: &str, made: &str, of: Ask) -> bool {
     const SORRY: &str = "Couldn’t change the cover";
-    let Some(jpeg) = Some(made).filter(|m| m.starts_with(MADE)).and_then(cover::saved).and_then(|file| std::fs::read(file).ok()) else {
+    let Some(jpeg) = read_made(made) else {
         // The saved pictures were cleared meanwhile.
         tell(Tell::Notice { why: SORRY, fix: "Choose the picture again", of: None });
         return false;
     };
-    let handed = match library::playlist_id(id) {
-        Ok(list) => library::hand_over(session, &list, jpeg).await,
-        Err(e) => Err(e),
-    };
-    match handed {
-        Ok(picture) => sync::change(shared, session, id, library::Edit::Cover(Some(picture)), SORRY, of).await,
+    let picture = match hand_over(session, id, jpeg).await {
+        Ok(picture) => picture,
         Err(e) => {
-            if e.is::<library::Unwanted>() {
-                log::error!("cover: {e}");
-                tell(Tell::Notice { why: "Spotify didn’t take this picture", fix: "Try another one", of: None });
-            } else {
-                failed("cover", e, SORRY, of);
-            }
-            false
+            refused(e, SORRY, of);
+            return false;
         }
+    };
+    if !sync::change_or(shared, session, id, Edit::Cover(Some(picture.clone())), |e| refused(e, SORRY, of)).await {
+        return false;
     }
+    match library::picture(session, id).await {
+        Ok((name, cover)) if name == picture => tell(Tell::CoverTaken { made: made.into(), cover }),
+        // Changed elsewhere meanwhile.
+        Ok(_) => {}
+        Err(e) => log::warn!("where a new cover is: {e}"),
+    }
+    true
+}
+
+/// Takes the cover of playlist `id` away, as `of` asked. Answers the same.
+pub async fn remove(shared: &Shared, session: &Session, id: &str, of: Ask) -> bool {
+    sync::change_or(shared, session, id, Edit::Cover(None), |e| refused(e, "Couldn’t remove the cover", of)).await
+}
+
+fn read_made(made: &str) -> Option<Vec<u8>> {
+    if !made.starts_with(MADE) {
+        return None;
+    }
+    std::fs::read(cover::saved(made)?).ok()
+}
+
+/// Says why a cover stays as it was: `sorry`, unless trying again would come to nothing.
+fn refused(e: Fail, sorry: &'static str, of: Ask) {
+    let (why, fix) = if e.is::<Unwanted>() {
+        ("Spotify didn’t take this picture", "Try another one")
+    } else if library::forbidden(&e) {
+        ("You can’t change this playlist’s cover", "")
+    } else {
+        return failed("cover", e, sorry, of);
+    };
+    log::error!("cover: {e}");
+    tell(Tell::Notice { why, fix, of: None });
+}
+
+/// Where Spotify takes the pictures of playlists.
+const PICTURES_GO: &str = "https://image-upload.spotify.com/v4/playlist";
+
+/// Spotify looked at a picture and doesn't want it.
+#[derive(Debug)]
+struct Unwanted(u16);
+
+impl std::fmt::Display for Unwanted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the picture was turned down with {}", self.0)
+    }
+}
+
+impl std::error::Error for Unwanted {}
+
+/// Hands Spotify a JPEG for playlist `id`, and answers its name for it. The playlist stays as it is until it is changed.
+async fn hand_over(session: &Session, id: &str, jpeg: Vec<u8>) -> Result<Vec<u8>, Fail> {
+    let list = library::playlist_id(id)?;
+    let headers = [("content-type", "image/jpeg"), ("accept", "application/json")];
+    let (status, reply) = net::signed(session, "POST", PICTURES_GO, &headers, jpeg).await?;
+    if matches!(status, 400 | 413 | 415 | 422) {
+        return Err(Box::new(Unwanted(status)));
+    }
+    let token = upload_token(&reply).filter(|_| matches!(status, 200..300)).ok_or_else(|| format!("handing the picture over: {status}"))?;
+    let mut request = RegisterPlaylistImageRequest::new();
+    request.set_upload_token(token);
+    let endpoint = format!("/playlist/v2/playlist/{}/register-image", list.to_base62());
+    let bytes = library::asked(session.spclient().request_with_protobuf(&http::Method::POST, &endpoint, None, &request)).await?;
+    let picture = RegisterPlaylistImageResponse::parse_from_bytes(&bytes)?.picture().to_vec();
+    if picture.is_empty() { Err("Spotify has no name for the picture".into()) } else { Ok(picture) }
+}
+
+fn upload_token(reply: &[u8]) -> Option<String> {
+    let reply: serde_json::Value = serde_json::from_slice(reply).ok()?;
+    reply["uploadToken"].as_str().filter(|t| !t.is_empty()).map(String::from)
 }
 
 /// Deletes the cover made at the address `made`. Spotify has it now, at an address of its own.
@@ -71,6 +138,14 @@ pub fn forget(made: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_word_for_a_picture_handed_over_is_read() {
+        assert_eq!(upload_token(br#"{"uploadToken":"ab.1.cd"}"#).as_deref(), Some("ab.1.cd"));
+        for odd in ["", "{}", r#"{"uploadToken":""}"#, r#"{"uploadToken":7}"#, "<html>"] {
+            assert_eq!(upload_token(odd.as_bytes()), None, "{odd}");
+        }
+    }
 
     #[test]
     fn a_cover_made_here_has_a_file_of_its_own_and_an_address_nobody_is_asked_for() {
@@ -91,8 +166,7 @@ mod on_the_account {
     use librespot_core::{SessionConfig, authentication::Credentials, spclient::RequestStrategy};
 
     use super::*;
-    use crate::library::{Edit, Fail, in_time};
-    use crate::net;
+    use crate::library::in_time;
 
     /// Green over blue, 300 pixels each way.
     const PICTURE: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAEsASwDASIAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAAAAEC/8QAFRABAQAAAAAAAAAAAAAAAAAAABH/xAAYAQEBAQEBAAAAAAAAAAAAAAAAAgEEBv/EABURAQEAAAAAAAAAAAAAAAAAAAAR/9oADAMBAAIRAxEAPwCCDijzEUQIRRAhFECEUQIRRAhFECEUQIRRAhFECEUQIRRAhFECEUQIRRAhFECEUQIRRAhFECEZEFRqiBBRAgogQUQIKIEFECCiBBRAgogQUQIKIEFECCiBBRAgogQUQIKIEFECCDIqKaGQg0MhBoZCDQyEGhkINDIQaGQg0MhBoZCDQyEGhkINDIQaGQg0MhBoZCDQyEGhkINDIQSlQUpaVAFpUAWlQBaVAFpUAWlQBaVAFpUAWlQBaVAFpUAWlQBaVAFpUAWlQBaVAFpUAWlQBKVBUUtKgQWlQILSoEFpUCC0qBBaVAgtKgQWlQILSoEFpUCC0qBBaVAgtKgQWlQILSoEFpUCC0qBBaVAggzSqjWhmlINDNKQaGaUg0M0pBoZpSDQzSkGhmlINDNKQaGaUg0M0pBoZpSDQzSkGhmlINDNKQaGaUg0M0pBoZpSDQzSkEEFRSiBBRAgogQUQIKIEFECCiBBRAgogQUQIKIEFECCiBBRAgogQUQIKIEFECCUrIuKapWQg1SshBqlZCDVKyEGqVkINUrIQapWQg1SshBqlZCDVKyEGqVkINUrIQapWQg1SshBqlZCDVKyEGqVkINUrIQQQVGqIEFECCiBBRAgogQUQIKIEFECCiBBRAgogQUQIKIEFECCiBBRAgogQUQIIMioqNDIQjQyEI0MhCNDIQjQyEI0MhCNDIQjQyEI0MhCNDIQjQyEI0MhCNDIQjQyEI0MhCNDIQjQyEI0MhCIJSqilEpSCiUpBRKUgolKQUSlIKJSkFEpSCiUpBRKUgolKQUSlIKJSkFEpSCiUpBRKUgolKQUSlIKJSkEEFRUUQIRRAhFECEUQIRRAhFECEUQIRRAhFECEUQIRRAhFECEUQIRRAhFECEUQIRRAhFECEZpUFRq0qBBaVAgtKgQWlQILSoEFpUCC0qBBaVAgtKgQWlQILSoEFpUCC0qBBaVAgtKgQWlQILSoEFpUCCUqCopaVAgtKgQWlQILSoEFpUCC0qBBaVAgtKgQWlQILSoEFpUCC0qBBaVAgtKgQWlQILSoEFpUCC0qBBkSlVGqJSkFEpSCiUpBRKUgolKQUSlIKJSkFEpSCiUpBRKUgolKQUSlIKJSkFEpSCiUpBRKUgolKQUSlIIIKioogQiiBCKIEIogQiiBCKIEIogQiiBCKIEIogQiiBCKIEIogQiiBCKIEIogQiiBCKIEIgyKimhkINDIQaGQg0MhBoZCDQyEGhkINDIQaGQg0MhBoZCDQyEGhkINDIQaGQg0MhBoZCDQyEEEFRSiBBRAgogQUQIKIEFECCiBBRAgogQUQIKIEFECCiBBRAgogQUQIKIEFECCUrIqNapWQg1SshBqlZCDVKyEGqVkINUrIQapWQg1SshBqlZCDVKyEGqVkINUrIQapWQg1SshBqlZCDVKyEGqVkINUrIQf/Z";
@@ -137,9 +211,11 @@ mod on_the_account {
         edit(session, id, Edit::Add(SONGS.iter().map(|s| format!("spotify:track:{s}")).collect())).await?;
         look(session, id, "with songs alone").await?;
         let jpeg = base64::engine::general_purpose::STANDARD.decode(PICTURE)?;
-        let picture = library::hand_over(session, &library::playlist_id(id)?, jpeg).await.map_err(|e| format!("handing the picture over: {e}"))?;
+        let picture = hand_over(session, id, jpeg).await.map_err(|e| format!("handing the picture over: {e}"))?;
         println!("Spotify took the picture and has a name of {} bytes for it", picture.len());
-        edit(session, id, Edit::Cover(Some(picture))).await.map_err(|e| format!("setting the cover: {e}"))?;
+        edit(session, id, Edit::Cover(Some(picture.clone()))).await.map_err(|e| format!("setting the cover: {e}"))?;
+        let (name, cover) = library::picture(session, id).await?;
+        println!("asked at once, the playlist has that picture: {}, with an address: {}", name == picture, !cover.is_empty());
         look(session, id, "with the cover").await?;
         edit(session, id, Edit::Cover(None)).await.map_err(|e| format!("removing the cover: {e}"))?;
         look(session, id, "without it again").await

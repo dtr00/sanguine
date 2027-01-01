@@ -592,7 +592,6 @@ pub struct Playlist {
     pub pictured: bool,
 }
 
-/// What of a playlist was changed.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Settled {
@@ -838,10 +837,10 @@ pub enum Tell {
         id: String,
         what: Settled,
     },
-    /// Spotify has the cover `made` for playlist `id` now. The list that follows has its own address for it.
+    /// Spotify has the cover `made` now, at the address `cover`. Not told when that couldn't be found out.
     CoverTaken {
-        id: String,
         made: String,
+        cover: String,
     },
     /// The person picked the picture in the file `path` for playlist `id`. The window makes a cover of it in the file `to`, which
     /// goes by the address `made`.

@@ -6,7 +6,6 @@ namespace sanguine
 fn App.put_cover(mut s: App, id: str, cover: str) {
     let .Some(i) = s.library.find(id) else { return }
     if !s.editable(i) || (cover == "" && !s.library.playlists[i].pictured) { return }
-    if cover != "" && !s.given.contains(id) { s.given.insert(id.clone(), Given { told: s.library.playlists[i].cover.clone() }) }
     s.library.playlists[i].cover = cover.clone()
     s.library.playlists[i].pictured = cover != ""
     s.library.rev += 1
@@ -35,37 +34,30 @@ fn App.ask_uncover(mut s: App, id: str, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(keep_cover_id())
 }
 
-/// Shuts the question about removing a cover.
 fn App.shut_uncovering(mut s: App, mut cmds: ui.Cmds<Msg>) {
     s.uncovering = .None
     cmds.after(std.time.millis(0), .DialogDrawn)
 }
 
-/// Removes the cover that was asked about.
 fn App.remove_cover(mut s: App, mut cmds: ui.Cmds<Msg>) {
     let .Some(id) = s.uncovering.clone() else { return }
     s.shut_uncovering(mut cmds)
     s.put_cover(id, "")
 }
 
-/// A playlist that was given a cover here: the address of the one Spotify last said it has, and the cover made here that it took
-/// since, which the next address it says is for.
-@derive(Eq, Show)
-pub struct Given { told: str, taken: str = "" }
-
-pub fn App.cover_taken(mut s: App, id: str, made: str) {
-    if s.given.lookup(id) is .Some(g) { s.given.insert(id.clone(), Given { told: g.told.clone(), taken: made.clone() }) }
-}
-
-/// Notes the addresses that covers made here have in what Spotify `told`. A list from before it took one still has the last address.
-fn App.note_addresses(mut s: App, told: Vec<sanguine.library.Playlist>) {
-    if s.given.len() == 0 { return }
-    for p in told {
-        let .Some(g) = s.given.lookup(p.id) else { continue }
-        if p.cover == g.told { continue }
-        if g.taken != "" && p.pictured { s.readdressed.push((g.taken.clone(), p.cover.clone())) }
-        s.given.insert(p.id.clone(), Given { told: p.cover.clone() })
+/// Takes out the covers made here that Spotify has now, each with its address there, but for those that the library still shows by
+/// the address from here.
+pub fn App.covers_to_readdress(mut s: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let later: Vec<(str, str)> = []
+    for (made, cover) in std.mem.take(mut s.taken_covers) {
+        let shows = false
+        for p in s.library.playlists { if p.cover == made { shows = true } }
+        let pair = (made.clone(), cover.clone())
+        if shows { later.push(move pair) } else { out.push(move pair) }
     }
+    s.taken_covers = move later
+    out
 }
 
 /// What the address of a picture has in it that someone gave a playlist, and not of one that Spotify made of its songs.

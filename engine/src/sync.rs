@@ -558,6 +558,11 @@ pub async fn show(shared: &Shared, session: &Session, id: &str, name: &str, uris
 /// Makes one change to a playlist, as `of` asked, and shows how the playlist now stands. Answers
 /// whether it worked; when it didn't, says `sorry` and shows the playlist as Spotify has it.
 pub async fn change(shared: &Shared, session: &Session, id: &str, edit: library::Edit, sorry: &'static str, of: Ask) -> bool {
+    change_or(shared, session, id, edit, |e| failed("change", e, sorry, of)).await
+}
+
+/// The same, where `refused` says why it didn't work.
+pub async fn change_or(shared: &Shared, session: &Session, id: &str, edit: library::Edit, refused: impl FnOnce(library::Fail)) -> bool {
     let _turn = shared.turn(id).await;
     match edit_playlist(shared, session, id, &edit).await {
         Ok(None) if matches!(edit, library::Edit::Put { .. }) => {
@@ -572,12 +577,7 @@ pub async fn change(shared: &Shared, session: &Session, id: &str, edit: library:
             true
         }
         Err(e) => {
-            if matches!(edit, library::Edit::Cover(_)) && library::forbidden(&e) {
-                log::error!("change: {e}");
-                tell(Tell::Notice { why: "You can’t change this playlist’s cover", fix: "", of: None });
-            } else {
-                failed("change", e, sorry, of);
-            }
+            refused(e);
             holders::put_over(shared, id, &edit);
             show_unchanged(shared, session, id).await;
             false

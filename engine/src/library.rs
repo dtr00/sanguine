@@ -10,13 +10,13 @@ use librespot_protocol::extension_kind::ExtensionKind;
 use librespot_protocol::metadata::{self, album::Type, image::Size};
 use librespot_protocol::playlist_permission::{Permission, PermissionLevel};
 use librespot_protocol::playlist4_external::{
-    Add, ChangeInfo, CreateListReply, Delta, Item, ListAttributeKind, ListAttributes, ListAttributesPartialState, ListChanges, Mov, Op, OpList,
-    RegisterPlaylistImageRequest, RegisterPlaylistImageResponse, Rem, SelectedListContent, UpdateListAttributes, op,
+    Add, ChangeInfo, CreateListReply, Delta, Item, ListAttributeKind, ListAttributes, ListAttributesPartialState, ListChanges, Mov, Op, OpList, Rem,
+    SelectedListContent, UpdateListAttributes, op,
 };
 use protobuf::{Enum as _, EnumOrUnknown, Message as _};
 
 use crate::protocol::{Album, Maker, Me, Playlist, Song, Thing};
-use crate::{budget, net, now_ms};
+use crate::{budget, now_ms};
 
 pub type Fail = Box<dyn std::error::Error + Send + Sync>;
 
@@ -265,6 +265,12 @@ async fn head(session: &Session, id: &SpotifyId) -> Result<SelectedListContent, 
 /// What a playlist is called, its picture and whose it is, whether or not it is in the library.
 pub async fn about(session: &Session, id: &str) -> Result<Playlist, Fail> {
     Ok(read_about(&head(session, &playlist_id(id)?).await?, id, &session.username()))
+}
+
+/// The picture someone gave a playlist, by Spotify's name for it, and its address. Both are empty when there is none.
+pub async fn picture(session: &Session, id: &str) -> Result<(Vec<u8>, String), Fail> {
+    let about = head(session, &playlist_id(id)?).await?.attributes;
+    Ok((about.picture().to_vec(), playlist_cover(&about)))
 }
 
 /// What kind of playlist Spotify says it is, or nothing for an ordinary one.
@@ -729,42 +735,6 @@ pub fn plan(rows: &RowList, edit: &Edit) -> Result<Option<(Vec<Op>, RowList)>, F
 pub async fn change(session: &Session, id: &SpotifyId, revision: &[u8], ops: Vec<Op>) -> Result<Vec<u8>, librespot_core::Error> {
     let bytes = asked(session.spclient().post_playlist_changes(id, &changes(&session.username(), revision, ops))).await?;
     Ok(SelectedListContent::parse_from_bytes(&bytes).map(|l| l.revision().to_vec()).unwrap_or_default())
-}
-
-/// Where Spotify takes the pictures of playlists.
-const PICTURES_GO: &str = "https://image-upload.spotify.com/v4/playlist";
-
-/// Spotify looked at a picture and doesn't want it.
-#[derive(Debug)]
-pub struct Unwanted(u16);
-
-impl std::fmt::Display for Unwanted {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the picture was turned down with {}", self.0)
-    }
-}
-
-impl std::error::Error for Unwanted {}
-
-/// Hands Spotify a JPEG for playlist `id`, and answers its name for it. The playlist stays as it is until it is changed.
-pub async fn hand_over(session: &Session, id: &SpotifyId, jpeg: Vec<u8>) -> Result<Vec<u8>, Fail> {
-    let headers = [("content-type", "image/jpeg"), ("accept", "application/json")];
-    let (status, reply) = net::signed(session, "POST", PICTURES_GO, &headers, jpeg).await?;
-    if matches!(status, 400 | 413 | 415 | 422) {
-        return Err(Box::new(Unwanted(status)));
-    }
-    let token = upload_token(&reply).filter(|_| status == 200).ok_or_else(|| format!("handing the picture over: {status}"))?;
-    let mut request = RegisterPlaylistImageRequest::new();
-    request.set_upload_token(token);
-    let endpoint = format!("/playlist/v2/playlist/{}/register-image", id.to_base62());
-    let bytes = asked(session.spclient().request_with_protobuf(&http::Method::POST, &endpoint, None, &request)).await?;
-    let picture = RegisterPlaylistImageResponse::parse_from_bytes(&bytes)?.picture().to_vec();
-    if picture.is_empty() { Err("Spotify has no name for the picture".into()) } else { Ok(picture) }
-}
-
-fn upload_token(reply: &[u8]) -> Option<String> {
-    let reply: serde_json::Value = serde_json::from_slice(reply).ok()?;
-    reply["uploadToken"].as_str().filter(|t| !t.is_empty()).map(String::from)
 }
 
 /// Whether Spotify said that this account may not do that.
@@ -1358,14 +1328,6 @@ mod tests {
     fn searches_are_addressed_safely() {
         assert_eq!(search_uri("never  gonna"), "spotify:search:never+gonna");
         assert_eq!(search_uri("a/b?c&é"), "spotify:search:a%2Fb%3Fc%26%C3%A9");
-    }
-
-    #[test]
-    fn the_word_for_a_picture_handed_over_is_read() {
-        assert_eq!(upload_token(br#"{"uploadToken":"ab.1.cd"}"#).as_deref(), Some("ab.1.cd"));
-        for odd in ["", "{}", r#"{"uploadToken":""}"#, r#"{"uploadToken":7}"#, "<html>"] {
-            assert_eq!(upload_token(odd.as_bytes()), None, "{odd}");
-        }
     }
 
     #[test]
