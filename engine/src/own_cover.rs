@@ -31,7 +31,9 @@ pub async fn pick(id: String) {
         return refuse("This picture is too large", "40 MB is the most");
     }
     let made = others::random_name().ok().map(|name| format!("{MADE}{name}"));
-    let to = made.as_deref().and_then(cover::place).filter(|_| std::fs::create_dir_all(cover::dir()).is_ok());
+    let to = made.as_deref().and_then(cover::place);
+    // Without it the window says that the cover couldn’t be saved.
+    let _ = std::fs::create_dir_all(cover::dir());
     let (Some(made), Some(to), Some(path)) = (made, to.as_ref().and_then(|t| t.to_str()), file.to_str()) else {
         return refuse("Couldn’t read the picture", "Try another one");
     };

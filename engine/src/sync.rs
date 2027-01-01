@@ -628,7 +628,7 @@ pub async fn rows_now(shared: &Shared, session: &Session, id: &str) -> Result<li
 /// Sends one change to Spotify and answers the playlist's rows afterwards, or nothing when there
 /// was nothing to change. What was last seen of the playlist is used when there is something, so
 /// it needn't be read again; when Spotify says it has changed since, songs
-/// are still added and names changed, but a row picked from the old list is not touched.
+/// are still added, and names and covers changed, but a row picked from the old list is not touched.
 pub async fn edit_playlist(shared: &Shared, session: &Session, id: &str, edit: &library::Edit) -> Result<Option<library::Rows>, library::Fail> {
     let list = library::playlist_id(id)?;
     let mut tries = 0;

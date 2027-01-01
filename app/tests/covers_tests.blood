@@ -237,4 +237,12 @@ test "a picture that gets another address isn't read or fetched again" {
     f.readdress("made", "theirs")
     f.want(["theirs", "${SMALL}theirs"], 2)
     assert f.next().len() == 0 && f.excess(1_000, 9).len() == 0
+    // Of one held only small, the large one is asked for: the file it was made in is gone.
+    let g = Pictures {}
+    g.want(["${SMALL}made"], 1)
+    for need in g.next() { let _ = g.told(need.key); g.put(need.key, "/c/1", 100) }
+    g.readdress("made", "theirs")
+    g.want(["theirs", "${SMALL}theirs"], 2)
+    let needs = g.next()
+    assert needs.len() == 1 && needs[0].key == "theirs" && needs[0].from == .Engine
 }
