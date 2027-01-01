@@ -161,7 +161,7 @@ pub fn App.cover_made(mut s: App, id: str, made: str, why: str) { if why == "" {
 fn cover_fault(why: str) -> str {
     match why {
         "full" => "Couldn’t save the cover. Check your free space."
-        "kind" => "This kind of picture can’t be used. Choose a PNG, JPEG or GIF."
+        "kind" => "This kind of picture can’t be used. Choose a PNG, JPEG, WebP or GIF."
         _ => picture_fault(why)
     }
 }

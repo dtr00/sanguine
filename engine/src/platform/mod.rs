@@ -73,7 +73,8 @@ pub mod dialog {
         pub fn ends(self) -> &'static [&'static str] {
             match self {
                 Pick::Theme => &["sanguine-theme", "zip", "css"],
-                Pick::Picture | Pick::Cover => &["png", "jpg", "jpeg", "gif"],
+                Pick::Picture => &["png", "jpg", "jpeg", "gif"],
+                Pick::Cover => &["png", "jpg", "jpeg", "webp", "gif"],
             }
         }
     }

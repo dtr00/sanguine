@@ -327,7 +327,7 @@ test "only the account's own playlists take a cover, and a picture that can't be
     assert s.asks.len() == 0
     on(mut s, .ChooseCover("spotify:playlist:a"))
     assert s.asks == [sanguine.player.Ask.PickCover("spotify:playlist:a")]
-    for (why, words) in [("broken", "This file is damaged or isn’t a picture"), ("kind", "This kind of picture can’t be used. Choose a PNG, JPEG or GIF."), ("too_wide", "This picture has too many pixels"), ("disk", "Couldn’t read the picture. Try another one."), ("full", "Couldn’t save the cover. Check your free space.")] {
+    for (why, words) in [("broken", "This file is damaged or isn’t a picture"), ("kind", "This kind of picture can’t be used. Choose a PNG, JPEG, WebP or GIF."), ("too_wide", "This picture has too many pixels"), ("disk", "Couldn’t read the picture. Try another one."), ("full", "Couldn’t save the cover. Check your free space.")] {
         s.cover_made("spotify:playlist:a", "made", why)
         assert s.toasts.list[s.toasts.list.len() - 1].words == words
     }
