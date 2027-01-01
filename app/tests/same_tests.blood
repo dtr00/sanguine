@@ -281,6 +281,7 @@ test "a new cover shows everywhere at once, stays the same picture at Spotify's 
     // A list from before that doesn't take it back.
     s.set_playlists(given_cover("cover a", false))
     assert all_are(faces(s), "List a made") && s.readdressed.len() == 0
+    s.cover_taken("spotify:playlist:a", "made")
     s.settled("spotify:playlist:a", "cover")
     s.set_playlists(given_cover("theirs", true))
     assert all_are(faces(s), "List a theirs") && s.readdressed == [("made", "theirs")]
@@ -294,6 +295,22 @@ test "a new cover shows everywhere at once, stays the same picture at Spotify's 
     // One from another device comes as ever.
     s.set_playlists(given_cover("phone", true))
     assert all_are(faces(s), "List a phone")
+}
+
+test "a refused cover doesn't take the place of the one before it, which Spotify took meanwhile" {
+    let s = everywhere()
+    s.cover_made("spotify:playlist:a", "first", "")
+    s.cover_made("spotify:playlist:a", "second", "")
+    s.cover_taken("spotify:playlist:a", "first")
+    s.settled("spotify:playlist:a", "cover")
+    // A list read before that.
+    s.set_playlists(given_cover("cover a", false))
+    assert s.readdressed.len() == 0
+    s.set_playlists(given_cover("theirs", true))
+    assert all_are(faces(s), "List a second") && s.readdressed == [("first", "theirs")]
+    s.settled("spotify:playlist:a", "cover")
+    s.set_playlists(given_cover("theirs", true))
+    assert all_are(faces(s), "List a theirs") && s.readdressed == [("first", "theirs")]
 }
 
 test "removing a cover asks first, and no page brings the old one back" {

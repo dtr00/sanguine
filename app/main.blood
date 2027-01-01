@@ -471,6 +471,7 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .Moved(id) => l.s.moved(id)
         .Settled { id, what } => l.s.settled(id, what)
         .CoverPicked { id, path, to, made } => { let _ = covers.try_send(sanguine.bridge.CoverJob { key: made, path, to, list: id }); return false }
+        .CoverTaken { id, made } => l.s.cover_taken(id, made)
         .CoverMade { id, made, why } => l.s.cover_made(id, made, why)
         .Queue { songs, removed } => l.s.set_queue(move songs, removed)
         .Albums { id, photo, albums } => l.s.set_albums(id, photo, move albums)

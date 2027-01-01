@@ -838,6 +838,11 @@ pub enum Tell {
         id: String,
         what: Settled,
     },
+    /// Spotify has the cover `made` for playlist `id` now. The list that follows has its own address for it.
+    CoverTaken {
+        id: String,
+        made: String,
+    },
     /// The person picked the picture in the file `path` for playlist `id`. The window makes a cover of it in the file `to`, which
     /// goes by the address `made`.
     CoverPicked {

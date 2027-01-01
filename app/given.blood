@@ -1,0 +1,52 @@
+/// The covers that the person gives their playlists: shown at once, sent to Spotify, and known by its address once it has them.
+/// `own_cover` makes the pictures.
+namespace sanguine
+
+/// Gives playlist `id` the cover at the address `cover`, which was `made` here, or none of its own for "".
+fn App.put_cover(mut s: App, id: str, cover: str) {
+    let .Some(i) = s.library.find(id) else { return }
+    if !s.editable(i) || (cover == "" && !s.library.playlists[i].pictured) { return }
+    if cover != "" && !s.given.contains(id) { s.given.insert(id.clone(), Given { told: s.library.playlists[i].cover.clone() }) }
+    s.library.playlists[i].cover = cover.clone()
+    s.library.playlists[i].pictured = cover != ""
+    s.library.rev += 1
+    s.note_change(id, .Covered { cover: cover.clone(), pictured: cover != "" })
+    s.ask(if cover == "" { .RemoveCover(id.clone()) } else { .SetCover { id: id.clone(), made: cover.clone() } })
+}
+
+/// The window made the cover `made` for playlist `id`, or couldn't.
+pub fn App.cover_made(mut s: App, id: str, made: str, why: str) { if why == "" { s.put_cover(id, made) } else { s.say_failed(cover_fault(why), "", .None) } }
+
+fn cover_fault(why: str) -> str {
+    match why {
+        "full" => "Couldn’t save the cover. Check your free space."
+        "kind" => "Can’t use this kind of picture. Try a JPEG or PNG."
+        _ => picture_fault(why)
+    }
+}
+
+/// A playlist that was given a cover here: the address of the one Spotify last said it has, and the cover made here that it took
+/// since, which the next address it says is for.
+@derive(Eq, Show)
+pub struct Given { told: str, taken: str = "" }
+
+pub fn App.cover_taken(mut s: App, id: str, made: str) {
+    if s.given.lookup(id) is .Some(g) { s.given.insert(id.clone(), Given { told: g.told.clone(), taken: made.clone() }) }
+}
+
+/// Notes the addresses that covers made here have in what Spotify `told`. A list from before it took one still has the last address.
+fn App.note_addresses(mut s: App, told: Vec<sanguine.library.Playlist>) {
+    if s.given.len() == 0 { return }
+    for p in told {
+        let .Some(g) = s.given.lookup(p.id) else { continue }
+        if p.cover == g.told { continue }
+        if g.taken != "" && p.pictured { s.readdressed.push((g.taken.clone(), p.cover.clone())) }
+        s.given.insert(p.id.clone(), Given { told: p.cover.clone() })
+    }
+}
+
+/// What the address of a picture has in it that someone gave a playlist, and not of one that Spotify made of its songs.
+const GIVEN: str = "/ab67706c"
+
+/// `cover`, which a page has for a playlist without one in the library, or "" when it was given and so has been removed since.
+fn unless_removed(cover: str) -> str { if cover.contains(GIVEN) { "" } else { cover.clone() } }

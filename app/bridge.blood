@@ -49,6 +49,8 @@ pub enum Event {
     Settled { id: str, what: str }
     /// The person picked the picture at `path` for a playlist. The cover made of it goes to the file `to`, and by the address `made`.
     CoverPicked { id: str, path: str, to: str, made: str }
+    /// Spotify has the cover `made` now.
+    CoverTaken { id: str, made: str }
     /// That cover is there, or couldn't be made: `why` is a word for `cover_fault`.
     CoverMade { id: str, made: str, why: str }
     /// The song to be played from the queue doesn't play.
@@ -181,6 +183,8 @@ pub fn read(line: [u8]) -> Option<Event> fails { std.json.Bad } {
         .Some(.Moved(c.str_or("id", "")?))
     } else if kind == "settled" {
         .Some(.Settled { id: c.str_or("id", "")?, what: c.str_or("what", "")? })
+    } else if kind == "cover_taken" {
+        .Some(.CoverTaken { id: c.str_or("id", "")?, made: c.str_or("made", "")? })
     } else if kind == "cover_picked" {
         .Some(.CoverPicked { id: c.str_or("id", "")?, path: c.str_or("path", "")?, to: c.str_or("to", "")?, made: c.str_or("made", "")? })
     } else if kind == "queue" {

@@ -680,8 +680,8 @@ pub struct App {
     pub delete_name: str = ""
     /// The playlist whose cover may be removed, while the person is asked.
     pub uncovering: Option<str> = .None
-    /// Covers made here that Spotify has yet to give an address of its own, each with the one before it, and those that have one now.
-    pub made_covers: Map<str, str> = Map.new()
+    /// Playlists that were given a cover here, by their address, and the covers whose address at Spotify is known now.
+    pub given: Map<str, Given> = Map.new()
     pub readdressed: Vec<(str, str)> = []
     /// Where the menu a dialog came from was asked for, for the keyboard to go back to.
     pub came_from: Option<ui.Id> = .None
@@ -880,6 +880,7 @@ fn App.name_at(mut s: App, id: u64) -> bool {
 pub fn App.set_playlists(mut s: App, told: Vec<sanguine.library.Playlist>) {
     // The rows hold still under a carried playlist.
     if s.holds_list() { s.late_lists = .Some(told.clone()); return }
+    s.note_addresses(told)
     let list = s.with_changes(told)
     s.note_deleted(list)
     let place = s.carried()
@@ -887,7 +888,6 @@ pub fn App.set_playlists(mut s: App, told: Vec<sanguine.library.Playlist>) {
     let (were, sight) = (s.list_rows(), s.sight(.Lists, s.side_row()))
     let due = s.maker_due() && s.shapes_show()
     if s.lists_due() && open == ME { s.land(.Lists, 0) }
-    s.note_addresses(list)
     s.library.set_playlists(list)
     // Read before these were made.
     for b in s.bringing { s.library.bring(b.list, b.before) }

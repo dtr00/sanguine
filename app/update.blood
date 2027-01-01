@@ -142,43 +142,6 @@ fn App.rename_list(mut s: App, id: str, name: str) {
     s.ask(.Rename { id: id.clone(), name: name.clone() })
 }
 
-/// Gives playlist `id` the cover at the address `cover`, which was `made` here, or none of its own for "".
-fn App.put_cover(mut s: App, id: str, cover: str) {
-    let .Some(i) = s.library.find(id) else { return }
-    let was = s.library.playlists[i].cover.clone()
-    if !s.editable(i) || (cover == "" && !s.library.playlists[i].pictured) { return }
-    if cover != "" { s.made_covers.insert(cover.clone(), was) }
-    s.library.playlists[i].cover = cover.clone()
-    s.library.playlists[i].pictured = cover != ""
-    s.library.rev += 1
-    s.note_change(id, .Covered { cover: cover.clone(), pictured: cover != "" })
-    s.ask(if cover == "" { .RemoveCover(id.clone()) } else { .SetCover { id: id.clone(), made: cover.clone() } })
-}
-
-/// The window made the cover `made` for playlist `id`, or couldn't.
-pub fn App.cover_made(mut s: App, id: str, made: str, why: str) { if why == "" { s.put_cover(id, made) } else { s.say_failed(cover_fault(why), "", .None) } }
-
-fn cover_fault(why: str) -> str {
-    match why {
-        "full" => "Couldn’t save the cover. Check your free space."
-        "kind" => "Can’t use this kind of picture. Try a JPEG or PNG."
-        _ => picture_fault(why)
-    }
-}
-
-/// Notes which covers made here go by another address in the fresh `list`, and are the same picture. One that has the cover from before
-/// again was turned down.
-fn App.note_addresses(mut s: App, list: Vec<sanguine.library.Playlist>) {
-    if s.made_covers.len() == 0 { return }
-    for p in list {
-        let .Some(i) = s.library.find(p.id) else { continue }
-        let old = s.library.playlists[i].cover.clone()
-        if p.cover == old { continue }
-        let .Some(before) = s.made_covers.remove(old) else { continue }
-        if p.pictured && p.cover != "" && p.cover != before { s.readdressed.push((old, p.cover.clone())) }
-    }
-}
-
 /// Deletes playlist `id`.
 fn App.delete_list(mut s: App, id: str) {
     let .Some(i) = s.library.find(id) else { return }

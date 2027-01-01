@@ -22,12 +22,6 @@ fn App.now_thing(s: App, t: Thing) -> Thing {
     if p.visiting { t.clone() } else { Thing { name: p.name.clone(), cover: if p.cover == "" { unless_removed(t.cover) } else { p.cover.clone() }, ..t.clone() } }
 }
 
-/// What the address of a picture has in it that someone gave a playlist, and not of one that Spotify made of its songs.
-const GIVEN: str = "/ab67706c"
-
-/// `cover`, which a page has for a playlist without one in the library, or "" when it was given and so has been removed since.
-fn unless_removed(cover: str) -> str { if cover.contains(GIVEN) { "" } else { cover.clone() } }
-
 /// Those of `things` that weren't deleted.
 fn App.still(s: App, things: Vec<Thing>) -> Vec<Thing> { if s.deleted.len() == 0 { things.clone() } else { [t.clone() for t in things if !s.deleted.contains(t.id)] } }
 
