@@ -1633,8 +1633,8 @@ test "a playlist's menu button fits in its header in every window, and deleting 
         let .Some(r) = w.rect_of(id) else { assert false; return }
         assert play.x + play.w <= r.x && r.x + r.w <= header.x + header.w && r.y + r.h <= header.y + header.h
         press(mut w, mut s, r.x + r.w / 2.0, r.y + r.h / 2.0)
-        assert s.menu.open && offered(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "Delete playlist"] && s.asks.len() == 0
-        on(mut s, .TakeChoice { more: false, at: 3 })
+        assert s.menu.open && offered(s.menu.items) == ["Play", "Add to playlist", "Rename playlist", "Change cover", "Delete playlist"] && s.asks.len() == 0
+        on(mut s, .TakeChoice { more: false, at: 4 })
         assert s.deleting == .Some("m") && s.asks.len() == 0
         on(mut s, .DeletePlaylist)
         assert s.asks == [sanguine.player.Ask.DeletePlaylist("m")]

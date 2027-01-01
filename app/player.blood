@@ -231,6 +231,10 @@ pub enum Ask {
     /// Adds the song that removal `removed` took out just before a row, named as in `MoveIn`, or at the end.
     InsertIn { id: str, uri: str, before: str, before_copy: u64, removed: u64 }
     Rename { id: str, name: str }
+    /// Has the person pick a picture for a playlist, gives it the cover that was `made` of one, and takes that away.
+    PickCover { id: str }
+    SetCover { id: str, made: str }
+    RemoveCover { id: str }
     /// Moves a playlist to just before another in the library, or to the end when `before` is "".
     MovePlaylist { id: str, before: str }
     /// Look whether anything changed elsewhere, on page `open` too.
@@ -365,6 +369,9 @@ pub fn Ask.encode(a: Ask) -> str {
         .MoveIn { id, uri, copy, before, before_copy } => object("move_in", [("id", std.json.encode(id)), ("uri", std.json.encode(uri)), ("copy", "$copy"), ("before", std.json.encode(before)), ("before_copy", "$before_copy")])
         .Cover { key, url, download } => object("cover", [("key", std.json.encode(key)), ("url", std.json.encode(url)), ("download", std.json.encode(download))])
         .Rename { id, name } => object("rename", [("id", std.json.encode(id)), ("name", std.json.encode(name))])
+        .PickCover(id) => object("pick_cover", [("id", std.json.encode(id))])
+        .SetCover { id, made } => object("set_cover", [("id", std.json.encode(id)), ("made", std.json.encode(made))])
+        .RemoveCover(id) => object("remove_cover", [("id", std.json.encode(id))])
         .MovePlaylist { id, before } => object("move_playlist", [("id", std.json.encode(id)), ("before", std.json.encode(before))])
         .SoloistKey(key) => object("soloist_key", [("key", std.json.encode(key))])
         .OpenKeyPage => object("open_key_page", [])

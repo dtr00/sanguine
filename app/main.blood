@@ -469,7 +469,9 @@ fn hear(mut l: Live, covers: std.sync.Channel<sanguine.bridge.CoverJob>, move ev
         .ManyOver { asked, made, left, offline } => l.s.many_over(asked, made, left, offline)
         .PutOver { id, uri } => l.s.put_over(id, uri)
         .Moved(id) => l.s.moved(id)
-        .Settled { id, renamed } => l.s.settled(id, renamed)
+        .Settled { id, what } => l.s.settled(id, what)
+        .CoverPicked { id, path, to, made } => { let _ = covers.try_send(sanguine.bridge.CoverJob { key: made, path, to, list: id }); return false }
+        .CoverMade { id, made, why } => l.s.cover_made(id, made, why)
         .Queue { songs, removed } => l.s.set_queue(move songs, removed)
         .Albums { id, photo, albums } => l.s.set_albums(id, photo, move albums)
         .Person { id, name, cover, lists, total } => l.s.set_person(id, name, cover, move lists, total)
@@ -549,6 +551,7 @@ fn follow_up(mut l: Live, asks: std.sync.Channel<sanguine.player.Ask>, covers: s
     l.s.note_heard()
     l.s.watch_others()
     for a in move std.mem.take(mut l.s.asks) { let _ = asks.try_send(move a) }
+    for (from, to) in std.mem.take(mut l.s.readdressed) { readdress(mut l, from, to) }
     let now = Option<sanguine.CoverStamp>.Some(l.s.cover_stamp())
     let fresh = now != l.stamp
     if fresh {
@@ -643,6 +646,16 @@ fn take_picture(mut l: Live, key: str, rgba: [u8], w: u64, h: u64) -> bool needs
     if id.is_none() { return false }
     l.s.art.insert(key.clone(), id)
     true
+}
+
+/// Spotify has an address of its own now for a cover that was made here. The picture stays as it is.
+fn readdress(mut l: Live, from: str, to: str) {
+    l.pics.readdress(from, to)
+    for size in ["", sanguine.SMALL] {
+        if l.s.art.contains("$size$to") { continue }
+        if l.s.art.remove("$size$from") is .Some(id) { l.s.art.insert("$size$to", id) }
+    }
+    if l.s.tones.remove(from) is .Some(tones) { l.s.tones.insert(to.clone(), tones) }
 }
 
 /// Lets go of the picture `key`.

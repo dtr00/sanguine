@@ -467,7 +467,7 @@ async fn more() {
     platform::open_in_browser(MORE).await;
 }
 
-fn no_dialog(e: &std::io::Error) {
+pub fn no_dialog(e: &std::io::Error) {
     log::error!("no file dialog: {e}");
     tell(Tell::Notice { why: "Couldn’t open the file dialog", fix: "Try again", of: None });
 }

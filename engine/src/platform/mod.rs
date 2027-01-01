@@ -51,11 +51,16 @@ pub mod dialog {
     pub enum Pick {
         Theme,
         Picture,
+        Cover,
     }
 
     impl Pick {
         pub fn title(self) -> &'static str {
-            if self == Pick::Theme { "Add theme" } else { "Add picture" }
+            match self {
+                Pick::Theme => "Add theme",
+                Pick::Picture => "Add picture",
+                Pick::Cover => "Change cover",
+            }
         }
 
         /// What files of its kind are called together.
@@ -66,7 +71,10 @@ pub mod dialog {
 
         /// How their names end.
         pub fn ends(self) -> &'static [&'static str] {
-            if self == Pick::Theme { &["sanguine-theme", "zip", "css"] } else { &["png", "jpg", "jpeg", "gif"] }
+            match self {
+                Pick::Theme => &["sanguine-theme", "zip", "css"],
+                Pick::Picture | Pick::Cover => &["png", "jpg", "jpeg", "gif"],
+            }
         }
     }
 

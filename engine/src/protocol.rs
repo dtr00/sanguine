@@ -318,6 +318,19 @@ pub enum Ask {
         id: String,
         name: String,
     },
+    /// Have the person pick a picture for playlist `id`. Answered as `cover_picked`, unless they think better of it.
+    PickCover {
+        id: String,
+    },
+    /// Gives a playlist the cover the window made, at the address it was told for that. Answered as `settled`.
+    SetCover {
+        id: String,
+        made: String,
+    },
+    /// Takes that away, so that Spotify's own is back. Answered as `settled`.
+    RemoveCover {
+        id: String,
+    },
     /// Moves a playlist to just before another in the library, or to the end when `before` is empty.
     /// Answered as `moved`.
     MovePlaylist {
@@ -574,6 +587,19 @@ pub struct Playlist {
     /// Whether one of someone else's shows on the account's profile too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shown: bool,
+    /// Whether its cover is a picture someone gave it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pictured: bool,
+}
+
+/// What of a playlist was changed.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Settled {
+    Name,
+    Cover,
+    /// It was taken out of the library.
+    Gone,
 }
 
 /// A playlist, how many songs it has, and how many times one song is among them, when that is known.
@@ -807,10 +833,18 @@ pub enum Tell {
     Moved {
         id: String,
     },
-    /// Playlist `id` was renamed, or else taken out of the library, or couldn't be. The list that follows has it so.
+    /// A change of playlist `id` is over, made or not. The list that follows has it as it is.
     Settled {
         id: String,
-        renamed: bool,
+        what: Settled,
+    },
+    /// The person picked the picture in the file `path` for playlist `id`. The window makes a cover of it in the file `to`, which
+    /// goes by the address `made`.
+    CoverPicked {
+        id: String,
+        path: String,
+        to: String,
+        made: String,
     },
     /// `removed` is the number of the last change to the queue that this knows of.
     Queue {
@@ -1114,7 +1148,7 @@ mod tests {
             r#"{"t":"many","asked":4,"made":100,"left":20,"offline":false}"#
         );
         assert_eq!(serde_json::to_string(&Tell::Put { id: "p".into(), uri: "u".into() }).unwrap(), r#"{"t":"put","id":"p","uri":"u"}"#);
-        assert_eq!(serde_json::to_string(&Tell::Settled { id: "p".into(), renamed: true }).unwrap(), r#"{"t":"settled","id":"p","renamed":true}"#);
+        assert_eq!(serde_json::to_string(&Tell::Settled { id: "p".into(), what: Settled::Cover }).unwrap(), r#"{"t":"settled","id":"p","what":"cover"}"#);
         assert_eq!(
             [r#"{"do":"catch_up","open":"p"}"#, r#"{"do":"look_at","id":"p"}"#].map(|line| serde_json::from_str::<Ask>(line).unwrap()),
             [Ask::CatchUp { open: "p".into() }, Ask::LookAt { id: "p".into() }]

@@ -142,6 +142,43 @@ fn App.rename_list(mut s: App, id: str, name: str) {
     s.ask(.Rename { id: id.clone(), name: name.clone() })
 }
 
+/// Gives playlist `id` the cover at the address `cover`, which was `made` here, or none of its own for "".
+fn App.put_cover(mut s: App, id: str, cover: str) {
+    let .Some(i) = s.library.find(id) else { return }
+    let was = s.library.playlists[i].cover.clone()
+    if !s.editable(i) || (cover == "" && !s.library.playlists[i].pictured) { return }
+    if cover != "" { s.made_covers.insert(cover.clone(), was) }
+    s.library.playlists[i].cover = cover.clone()
+    s.library.playlists[i].pictured = cover != ""
+    s.library.rev += 1
+    s.note_change(id, .Covered { cover: cover.clone(), pictured: cover != "" })
+    s.ask(if cover == "" { .RemoveCover(id.clone()) } else { .SetCover { id: id.clone(), made: cover.clone() } })
+}
+
+/// The window made the cover `made` for playlist `id`, or couldn't.
+pub fn App.cover_made(mut s: App, id: str, made: str, why: str) { if why == "" { s.put_cover(id, made) } else { s.say_failed(cover_fault(why), "", .None) } }
+
+fn cover_fault(why: str) -> str {
+    match why {
+        "full" => "Couldn’t save the cover. Check your free space."
+        "kind" => "This kind of picture can’t be used. Choose a PNG, JPEG or GIF."
+        _ => picture_fault(why)
+    }
+}
+
+/// Notes which covers made here go by another address in the fresh `list`, and are the same picture. One that has the cover from before
+/// again was turned down.
+fn App.note_addresses(mut s: App, list: Vec<sanguine.library.Playlist>) {
+    if s.made_covers.len() == 0 { return }
+    for p in list {
+        let .Some(i) = s.library.find(p.id) else { continue }
+        let old = s.library.playlists[i].cover.clone()
+        if p.cover == old { continue }
+        let .Some(before) = s.made_covers.remove(old) else { continue }
+        if p.pictured && p.cover != "" && p.cover != before { s.readdressed.push((old, p.cover.clone())) }
+    }
+}
+
 /// Deletes playlist `id`.
 fn App.delete_list(mut s: App, id: str) {
     let .Some(i) = s.library.find(id) else { return }
@@ -383,6 +420,12 @@ fn App.shut_renaming(mut s: App, mut cmds: ui.Cmds<Msg>) {
 /// Shuts the question about deleting a playlist.
 fn App.shut_deleting(mut s: App, mut cmds: ui.Cmds<Msg>) {
     s.deleting = .None
+    cmds.after(std.time.millis(0), .DialogDrawn)
+}
+
+/// Shuts the question about removing a cover.
+fn App.shut_uncovering(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    s.uncovering = .None
     cmds.after(std.time.millis(0), .DialogDrawn)
 }
 
@@ -697,6 +740,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.shut_renaming(mut cmds)
             } else if s.deleting is .Some(_) {
                 s.shut_deleting(mut cmds)
+            } else if s.uncovering is .Some(_) {
+                s.shut_uncovering(mut cmds)
             } else if s.leaving_account {
                 s.leaving_account = false
                 cmds.after(std.time.millis(0), .DialogDrawn)
@@ -758,6 +803,20 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.renaming = .Some(s.library.playlists[i].name.clone())
             s.renames = id
             cmds.focus(rename_id())
+        }
+        .ChooseCover(id) => { if s.library.find(id) is .Some(i) && s.editable(i) { s.ask(.PickCover(id)) } }
+        .AskUncover(id) => {
+            let .Some(i) = s.library.find(id) else { return }
+            if !s.editable(i) || !s.library.playlists[i].pictured { return }
+            s.leave_side()
+            s.drop_carried()
+            s.uncovering = .Some(id)
+            cmds.focus(keep_cover_id())
+        }
+        .RemoveCover => {
+            let .Some(id) = s.uncovering.clone() else { return }
+            s.shut_uncovering(mut cmds)
+            s.put_cover(id, "")
         }
         .AskDelete(id) => {
             let .Some(i) = s.library.find(id) else { return }

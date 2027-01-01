@@ -70,12 +70,15 @@ test "the own profile waits for the library and is shorter for a playlist less w
     assert s.scroll < end && s.scroll == s.max_scroll()
 }
 
+/// A picture that someone gave playlist `a` once.
+priv const OLD: str = "https://i.scdn.co/image/ab67706c0000da84old"
+
 /// Playlist `a` is in the library, on Home as a shortcut and on two shelves, on the profile, and what a search found.
 priv fn everywhere() -> App {
     let s = App.signed_in()
     s.now_ms = 1_800_000_000_000
     s.set_account("in", "", "")
-    let old = Thing { id: "spotify:playlist:a", name: "Old", by: "Playlist", cover: "old" }
+    let old = Thing { id: "spotify:playlist:a", name: "Old", by: "Playlist", cover: OLD }
     s.set_plays([Play { thing: old.clone(), at: s.now_ms - 5, times: 9, started: true }, Play { thing: Thing { id: "spotify:album:x", name: "X" }, at: s.now_ms - 9, times: 1, started: true }])
     s.set_theirs([Shelf { key: "s", title: "For you", things: [Thing { id: "spotify:album:y", name: "Y" }, old.clone()] }, Shelf { key: "only", title: "Only it", things: [old.clone()] }])
     s.set_playlists([a_public("z"), a_public("a"), a_public("b")])
@@ -103,7 +106,7 @@ priv fn faces(s: App) -> Vec<str> {
     on(mut t, .Visit { id: ME, name: "Ann", cover: "" })
     out.push(called_a(t.home_row(0, 9)))
     // A search that Spotify answered with what it had of it.
-    let found = Thing { id: "spotify:playlist:a", name: "Old", by: "Ann", cover: "old" }
+    let found = Thing { id: "spotify:playlist:a", name: "Old", by: "Ann", cover: OLD }
     on(mut t, .Search("zzz"))
     t.take_found("zzz", Hits { top: .Some(Top { thing: found.clone() }), playlists: [found.clone()] }, [])
     out.push(if t.best() is .Some(top) { called_a([top.thing]) } else { "-" })
@@ -121,7 +124,7 @@ test "a playlist has one name and one picture, whichever page shows it, and is o
     // A list from before that doesn't take it back, and one after Spotify refused does.
     s.set_playlists([a_public("z"), a_public("a"), a_public("b")])
     assert all_are(faces(s), "New cover a")
-    s.settled("spotify:playlist:a", true)
+    s.settled("spotify:playlist:a", "name")
     s.set_playlists([a_public("z"), a_public("a"), a_public("b")])
     assert all_are(faces(s), "List a cover a")
     // Renamed and given another picture on a phone.
@@ -264,4 +267,69 @@ test "coming back after a while asks once what changed, and so does opening a pl
     // The engine knows of the library's own whether they changed, and may ask nothing.
     on(mut s, .Open(s.library.find("spotify:playlist:a") ?? 0))
     assert s.asks == [sanguine.player.Ask.LookAt("spotify:playlist:a")]
+}
+
+/// The library as Spotify has it, with `cover` as the one of playlist `a`.
+priv fn given_cover(cover: str, pictured: bool) -> Vec<sanguine.library.Playlist> { [a_public("z"), sanguine.library.Playlist { cover: cover.clone(), pictured, ..a_public("a") }, a_public("b")] }
+
+test "a new cover shows everywhere at once, stays the same picture at Spotify's address, and goes back when it is refused" {
+    let s = everywhere()
+    s.asks = []
+    s.cover_made("spotify:playlist:a", "made", "")
+    assert all_are(faces(s), "List a made")
+    assert s.asks == [sanguine.player.Ask.SetCover { id: "spotify:playlist:a", made: "made" }]
+    // A list from before that doesn't take it back.
+    s.set_playlists(given_cover("cover a", false))
+    assert all_are(faces(s), "List a made") && s.readdressed.len() == 0
+    s.settled("spotify:playlist:a", "cover")
+    s.set_playlists(given_cover("theirs", true))
+    assert all_are(faces(s), "List a theirs") && s.readdressed == [("made", "theirs")]
+    // Refused: the one before is back, which isn't the picture that was made.
+    s.readdressed = []
+    s.cover_made("spotify:playlist:a", "other", "")
+    assert all_are(faces(s), "List a other")
+    s.settled("spotify:playlist:a", "cover")
+    s.set_playlists(given_cover("theirs", true))
+    assert all_are(faces(s), "List a theirs") && s.readdressed.len() == 0
+    // One from another device comes as ever.
+    s.set_playlists(given_cover("phone", true))
+    assert all_are(faces(s), "List a phone")
+}
+
+test "removing a cover asks first, and no page brings the old one back" {
+    let s = everywhere()
+    s.asks = []
+    // There is nothing to remove yet, and nothing to ask of someone else's.
+    on(mut s, .AskUncover("spotify:playlist:a"))
+    assert s.uncovering is .None
+    s.set_playlists(given_cover(OLD, true))
+    s.fill_home()
+    on(mut s, .AskUncover("spotify:playlist:a"))
+    on(mut s, .ClearSearch)
+    on(mut s, .RemoveCover)
+    assert (s.uncovering is .None) && s.asks.len() == 0
+    on(mut s, .AskUncover("spotify:playlist:a"))
+    on(mut s, .RemoveCover)
+    assert s.asks == [sanguine.player.Ask.RemoveCover("spotify:playlist:a")]
+    assert all_are(faces(s), "List a ")
+    // A list from before that doesn't take it back.
+    s.set_playlists(given_cover(OLD, true))
+    assert all_are(faces(s), "List a ")
+    s.settled("spotify:playlist:a", "cover")
+    s.set_playlists(given_cover("mosaic", false))
+    assert all_are(faces(s), "List a mosaic")
+}
+
+test "only the account's own playlists take a cover, and a picture that can't be one says why" {
+    let s = everywhere()
+    s.asks = []
+    on(mut s, .ChooseCover("liked"))
+    assert s.asks.len() == 0
+    on(mut s, .ChooseCover("spotify:playlist:a"))
+    assert s.asks == [sanguine.player.Ask.PickCover("spotify:playlist:a")]
+    for (why, words) in [("broken", "This file is damaged or isn’t a picture"), ("kind", "This kind of picture can’t be used. Choose a PNG, JPEG or GIF."), ("too_wide", "This picture has too many pixels"), ("disk", "Couldn’t read the picture. Try another one."), ("full", "Couldn’t save the cover. Check your free space.")] {
+        s.cover_made("spotify:playlist:a", "made", why)
+        assert s.toasts.list[s.toasts.list.len() - 1].words == words
+    }
+    assert s.asks.len() == 1 && all_are(faces(s), "List a cover a")
 }

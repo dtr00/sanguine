@@ -32,7 +32,8 @@
 // FAKE_ELSEWHERE=list has things changed on another device: "ms what" and what it is about, parted by commas, such as
 // "3000 rename 0 Dawn,4000 unlist 0 2,5000 like 7". What: rename, delete, picture, public or private with a playlist's number, list or
 // unlist with a playlist's number and a row, like or unlike with a liked song's number, and me with a name.
-// FAKE_NO_CHANGES=1 refuses to rename or delete playlists and to like songs. FAKE_CHANGE_MS=n is how long these take (400).
+// FAKE_PICK=file is the picture that is picked for a playlist's cover, and nothing is without it. FAKE_COVER_NO is how giving it goes wrong: try, picture, allowed or offline.
+// FAKE_NO_CHANGES=1 refuses to rename or delete playlists, to remove their covers and to like songs. FAKE_CHANGE_MS=n is how long these take (400).
 // The account has a speaker, a phone, a TV that is off and a laptop, or none with FAKE_DEVICES=none, known after FAKE_DEVICES_MS=n (300). Moving the music
 // takes FAKE_MOVE_MS=n (700), or is refused with FAKE_STAYS=1. A tablet comes FAKE_COMES_MS=n after the list was opened first, the speaker goes after
 // FAKE_GOES_MS=n, and the phone takes the music after FAKE_TAKES_MS=n. FAKE_CANNOT=shuffle,volume is what they don't let anyone do.
@@ -117,10 +118,10 @@ const picture = async (url) => {
   const next = queued.shift(); if (next) next(); else slots += 1;
 };
 const tellCover = async ({ key, url, download }) => {
-  const kept = process.env.FAKE_SAVED || process.env.FAKE_COVERS_KEPT || fetched[url] === true;
+  const kept = made_at[url] || process.env.FAKE_SAVED || process.env.FAKE_COVERS_KEPT || fetched[url] === true;
   if (!kept && !download) return say({ t: "cover_away", key });
   if (!kept) { await (fetched[url] ??= picture(url)); fetched[url] = true; } else if (process.env.FAKE_COVER_DISK) await after(process.env.FAKE_COVER_DISK, url);
-  say({ t: "cover", key, path: url });
+  say({ t: "cover", key, path: made_at[url] || url });
 };
 const known = {}, keep = (s) => (known[s.uri] = s);
 const tell = () => say({ t: "player", player: p });
@@ -318,7 +319,7 @@ const radio = async (of) => {
 const keep_list = (a) => {
   if (process.env.FAKE_NO_KEEPS) say({ t: "notice", why: a.on ? "Couldn’t add the playlist" : "Couldn’t remove the playlist", fix: "Try again", of: a });
   else { if (!a.on) apart_from(a.id); library = library.filter((l) => l.id !== a.id); if (a.on) library = [radios[a.id] || { id: a.id, name: "Playlist", cover: "", mine: false, owner: "x81k" }, ...library]; }
-  if (!a.on) say({ t: "settled", id: a.id, renamed: false });
+  if (!a.on) say({ t: "settled", id: a.id, what: "gone" });
   tellLibrary();
 };
 // Playlists that were taken out, to be brought back.
@@ -330,8 +331,12 @@ const bring_back = (a) => {
   say({ t: "moved", id: a.id }); tellLibrary();
 };
 const pace_of = +(process.env.FAKE_CHANGE_MS ?? 400), stubborn = !!process.env.FAKE_NO_CHANGES;
-const rename = (a) => { if (stubborn) say({ t: "notice", why: "Couldn’t rename the playlist", fix: "Try again", of: a }); else library = library.map((l) => (l.id === a.id ? { ...l, name: a.name } : l)); say({ t: "settled", id: a.id, renamed: true }); tellLibrary(); };
-const remove_list = (a) => { if (stubborn) say({ t: "notice", why: "Couldn’t delete the playlist", fix: "Try again", of: a }); else apart_from(a.id); say({ t: "settled", id: a.id, renamed: false }); tellLibrary(); };
+const rename = (a) => { if (stubborn) say({ t: "notice", why: "Couldn’t rename the playlist", fix: "Try again", of: a }); else library = library.map((l) => (l.id === a.id ? { ...l, name: a.name } : l)); say({ t: "settled", id: a.id, what: "name" }); tellLibrary(); };
+const pick_cover = (a) => { const made = `https://made-here.invalid/${require("crypto").randomBytes(16).toString("hex")}`; if (process.env.FAKE_PICK) say({ t: "cover_picked", id: a.id, path: process.env.FAKE_PICK, to: (made_at[made] = `${process.env.HOME}/${made.split("/").pop()}`), made }); };
+const made_at = {}, cover_noes = { try: ["Couldn’t change the cover", "Try again"], picture: ["Spotify didn’t take this picture", "Try another one"], allowed: ["You can’t change this playlist’s cover", ""], offline: ["No connection", "Check your internet"] };
+const set_cover = (a) => { const no = cover_noes[process.env.FAKE_COVER_NO]; if (no) say({ t: "notice", why: no[0], fix: no[1], of: no[1] === "Try again" ? a : undefined }); else library = library.map((l) => (l.id === a.id ? { ...l, cover: made_at[a.made], pictured: true } : l)); say({ t: "settled", id: a.id, what: "cover" }); tellLibrary(); };
+const remove_cover = (a) => { if (stubborn) say({ t: "notice", why: "Couldn’t remove the cover", fix: "Try again", of: a }); else library = library.map((l) => (l.id === a.id ? { ...l, cover: cover(2), pictured: false } : l)); say({ t: "settled", id: a.id, what: "cover" }); tellLibrary(); };
+const remove_list = (a) => { if (stubborn) say({ t: "notice", why: "Couldn’t delete the playlist", fix: "Try again", of: a }); else apart_from(a.id); say({ t: "settled", id: a.id, what: "gone" }); tellLibrary(); };
 const like = (a) => { if (stubborn) { say({ t: "liked", uri: a.uri, on: !a.on }); return say({ t: "notice", why: a.on ? "Couldn’t add to Liked Songs" : "Couldn’t remove from Liked Songs", fix: "Try again", of: a }); } heart(a.uri, a.on); say({ t: "liked", uri: a.uri, on: a.on }); };
 const heart = (uri, on) => { own.liked = (lists.liked || []).filter((s) => s.uri !== uri); if (on) own.liked = [known[uri] || p.track, ...own.liked]; lists.liked = own.liked; };
 const elsewhere = ([what, n, ...rest]) => {
@@ -470,6 +475,9 @@ require("readline").createInterface({ input: process.stdin }).on("line", (l) => 
   else if (a.do === "bring_back") setTimeout(bring_back, 400, a);
   else if (a.do === "delete_playlist") setTimeout(remove_list, pace_of, a);
   else if (a.do === "rename") setTimeout(rename, pace_of, a);
+  else if (a.do === "pick_cover") pick_cover(a);
+  else if (a.do === "set_cover") setTimeout(set_cover, pace_of, a);
+  else if (a.do === "remove_cover") setTimeout(remove_cover, pace_of, a);
   else if (a.do === "like") setTimeout(like, pace_of, a);
   else if (a.do === "put_back") putBack(a);
   else if (a.do === "block") setTimeout(block, pace_of, a);

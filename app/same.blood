@@ -8,7 +8,10 @@ namespace sanguine
 pub struct Changing { pub id: str, pub to: Change }
 
 @derive(Eq, Show)
-pub enum Change { Gone, Named { name: str } }
+pub enum Change { Gone, Named { name: str }, Covered { cover: str, pictured: bool } }
+
+/// As the engine calls it when it is through with one.
+fn Change.word(c: Change) -> str { match c { .Gone => "gone", .Named(_) => "name", .Covered { .. } => "cover" } }
 
 /// `t` as it is now: a playlist of the library may have another name or picture since a page was made of it. Where the
 /// library has no picture of one, the page's own is as good.
@@ -16,8 +19,14 @@ fn App.now_thing(s: App, t: Thing) -> Thing {
     if page_kind(t.id) != .Playlist { return t.clone() }
     let .Some(i) = s.library.find(t.id) else { return t.clone() }
     let p = s.library.playlists[i]
-    if p.visiting { t.clone() } else { Thing { name: p.name.clone(), cover: if p.cover == "" { t.cover.clone() } else { p.cover.clone() }, ..t.clone() } }
+    if p.visiting { t.clone() } else { Thing { name: p.name.clone(), cover: if p.cover == "" { unless_removed(t.cover) } else { p.cover.clone() }, ..t.clone() } }
 }
+
+/// What the address of a picture has in it that someone gave a playlist, and not of one that Spotify made of its songs.
+const GIVEN: str = "/ab67706c"
+
+/// `cover`, which a page has for a playlist without one in the library, or "" when it was given and so has been removed since.
+fn unless_removed(cover: str) -> str { if cover.contains(GIVEN) { "" } else { cover.clone() } }
 
 /// Those of `things` that weren't deleted.
 fn App.still(s: App, things: Vec<Thing>) -> Vec<Thing> { if s.deleted.len() == 0 { things.clone() } else { [t.clone() for t in things if !s.deleted.contains(t.id)] } }
@@ -56,9 +65,9 @@ fn App.set_deleted(mut s: App, id: str, gone: bool) {
 fn App.note_change(mut s: App, id: str, to: Change) { s.changing.push(Changing { id: id.clone(), to: to.clone() }) }
 
 /// The engine is through with the oldest change of playlist `id` of that kind. The list it sends next has it, or doesn't.
-pub fn App.settled(mut s: App, id: str, renamed: bool) {
+pub fn App.settled(mut s: App, id: str, what: str) {
     for i in 0..s.changing.len() {
-        if s.changing[i].id == id && (s.changing[i].to is .Named(_)) == renamed { let _ = try s.changing.remove(i); return }
+        if s.changing[i].id == id && s.changing[i].to.word() == what { let _ = try s.changing.remove(i); return }
     }
 }
 
@@ -68,7 +77,7 @@ fn App.with_changes(s: App, list: Vec<sanguine.library.Playlist>) -> Vec<sanguin
     let out: Vec<sanguine.library.Playlist> = []
     for p in list {
         let (now, gone) = (p.clone(), false)
-        for c in s.changing { if c.id == p.id { match c.to { .Gone => gone = true, .Named(name) => now.name = name.clone() } } }
+        for c in s.changing { if c.id == p.id { match c.to { .Gone => gone = true, .Named(name) => now.name = name.clone(), .Covered { cover, pictured } => { now.cover = cover.clone(); now.pictured = pictured } } } }
         if !gone { out.push(move now) }
     }
     out

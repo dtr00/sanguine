@@ -127,12 +127,13 @@ pub fn draw(_id: ui.app.Main, s: App, mut v: ui.View<Msg>) {
         menus(mut v, s, k)
         let naming = new_playlist(mut v, s, k)
         let renaming = rename_playlist(mut v, s, k)
+        let uncovering = remove_cover(mut v, s, k)
         let clearing = clear_cache(mut v, s, k)
         let leaving = sign_out(mut v, s, k)
         let replacing = replace_theme(mut v, s, safe)
         let removing = remove_theme(mut v, s, safe)
         let signing = export_theme(mut v, s, safe)
-        let asking = delete_playlist(mut v, s, k) || naming || renaming || setting || clearing || leaving || replacing || removing || signing
+        let asking = delete_playlist(mut v, s, k) || naming || renaming || uncovering || setting || clearing || leaving || replacing || removing || signing
         // Over the dialogs, for the icons in them.
         link_tip(mut v, s, k)
         notes_card(mut v, s, k)
@@ -206,6 +207,9 @@ fn App.queue_key(s: App, n: u64) -> u64 {
 
 /// What keeps the playlist, in the question whether to delete it.
 pub fn keep_id() -> ui.Id { ui.key("root").child("delete_playlist").child("dim").child("middle").child("panel").child("buttons").child("cancel") }
+
+/// What keeps the cover, in the question whether to remove it.
+pub fn keep_cover_id() -> ui.Id { ui.key("root").child("remove_cover").child("dim").child("middle").child("panel").child("buttons").child("cancel") }
 
 /// What keeps the account, in the question whether to log out.
 pub fn stay_id() -> ui.Id { ui.key("root").child("sign_out").child("dim").child("middle").child("panel").child("buttons").child("cancel") }

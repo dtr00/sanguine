@@ -18,6 +18,8 @@
 - `scripts/check-devices <Sanguine's folder>` looks at the devices of a real account without changing anything, and says only kinds
   and numbers. With `--move <n>` it moves the music to one and back. With `--queue`, and the music paused
   on another device, it takes one song out of that queue and puts it back. Only the owner runs it.
+- `scripts/check-cover <Sanguine's folder>` tries a playlist's cover on a real account: it makes a private playlist for that and takes it
+  away again. Only the owner runs it.
 - `scripts/check-nearby` searches the real home network for 6 seconds and says only kinds and counts. Only the owner runs it. To try
   the search and the logins, use `scripts/tests/nearby`, which makes a network of its own with stand-ins on it.
 - `scripts/build` puts both programs in `build/`; `scripts/package` makes the Linux download.

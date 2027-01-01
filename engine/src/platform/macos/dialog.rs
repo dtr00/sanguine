@@ -32,7 +32,7 @@ function run([what, title, name, ends, where]) {
 /// The first picture is looked for in the folder for pictures, and later ones where the Mac was left.
 pub async fn open(what: Pick) -> io::Result<Option<PathBuf>> {
     static PICKED: AtomicBool = AtomicBool::new(false);
-    let pictures = what == Pick::Picture;
+    let pictures = what != Pick::Theme;
     let place = if pictures && !PICKED.load(Relaxed) { "pictures" } else { "" };
     let picked = run(&["open", what.title(), "", &what.ends().join(" "), place]).await;
     if pictures && matches!(picked, Ok(Some(_))) {

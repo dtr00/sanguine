@@ -10,13 +10,13 @@ use librespot_protocol::extension_kind::ExtensionKind;
 use librespot_protocol::metadata::{self, album::Type, image::Size};
 use librespot_protocol::playlist_permission::{Permission, PermissionLevel};
 use librespot_protocol::playlist4_external::{
-    Add, ChangeInfo, CreateListReply, Delta, Item, ListAttributes, ListAttributesPartialState, ListChanges, Mov, Op, OpList, Rem, SelectedListContent,
-    UpdateListAttributes, op,
+    Add, ChangeInfo, CreateListReply, Delta, Item, ListAttributeKind, ListAttributes, ListAttributesPartialState, ListChanges, Mov, Op, OpList,
+    RegisterPlaylistImageRequest, RegisterPlaylistImageResponse, Rem, SelectedListContent, UpdateListAttributes, op,
 };
 use protobuf::{Enum as _, EnumOrUnknown, Message as _};
 
 use crate::protocol::{Album, Maker, Me, Playlist, Song, Thing};
-use crate::{budget, now_ms};
+use crate::{budget, net, now_ms};
 
 pub type Fail = Box<dyn std::error::Error + Send + Sync>;
 
@@ -231,6 +231,7 @@ fn playlist_rows(list: &SelectedListContent, user: &str) -> Vec<Playlist> {
             // Said of its place in this library: for someone else's playlist that is the reader's profile, not the playlist.
             public: (meta.owner_username() == user).then(|| item.attributes.public()),
             shown: meta.owner_username() != user && item.attributes.public(),
+            pictured: !meta.attributes.picture().is_empty(),
         })
         .collect()
 }
@@ -279,6 +280,7 @@ fn read_about(list: &SelectedListContent, id: &str, user: &str) -> Playlist {
         cover: playlist_cover(&list.attributes),
         mine: owner == user,
         owner: owner.into(),
+        pictured: !list.attributes.picture().is_empty(),
         ..Default::default()
     }
 }
@@ -626,6 +628,8 @@ pub enum Edit {
         before_copy: u32,
     },
     Rename(String),
+    /// The picture Spotify has under this name as the cover, or none of its own.
+    Cover(Option<Vec<u8>>),
 }
 
 /// What to send Spotify for `edit`, and how the rows stand once it is done. Nothing when the edit
@@ -716,6 +720,7 @@ pub fn plan(rows: &RowList, edit: &Edit) -> Result<Option<(Vec<Op>, RowList)>, F
             (vec![move_op(from, 1, to)], after)
         }
         Edit::Rename(name) => (vec![name_op(name)], after),
+        Edit::Cover(picture) => (vec![cover_op(picture.as_deref())], after),
     }))
 }
 
@@ -724,6 +729,47 @@ pub fn plan(rows: &RowList, edit: &Edit) -> Result<Option<(Vec<Op>, RowList)>, F
 pub async fn change(session: &Session, id: &SpotifyId, revision: &[u8], ops: Vec<Op>) -> Result<Vec<u8>, librespot_core::Error> {
     let bytes = asked(session.spclient().post_playlist_changes(id, &changes(&session.username(), revision, ops))).await?;
     Ok(SelectedListContent::parse_from_bytes(&bytes).map(|l| l.revision().to_vec()).unwrap_or_default())
+}
+
+/// Where Spotify takes the pictures of playlists.
+const PICTURES_GO: &str = "https://image-upload.spotify.com/v4/playlist";
+
+/// Spotify looked at a picture and doesn't want it.
+#[derive(Debug)]
+pub struct Unwanted(u16);
+
+impl std::fmt::Display for Unwanted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the picture was turned down with {}", self.0)
+    }
+}
+
+impl std::error::Error for Unwanted {}
+
+/// Hands Spotify a JPEG for playlist `id`, and answers its name for it. The playlist stays as it is until it is changed.
+pub async fn hand_over(session: &Session, id: &SpotifyId, jpeg: Vec<u8>) -> Result<Vec<u8>, Fail> {
+    let headers = [("content-type", "image/jpeg"), ("accept", "application/json")];
+    let (status, reply) = net::signed(session, "POST", PICTURES_GO, &headers, jpeg).await?;
+    if matches!(status, 400 | 413 | 415 | 422) {
+        return Err(Box::new(Unwanted(status)));
+    }
+    let token = upload_token(&reply).filter(|_| status == 200).ok_or_else(|| format!("handing the picture over: {status}"))?;
+    let mut request = RegisterPlaylistImageRequest::new();
+    request.set_upload_token(token);
+    let endpoint = format!("/playlist/v2/playlist/{}/register-image", id.to_base62());
+    let bytes = asked(session.spclient().request_with_protobuf(&http::Method::POST, &endpoint, None, &request)).await?;
+    let picture = RegisterPlaylistImageResponse::parse_from_bytes(&bytes)?.picture().to_vec();
+    if picture.is_empty() { Err("Spotify has no name for the picture".into()) } else { Ok(picture) }
+}
+
+fn upload_token(reply: &[u8]) -> Option<String> {
+    let reply: serde_json::Value = serde_json::from_slice(reply).ok()?;
+    reply["uploadToken"].as_str().filter(|t| !t.is_empty()).map(String::from)
+}
+
+/// Whether Spotify said that this account may not do that.
+pub fn forbidden(e: &Fail) -> bool {
+    e.downcast_ref::<librespot_core::Error>().and_then(status) == Some(403)
 }
 
 /// Whether Spotify turned a change down because the playlist is no longer as it was thought to be.
@@ -825,10 +871,25 @@ fn move_op(from: usize, length: usize, to: usize) -> Op {
 }
 
 fn name_op(name: &str) -> Op {
-    let mut values = ListAttributesPartialState::new();
-    values.values.mut_or_insert_default().set_name(name.into());
+    let mut state = ListAttributesPartialState::new();
+    state.values.mut_or_insert_default().set_name(name.into());
+    attributes_op(state)
+}
+
+fn cover_op(picture: Option<&[u8]>) -> Op {
+    let mut state = ListAttributesPartialState::new();
+    // There even when nothing is in it, as Spotify asks.
+    let values = state.values.mut_or_insert_default();
+    match picture {
+        Some(picture) => values.set_picture(picture.into()),
+        None => state.no_value.push(ListAttributeKind::LIST_PICTURE.into()),
+    }
+    attributes_op(state)
+}
+
+fn attributes_op(state: ListAttributesPartialState) -> Op {
     let mut update = UpdateListAttributes::new();
-    update.new_attributes = protobuf::MessageField::some(values);
+    update.new_attributes = protobuf::MessageField::some(state);
     let mut op = Op::new();
     op.set_kind(op::Kind::UPDATE_LIST_ATTRIBUTES);
     op.update_list_attributes = protobuf::MessageField::some(update);
@@ -1300,6 +1361,14 @@ mod tests {
     }
 
     #[test]
+    fn the_word_for_a_picture_handed_over_is_read() {
+        assert_eq!(upload_token(br#"{"uploadToken":"ab.1.cd"}"#).as_deref(), Some("ab.1.cd"));
+        for odd in ["", "{}", r#"{"uploadToken":""}"#, r#"{"uploadToken":7}"#, "<html>"] {
+            assert_eq!(upload_token(odd.as_bytes()), None, "{odd}");
+        }
+    }
+
+    #[test]
     fn pictures_come_from_any_spelling() {
         assert_eq!(image_url("https://x/y"), "https://x/y");
         assert_eq!(image_url("spotify:image:ab12"), "https://i.scdn.co/image/ab12");
@@ -1327,7 +1396,15 @@ mod tests {
         let found = read_about(&list, "p", "me");
         assert_eq!(
             found,
-            Playlist { id: "p".into(), name: "One Radio".into(), cover: format!("{IMAGES}ab12"), mine: false, owner: "spotify".into(), ..Default::default() }
+            Playlist {
+                id: "p".into(),
+                name: "One Radio".into(),
+                cover: format!("{IMAGES}ab12"),
+                mine: false,
+                owner: "spotify".into(),
+                pictured: true,
+                ..Default::default()
+            }
         );
         assert!(read_about(&list, "p", "spotify").mine);
     }
@@ -1571,6 +1648,10 @@ mod tests {
         let mov = move_op(3, 1, 0).mov.unwrap();
         assert_eq!((mov.from_index(), mov.length(), mov.to_index()), (3, 1, 0));
         assert_eq!(name_op("New").update_list_attributes.new_attributes.values.name(), "New");
+        // As Spotify's own app sends them: the name of the picture, or values with nothing in them and the word that it has none.
+        let bytes = |picture: Option<&[u8]>| cover_op(picture).update_list_attributes.new_attributes.write_to_bytes().unwrap();
+        assert_eq!(bytes(Some(&[7, 8])), [0x0a, 4, 0x1a, 2, 7, 8]);
+        assert_eq!(bytes(None), [0x0a, 0, 0x10, 3]);
     }
 
     /// `<x` and `>x` are where folder x starts and ends, and anything else is a playlist.

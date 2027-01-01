@@ -329,6 +329,8 @@ fn App.list_choices(s: App, i: u64) -> Vec<Choice> {
     let ends: Vec<Choice> = []
     if s.editable(i) {
         does.push(choice(.Pencil, "Rename playlist", .RenameList(p.id.clone())))
+        does.push(choice(.Picture, "Change cover", .ChooseCover(p.id.clone())))
+        if p.pictured { does.push(choice(.PictureOff, "Remove cover", .AskUncover(p.id.clone()))) }
         ends.push(choice(.Trash, "Delete playlist", .AskDelete(p.id.clone())))
     }
     if s.addable(i) { does.push(choice(.Keep, "Add to library", .KeepList { id: p.id.clone(), on: true })) }

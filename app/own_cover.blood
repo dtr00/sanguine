@@ -1,0 +1,189 @@
+/// Makes the cover of a playlist out of a picture the person picked: its middle, cut square, as a small JPEG.
+namespace sanguine.own_cover
+
+/// Pixels each way, as Spotify shows covers at the most, and how many bytes one may take.
+const SIDE: u32 = 640
+const MOST_BYTES: u64 = 190_000
+
+/// The most pixels of a photo, which is read shrunk, and of any other picture, which takes 4 bytes for each while it is made.
+const MOST_IN_PHOTO: u64 = 64_000_000
+const MOST_PIXELS: u64 = 32_000_000
+
+/// Makes a cover of the picture in the file at `path` and writes it to `to`. Answers "" or why it couldn't, as a word for
+/// `cover_fault`. Everything that is read here is let go before it answers.
+pub fn make(path: str, to: str) -> str needs { std.sys.Fs } {
+    let read: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    let bytes = move read ?? { return "disk" }
+    let jpeg = try { made(bytes)? } catch { e => return word(e, bytes) }
+    let done: Option<()> = try std.sys.Fs.write_atomic(to, std.bytes.Bytes.from_vec(move jpeg))
+    if done is .Some(_) { "" } else { "full" }
+}
+
+/// Why no cover could be made of `bytes`.
+fn word(e: image.Error, bytes: [u8]) -> str {
+    match e {
+        .PixelLimit { .. } => "too_wide"
+        // A picture all the same, such as a WebP.
+        .Unsupported => if image.probe(bytes, image.Caps.default()) is .Some(_) { "kind" } else { "broken" }
+        .Malformed => "broken"
+    }
+}
+
+/// The cover made of the picture in `bytes`.
+fn made(bytes: [u8]) -> Vec<u8> fails { image.Error } {
+    let cut = sanguine.bridge.squared(picture(bytes)?)
+    let small = if cut.w > SIDE { image.resample(cut, SIDE, SIDE, .Lanczos)? } else { cut }
+    // What shows through is white, as on paper.
+    let flat = turned(image.flatten_rgba(small, 0xff_ffff)?, turn_of(bytes))
+    let quality: u32 = 90
+    let out = image.jpeg_encode_420(flat, quality)?
+    while out.len() > MOST_BYTES && quality > 40 {
+        quality -= 10
+        out = image.jpeg_encode_420(flat, quality)?
+    }
+    out
+}
+
+/// The pixels of a picture, by what is in it and not by what its file is called. A large photo is read at a part of its size.
+/// `image.decode` would read WebP too, and make the window 280 KB larger.
+fn picture(bytes: [u8]) -> image.Image fails { image.Error } {
+    let about = image.inspect(bytes, image.Caps { max_pixels: MOST_IN_PHOTO, ..image.Caps.default() })?
+    let caps = image.Caps { max_pixels: if about.format == .Jpeg { MOST_IN_PHOTO } else { MOST_PIXELS }, ..image.Caps.default() }
+    match about.format {
+        .Jpeg => {
+            let scale: u32 = 1
+            while scale < 8 && std.num.min(about.w, about.h) * scale / 8 < SIDE { scale *= 2 }
+            image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale })?
+        }
+        .Png => image.png_decode(bytes, caps, .Libpng)?
+        .Gif => {
+            let r = image.gif_open(bytes, caps)?
+            let _ = image.gif_next(bytes, mut r)?
+            let first = r.frame()
+            image.Image { w: first.w, h: first.h, pixels: first.pixels.clone() }
+        }
+        _ => fail image.Error.Unsupported
+    }
+}
+
+/// Which way up a photo was taken, from 1 to 8, as cameras note it beside the picture. 1 is as it is.
+fn turn_of(b: [u8]) -> u64 {
+    if number(b, 0, 2, false) != 0xffd8 { return 1 }
+    let at: u64 = 2
+    while at + 4 <= b.len() && b[at] == 0xff && b[at + 1] != 0xda {
+        // "Exif", and the notes after it, which say themselves which end of a number comes first.
+        if b[at + 1] == 0xe1 && number(b, at + 4, 4, false) == 0x4578_6966 {
+            let notes = at + 10
+            let little = number(b, notes, 2, false) == 0x4949
+            let list = notes + number(b, notes + 4, 4, little)
+            for i in 0..number(b, list, 2, little) {
+                let note = list + 2 + i * 12
+                if note + 12 > b.len() { return 1 }
+                if number(b, note, 2, little) == 0x0112 {
+                    let turn = number(b, note + 8, 2, little)
+                    return if turn >= 1 && turn <= 8 { turn } else { 1 }
+                }
+            }
+        }
+        at += 2 + std.num.max(number(b, at + 2, 2, false), 2)
+    }
+    1
+}
+
+/// The number in the `long` bytes from `at` on, or 0 past the end.
+fn number(b: [u8], at: u64, long: u64, little: bool) -> u64 {
+    if at + long > b.len() { return 0 }
+    let out: u64 = 0
+    for i in 0..long { out = out * 256 + b[at + if little { long - 1 - i } else { i }].to_u64() }
+    out
+}
+
+/// A square picture put upright, when it was taken as `turn` says.
+fn turned(move img: image.Image, turn: u64) -> image.Image {
+    if turn <= 1 { return img }
+    let n = img.w.to_u64()
+    let pixels: Vec<u8> = Vec.with_capacity(img.pixels.len())
+    for y in 0..n {
+        for x in 0..n {
+            let (u, v) = (n - 1 - x, n - 1 - y)
+            let (from_x, from_y): (u64, u64) = match turn { 2 => (u, y), 3 => (u, v), 4 => (x, v), 5 => (y, x), 6 => (y, u), 7 => (v, u), _ => (v, x) }
+            let at = (from_y * n + from_x) * 4
+            pixels.push_bytes(img.pixels[at..at + 4])
+        }
+    }
+    image.Image { w: img.w, h: img.h, pixels }
+}
+
+/// A picture `w` by `h`, each part of it told from the others by its colour.
+priv fn painted(w: u64, h: u64) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h { for x in 0..w { pixels.push_bytes([(x * 255 / w).to_u8(), (y * 255 / h).to_u8(), 90, 255]) } }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels }
+}
+
+/// The colour at a place of the cover, in tens, as JPEG only keeps it nearly.
+priv fn near(img: image.Image, x: u64, y: u64) -> (u64, u64) {
+    let at = (y * img.w.to_u64() + x) * 4
+    ((img.pixels[at].to_u64() + 5) / 10, (img.pixels[at + 1].to_u64() + 5) / 10)
+}
+
+test "a cover is the middle of a picture, square, small and a JPEG, whatever it was" {
+    for wide in [true, false] {
+        let whole = if wide { painted(1500, 750) } else { painted(750, 1500) }
+        for bytes in [image.png_encode(whole)?, image.jpeg_encode(whole, 95)?] {
+            let out = made(bytes)?
+            assert out[0] == 0xff && out[1] == 0xd8 && out.len() <= MOST_BYTES
+            let cover = image.jpeg_decode_with(out, image.Caps.default(), image.JpegOptions {})?
+            assert cover.w == SIDE && cover.h == SIDE
+            let (across, down) = near(cover, 3, 320)
+            // A quarter is gone on each side of the longer way, and nothing of the other.
+            assert if wide { across >= 6 && across <= 7 && down >= 12 && down <= 13 } else { across <= 1 && down >= 12 && down <= 13 }
+        }
+    }
+    // A small one isn't blown up.
+    let small = image.jpeg_decode_with(made(image.png_encode(painted(90, 60))?)?, image.Caps.default(), image.JpegOptions {})?
+    assert small.w == 60 && small.h == 60
+}
+
+test "what shows through is white, and a picture full of detail still fits" {
+    let clear = image.Image { w: 8, h: 8, pixels: [0u8 for _ in 0..256u64] }
+    let cover = image.jpeg_decode_with(made(image.png_encode(clear)?)?, image.Caps.default(), image.JpegOptions {})?
+    assert cover.pixels[0] > 250 && cover.pixels[1] > 250 && cover.pixels[2] > 250
+    let noise: Vec<u8> = []
+    let n: u64 = 7
+    for _ in 0..640 * 640u64 { n = (n * 1103515245 + 12345) % 2147483648; let c = (n / 65536 % 256).to_u8(); noise.push_bytes([c, 255 - c, c / 2, 255]) }
+    assert made(image.png_encode(image.Image { w: 640, h: 640, pixels: noise })?)?.len() < 400_000
+}
+
+test "a photo is put upright, whichever way it was held" {
+    // Two by two: 1 2 over 3 4.
+    let four: Vec<u8> = []
+    for c in [1u8, 2, 3, 4] { four.push_bytes([c, c, c, 255]) }
+    let wants: [(u64, [u8; 4]); 8] = [(1, [1, 2, 3, 4]), (2, [2, 1, 4, 3]), (3, [4, 3, 2, 1]), (4, [3, 4, 1, 2]), (5, [1, 3, 2, 4]), (6, [3, 1, 4, 2]), (7, [4, 2, 3, 1]), (8, [2, 4, 1, 3])]
+    for (turn, want) in wants {
+        let out = turned(image.Image { w: 2, h: 2, pixels: four.clone() }, turn)
+        assert [out.pixels[i * 4] for i in 0..4u64] == [want[0], want[1], want[2], want[3]]
+    }
+    // The note about it, with either end of a number first, and none, a broken one and one past the end.
+    let little: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]
+    let big: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 8, 0, 0, 0, 0, 0, 0]
+    assert turn_of(little) == 6 && turn_of(big) == 8
+    assert turn_of(little[0..26]) == 1 && turn_of([]) == 1 && turn_of([0xff, 0xd8, 0xff, 0xda]) == 1
+    little[30] = 9
+    assert turn_of(little) == 1
+}
+
+priv fn refused(bytes: [u8]) -> str { try { let _ = made(bytes)?; "" } catch { e => word(e, bytes) } }
+
+test "what isn't a picture, is damaged or is too large says so" {
+    assert refused([]) == "broken" && refused([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) == "broken"
+    let whole = image.png_encode(painted(40, 40))?
+    assert refused(whole[0..60]) == "broken" && refused(image.webp_encode(painted(4, 4))?) == "kind"
+    // The first frame of one that moves is taken.
+    let dot = image.gif_encode(image.Image { w: 1, h: 1, pixels: [255, 0, 0, 255] })?
+    assert refused(dot) == ""
+    // Its first bytes say how large it is, which is looked at before anything is made of it.
+    let huge = whole.clone()
+    huge[16] = 1
+    assert refused(huge) != ""
+}

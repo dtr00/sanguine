@@ -331,7 +331,7 @@ pub fn App.went_wrong(mut s: App, why: str, fix: str, of: Option<sanguine.player
 fn App.again(s: App, ask: sanguine.player.Ask) -> Option<Msg> {
     match ask {
         .BringBack { id, .. } => { for b in s.bringing { if b.list.id == id { return .Some(.Undo(.Dropped { list: b.list.clone(), before: b.before.clone() })) } }; .None }
-        .Like { .. } | .Put { .. } | .RemoveFrom { .. } | .Rename { .. } | .Keep { .. } | .DeletePlaylist(_) | .Queue(_) | .RemoveFromQueue { .. } | .RemoveAllFromQueue { .. } | .Person(_) | .OpenAccountPage(_) | .MoveTo(_) => .Some(.Again(ask.clone()))
+        .Like { .. } | .Put { .. } | .RemoveFrom { .. } | .Rename { .. } | .SetCover { .. } | .RemoveCover(_) | .Keep { .. } | .DeletePlaylist(_) | .Queue(_) | .RemoveFromQueue { .. } | .RemoveAllFromQueue { .. } | .Person(_) | .OpenAccountPage(_) | .MoveTo(_) => .Some(.Again(ask.clone()))
         _ => .None
     }
 }
@@ -343,6 +343,8 @@ fn App.do_again(mut s: App, ask: sanguine.player.Ask, mut cmds: ui.Cmds<Msg>) {
         .Put { id, uri, on } => { if s.library.spot_of(uri) is .Some(spot) && s.standing(id, uri).on != .Some(on) { s.put_song(spot, id, mut cmds) } }
         .RemoveFrom { id, uri, copy, .. } => { if s.library.find(id) is .Some(i) && s.row_holding(i, uri, copy) is .Some(row) { s.remove_row(i, row, mut cmds) } }
         .Rename { id, name } => s.rename_list(id, name)
+        .SetCover { id, made } => s.put_cover(id, made)
+        .RemoveCover(id) => s.put_cover(id, "")
         .Keep { id, on } => s.keep_list(id.clone(), on)
         .DeletePlaylist(id) => s.delete_list(id)
         .MoveTo(id) => s.move_music(id)

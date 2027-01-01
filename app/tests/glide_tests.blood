@@ -309,7 +309,7 @@ test "a playlist that goes, comes or is put back moves the others in the library
     assert b.top(list_part(1)) == tops[1]
     let mine = sanguine.library.Playlist { name: "Mix", id: "m", state: .Waiting, mine: true }
     let theirs = sanguine.library.Playlist { name: "Theirs", id: "t", state: .Waiting }
-    b.s.settled("m", false)
+    b.s.settled("m", "gone")
     b.s.set_playlists([mine.clone(), theirs.clone()])
     b.after(0)
     assert b.top(list_part(2)) == tops[1]

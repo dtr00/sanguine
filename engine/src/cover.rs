@@ -38,11 +38,15 @@ fn file_name(url: &str) -> Option<String> {
     Some(format!("u{:016x}{:016x}", mix(0xcbf2_9ce4_8422_2325), mix(0x8422_2325_cbf2_9ce4)))
 }
 
+/// The file the picture at `url` is kept in, whether or not it is there.
+pub fn place(url: &str) -> Option<PathBuf> {
+    Some(dir().join(file_name(url)?))
+}
+
 /// Tells the window where the picture at `url` is, or that it isn't on disk unless it is to `get` it.
 /// `key` is the window's own name for the request and comes back unchanged.
 pub async fn fetch(shared: Arc<Shared>, key: String, url: String, get: bool) {
-    let Some(name) = file_name(&url) else { return tell(Tell::CoverLost { key }) };
-    let path = dir().join(name);
+    let Some(path) = place(&url) else { return tell(Tell::CoverLost { key }) };
     if path.exists() {
         return tell(Tell::Cover { key, path: path.to_string_lossy().into_owned() });
     }
@@ -95,7 +99,7 @@ fn answer(shared: &Shared, url: &str, path: Option<PathBuf>, without: fn(String)
 /// Gives the panel the file of the picture at `url`, downloaded first unless it is here.
 #[cfg(any(not(target_os = "linux"), test))]
 pub async fn give(shared: Arc<Shared>, url: String, panel: tokio::sync::oneshot::Sender<PathBuf>) {
-    let Some(path) = file_name(&url).map(|name| dir().join(name)) else { return };
+    let Some(path) = place(&url) else { return };
     if path.exists() {
         let _ = panel.send(path);
         return;
@@ -105,7 +109,7 @@ pub async fn give(shared: Arc<Shared>, url: String, panel: tokio::sync::oneshot:
 
 /// Downloads the picture at `url` ahead of time, unless it is here. Answers whether another one may follow.
 pub async fn ahead(shared: &Shared, session: &Session, url: &str) -> bool {
-    let Some(path) = file_name(url).map(|name| dir().join(name)) else { return true };
+    let Some(path) = place(url) else { return true };
     if path.exists() {
         return true;
     }
@@ -180,7 +184,7 @@ pub fn prune() {
 
 /// The file of the picture at `url`, if it has been downloaded.
 pub fn saved(url: &str) -> Option<PathBuf> {
-    Some(dir().join(file_name(url)?)).filter(|p| p.exists())
+    place(url).filter(|p| p.exists())
 }
 
 pub fn clear() {

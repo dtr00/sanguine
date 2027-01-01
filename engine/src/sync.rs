@@ -568,11 +568,16 @@ pub async fn change(shared: &Shared, session: &Session, id: &str, edit: library:
         }
         Ok(rows) => {
             holders::put_over(shared, id, &edit);
-            show_changed(shared, session, id, rows.filter(|_| !matches!(edit, library::Edit::Rename(_)))).await;
+            show_changed(shared, session, id, rows.filter(|_| !matches!(edit, library::Edit::Rename(_) | library::Edit::Cover(_)))).await;
             true
         }
         Err(e) => {
-            failed("change", e, sorry, of);
+            if matches!(edit, library::Edit::Cover(_)) && library::forbidden(&e) {
+                log::error!("change: {e}");
+                tell(Tell::Notice { why: "You can’t change this playlist’s cover", fix: "", of: None });
+            } else {
+                failed("change", e, sorry, of);
+            }
             holders::put_over(shared, id, &edit);
             show_unchanged(shared, session, id).await;
             false
@@ -639,8 +644,12 @@ pub async fn edit_playlist(shared: &Shared, session: &Session, id: &str, edit: &
             }
         };
         // Which copy of a song was meant is only certain in the rows it was picked from.
-        let again =
-            !fresh && tries == 1 && matches!(edit, library::Edit::Add(_) | library::Edit::Insert { .. } | library::Edit::Rename(_) | library::Edit::Put { .. });
+        let again = !fresh
+            && tries == 1
+            && matches!(
+                edit,
+                library::Edit::Add(_) | library::Edit::Insert { .. } | library::Edit::Rename(_) | library::Edit::Cover(_) | library::Edit::Put { .. }
+            );
         let (ops, after) = match library::plan(&before.uris, edit) {
             Ok(Some(planned)) => planned,
             // The window wouldn't have asked, so it is what is remembered that is wrong.
