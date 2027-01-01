@@ -25,6 +25,29 @@ fn cover_fault(why: str) -> str {
     }
 }
 
+/// Asks whether to remove the cover of playlist `id`.
+fn App.ask_uncover(mut s: App, id: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.library.find(id) else { return }
+    if !s.editable(i) || !s.library.playlists[i].pictured { return }
+    s.leave_side()
+    s.drop_carried()
+    s.uncovering = .Some(id.clone())
+    cmds.focus(keep_cover_id())
+}
+
+/// Shuts the question about removing a cover.
+fn App.shut_uncovering(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    s.uncovering = .None
+    cmds.after(std.time.millis(0), .DialogDrawn)
+}
+
+/// Removes the cover that was asked about.
+fn App.remove_cover(mut s: App, mut cmds: ui.Cmds<Msg>) {
+    let .Some(id) = s.uncovering.clone() else { return }
+    s.shut_uncovering(mut cmds)
+    s.put_cover(id, "")
+}
+
 /// A playlist that was given a cover here: the address of the one Spotify last said it has, and the cover made here that it took
 /// since, which the next address it says is for.
 @derive(Eq, Show)

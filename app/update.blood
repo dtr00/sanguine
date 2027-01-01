@@ -386,12 +386,6 @@ fn App.shut_deleting(mut s: App, mut cmds: ui.Cmds<Msg>) {
     cmds.after(std.time.millis(0), .DialogDrawn)
 }
 
-/// Shuts the question about removing a cover.
-fn App.shut_uncovering(mut s: App, mut cmds: ui.Cmds<Msg>) {
-    s.uncovering = .None
-    cmds.after(std.time.millis(0), .DialogDrawn)
-}
-
 fn App.shut_clearing(mut s: App, mut cmds: ui.Cmds<Msg>) {
     s.clearing = false
     cmds.after(std.time.millis(0), .DialogDrawn)
@@ -768,19 +762,8 @@ fn act(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(rename_id())
         }
         .ChooseCover(id) => { if s.library.find(id) is .Some(i) && s.editable(i) { s.ask(.PickCover(id)) } }
-        .AskUncover(id) => {
-            let .Some(i) = s.library.find(id) else { return }
-            if !s.editable(i) || !s.library.playlists[i].pictured { return }
-            s.leave_side()
-            s.drop_carried()
-            s.uncovering = .Some(id)
-            cmds.focus(keep_cover_id())
-        }
-        .RemoveCover => {
-            let .Some(id) = s.uncovering.clone() else { return }
-            s.shut_uncovering(mut cmds)
-            s.put_cover(id, "")
-        }
+        .AskUncover(id) => s.ask_uncover(id, mut cmds)
+        .RemoveCover => s.remove_cover(mut cmds)
         .AskDelete(id) => {
             let .Some(i) = s.library.find(id) else { return }
             if !s.editable(i) { return }
